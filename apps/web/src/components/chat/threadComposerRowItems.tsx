@@ -7,7 +7,7 @@ import type {
   ThreadId,
   VcsStatusResult,
 } from "@weave/contracts";
-import { BookmarkIcon, BotIcon, MessagesSquareIcon } from "lucide-react";
+import { BookmarkIcon, BotIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -89,7 +89,7 @@ function ComposerRowAgents(props: {
 
 /**
  * The thread's own row items: Agents, Tools, and the pull request and automation chips, then the
- * ⋯-only side chat and bookmarks. Every value comes from data the thread view already holds and
+ * ⋯-only bookmarks. Every value comes from data the thread view already holds and
  * the app-level scheduled-task list.
  */
 export function useThreadComposerRowItems(input: {
@@ -105,7 +105,6 @@ export function useThreadComposerRowItems(input: {
   readonly agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
   /** Claude's latest measurement, for the Tools control's per-server costs. */
   readonly contextBreakdown: ProviderTurnContextBreakdown | null;
-  readonly onOpenSideChat: (() => void) | undefined;
   readonly onRevealBookmark: (bookmark: MessageFollowUp) => void;
 }): ReadonlyArray<ComposerRowItem> {
   const bookmarks = orderBookmarks(useThreadFollowUpList(input.bookmarksThreadRef));
@@ -116,7 +115,7 @@ export function useThreadComposerRowItems(input: {
     branch: input.branch,
     gitStatus: input.gitStatus,
   });
-  const { threadRef, bookmarksThreadRef, onOpenSideChat, onRevealBookmark } = input;
+  const { threadRef, bookmarksThreadRef, onRevealBookmark } = input;
   if (threadRef === null) return chips;
   const agents = summarizeComposerRowAgents(input.agents);
   return [
@@ -148,17 +147,6 @@ export function useThreadComposerRowItems(input: {
     },
     tools,
     ...chips,
-    {
-      id: "side-chat",
-      priority: null,
-      hidden: onOpenSideChat === undefined,
-      renderMenuRow: () => (
-        <MenuItem onClick={() => onOpenSideChat?.()}>
-          <MessagesSquareIcon />
-          Open a side chat
-        </MenuItem>
-      ),
-    },
     {
       id: "bookmarks",
       priority: null,

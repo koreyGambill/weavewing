@@ -92,14 +92,17 @@ export function openComposerRowControl(
   return trigger != null;
 }
 
-/** Leave order: lower numbers leave into ⋯ first. Agents, diff and location never leave. */
+/**
+ * Leave order: lower numbers leave into ⋯ first. Tools and Automations are actions people
+ * reach for, so they leave last. Agents, diff and location never leave.
+ */
 export const COMPOSER_ROW_PRIORITY = {
-  automation: 10,
-  wake: 15,
-  tools: 20,
+  wake: 10,
+  pullRequest: 20,
   computer: 30,
-  pullRequest: 40,
-  branch: 50,
+  branch: 40,
+  automation: 50,
+  tools: 60,
 } as const;
 
 /** The narrowest a shrinking item's label gets before items start leaving. */

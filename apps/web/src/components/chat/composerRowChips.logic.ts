@@ -175,6 +175,13 @@ export function summarizeComposerRowAutomations(
   return { count, next, description };
 }
 
+/** The automations reaching a thread that are not paused. */
+export function countActiveAutomations(
+  automations: ReadonlyArray<Pick<ComposerRowAutomation, "enabled">>,
+): number {
+  return automations.filter((automation) => automation.enabled).length;
+}
+
 /** How an automation relates to the thread, and whether it is paused. */
 export function automationRelationLabel(
   automation: Pick<ComposerRowAutomation, "relation" | "enabled">,

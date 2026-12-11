@@ -9,6 +9,7 @@ import { ContextArchiveRow } from "./chat/ContextArchiveRow";
 import SideChatPane from "./chat/SideChatPane";
 import { Button } from "./ui/button";
 import { ForkConversationButton } from "./chat/ForkConversationButton";
+import { OpenSideChatButton } from "./chat/OpenSideChatButton";
 import { SummaryHandoffAction } from "./chat/SummaryHandoffAction";
 import { SideChatContextButton } from "./chat/SideChatContextButton";
 import type { RightPanelSurface } from "../rightPanelStore";
@@ -366,7 +367,6 @@ import { useSideChat } from "./chat/useSideChat";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
-import { PanelLayoutControls, type PanelLayoutControlsProps } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
@@ -2125,7 +2125,6 @@ export default function ChatView(props: ChatViewProps) {
     lastInvokedScriptByProjectId,
     runProjectScriptStable,
     runShellCommandStable,
-    toggleTerminalVisibilityStable,
     shortcuts: terminalShortcuts,
   } = useChatTerminalActions({
     environmentId,
@@ -2183,13 +2182,6 @@ export default function ChatView(props: ChatViewProps) {
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
       }).detailsCardMode,
-  );
-  const threadPanelOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(
-      state.threadPanelVisibilityByThreadKey,
-      activeThreadRef,
-      threadPanelPresentation,
-    ),
   );
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
@@ -2575,7 +2567,6 @@ export default function ChatView(props: ChatViewProps) {
     onOpenTurnDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
-    toggleThreadPanelStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
     activeThreadRef,
@@ -3522,7 +3513,6 @@ export default function ChatView(props: ChatViewProps) {
     gitStatus: gitStatusQuery.data,
     agents: serverProjection?.subagents,
     contextBreakdown: activeContextBreakdown,
-    onOpenSideChat: sideChatsOffered && sideChat.available ? openSideChatStable : undefined,
     onRevealBookmark: revealBookmark,
   });
 
@@ -3604,18 +3594,6 @@ export default function ChatView(props: ChatViewProps) {
         }}
       />
     ) : null;
-  const panelToggleControlProps = {
-    workspaceThreadRef: isServerThread && activeThreadRef ? activeThreadRef : undefined,
-    terminalAvailable: activeProject !== null,
-    terminalOpen: terminalUiState.terminalOpen,
-    terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
-    threadPanelOpen,
-    threadPanelPresentation,
-    threadPanelPopoverHandle,
-    threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
-    onToggleTerminal: toggleTerminalVisibilityStable,
-    onToggleThreadPanel: toggleThreadPanelStable,
-  } satisfies PanelLayoutControlsProps;
   const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
@@ -4222,33 +4200,27 @@ export default function ChatView(props: ChatViewProps) {
                                           />
                                         ) : null;
                                       })()}
+                                    {sideChatsOffered && sideChat.available ? (
+                                      <OpenSideChatButton onOpen={openSideChatStable} />
+                                    ) : null}
                                   </>
                                 ) : undefined
                               }
                               cornerControls={
-                                isServerThread ? (
-                                  <div className="flex flex-col items-center gap-1 @max-[16rem]/composer-surface:flex-row">
-                                    {!embedded &&
-                                    activeThread.lineage.contextArchive &&
-                                    sideChatParentRef &&
-                                    canOperateThread ? (
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        onClick={() =>
-                                          void bringArchiveBack(sideChatParentRef, routeThreadRef)
-                                        }
-                                      >
-                                        Bring back
-                                      </Button>
-                                    ) : null}
-                                    <PanelLayoutControls
-                                      {...panelToggleControlProps}
-                                      compact
-                                      showTerminalControl={false}
-                                      showReviewsControl={false}
-                                    />
-                                  </div>
+                                isServerThread &&
+                                !embedded &&
+                                activeThread.lineage.contextArchive &&
+                                sideChatParentRef &&
+                                canOperateThread ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={() =>
+                                      void bringArchiveBack(sideChatParentRef, routeThreadRef)
+                                    }
+                                  >
+                                    Bring back
+                                  </Button>
                                 ) : undefined
                               }
                               canOperateThread={canOperateThread}

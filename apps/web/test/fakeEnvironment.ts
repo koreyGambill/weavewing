@@ -650,6 +650,7 @@ export function installFakeEnvironment(
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
+    readonly sideChats?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
@@ -676,6 +677,7 @@ export function installFakeEnvironment(
   };
   if (
     options?.threadStop ||
+    options?.sideChats ||
     options?.rewindToReply ||
     options?.messageBookmarks ||
     options?.contextCarry ||
@@ -690,6 +692,7 @@ export function installFakeEnvironment(
           ...baseServerConfig.environment.capabilities,
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
+          ...(options.sideChats ? { sideChats: true } : {}),
           ...(options.fileAttachmentMaxBytes === undefined
             ? {}
             : { fileAttachments: { maxUploadBytes: options.fileAttachmentMaxBytes } }),

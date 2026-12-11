@@ -1676,7 +1676,9 @@ it("preserves chat width, details visibility and focus as the tile resizes", asy
   await resize(500, 476);
   expect(document.activeElement).toBe(control);
   await resize(1300, 736);
-  await page.getByRole("button", { name: "Toggle thread details panel" }).first().click();
+  // The details shortcut closes a card left open in the chat before it opens the side panel.
+  await userEvent.keyboard("{Control>}{Shift>}b{/Shift}{/Control}");
+  expect(useToolSidebarStore.getState().open).toBe(false);
   tile.style.width = "1050px";
   await vi.waitFor(() => {
     expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
@@ -1757,10 +1759,23 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
 
-  await page.getByRole("button", { name: "Toggle thread details panel" }).first().click();
-  await expect.element(card).toBeVisible();
-  await expect.element(card.getByRole("button", { name: /Fixture running agent/ })).toBeVisible();
-  await expect.element(card.getByRole("button", { name: /Change folder/ })).not.toBeInTheDocument();
+  // The details shortcut opens this thread's Details in the side panel, not a card in the chat.
+  await using _panel = {
+    [Symbol.asyncDispose]: () =>
+      act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
+  };
+  await userEvent.keyboard("{Control>}{Shift>}b{/Shift}{/Control}");
+  const sidePanel = page.getByRole("complementary", { name: "Side panel" });
+  await expect
+    .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
+    .toBeVisible();
+  await expect.element(card).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Close thread details" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(page.getByRole("button", { name: "Toggle thread details panel" }))
+    .not.toBeInTheDocument();
 });
 
 it("opens the agents list and the thread menu's entries by keyboard, returning focus", async () => {
@@ -2046,7 +2061,7 @@ it("returns the chips and the branch from the thread menu when the row widens ag
     .toHaveTextContent("#42Pull request");
   await expect
     .element(menu.getByRole("menuitem", { name: /^Automation: Nightly sweep/ }))
-    .toHaveTextContent("Nightly sweepAutomation");
+    .toHaveTextContent("Automations1");
   await userEvent.keyboard("{Escape}");
 
   await page.viewport(1280, 860);
@@ -2070,7 +2085,72 @@ it("drops the automation chip when the automation that started the thread is del
   // The server's list after the task is deleted no longer holds it.
   await act(() => summaries.emit({ tasks: [] }));
   await expect.element(chip).not.toBeInTheDocument();
-  expect(document.querySelector('[data-composer-row-item="automation"]')).toBeNull();
+  await expect
+    .element(page.getByRole("button", { name: "Automations: none on this thread" }))
+    .toHaveTextContent("Automations");
+});
+
+it("offers Automations with a count of the active ones, hidden at zero", async () => {
+  using summaries = answerStream<{ tasks: ReadonlyArray<unknown> }>(
+    WS_METHODS.scheduledTasksSubscribeSummaries,
+  );
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTaskSummariesLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  await using _row = await renderRowAtWidth("row-active-automations", "/w/render", 1280);
+  await summaries.emit({ tasks: [] });
+  const automations = page.getByRole("button", { name: /^Automations?:/ });
+  await vi.waitFor(() => expect(automations.element().textContent).toBe("Automations"));
+  await act(() =>
+    summaries.emit({
+      tasks: [
+        { id: "hourly", title: "Hourly check", threadId: "row-active-automations", enabled: true },
+        { id: "daily", title: "Daily digest", threadId: "row-active-automations", enabled: true },
+        { id: "paused", title: "Paused sweep", threadId: "row-active-automations", enabled: false },
+      ],
+    }),
+  );
+  await vi.waitFor(() => expect(automations.element().textContent).toBe("Automations2"));
+  await automations.click();
+  await expect.element(page.getByRole("menuitem", { name: /Paused sweep/ })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Open Automations" })).toBeVisible();
+});
+
+it("puts Open a side chat beside Fork instead of in the thread menu", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initial.width, initial.height));
+  await page.viewport(1400, 860);
+  const thread = threadWithHistory("row-side-chat", 1);
+  using _environment = installFakeEnvironment([thread], { sideChats: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const sideChat = page.getByRole("button", { name: "Open a side chat" });
+  const fork = page.getByRole("button", { name: "Fork conversation" });
+  await expect.element(sideChat).toBeVisible();
+  await expect.element(fork).toBeInTheDocument();
+  // Side by side in the composer's footer: Fork's slot is followed directly by Side chat's.
+  let forkSlot: Element | null = fork.element();
+  while (forkSlot && !forkSlot.nextElementSibling?.contains(sideChat.element())) {
+    forkSlot = forkSlot.parentElement;
+  }
+  const nextSlot = forkSlot?.nextElementSibling;
+  const nextControl = nextSlot?.matches("button") ? nextSlot : nextSlot?.querySelector("button");
+  expect(nextControl).toBe(sideChat.element());
+  // Side chat was the thread menu's only entry here, so the menu now has nothing to offer.
+  expect(document.querySelector("[data-composer-row-menu]")?.hasAttribute("inert")).toBe(true);
 });
 
 it("hides the branch's pull request while the branch picker shows another ref", async () => {

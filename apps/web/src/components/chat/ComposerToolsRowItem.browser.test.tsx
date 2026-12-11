@@ -71,7 +71,6 @@ function ToolsRow(props: { readonly narrow?: boolean }) {
     branch: null,
     gitStatus: null,
     agents: [{ status: "running" }] as never,
-    onOpenSideChat: undefined,
     onRevealBookmark: () => {},
   });
   return (

@@ -31,6 +31,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
@@ -194,9 +195,27 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
+  // A saved thread shows its details in the side panel; a draft has only the card in the chat.
   const toggleThreadPanel = () => {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
+    if (isServerThread) {
+      const inPlace = (["inline", "popover"] as const).filter((presentation) =>
+        selectThreadPanelOpen(
+          store.threadPanelVisibilityByThreadKey,
+          activeThreadRef,
+          presentation,
+        ),
+      );
+      for (const presentation of inPlace) {
+        store.setThreadPanelOpen(activeThreadRef, presentation, false);
+      }
+      if (inPlace.length > 0) return;
+      useToolSidebarStore
+        .getState()
+        .dispatch({ type: "toggleView", view: "details", thread: activeThreadRef });
+      return;
+    }
     if (threadPanelPresentation === "inline") {
       const open = selectThreadPanelOpen(
         store.threadPanelVisibilityByThreadKey,
@@ -209,7 +228,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
     store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
   };
-  const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const moveRightPanelSurface = (surfaceId: string, toIndex: number) => {
     if (activeThreadRef)
       useRightPanelStore.getState().moveSurface(activeThreadRef, surfaceId, toIndex);
@@ -294,6 +312,5 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
-    toggleThreadPanelStable,
   };
 }

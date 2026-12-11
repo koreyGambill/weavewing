@@ -55,6 +55,7 @@ import {
   automationNextPhrase,
   automationRelationLabel,
   type ComposerRowAutomation,
+  countActiveAutomations,
   resolveComposerRowBranchPullRequest,
   resolveComposerRowPullRequestText,
   resolveThreadAutomations,
@@ -128,7 +129,7 @@ interface AutomationListHandle {
   readonly open: () => void;
 }
 
-/** The automation chip: how many automations reach the thread and which fires next. */
+/** Automations: how many automations reaching the thread are active, and a list of them. */
 function ComposerRowAutomationChip({
   ref,
   ...props
@@ -142,20 +143,23 @@ function ComposerRowAutomationChip({
   const nowMs = minuteTickMs(useNowMinute());
   useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
   const summary = summarizeComposerRowAutomations(props.automations, nowMs);
-  if (summary === null) return null;
+  const active = countActiveAutomations(props.automations);
+  const description = summary?.description ?? "Automations: none on this thread";
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <Tooltip>
         <TooltipTrigger render={<span className="flex min-w-0" />}>
-          <MenuTrigger render={<ComposerControl size="xs" aria-label={summary.description} />}>
+          <MenuTrigger render={<ComposerControl size="xs" aria-label={description} />}>
             <ZapIcon aria-hidden />
-            <span className="tabular-nums">{summary.count}</span>
-            {summary.next ? (
-              <span className="max-w-48 truncate text-muted-foreground">· {summary.next}</span>
+            <span className="font-medium text-foreground">Automations</span>
+            {active > 0 ? (
+              <span aria-hidden className="tabular-nums">
+                {active}
+              </span>
             ) : null}
           </MenuTrigger>
         </TooltipTrigger>
-        <TooltipPopup>{summary.description}</TooltipPopup>
+        <TooltipPopup>{description}</TooltipPopup>
       </Tooltip>
       <MenuPopup
         side="top"
@@ -166,25 +170,29 @@ function ComposerRowAutomationChip({
           ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
           : {})}
       >
-        <MenuGroup>
-          <MenuGroupLabel>Automations on this thread</MenuGroupLabel>
-          {props.automations.map((automation) => (
-            <MenuItem
-              key={automation.id}
-              onClick={() => openAutomation(props.threadRef.environmentId, automation.id)}
-            >
-              <ZapIcon />
-              <span className="min-w-0 flex-1 truncate">{automation.title}</span>
-              <MenuItemDetail>
-                {automation.enabled
-                  ? (automationNextPhrase(automation.next, nowMs) ??
-                    automationRelationLabel(automation))
-                  : "paused"}
-              </MenuItemDetail>
-            </MenuItem>
-          ))}
-        </MenuGroup>
-        <MenuSeparator />
+        {props.automations.length > 0 ? (
+          <>
+            <MenuGroup>
+              <MenuGroupLabel>Automations on this thread</MenuGroupLabel>
+              {props.automations.map((automation) => (
+                <MenuItem
+                  key={automation.id}
+                  onClick={() => openAutomation(props.threadRef.environmentId, automation.id)}
+                >
+                  <ZapIcon />
+                  <span className="min-w-0 flex-1 truncate">{automation.title}</span>
+                  <MenuItemDetail>
+                    {automation.enabled
+                      ? (automationNextPhrase(automation.next, nowMs) ??
+                        automationRelationLabel(automation))
+                      : "paused"}
+                  </MenuItemDetail>
+                </MenuItem>
+              ))}
+            </MenuGroup>
+            <MenuSeparator />
+          </>
+        ) : null}
         <MenuItem onClick={() => openThreadAutomations(props.threadRef)}>Open Automations</MenuItem>
       </MenuPopup>
     </Menu>
@@ -311,6 +319,7 @@ export function useComposerRowChipItems(input: {
     if (targetUrl) openPrLink(event, targetUrl);
   };
   const automationSummary = summarizeComposerRowAutomations(automations, nowMs);
+  const activeAutomations = countActiveAutomations(automations);
   const wakeSummary = summarizeThreadWakes(wakes, nowMs);
 
   return [
@@ -349,7 +358,8 @@ export function useComposerRowChipItems(input: {
     {
       id: "automation",
       priority: COMPOSER_ROW_PRIORITY.automation,
-      hidden: automationSummary === null,
+      // A draft has no automations yet; a saved thread always offers the button.
+      hidden: shell === null,
       renderRowItem: () => (
         <ComposerRowAutomationChip
           ref={automationListRef}
@@ -357,23 +367,16 @@ export function useComposerRowChipItems(input: {
           automations={automations}
         />
       ),
-      renderMenuRow: ({ openPopover }) =>
-        automationSummary ? (
-          <MenuItem
-            aria-label={automationSummary.description}
-            onClick={() => openPopover(() => automationListRef.current?.open())}
-          >
-            <ZapIcon />
-            <span className="min-w-0 flex-1 truncate">
-              {automationSummary.next ?? automationSummary.count}
-            </span>
-            <MenuItemDetail>
-              {automationSummary.count === 1
-                ? "Automation"
-                : `${automationSummary.count} automations`}
-            </MenuItemDetail>
-          </MenuItem>
-        ) : null,
+      renderMenuRow: ({ openPopover }) => (
+        <MenuItem
+          aria-label={automationSummary?.description ?? "Automations: none on this thread"}
+          onClick={() => openPopover(() => automationListRef.current?.open())}
+        >
+          <ZapIcon />
+          Automations
+          <MenuItemDetail>{activeAutomations > 0 ? activeAutomations : null}</MenuItemDetail>
+        </MenuItem>
+      ),
     },
     {
       id: "wake",

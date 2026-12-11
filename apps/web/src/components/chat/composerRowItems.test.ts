@@ -46,7 +46,7 @@ describe("resolveComposerRowHiddenIds", () => {
     expect(hiddenAt(50)).toEqual(["computer", "branch"]);
   });
 
-  it("moves a registered item with a lower priority before computer", () => {
+  it("keeps Tools in the row while computer can leave instead", () => {
     const withTools = [
       ...items,
       { id: "tools", priority: COMPOSER_ROW_PRIORITY.tools, natural: 50, minimum: 50 },
@@ -59,10 +59,10 @@ describe("resolveComposerRowHiddenIds", () => {
         menuWidth: 24,
         previousHiddenIds: [],
       }),
-    ).toEqual(["tools"]);
+    ).toEqual(["computer"]);
   });
 
-  it("leaves automation, Tools, computer, pull request, then branch, and keeps chips whole", () => {
+  it("leaves pull request, computer, branch, automation, then Tools, and keeps chips whole", () => {
     // The full row in its on-screen order; chips and Tools never shorten.
     const fullRow: ReadonlyArray<ComposerRowItemWidth> = [
       ...items,
@@ -85,13 +85,15 @@ describe("resolveComposerRowHiddenIds", () => {
         previousHiddenIds: [],
       });
     expect(hiddenIn(fullWidth)).toEqual([]);
-    expect(hiddenIn(fullWidth - 1)).toEqual(["automation"]);
-    expect(hiddenIn(fullWidth - 84)).toEqual(["automation"]);
-    expect(hiddenIn(fullWidth - 85)).toEqual(["automation", "tools"]);
-    expect(hiddenIn(fullWidth - 138)).toEqual(["automation", "tools"]);
-    expect(hiddenIn(fullWidth - 139)).toEqual(["automation", "tools", "computer"]);
-    expect(hiddenIn(fullWidth - 243)).toEqual(["automation", "tools", "computer", "pull-request"]);
-    expect(hiddenIn(50)).toEqual(["automation", "tools", "computer", "pull-request", "branch"]);
+    expect(hiddenIn(fullWidth - 1)).toEqual(["pull-request"]);
+    expect(hiddenIn(fullWidth - 44)).toEqual(["pull-request"]);
+    expect(hiddenIn(fullWidth - 45)).toEqual(["pull-request", "computer"]);
+    expect(hiddenIn(fullWidth - 148)).toEqual(["pull-request", "computer"]);
+    expect(hiddenIn(fullWidth - 149)).toEqual(["pull-request", "computer", "branch"]);
+    expect(hiddenIn(fullWidth - 222)).toEqual(["pull-request", "computer", "branch"]);
+    expect(hiddenIn(fullWidth - 223)).toEqual(["pull-request", "computer", "branch", "automation"]);
+    expect(hiddenIn(fullWidth - 306)).toEqual(["pull-request", "computer", "branch", "automation"]);
+    expect(hiddenIn(50)).toEqual(["pull-request", "computer", "branch", "automation", "tools"]);
   });
 
   it("needs extra room before bringing an item back from the menu", () => {
@@ -178,7 +180,7 @@ describe("composerRowItemWidth", () => {
         menuWidth: 32,
         previousHiddenIds: [],
       }),
-    ).toEqual(["automation", "pull-request", "branch"]);
+    ).toEqual(["pull-request", "branch", "automation"]);
   });
 });
 

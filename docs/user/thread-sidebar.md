@@ -468,8 +468,8 @@ when you last sent a message, with new conversations using their creation time.
 Running threads keep their status icon in the list. Streaming and completion do
 not move them into a separate section.
 
-Use **Fork conversation** in the chat header to branch from the latest completed
-response when the provider supports it. Forks appear below their visible source
+Use **Fork conversation** under the composer to branch from the latest completed
+response when the provider supports it. **Open a side chat** sits beside it. Forks appear below their visible source
 conversation, including nested forks. A family's most recent message determines
 its place in the active list. Pinning, snoozing, or settling a fork gives it its
 own placement in that section.
@@ -650,9 +650,14 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-The thread details card starts closed. Use **Toggle thread details panel** in
-the composer to show it.
-To choose what it shows, right-click the card or open
+**Open thread details** under the composer, or `Cmd+Shift+B` on macOS and
+`Ctrl+Shift+B` on Windows and Linux, shows the thread's details in the side panel.
+**Tools** and **Automations** sit in the same row; Automations counts the active
+automations that reach the thread. When the row is too narrow, wakes, the pull request,
+computer and branch move into the thread menu (**⋯**) first, then Automations, then
+Tools. Before a new thread's first message, the shortcut shows its details as a card
+in the chat instead.
+To choose what the details show, right-click them or open
 **Settings → Appearance → Thread details**. Hidden rows keep their keyboard
 shortcuts, such as Open in editor and project scripts. **Reset to default** brings
 back the standard rows.

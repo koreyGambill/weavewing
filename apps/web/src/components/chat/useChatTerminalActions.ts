@@ -153,7 +153,6 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       revealOrCreateTiledTerminal();
     }
   };
-  const toggleTerminalVisibilityStable = useStableCallback(toggleTerminalVisibility);
   const addTerminalSurface = () => {
     if (!activeThreadRef) return;
     const location =
@@ -346,6 +345,5 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     requestClosePanelTerminalStable,
     runProjectScriptStable,
     runShellCommandStable,
-    toggleTerminalVisibilityStable,
   };
 }
