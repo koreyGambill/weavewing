@@ -401,19 +401,22 @@ it("moves grouped threads between groups and onto Pinned", async () => {
   expect(imported).toHaveBeenCalledTimes(1);
 });
 
-it("manages initiatives from the sidebar and palette", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { mutations, router } = await mountGroupsFixture(stack);
+async function createAirfieldInitiative() {
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("New initiative");
   await palette.getByRole("option", { name: "New initiative", exact: true }).click();
-  const name = page.getByRole("textbox", { name: "Initiative name" });
-  await name.fill("Airfield");
+  await page.getByRole("textbox", { name: "Initiative name" }).fill("Airfield");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect
-    .element(page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" }))
-    .toBeVisible();
+  const airfield = page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" });
+  await expect.element(airfield).toBeVisible();
+  return airfield;
+}
+
+it("creates an initiative from the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mutations } = await mountGroupsFixture(stack);
+  await createAirfieldInitiative();
   expect(mutations).toHaveBeenLastCalledWith([
     expect.objectContaining({
       type: "group.create",
@@ -422,18 +425,28 @@ it("manages initiatives from the sidebar and palette", async () => {
       homeProjectId: PROJECT_ID,
     }),
   ]);
+});
 
+it("opens an initiative from the palette and links its sidebar group to it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router } = await mountGroupsFixture(stack);
+  const airfield = await createAirfieldInitiative();
   await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("Initiatives");
   await palette.getByRole("option", { name: "Initiatives", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
   await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/initiatives\//));
   expect(router.state.location.search).toMatchObject({ initiativeEnvironment: ENVIRONMENT_ID });
-
-  const airfield = page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" });
   await expect
     .element(airfield.getByRole("link", { name: "Open initiative Airfield" }))
     .toHaveAttribute("href", expect.stringContaining(`?initiativeEnvironment=${ENVIRONMENT_ID}`));
+});
+
+it("marks an initiative done from its group actions and reopens it from the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mutations } = await mountGroupsFixture(stack);
+  const airfield = await createAirfieldInitiative();
   await openGroupActions("Airfield");
   await expect
     .element(page.getByRole("menuitem", { name: "Open initiative", exact: true }))
@@ -443,6 +456,7 @@ it("manages initiatives from the sidebar and palette", async () => {
   await expect.element(airfield).not.toBeInTheDocument();
 
   await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("Done initiatives");
   await palette.getByRole("option", { name: "Done initiatives", exact: true }).click();
   await palette.getByRole("option", { name: "Reopen Airfield", exact: true }).click();
