@@ -553,30 +553,33 @@ function PoolWindowCard({
 }) {
   const nextRefill = pool.resets.find((reset) => reset.restoresPercent > 0);
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-1">
-        {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
-        ) : null}
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">
-            {pool.remainingPercent}%
+    // The card sizes to its panel, which can be narrow in a wide window.
+    <div className="@container/limit-card rounded-lg border border-border/60">
+      <div className="grid items-center gap-x-6 gap-y-3 p-4 @lg/limit-card:grid-cols-[11rem_minmax(0,1fr)]">
+        <div className="flex flex-col gap-1">
+          {label !== null ? (
+            <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
+          ) : null}
+          <span className="flex items-baseline gap-2">
+            <span className="text-3xl font-semibold text-foreground tabular-nums">
+              {pool.remainingPercent}%
+            </span>
+            <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+              <span>left</span>
+              {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
+            </span>
           </span>
-          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <span>left</span>
-            {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
-          </span>
-        </span>
-        {nextRefill && pool.columns.length > 1 ? (
-          <span className="text-xs font-medium text-foreground tabular-nums">
-            ↻ +{nextRefill.restoresPercent}%
-          </span>
+          {nextRefill && pool.columns.length > 1 ? (
+            <span className="text-xs font-medium text-foreground tabular-nums">
+              ↻ +{nextRefill.restoresPercent}%
+            </span>
+          ) : null}
+        </div>
+        <PoolBar pool={pool} color={color} now={now} />
+        {description ? (
+          <p className="text-xs text-muted-foreground @lg/limit-card:col-span-2">{description}</p>
         ) : null}
       </div>
-      <PoolBar pool={pool} color={color} now={now} />
-      {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
-      ) : null}
     </div>
   );
 }

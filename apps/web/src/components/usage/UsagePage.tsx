@@ -378,8 +378,12 @@ function UsageContent({ embedded = false }: { embedded?: boolean }) {
       ? `${formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12)} to ${formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12)}`
       : `${formatDayShort(shownWindow.sinceDay)} to ${formatDayShort(shownWindow.untilDay)}`;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb ariaLabel="Usage breadcrumb" className="min-w-0">
+    // Narrow, the pickers keep their labels and the controls wrap to a second row.
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 @4xl/usage-header:flex-nowrap">
+      <WorkspaceBreadcrumb
+        ariaLabel="Usage breadcrumb"
+        className="min-w-0 [&>ol]:flex-wrap [&>ol]:gap-y-1"
+      >
         <WorkspaceBreadcrumbItem>
           <h1>Usage</h1>
         </WorkspaceBreadcrumbItem>
