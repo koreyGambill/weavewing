@@ -4,6 +4,7 @@ import {
   ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   AssistantCitation,
+  citedTrackedAnswer,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -109,15 +110,27 @@ export function parseAssistantCitationHref(rawHref: string): AssistantCitation |
 }
 
 export function assistantCitationLabel(citation: AssistantCitation): string {
+  const answer = citedTrackedAnswer(citation.messageId);
   const preview = (citation.comment?.trim() || citation.text).replace(/\s+/g, " ");
-  if (preview.length <= 64) return preview;
-  let end = 64;
-  const previous = preview.charCodeAt(end - 1);
-  const next = preview.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  let label = preview;
+  if (preview.length > 64) {
+    let end = 64;
+    const previous = preview.charCodeAt(end - 1);
+    const next = preview.charCodeAt(end);
+    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      end -= 1;
+    }
+    label = `${preview.slice(0, end)}…`;
   }
-  return `${preview.slice(0, end)}…`;
+  return answer ? `${answer.id} · ${label}` : label;
+}
+
+/** A quote as the agent reads it: a tracked answer's quote names the answer, not a message. */
+function providerCitation(citation: AssistantCitation) {
+  const answer = citedTrackedAnswer(citation.messageId);
+  if (!answer) return citation;
+  const { messageId: _messageId, ...source } = citation;
+  return { ...source, answerId: answer.id };
 }
 
 export function serializeAssistantCitation(citation: AssistantCitation): string {
@@ -153,7 +166,7 @@ export function assistantCitationsToPlainText(prompt: string): string {
 export function expandAssistantCitationsForProvider(prompt: string): string {
   const matches = collectAssistantCitations(prompt);
   if (matches.length === 0) return prompt;
-  const citations: { id: string; citation: AssistantCitation }[] = [];
+  const citations: { id: string; citation: ReturnType<typeof providerCitation> }[] = [];
   const idsBySource = new Map<string, string>();
   let cursor = 0;
   let text = "";
@@ -162,7 +175,7 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     if (!id) {
       id = `assistant-quote-${citations.length + 1}`;
       idsBySource.set(match.source, id);
-      citations.push({ id, citation: match.citation });
+      citations.push({ id, citation: providerCitation(match.citation) });
     }
     text += `${prompt.slice(cursor, match.start)}[${id}]`;
     cursor = match.end;

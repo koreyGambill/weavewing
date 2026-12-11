@@ -7,6 +7,25 @@ export const ASSISTANT_CITATION_CONTEXT_LENGTH = 32;
 // Provider message IDs nest and re-encode their thread and turn IDs, so they outgrow a few hundred characters.
 export const ASSISTANT_CITATION_MAX_ID_LENGTH = 4_096;
 
+/**
+ * A quote of a tracked answer names it in `messageId` as `tracked-answer:<id>:<n>`, since an
+ * answer has no message. A field of its own would make clients that predate it reject the whole
+ * quote; in this slot they still parse it and show the quoted text.
+ */
+const TRACKED_ANSWER_SOURCE = /^tracked-answer:(A[1-9]\d*):([1-9]\d*)$/;
+
+export function trackedAnswerCitationSource(id: string, n: number): MessageId {
+  return MessageId.make(`tracked-answer:${id}:${n}`);
+}
+
+/** The tracked answer a quote is from, or null for a quote of a message. */
+export function citedTrackedAnswer(
+  messageId: string,
+): { readonly id: string; readonly n: number } | null {
+  const match = TRACKED_ANSWER_SOURCE.exec(messageId);
+  return match ? { id: match[1]!, n: Number(match[2]) } : null;
+}
+
 /** Positions are UTF-16 offsets, not Markdown offsets. */
 export const AssistantCitation = Schema.Struct({
   version: Schema.Literal(1),

@@ -7,8 +7,12 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-  type AssistantCitation,
+  AssistantCitation,
+  citedTrackedAnswer,
+  trackedAnswerCitationSource,
 } from "@weave/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -280,5 +284,49 @@ describe("assistant citation references", () => {
         "",
       ].join("\n"),
     );
+  });
+});
+
+const decodeStoredCitation = Schema.decodeUnknownOption(AssistantCitation);
+
+describe("quotes of a tracked answer", () => {
+  const answerQuote: AssistantCitation = {
+    ...legacyCitation,
+    messageId: trackedAnswerCitationSource("A1", 2),
+    comment: "Why is it cold?",
+  };
+
+  it("leaves a stored message quote a message quote", () => {
+    const stored = parseAssistantCitationHref(legacyHref);
+    expect(stored).toStrictEqual(legacyCitation);
+    expect(citedTrackedAnswer(stored!.messageId)).toBeNull();
+  });
+
+  it("keeps the link shape a client without answer sources decodes into the quoted text", () => {
+    const href = formatAssistantCitationHref(answerQuote);
+    const url = new URL(href);
+    expect(url.pathname.slice(1).split("/")).toHaveLength(3);
+    expect([...url.searchParams.keys()]).toEqual([
+      "text",
+      "start",
+      "end",
+      "prefix",
+      "suffix",
+      "comment",
+    ]);
+    // An older client decodes with the unchanged schema and shows the text.
+    const decoded = Option.getOrNull(decodeStoredCitation(parseAssistantCitationHref(href)));
+    expect(decoded?.text).toBe("A quote & a newline.\n");
+    expect(citedTrackedAnswer(decoded!.messageId)).toEqual({ id: "A1", n: 2 });
+  });
+
+  it("names the answer, not a message, to the agent and in its label", () => {
+    const expanded = expandAssistantCitationsForProvider(serializeAssistantCitation(answerQuote));
+    const { messageId: _messageId, ...rest } = answerQuote;
+    expect(readProviderContext(expanded)).toStrictEqual([
+      { id: "assistant-quote-1", citation: { ...rest, answerId: "A1" } },
+    ]);
+    expect(expanded).not.toContain("tracked-answer:");
+    expect(assistantCitationLabel(answerQuote)).toBe("A1 · Why is it cold?");
   });
 });

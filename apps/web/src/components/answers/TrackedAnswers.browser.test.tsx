@@ -1,10 +1,11 @@
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   EnvironmentId,
   MessageId,
   ThreadId,
   type ThreadUpdateAskInput,
   type TrackedAsk,
+  trackedAnswerCitationSource,
 } from "@weave/contracts";
 import { useState } from "react";
 import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
@@ -15,6 +16,8 @@ import { render } from "../../../test/render";
 import { useThreadTrackedAsks } from "../../state/threads";
 import { AnswersSection } from "./AnswersSection";
 import { TrackAnswerToggle } from "./TrackAnswerToggle";
+import { AssistantCitationEmbed } from "../chat/AssistantCitationChip";
+import { subscribeQuestionReveal } from "../questions/questionReveal";
 import { ThreadAnswerCard } from "./ThreadAnswerCard";
 
 const commands = vi.hoisted(() => ({
@@ -182,4 +185,60 @@ it("opens what was asked from the card's Asked pill, and goes to the message fro
   await userEvent.click(popup.getByRole("button", { name: "Go to message" }));
   expect(goToMessage).toHaveBeenCalledOnce();
   await expect.element(popup).not.toBeInTheDocument();
+});
+
+it("lets the chat quote an answer card's body and goes back to the card from the quote", async () => {
+  const at = "2026-11-01T12:00:00.000Z";
+  const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
+  const ask: TrackedAsk = {
+    id: "A1",
+    state: "answered",
+    question: "What resets the counter?",
+    askedInMessageId: MessageId.make("message"),
+    createdAt: at,
+    closedAt: null,
+    answers: [{ n: 1, text: "The reconnect handler.", answeredAt: at, runId: null }],
+    followUps: [],
+  };
+  const reveal = vi.fn(() => true);
+  using _subscription = {
+    [Symbol.dispose]: subscribeQuestionReveal(scopedThreadKey(threadRef), reveal),
+  };
+  await using screen = await render(
+    <>
+      <ThreadAnswerCard
+        ask={ask}
+        answer={ask.answers[0]!}
+        threadRef={threadRef}
+        askedMessage={null}
+        goTo={[]}
+        onDiscuss={() => {}}
+        discussInComposer={false}
+      />
+      <AssistantCitationEmbed
+        citation={{
+          version: 1,
+          ...threadRef,
+          messageId: trackedAnswerCitationSource("A1", 1),
+          text: "reconnect handler",
+          start: 4,
+          end: 21,
+          prefix: "The ",
+          suffix: ".",
+        }}
+        leading
+        trailing
+      />
+    </>,
+  );
+  const source = screen.container.querySelector(
+    '[data-assistant-citation-source="tracked-answer:A1:1"]',
+  );
+  expect(source?.textContent).toBe("The reconnect handler.");
+  // The answer is quoted, never bookmarked or drilled into.
+  expect(screen.container.querySelector("[data-bookmark-source], [data-side-chat-source]")).toBe(
+    null,
+  );
+  await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A1 · / }));
+  await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith("answer:A1:1", expect.any(Function)));
 });

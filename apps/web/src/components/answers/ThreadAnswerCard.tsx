@@ -1,5 +1,7 @@
 import {
   trackedAnswerArtifactId,
+  trackedAnswerCitationSource,
+  type MessageId,
   type ScopedThreadRef,
   type TrackedAnswer,
   type TrackedAsk,
@@ -39,10 +41,13 @@ export function TrackedAnswerBody({
   answer,
   threadRef,
   cwd,
+  citationSource,
 }: {
   readonly answer: TrackedAnswer;
   readonly threadRef: ScopedThreadRef;
   readonly cwd?: string;
+  /** Lets the chat's selection toolbar quote this answer; set only where the chat shows it. */
+  readonly citationSource?: MessageId | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const more = answer.more?.trim();
@@ -62,7 +67,7 @@ export function TrackedAnswerBody({
             "max-h-80 overflow-hidden [mask-image:linear-gradient(to_bottom,black_80%,transparent)]",
         )}
       >
-        <div ref={contentRef}>
+        <div ref={contentRef} data-assistant-citation-source={citationSource}>
           <ChatMarkdown text={answer.text} cwd={cwd} threadRef={threadRef} parseRawHtml={false} />
         </div>
       </div>
@@ -257,6 +262,7 @@ export function ThreadAnswerCard({
         answer={answer}
         threadRef={threadRef}
         {...(cwd === undefined ? {} : { cwd })}
+        citationSource={trackedAnswerCitationSource(ask.id, answer.n)}
       />
       {waiting ? (
         <div className="flex flex-wrap justify-end gap-1">

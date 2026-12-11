@@ -1,5 +1,9 @@
-import { scopeThreadRef } from "@weave/client-runtime/environment";
-import type { AssistantCitation, ResponseContextRecord } from "@weave/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import {
+  citedTrackedAnswer,
+  type AssistantCitation,
+  type ResponseContextRecord,
+} from "@weave/contracts";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
@@ -31,12 +35,32 @@ import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCom
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
+import { revealAnswerInChat } from "../questions/questionReveal";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
-  const sourceThread = useQuietThreadShell(
-    scopeThreadRef(citation.environmentId, citation.threadId),
-  );
+  const sourceRef = scopeThreadRef(citation.environmentId, citation.threadId);
+  const sourceThread = useQuietThreadShell(sourceRef);
+  const answer = citedTrackedAnswer(citation.messageId);
+  if (answer) {
+    const route = {
+      to: "/$environmentId/$threadId" as const,
+      params: { environmentId: citation.environmentId, threadId: citation.threadId },
+      resetScroll: false,
+    };
+    return {
+      ...route,
+      "data-markdown-copy": serializeAssistantCitation(citation),
+      onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        void navigate(route).then(() =>
+          revealAnswerInChat(scopedThreadKey(sourceRef), answer.id, answer.n),
+        );
+      },
+    };
+  }
   return {
     ...assistantCitationRoute(citation, sourceThread),
     "data-markdown-copy": serializeAssistantCitation(citation),
@@ -130,6 +154,7 @@ export function AssistantCitationEmbed({
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
       label={`Go to quoted response: ${assistantCitationLabel(quoted)}`}
+      title={citedTrackedAnswer(citation.messageId)?.id}
       comment={comment}
       leading={leading}
       trailing={trailing}
