@@ -22,17 +22,15 @@ import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
 import {
   addDraftedAnswersToComposer,
-  addQuestionAnswersToComposer,
+  addQuestionResponseToComposer,
   removeQuestionAnswerFromComposer,
   useQuestionsInComposer,
 } from "../questions/questionComposer";
-import { questionAnswerForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { revealQuestionInChat, revealTaskInChat } from "../questions/questionReveal";
 import { QuestionStatusBadge } from "../questions/QuestionStatusBadge";
 import { HelpButton } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { removeWaitingItemDiscuss, useWaitingItemsInComposer } from "./waitingItemComposer";
 import { WAITING_KIND_ICON } from "./waitingKindIcon";
 import type { WaitingDisplayItem } from "@weave/client-runtime/design-groups";
@@ -270,15 +268,9 @@ function QuestionRowControls({
       saveDraft,
     );
     setBusy(false);
-    const record = questionAnswerForComposer(threadRef.threadId, question, flushed);
-    if (record !== null) addQuestionAnswersToComposer(threadRef, [record]);
-    else if (flushed === null)
-      toastManager.add({
-        type: "error",
-        title: `${question.id}'s draft did not save`,
-        description: "Try again once the connection is back.",
-      });
+    addQuestionResponseToComposer(threadRef, question, flushed);
   };
+  const inMessage = inComposer === "answer" || discussing;
   return (
     <>
       {question === undefined ? null : (
@@ -293,22 +285,22 @@ function QuestionRowControls({
       )}
       <HelpButton
         help={
-          inComposer === "answer"
-            ? "Take this answer out of the composer."
+          inMessage
+            ? "Take this out of your message."
             : hasDraft
-              ? "Put your drafted answer in the composer. It goes with your next message."
+              ? "Put your draft in your message. A pick answers the question; a note alone keeps it open to discuss."
               : "Choose an option or write a note on the card first."
         }
-        variant={inComposer !== "answer" && hasDraft && !busy ? "default" : "contrast-outline"}
-        disabled={busy || (inComposer !== "answer" && !hasDraft)}
-        aria-label={`${inComposer === "answer" ? "Cancel the answer to" : "Answer"} ${item.ref}`}
-        onClick={() =>
-          inComposer === "answer"
-            ? removeQuestionAnswerFromComposer(threadRef, item.key)
-            : void answer()
-        }
+        variant={!inMessage && hasDraft && !busy ? "default" : "contrast-outline"}
+        disabled={busy || (!inMessage && !hasDraft)}
+        aria-label={`${inMessage ? "Remove from message" : "Add to message"}: ${item.ref}`}
+        onClick={() => {
+          if (!inMessage) return void answer();
+          removeQuestionAnswerFromComposer(threadRef, item.key);
+          removeWaitingItemDiscuss(threadRef, "question", item.key);
+        }}
       >
-        {inComposer === "answer" ? "Cancel" : "Answer"}
+        {inMessage ? "Remove from message" : "Add to message"}
       </HelpButton>
     </>
   );

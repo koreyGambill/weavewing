@@ -5,10 +5,13 @@ import {
   withComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  threadQuestionTitle,
   type ArtifactAnswerContextRecord,
   type ScopedThreadRef,
+  type ThreadQuestion,
   type ThreadWorkspace,
 } from "@weave/contracts";
 
@@ -19,8 +22,14 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { toastManager } from "../ui/toast";
-import { removeWaitingItemDiscuss } from "../waiting/waitingItemComposer";
-import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
+import { addWaitingItemDiscuss, removeWaitingItemDiscuss } from "../waiting/waitingItemComposer";
+import {
+  draftedAnswersForComposer,
+  misfiledQuestionResponses,
+  questionAnswerForComposer,
+  questionResponseKind,
+} from "@weave/client-runtime/state/thread-question-composer";
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import type { questionDraftWriter, SaveQuestionDraft } from "./questionDraftWriter";
 
 const answersOf = (threadRef: ComposerThreadTarget) =>
@@ -70,6 +79,53 @@ export function removeQuestionAnswerFromComposer(
     useComposerDraftStore.getState().setArtifactAnswers(threadRef, next);
 }
 
+/** Puts a discussion of the question in the composer as its one chip; its draft note goes with it. */
+function addQuestionDiscussionToComposer(
+  threadRef: ScopedThreadRef,
+  question: Pick<ThreadQuestion, "id" | "prompt">,
+) {
+  removeQuestionAnswerFromComposer(threadRef, question.id);
+  addWaitingItemDiscuss(
+    threadRef,
+    waitingItemDiscussRecord({
+      itemKind: "question",
+      key: question.id,
+      ref: question.id,
+      title: threadQuestionTitle(question.prompt),
+    }),
+  );
+}
+
+/**
+ * Puts a question's response in the composer as its one chip, replacing any other, once its draft
+ * writes settled: an answer, or a discussion that leaves it open, as `questionResponseKind` reads
+ * the newest saved draft. Toasts and adds nothing when that save failed. Resolves with whether
+ * the response is in the composer.
+ */
+export function addQuestionResponseToComposer(
+  threadRef: ScopedThreadRef,
+  shown: ThreadQuestion,
+  flushed: { readonly saved: ThreadWorkspace | null } | null,
+  keepOpen = false,
+): boolean {
+  if (flushed === null) {
+    toastManager.add({
+      type: "error",
+      title: `${shown.id}'s draft did not save`,
+      description: "Try again once the connection is back.",
+    });
+    return false;
+  }
+  const latest = flushed.saved?.questions.find((question) => question.id === shown.id) ?? shown;
+  const kind = questionResponseKind(latest, keepOpen);
+  if (kind === "discussion") {
+    addQuestionDiscussionToComposer(threadRef, latest);
+    return true;
+  }
+  const record = questionAnswerForComposer(threadRef.threadId, shown, flushed);
+  return record !== null && addQuestionAnswersToComposer(threadRef, [record]);
+}
+
 /** Brings the composer's answers in line with a snapshot of the thread's questions. */
 export function syncQuestionAnswersInComposer(
   threadRef: ScopedThreadRef,
@@ -80,6 +136,27 @@ export function syncQuestionAnswersInComposer(
     keepAnswers: true,
   });
   if (next !== null) useComposerDraftStore.getState().setArtifactAnswers(threadRef, next);
+  const discussing = new Set(
+    (useComposerDraftStore.getState().getComposerDraft(threadRef)?.waitingItems ?? []).flatMap(
+      (record) => (record.itemKind === "question" ? [record.key] : []),
+    ),
+  );
+  const answering = new Set(
+    [...threadQuestionsInComposer(answersOf(threadRef))].flatMap(([id, kind]) =>
+      kind === "answer" ? [id] : [],
+    ),
+  );
+  const { toDiscussion, toAnswer } = misfiledQuestionResponses(
+    workspace.questions,
+    answering,
+    discussing,
+  );
+  for (const question of toDiscussion) addQuestionDiscussionToComposer(threadRef, question);
+  const answers = toAnswer.flatMap((question) => {
+    const record = threadQuestionAnswerRecord(threadRef.threadId, question);
+    return record === null ? [] : [record];
+  });
+  addQuestionAnswersToComposer(threadRef, answers);
 }
 
 /** Takes every question answer and discussion out of the composer; other chips stay. */
@@ -89,10 +166,10 @@ export function removeQuestionRecordsFromComposer(threadRef: ScopedThreadRef) {
 }
 
 /**
- * Saves every waiting draft edit, then puts each drafted answer in the composer, except where
- * the composer holds a discussion of that question. Toasts the outcome, naming `elsewhereTitle`
- * as the composer's thread when it is not on screen, and adds nothing when a save failed.
- * Resolves with whether the answers are in the composer.
+ * Saves every waiting draft edit, then puts each draft in the composer as `questionResponseKind`
+ * reads it; a discussion already there stays unless the draft now has a pick. Toasts the outcome,
+ * naming `elsewhereTitle` as the composer's thread when it is not on screen. Adds nothing when a
+ * save failed. Resolves with whether anything is in the composer.
  */
 export async function addDraftedAnswersToComposer(input: {
   readonly threadRef: ScopedThreadRef;
@@ -109,14 +186,7 @@ export async function addDraftedAnswersToComposer(input: {
     await input.writer.flushAll(input.saveDraft),
     input.only,
   );
-  // A question the user is discussing in the composer stays a discussion, not an answer.
-  const discussing = new Set(
-    (
-      useComposerDraftStore.getState().getComposerDraft(input.threadRef)?.waitingItems ?? []
-    ).flatMap((record) => (record.itemKind === "question" ? [record.key] : [])),
-  );
-  const records = drafted?.filter((record) => !discussing.has(record.questionId)) ?? null;
-  if (records === null) {
+  if (drafted === null) {
     toastManager.add({
       type: "error",
       title: "An answer did not save",
@@ -124,13 +194,35 @@ export async function addDraftedAnswersToComposer(input: {
     });
     return false;
   }
-  if (!addQuestionAnswersToComposer(input.threadRef, records)) return false;
+  const discussing = new Set(
+    (
+      useComposerDraftStore.getState().getComposerDraft(input.threadRef)?.waitingItems ?? []
+    ).flatMap((record) => (record.itemKind === "question" ? [record.key] : [])),
+  );
+  const hasOptions = new Set(
+    (input.workspace?.questions ?? []).flatMap((question) =>
+      question.options.length > 0 ? [question.id] : [],
+    ),
+  );
+  const isDiscussion = (record: ArtifactAnswerContextRecord) =>
+    record.choice === "" && hasOptions.has(record.questionId);
+  const answers = drafted.filter((record) => !isDiscussion(record));
+  const discussions = drafted.filter(
+    (record) => isDiscussion(record) && !discussing.has(record.questionId),
+  );
+  if (!addQuestionAnswersToComposer(input.threadRef, answers)) return false;
+  for (const record of discussions)
+    addQuestionDiscussionToComposer(input.threadRef, {
+      id: record.questionId,
+      prompt: record.question,
+    });
+  const added = answers.length + discussions.length;
   const elsewhere = input.elsewhereTitle ?? null;
-  if (records.length > 0)
+  if (added > 0)
     toastManager.add({
       type: "success",
-      title: `${records.length} ${records.length === 1 ? "answer" : "answers"} in ${elsewhere === null ? "the" : `${elsewhere}'s`} composer`,
-      description: `They go with your next message${elsewhere === null ? "" : " there"}.`,
+      title: `${added} ${added === 1 ? "response" : "responses"} in ${elsewhere === null ? "the" : `${elsewhere}'s`} composer`,
+      description: `${added === 1 ? "It goes" : "They go"} with your next message${elsewhere === null ? "" : " there"}.`,
     });
-  return records.length > 0;
+  return added > 0;
 }

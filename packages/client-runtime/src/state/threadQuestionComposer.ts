@@ -38,3 +38,44 @@ export function draftedAnswersForComposer(
     return record === null ? [] : [record];
   });
 }
+
+/**
+ * What a draft goes to the composer as: a pick is an `answer`, which closes the question on send.
+ * A lone note is a `discussion`, which leaves it open, on a question with options or `keepOpen`,
+ * and an answer otherwise. Only an open or deferred question can be discussed. Null for no draft.
+ */
+export function questionResponseKind(
+  question: Pick<ThreadQuestion, "options" | "answer" | "state">,
+  keepOpen = false,
+): "answer" | "discussion" | null {
+  const answer = question.answer;
+  if (answer === null) return null;
+  if (answer.chosenOptionIds.length > 0) return "answer";
+  if (answer.notes.trim() === "") return null;
+  const discussable = question.state === "open" || question.state === "deferred";
+  return discussable && (question.options.length > 0 || keepOpen) ? "discussion" : "answer";
+}
+
+/**
+ * The questions whose composer chip no longer matches their draft once a pick was made or
+ * cleared elsewhere, such as in the chip's own popover: an answer left with only a note becomes a
+ * discussion, and a discussion given a pick becomes an answer. Free-text questions keep their
+ * chip, since only the card's Keep open moves them between the two.
+ */
+export function misfiledQuestionResponses<
+  Q extends Pick<ThreadQuestion, "id" | "options" | "answer" | "state">,
+>(
+  questions: ReadonlyArray<Q>,
+  answering: ReadonlySet<string>,
+  discussing: ReadonlySet<string>,
+): { readonly toDiscussion: Q[]; readonly toAnswer: Q[] } {
+  const withOptions = questions.filter((question) => question.options.length > 0);
+  return {
+    toDiscussion: withOptions.filter(
+      (question) => answering.has(question.id) && questionResponseKind(question) === "discussion",
+    ),
+    toAnswer: withOptions.filter(
+      (question) => discussing.has(question.id) && questionResponseKind(question) === "answer",
+    ),
+  };
+}

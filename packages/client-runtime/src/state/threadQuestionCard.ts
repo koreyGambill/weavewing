@@ -9,16 +9,16 @@ import {
   withoutThreadQuestionImageMarkers,
 } from "./threadQuestions.ts";
 
-/** The longest note a question card takes, so a Discuss reference can carry all of it. */
+/** The longest note a question card takes, so a discussion reference can carry all of it. */
 export const THREAD_QUESTION_NOTE_MAX_CHARS = COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS;
 
 /**
- * Why a card's note cannot go with a Discuss reference, or null when it can. Only a draft saved
+ * Why a card's note cannot go as a discussion, or null when it can. Only a draft saved
  * before the card's limit can be this long; the draft itself is kept whole.
  */
 export function questionNoteDiscussBlock(notes: string): string | null {
   return notes.length > THREAD_QUESTION_NOTE_MAX_CHARS
-    ? `This note is longer than Discuss can send (${THREAD_QUESTION_NOTE_MAX_CHARS.toLocaleString("en-US")} characters). Shorten it to discuss, or send it with Answer.`
+    ? `This note is longer than a discussion can send (${THREAD_QUESTION_NOTE_MAX_CHARS.toLocaleString("en-US")} characters). Shorten it to send it that way.`
     : null;
 }
 

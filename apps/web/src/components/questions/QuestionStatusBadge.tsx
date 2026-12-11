@@ -27,7 +27,7 @@ const STATUS: Record<
   drafted: {
     label: "Drafted",
     variant: "secondary",
-    help: "Your answer is saved here, not queued. Answer puts it in the composer.",
+    help: "Your draft is saved here, not queued. Add to message puts it in the composer.",
   },
   "in-composer": {
     label: "In composer",
@@ -37,7 +37,7 @@ const STATUS: Record<
   "comment-in-composer": {
     label: "In composer",
     variant: "info-outline",
-    help: "A reference to this question is in your composer. It goes with your next message; the question stays open.",
+    help: "Your note is in your composer as a discussion. It goes with your next message; the question stays open.",
   },
   sent: {
     label: "Sent · waiting for the agent",
@@ -47,7 +47,7 @@ const STATUS: Record<
   discussing: {
     label: "Discussing",
     variant: "info-outline",
-    help: "You took this into chat. The agent replies there and may ask it again as a newer question. You can still answer, discuss again or dismiss it here.",
+    help: "You took this into chat. The agent replies there and may ask it again as a newer question. You can still answer it here, or add another note.",
   },
   withdrawn: {
     label: "Withdrawn",

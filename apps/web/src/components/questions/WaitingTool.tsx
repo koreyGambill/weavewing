@@ -801,7 +801,7 @@ function AnswerFooter({
         <TooltipPopup side="top" className="max-w-72">
           {toAdd === 0
             ? `Choose an option or add a note to a question in ${threadTitle} first.`
-            : `Queue every drafted answer in ${threadTitle} to go with your next message there. Questions you are discussing are left out.`}
+            : `Queue every draft in ${threadTitle} to go with your next message there. A pick answers its question; a note alone keeps it open to discuss.`}
         </TooltipPopup>
       </Tooltip>
     </footer>

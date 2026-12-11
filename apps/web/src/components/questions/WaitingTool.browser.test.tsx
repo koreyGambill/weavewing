@@ -262,7 +262,7 @@ it("answers another thread's question into that thread's composer and opens it t
     { router: "/env-1/thread-a" },
   );
   await screen.getByRole("button", { name: /^Q3 Back off exponentially/ }).click();
-  await screen.getByRole("button", { name: "Answer", exact: true }).click();
+  await screen.getByRole("button", { name: "Add to message", exact: true }).click();
   await vi.waitFor(() =>
     expect(
       useComposerDraftStore
@@ -391,7 +391,12 @@ it("says once where Answer all put another thread's design answers", async () =>
   await screen.getByRole("button", { name: "Answer G1" }).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-c"));
   expect(toast.mock.calls).toEqual([
-    [expect.objectContaining({ type: "success", title: "2 answers in Settings page's composer" })],
+    [
+      expect.objectContaining({
+        type: "success",
+        title: "2 responses in Settings page's composer",
+      }),
+    ],
   ]);
 });
 

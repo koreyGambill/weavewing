@@ -55,6 +55,17 @@ export function toggleWaitingItemDiscuss(
   if (!present) focusNearestComposer(from);
 }
 
+/** Adds an item's Discuss reference to the composer unless it already holds one. */
+export function addWaitingItemDiscuss(
+  threadRef: ScopedThreadRef,
+  record: WaitingItemContextRecord,
+) {
+  const store = useComposerDraftStore.getState();
+  const current = store.getComposerDraft(threadRef)?.waitingItems ?? [];
+  if (!current.some((entry) => entry.contextId === record.contextId))
+    store.setWaitingItems(threadRef, [...current, record]);
+}
+
 /** Takes an item's Discuss reference out of the composer, if it holds one. */
 export function removeWaitingItemDiscuss(
   threadRef: ComposerThreadTarget,

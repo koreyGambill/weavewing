@@ -184,7 +184,7 @@ it("holds a pasted image on the card and marks it in the note", async () => {
   expect(composerImageNames()).toEqual([]);
 });
 
-it("puts the image in the composer with the answer and takes it out on Cancel", async () => {
+it("puts the image in the composer with the answer and takes it out on Remove from message", async () => {
   using _drafts = freshDrafts();
   // router: false because the card never navigates.
   await using screen = await render(<SavedQuestionCard />, { router: false });
@@ -193,16 +193,16 @@ it("puts the image in the composer with the answer and takes it out on Cancel", 
   await pasteImage(note.element() as HTMLElement);
   await expect.element(note).toHaveValue("[Q1 image 1]");
 
-  await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
   await vi.waitFor(() => expect(composerImageNames()).toEqual(["Q1-image-1.png"]));
 
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove from message" }));
   await vi.waitFor(() => expect(composerImageNames()).toEqual([]));
   await expect.element(screen.getByRole("img", { name: "[Q1 image 1]" })).toBeVisible();
   await expect.element(note).toHaveValue("[Q1 image 1]");
 });
 
-it("discusses with a reference and leaves a typed note on the card, not in the composer", async () => {
+it("keeps a free-text note open as a discussion and leaves it on the card", async () => {
   using _drafts = freshDrafts();
   // router: false because the card never navigates.
   await using screen = await render(<SavedQuestionCard />, { router: false });
@@ -210,18 +210,16 @@ it("discusses with a reference and leaves a typed note on the card, not in the c
   const draft = () => useComposerDraftStore.getState().getComposerDraft(threadRef);
 
   await userEvent.tab();
-  const discuss = screen.getByRole("button", { name: "Discuss Q1" });
-  await userEvent.click(discuss);
+  await userEvent.click(screen.getByRole("checkbox", { name: "Keep open" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
   await vi.waitFor(() => expect(draft()?.waitingItems.map((record) => record.key)).toEqual(["Q1"]));
   expect(draft()?.artifactAnswers ?? []).toEqual([]);
-  await expect.element(discuss).toHaveAttribute("aria-pressed", "true");
   await expect
     .element(screen.getByRole("textbox", { name: "Note for Q1" }))
     .toHaveValue("Why a sidebar?");
 
-  await userEvent.click(discuss);
+  await userEvent.click(screen.getByRole("button", { name: "Remove from message" }));
   await vi.waitFor(() => expect(draft()?.waitingItems ?? []).toEqual([]));
-  await expect.element(discuss).toHaveAttribute("aria-pressed", "false");
 });
 
 it("shows an answer's note images as glyphs on its chip, not in the strip, and removes one", async () => {
@@ -241,7 +239,7 @@ it("shows an answer's note images as glyphs on its chip, not in the strip, and r
   await expect.element(note).toHaveValue("[Q1 image 1]");
   await pasteImage(note.element() as HTMLElement);
   await expect.element(note).toHaveValue("[Q1 image 1] [Q1 image 2]");
-  await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
   await vi.waitFor(() =>
     expect(composerImageNames()).toEqual(["Q1-image-1.png", "Q1-image-2.png"]),
   );

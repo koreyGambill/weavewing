@@ -113,15 +113,20 @@ const answered: ThreadQuestion = {
   replacedBy: null,
 };
 
-it("expands a closed question into the full card, read-only, with its answer chosen", async () => {
+const dismissed: ThreadQuestion = {
+  ...answered,
+  state: "withdrawn",
+  answer: null,
+  answeredBy: null,
+  userChangedAt: "2026-11-24T12:10:00.000Z",
+};
+
+it("keeps an answered question's whole card, read-only, with its answer chosen", async () => {
   // router: false because the card never navigates.
   await using screen = await render(
     <ThreadQuestionCard question={answered} threadRef={threadRef} />,
     { router: false },
   );
-  await expect.element(screen.getByRole("radio")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
-
   const chosen = screen.getByRole("radio", { name: /investigate the PC/ });
   await expect.element(chosen).toBeChecked();
   await expect.element(chosen).toBeDisabled();
@@ -132,16 +137,30 @@ it("expands a closed question into the full card, read-only, with its answer cho
     .toHaveTextContent("Windows should work if possible.");
   await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
+  await expect.element(screen.getByText("Received by the agent")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Which machine/ }))
+    .not.toBeInTheDocument();
+});
 
-  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
+it("shrinks a dismissed question to one line that expands into the card", async () => {
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={dismissed} threadRef={threadRef} />,
+    { router: false },
+  );
+  await expect.element(screen.getByText("Dismissed")).toBeVisible();
   await expect.element(screen.getByRole("radio")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
+  await expect.element(screen.getByRole("radio", { name: /Mac only/ })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
 });
 
 it("moves a closed question's controls under its title on a phone-width card", async () => {
   // router: false because the card never navigates.
   await using screen = await render(
     <div style={{ width: 358 }}>
-      <ThreadQuestionCard question={answered} threadRef={threadRef} />
+      <ThreadQuestionCard question={dismissed} threadRef={threadRef} />
     </div>,
     { router: false },
   );
@@ -203,8 +222,6 @@ it("shows option descriptions in full until the card's toggle cuts them to one l
     </div>,
     { router: false },
   );
-  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
-
   const description = screen.getByText(longDescription);
   const cutOff = () => description.element().scrollWidth > description.element().clientWidth;
   await expect.element(description).toBeVisible();
@@ -226,81 +243,81 @@ it("offers the description toggle only when an option has a description", async 
     <ThreadQuestionCard question={question} threadRef={threadRef} />,
     { router: false },
   );
-  await userEvent.click(screen.getByRole("button", { name: /Which machine/ }));
   await expect.element(screen.getByRole("radio", { name: /Mac only/ })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /option descriptions/ }))
     .not.toBeInTheDocument();
 });
 
-it("discusses an open question through a composer reference, with or without a note", async () => {
-  const open: ThreadQuestion = {
+// Starts each composer test with an empty composer and empties it again, even after a failure.
+const emptyComposer = () => {
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  return { [Symbol.dispose]: () => useComposerDraftStore.setState({ draftsByThreadKey: {} }) };
+};
+
+function ComposerCard({ question }: { readonly question: ThreadQuestion }) {
+  // Re-renders when the composer changes, as the timeline row does.
+  useSyncExternalStore(useComposerDraftStore.subscribe, () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef),
+  );
+  return <ThreadQuestionCard question={question} threadRef={threadRef} />;
+}
+
+/** What the composer holds for each question: an answer's choice, or a discussion. */
+const composerResponses = () => {
+  const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+  return [
+    ...(draft?.artifactAnswers ?? []).map((record) => [record.questionId, record.choice]),
+    ...(draft?.waitingItems ?? []).map((record) => [record.key, "discussion"]),
+  ];
+};
+
+it("adds a note with nothing picked as a discussion, with no Discuss or Dismiss", async () => {
+  using _composer = emptyComposer();
+  const noted: ThreadQuestion = {
     ...answered,
     state: "open",
     closedAt: null,
-    answer: null,
+    answer: { chosenOptionIds: [], notes: "Why the PC?", submittedAt: null, draftRevision: 1 },
     answeredBy: null,
   };
-  function Card() {
-    // Re-renders when the composer changes, as the timeline row does.
-    useSyncExternalStore(useComposerDraftStore.subscribe, () =>
-      useComposerDraftStore.getState().getComposerDraft(threadRef),
-    );
-    return <ThreadQuestionCard question={open} threadRef={threadRef} />;
-  }
-  const records = () =>
-    useComposerDraftStore.getState().getComposerDraft(threadRef)?.waitingItems ?? [];
   // router: false because the card never navigates.
-  await using screen = await render(<Card />, { router: false });
-  const discuss = screen.getByRole("button", { name: "Discuss Q8" });
-  await expect.element(discuss).toBeEnabled();
+  await using screen = await render(<ComposerCard question={noted} />, { router: false });
+  await expect.element(screen.getByRole("button", { name: /Discuss/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("checkbox", { name: "Keep open" })).not.toBeInTheDocument();
 
-  await userEvent.click(discuss);
-  await vi.waitFor(() =>
-    expect(records().map((record) => [record.label, record.itemKind, record.key])).toEqual([
-      ["Q8 · discuss · Which machine should agents drive?", "question", "Q8"],
-    ]),
-  );
-  await expect.element(discuss).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
+  await vi.waitFor(() => expect(composerResponses()).toEqual([["Q8", "discussion"]]));
   await expect.element(screen.getByText("In composer")).toBeVisible();
-  // Nothing went in as an artifact answer or comment.
-  expect(
-    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? [],
-  ).toEqual([]);
 
-  await userEvent.click(discuss);
-  await vi.waitFor(() => expect(records()).toEqual([]));
-  await expect.element(discuss).toHaveAttribute("aria-pressed", "false");
-  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  await userEvent.click(screen.getByRole("button", { name: "Remove from message" }));
+  await vi.waitFor(() => expect(composerResponses()).toEqual([]));
+  await expect.element(screen.getByRole("button", { name: "Add to message" })).toBeVisible();
 });
 
-it("keeps a question's Discuss reference when the server refuses its dismissal", async () => {
-  const open: ThreadQuestion = {
+it("adds a free-text note as the answer, or as a discussion while Keep open is ticked", async () => {
+  using _composer = emptyComposer();
+  const freeText: ThreadQuestion = {
     ...answered,
+    options: [],
+    recommendedOptionIds: [],
     state: "open",
     closedAt: null,
-    answer: null,
+    answer: { chosenOptionIds: [], notes: "Use the Mac.", submittedAt: null, draftRevision: 1 },
     answeredBy: null,
   };
-  function Card() {
-    useSyncExternalStore(useComposerDraftStore.subscribe, () =>
-      useComposerDraftStore.getState().getComposerDraft(threadRef),
-    );
-    return <ThreadQuestionCard question={open} threadRef={threadRef} />;
-  }
-  const records = () =>
-    useComposerDraftStore.getState().getComposerDraft(threadRef)?.waitingItems ?? [];
   // router: false because the card never navigates.
-  await using screen = await render(<Card />, { router: false });
-  await userEvent.click(screen.getByRole("button", { name: "Discuss Q8" }));
-  await vi.waitFor(() => expect(records()).toHaveLength(1));
-  writes.refuseNext = "Connection lost.";
-  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  await vi.waitFor(() =>
-    expect(writes.sent.at(-1)).toMatchObject({ id: "Q8", state: "withdrawn" }),
-  );
-  expect(records()).toHaveLength(1);
-  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  await using screen = await render(<ComposerCard question={freeText} />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
+  await vi.waitFor(() => expect(composerResponses()).toEqual([["Q8", ""]]));
+
+  const keepOpen = screen.getByRole("checkbox", { name: "Keep open" });
+  await userEvent.click(keepOpen);
+  await vi.waitFor(() => expect(composerResponses()).toEqual([["Q8", "discussion"]]));
+  await expect.element(keepOpen).toBeChecked();
+  await userEvent.click(keepOpen);
+  await vi.waitFor(() => expect(composerResponses()).toEqual([["Q8", ""]]));
 });
 
 const drafted: ThreadQuestion = {
@@ -324,11 +341,6 @@ const queuedAnswers = () =>
     (record) => [record.questionId, record.choice],
   );
 const mod = () => (navigator.platform.includes("Mac") ? "Meta" : "Control");
-// Starts each shortcut test with an empty composer and empties it again, even after a failure.
-const emptyComposer = () => {
-  useComposerDraftStore.setState({ draftsByThreadKey: {} });
-  return { [Symbol.dispose]: () => useComposerDraftStore.setState({ draftsByThreadKey: {} }) };
-};
 
 it("answers from the note with the answer shortcut, while Enter still starts a new line", async () => {
   using _composer = emptyComposer();
@@ -578,11 +590,10 @@ it("keeps a question the agent withdrew answerable, and says it was withdrawn", 
     .toBeVisible();
   await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toBeEnabled();
   await expect.element(screen.getByRole("radio", { name: /Mac only/ })).toBeEnabled();
-  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Add to message" })).toBeVisible();
 });
 
-it("turns Discuss off for a draft longer than a reference carries, and keeps the draft whole", async () => {
+it("turns Add to message off for a lone note longer than a discussion carries, and keeps it whole", async () => {
   const long = "x".repeat(16_001);
   const open: ThreadQuestion = {
     ...answered,
@@ -595,9 +606,8 @@ it("turns Discuss off for a draft longer than a reference carries, and keeps the
   await using screen = await render(<ThreadQuestionCard question={open} threadRef={threadRef} />, {
     router: false,
   });
-  await expect.element(screen.getByRole("button", { name: "Discuss Q8" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Add to message" })).toBeDisabled();
   await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toHaveValue(long);
-  await expect.element(screen.getByRole("button", { name: "Answer" })).toBeEnabled();
 });
 
 it("lists the notes sent about a question, linking only to messages that went out", async () => {

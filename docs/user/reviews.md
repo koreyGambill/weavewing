@@ -32,28 +32,27 @@ Agents ask for the decisions they need as questions without stopping their
 work, while **Waiting-on-you cards** is on in **Settings → Threads**. It is on
 by default and also covers your tasks; see
 [Waiting on you](#waiting-on-you). Each question appears in the
-chat where the agent asked it, with its options and a note field. Choosing an
-option or typing a note saves a draft; choosing the chosen option again clears
-it. Nothing reaches the agent by itself: **Answer**, or `mod+Enter` in the card,
-puts the answer in your message box, and it goes out with your next message,
-together with anything you type. **Cancel** on the card, or removing the chip, takes it back out and keeps
-your choice on the card as a draft.
+chat where the agent asked it, with its options and a note field. Pick an
+option, write a note, or both; either saves a draft, and choosing the chosen
+option again clears it. Nothing reaches the agent by itself: **Add to message**,
+or `mod+Enter` in the card, puts your response in your message box, and it goes
+out with your next message, together with anything you type. While it is there
+the button reads **Remove from message**, and picks or note edits on the card
+update the chip. Removing it, from the card or the chip, keeps your choice and
+note on the card as a draft.
 
-**Discuss** puts a reference to the question in your message box and moves the
-cursor there, for when you want to talk it over first: write what you want to
-ask around the reference. Press **Discuss** again, or remove the chip, to take
-it back out. The question stays open, and your choice and note stay on the card
-as a draft. Once you send the message, the question reads **Discussing** and
-leaves the count until you change it again. The agent replies in chat and, when
-the decision is still open, asks it again as a newer question that reflects the
-discussion. An answer whose note asks the agent something back goes the same
-way: the agent replies in chat and reopens the question, which reads
-**Discussing** with your choice and note kept as a draft.
+A pick, with or without a note, answers the question and closes it when you
+send. A note with nothing picked is a discussion instead: the question stays
+open, reads **Discussing** once you send, and leaves the count until you change
+it again. The agent replies in chat and, when the decision is still open, asks
+it again as a newer question that reflects the discussion. On a question with
+no options the note is the answer; tick **Keep open** to send it as a
+discussion instead.
 
 Paste or drop an image into a question's note to show the agent what you mean.
 The note gets a marker such as `[Q1 image 1]` and the card shows the image. The
 image waits on the card and joins your message only together with the answer:
-**Cancel**, removing the chip, dismissing or deferring the question
+**Remove from message**, removing the chip or deferring the question
 takes it back out, and the card keeps it. Deleting the marker from the note, the
 image's remove button on the card, or removing the image from the message box
 drops the image and its marker. Images follow the message box's limits on type,
@@ -62,8 +61,10 @@ size and count; an answer whose images would not fit is not added.
 Each question shows where its answer is: drafted, in the composer, sent (your
 message is waiting for the agent's next turn), or received once that turn
 starts; or, for a discussion or a reopened answer, in the composer or discussing. A sent answer stops counting as waiting on you. Editing or cancelling
-the queued message returns it with its draft. A closed question shrinks to one
-line; click it to see the whole card again, with your choice and note, read-only.
+the queued message returns it with its draft. An answered question keeps its
+whole card in the chat, read-only, with your choice marked and your note. A
+withdrawn or replaced question shrinks to one line; click it to see the whole
+card again.
 A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
@@ -90,9 +91,9 @@ list.
 
 - **Not yet** defers a question. It leaves the count and no longer holds the
   thread open. The agent reopens it when its work comes to need that decision.
-- **Dismiss** closes a question without starting a run, and leaves a line in the
-  chat with **Undo**. The agent learns that you dismissed, deferred, or reopened
-  questions with your next message.
+- The agent learns that you deferred or reopened questions with your next
+  message. Questions dismissed before cards lost **Dismiss** still show as
+  **Dismissed**, with **Reopen**.
 - When the agent records an answer it read from one of your messages, the card
   says so, so you can reopen it if the agent misread you.
 
@@ -108,13 +109,14 @@ task question, so it is listed and answered with the questions.
 The **Waiting on you** strip above the composer counts each kind that has items
 waiting, and how many you are discussing with the agent. Click it to list them
 by kind. Each row's title shows its card in the chat, or Checklist for a task, and
-its button is the one-click answer: **Answer** puts a question's drafted answer
-in your message box, and **Done** finishes a Checklist task. Done starts no turn. Escape closes the list. On a narrow
+its button is the one-click answer: **Add to message** puts a question's draft
+in your message box, as an answer or a discussion as on its card, and **Done** finishes a Checklist task. Done starts no turn. Escape closes the list. On a narrow
 window each row keeps only its title and button. The strip hides when nothing
 waits on you.
 
-Deferred questions and items you are discussing leave the count. A task card has
-**Discuss** too, which works as it does on a question.
+Deferred questions and items you are discussing leave the count. A Checklist
+task card has **Discuss**, which puts a reference to the task in your message
+box so you can talk it over.
 
 A card that your messages refer to shows a counter such as **1/2** beside its
 status. Press it to scroll the chat to each of your messages about the item in
@@ -129,7 +131,7 @@ rotating a secret or approving an account, it asks it as a task question instead
 of asking in its reply. The card is a question card labeled **Task** beside its
 number, such as **Q4 · Task**, with the answers **Done**, **Done, but…** and
 **Won't do**, plus any the agent adds. Use the note for what is different or
-why. Answer, defer, discuss or dismiss it as you would any question; your answer
+why. Answer, defer or discuss it as you would any question; your answer
 goes into the chat like a question's. When what you need to do changes, the
 agent replaces the card with a new one.
 

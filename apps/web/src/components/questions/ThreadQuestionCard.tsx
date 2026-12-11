@@ -7,17 +7,13 @@ import {
   threadQuestionStatus,
   withoutThreadQuestionImageMarkers,
 } from "@weave/client-runtime/state/thread-questions";
-import {
-  questionPointers,
-  waitingItemDiscussRecord,
-} from "@weave/client-runtime/state/waiting-item-references";
+import { questionPointers } from "@weave/client-runtime/state/waiting-item-references";
 import {
   ThreadQuestion,
   ThreadQuestionSentNote,
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
   threadQuestionRefLabel,
-  threadQuestionTitle,
   type ScopedThreadRef,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
@@ -31,6 +27,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { ComposerImageThumbnail } from "../chat/ComposerImageThumbnail";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionDraftNotSaved } from "./QuestionDraftNotSaved";
@@ -56,9 +53,9 @@ import {
   THREAD_QUESTION_NOTE_MAX_CHARS,
   withCarriedNote,
 } from "@weave/client-runtime/state/thread-question-card";
-import { questionAnswerForComposer } from "@weave/client-runtime/state/thread-question-composer";
+import { questionResponseKind } from "@weave/client-runtime/state/thread-question-composer";
 import {
-  addQuestionAnswersToComposer,
+  addQuestionResponseToComposer,
   removeQuestionAnswerFromComposer,
   useQuestionsInComposer,
 } from "./questionComposer";
@@ -76,7 +73,6 @@ import {
 import { revealQuestionInChat, threadQuestionElementId } from "./questionReveal";
 import {
   removeWaitingItemDiscuss,
-  toggleWaitingItemDiscuss,
   useWaitingItemsInComposer,
 } from "../waiting/waitingItemComposer";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -86,15 +82,16 @@ const HELP = {
   defer:
     "Set this aside. It leaves your count, and the agent may raise it again when the work needs it.",
   reopen: "Open this again so you can answer it.",
-  dismiss: "Close this without answering. The agent is told with your next message.",
-  discuss:
-    "Put a reference to this question in the composer, in place of its answer, and write about it there. It stays open.",
-  discussOff: "Take the reference to this question out of the composer.",
-  answer: "Queue this answer to go with your next message.",
-  answerDisabled: "Choose an option or add a note first.",
-  cancel: "Take this answer out of your message. Your choice stays on the card.",
+  addAnswer: "Put this answer in your message. It closes the question when you send.",
+  addDiscussion: "Put this note in your message. The question stays open to discuss.",
+  addDisabled: "Choose an option or add a note first.",
+  remove: "Take this out of your message. Your choice and note stay on the card.",
+  keepOpen: "Send this note as a discussion and leave the question open, instead of answering it.",
   sent: "Sent. Edit or cancel the queued message to change it.",
 };
+
+const withShortcut = (help: string, shortcut: string | null) =>
+  shortcut ? `${help} (${shortcut})` : help;
 
 interface ThreadQuestionCardProps {
   readonly question: ThreadQuestion;
@@ -143,8 +140,9 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
 
 /**
  * One agent question. While open or deferred: its options, one row each, and one box holding the
- * note and the four buttons, so nothing appears or moves as the user chooses. Once closed: one
- * line with the outcome, which expands to the same card, read-only.
+ * note and the buttons, so nothing appears or moves as the user chooses. Add to message puts a
+ * pick in the composer as an answer, or a note alone as a discussion. Once answered: the same
+ * card, read-only. Once withdrawn or replaced: one line, which expands to the card.
  */
 export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   question,
@@ -178,13 +176,17 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     }),
   );
   const update = useAtomCommand(threadQuestionUpdate);
-  // The composer holds this question's answer, or a Discuss reference to it, or both.
+  // The composer holds this question's answer or a discussion of it, never both.
   const answerInComposer = useQuestionsInComposer(threadRef).get(question.id) === "answer";
   const discussing = useWaitingItemsInComposer(threadRef, "question").has(question.id);
   const editedFromComposer = useQuestionEditedFromComposer(threadRef, question.id);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [descriptionsCollapsed, setDescriptionsCollapsed] = useState(false);
+  const [keepOpenChoice, setKeepOpenChoice] = useState(false);
+  const inComposer = answerInComposer || discussing;
+  // In the composer the chip says which it is; until then, the card's own toggle does.
+  const keepOpen = inComposer ? discussing : keepOpenChoice;
   const status = threadQuestionStatus(
     question,
     answerInComposer ? "answer" : discussing ? "discuss" : undefined,
@@ -194,7 +196,11 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
-  const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
+  const responseKind = questionResponseKind(
+    { ...question, answer: { chosenOptionIds, notes, submittedAt: null } },
+    keepOpen,
+  );
+  const blocked = responseKind === "discussion" ? discussBlock : null;
   const outcome = closedQuestionOutcome(question);
   // An image whose marker left the note, such as a comment the agent took, no longer shows.
   const markedNumbers = threadQuestionImageMarkerNumbers(question.id, notes);
@@ -255,45 +261,48 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     dropQuestionNoteImages(threadRef, question.id, [imageId]);
     changeNotes(withoutThreadQuestionImageMarkers(question.id, notes, new Set([number])));
   };
-  const changeState = async (state: "open" | "deferred" | "withdrawn") => {
+  const changeState = async (state: "open" | "deferred") => {
     setBusy(true);
     await writer().flush(question.id, saveDraft);
-    const result = await update({
+    await update({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, id: question.id, state },
     });
     setBusy(false);
-    // Only once the server took it: a refused dismissal leaves the question and its chip alone.
-    if (state === "withdrawn" && result._tag === "Success")
-      removeWaitingItemDiscuss(threadRef, "question", question.id);
   };
-  const toComposer = async () => {
+  const toComposer = async (keep = keepOpen) => {
     setBusy(true);
     // Notes still waiting or in flight are part of what the user means to queue.
     const flushed = await writer().flush(question.id, saveDraft);
     setBusy(false);
-    const record = questionAnswerForComposer(threadRef.threadId, question, flushed);
-    if (record !== null) {
-      if (addQuestionAnswersToComposer(threadRef, [record])) onQueued?.();
-    } else if (flushed === null)
-      toastManager.add({
-        type: "error",
-        title: `${question.id}'s draft did not save`,
-        description: "Try again once the connection is back.",
-      });
+    if (addQuestionResponseToComposer(threadRef, question, flushed, keep)) onQueued?.();
   };
-  // Like a note edit, a pick supersedes the composer's; while the composer discusses the
-  // question, it answers instead. Stable, so a keystroke in the note does not render the options.
+  const removeFromComposer = () => {
+    removeQuestionAnswerFromComposer(threadRef, question.id);
+    removeWaitingItemDiscuss(threadRef, "question", question.id);
+  };
+  const toggleKeepOpen = (next: boolean) => {
+    setKeepOpenChoice(next);
+    if (inComposer) void toComposer(next);
+  };
+  // Like a note edit, a pick supersedes the composer's. A chip in the composer turns into an
+  // answer once something is picked and into a discussion once nothing is. Stable, so a
+  // keystroke in the note does not render the options.
   const choose = useStableCallback((next: ReadonlyArray<string>) => {
     clearQuestionEditedFromComposer(threadRef, question.id);
     chooseDraft(next);
-    if (discussing) void toComposer();
+    if (!inComposer) return;
+    const nextKind = questionResponseKind(
+      { ...question, answer: { chosenOptionIds: next, notes, submittedAt: null } },
+      keepOpen,
+    );
+    if (nextKind !== null && nextKind !== (discussing ? "discussion" : "answer")) void toComposer();
   });
 
   const closed = outcome !== null;
   const cardRef = useRef<HTMLElement>(null);
   const answerShortcut = useQuestionAnswerShortcut(cardRef, !closed, () => {
-    if (usable && !answerInComposer && hasDraft) void toComposer();
+    if (usable && !inComposer && responseKind !== null && blocked === null) void toComposer();
   });
   const reopenable = question.state === "answered" || question.state === "withdrawn";
   const reopen = () => {
@@ -352,7 +361,9 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       <QuestionStatusBadge status={status} />
     );
 
-  if (closed && !expanded) {
+  // An answered question keeps its whole card, so scrolling back reads as it did when asked.
+  const answered = question.state === "answered";
+  if (closed && !answered && !expanded) {
     return (
       <ThreadCardClosedLine
         id={inTimeline ? threadQuestionElementId(question.id) : undefined}
@@ -388,7 +399,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           editable={editable}
         />
       }
-      onCollapse={closed ? () => setExpanded(false) : undefined}
+      onCollapse={closed && !answered ? () => setExpanded(false) : undefined}
       ref={cardRef}
       controls={
         <>
@@ -524,67 +535,50 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
                   Not yet
                 </HelpButton>
               )}
-              {agentWithdrew ? null : (
-                <HelpButton
-                  help={editable ? HELP.dismiss : HELP.sent}
-                  disabled={!usable}
-                  onClick={() => void changeState("withdrawn")}
-                >
-                  Dismiss
-                </HelpButton>
-              )}
-              {agentWithdrew ? null : (
-                <HelpButton
-                  help={
-                    !editable
-                      ? HELP.sent
-                      : discussing
-                        ? HELP.discussOff
-                        : (discussBlock ?? HELP.discuss)
-                  }
-                  aria-label={`Discuss ${question.id}`}
-                  aria-pressed={discussing}
-                  disabled={!canAct || !editable || (!discussing && discussBlock !== null)}
-                  onClick={(event) => {
-                    // The question's one chip becomes the discussion; the note stays on the draft.
-                    if (!discussing) removeQuestionAnswerFromComposer(threadRef, question.id);
-                    toggleWaitingItemDiscuss(
-                      threadRef,
-                      waitingItemDiscussRecord({
-                        itemKind: "question",
-                        key: question.id,
-                        ref: question.id,
-                        title: threadQuestionTitle(question.prompt),
-                      }),
-                      event.currentTarget,
-                    );
-                  }}
-                >
-                  Discuss
-                </HelpButton>
-              )}
+              {question.options.length === 0 && !agentWithdrew ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground" />
+                    }
+                  >
+                    <Checkbox
+                      variant="contrast"
+                      checked={keepOpen}
+                      disabled={!usable}
+                      onCheckedChange={(checked) => toggleKeepOpen(checked === true)}
+                    />
+                    Keep open
+                  </TooltipTrigger>
+                  <TooltipPopup side="top" className="max-w-72">
+                    {editable ? HELP.keepOpen : HELP.sent}
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
               <HelpButton
                 help={
                   !editable
                     ? HELP.sent
-                    : answerInComposer
-                      ? HELP.cancel
-                      : hasDraft
-                        ? answerShortcut
-                          ? `${HELP.answer} (${answerShortcut})`
-                          : HELP.answer
-                        : HELP.answerDisabled
+                    : inComposer
+                      ? HELP.remove
+                      : responseKind === null
+                        ? HELP.addDisabled
+                        : (blocked ??
+                          withShortcut(
+                            responseKind === "discussion" ? HELP.addDiscussion : HELP.addAnswer,
+                            answerShortcut,
+                          ))
                 }
-                // A disabled primary button still reads as live, so Answer is primary only when usable.
-                variant={!answerInComposer && usable && hasDraft ? "default" : "contrast-outline"}
-                disabled={!usable || (!answerInComposer && !hasDraft)}
-                onClick={() =>
-                  answerInComposer
-                    ? removeQuestionAnswerFromComposer(threadRef, question.id)
-                    : void toComposer()
+                // A disabled primary button still reads as live, so Add is primary only when usable.
+                variant={
+                  !inComposer && usable && responseKind !== null && blocked === null
+                    ? "default"
+                    : "contrast-outline"
                 }
+                disabled={!usable || (!inComposer && (responseKind === null || blocked !== null))}
+                onClick={() => (inComposer ? removeFromComposer() : void toComposer())}
               >
-                {answerInComposer ? "Cancel" : "Answer"}
+                {inComposer ? "Remove from message" : "Add to message"}
               </HelpButton>
             </>
           }

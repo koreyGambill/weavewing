@@ -1,7 +1,12 @@
 import type { ThreadQuestion, ThreadWorkspace } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { draftedAnswersForComposer, questionAnswerForComposer } from "./threadQuestionComposer.ts";
+import {
+  draftedAnswersForComposer,
+  misfiledQuestionResponses,
+  questionAnswerForComposer,
+  questionResponseKind,
+} from "./threadQuestionComposer.ts";
 
 const question = (answer: ThreadQuestion["answer"], extra: Partial<ThreadQuestion> = {}) =>
   ({
@@ -119,5 +124,52 @@ describe("draftedAnswersForComposer", () => {
     expect(
       draftedAnswersForComposer("t1", workspace([open("Q1", draft(["pg"], 2))]), null),
     ).toBeNull();
+  });
+});
+
+describe("questionResponseKind", () => {
+  const response = (chosenOptionIds: string[], notes: string) => ({
+    chosenOptionIds,
+    notes,
+    submittedAt: null,
+  });
+  const freeText = (answer: ThreadQuestion["answer"]) => question(answer, { options: [] });
+
+  it.each([
+    ["a pick", question(response(["pg"], "")), false, "answer"],
+    ["a pick with a note", question(response(["pg"], "Why not both?")), false, "answer"],
+    [
+      "a note alone on a question with options",
+      question(response([], "Why?")),
+      false,
+      "discussion",
+    ],
+    ["a free-text note", freeText(response([], "Postgres")), false, "answer"],
+    ["a free-text note kept open", freeText(response([], "Postgres")), true, "discussion"],
+    [
+      "a note alone once the agent withdrew it",
+      question(response([], "Why?"), { state: "withdrawn" }),
+      false,
+      "answer",
+    ],
+    ["a blank note", question(response([], "  ")), false, null],
+    ["no draft", question(null), false, null],
+  ] as const)("reads %s", (_name, shown, keepOpen, kind) => {
+    expect(questionResponseKind(shown, keepOpen)).toBe(kind);
+  });
+});
+
+describe("misfiledQuestionResponses", () => {
+  it("moves an answer left with only a note to a discussion, and a picked discussion to an answer", () => {
+    const noted = question({ ...draft([], 2), notes: "Why?" }, { id: "Q1" });
+    const picked = question(draft(["pg"], 2), { id: "Q2" });
+    const freeText = question({ ...draft([], 2), notes: "Postgres" }, { id: "Q3", options: [] });
+    const { toDiscussion, toAnswer } = misfiledQuestionResponses(
+      [noted, picked, freeText],
+      new Set(["Q1", "Q3"]),
+      new Set(["Q2"]),
+    );
+    expect(toDiscussion.map((entry) => entry.id)).toEqual(["Q1"]);
+    expect(toAnswer.map((entry) => entry.id)).toEqual(["Q2"]);
   });
 });
