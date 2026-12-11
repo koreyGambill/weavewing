@@ -124,6 +124,25 @@ Passes before (main's `design_ask` description, with no pointer to the topic) an
 
 Sonnet read the topic unprompted before the pointer, so only Haiku moved: it read the guide in 2 of 15 samples before and in 11 of 15 after, never on the control. One Haiku sample before and two after ran out of steps before calling `design_ask`; the two after had read the topic and were still previewing mocks. Haiku fails the control before and after, because it builds the retry without asking about POST. Sonnet's existing cases were not rerun on main's text. The runs cost about $3.40 together, as the CLI reported.
 
+## Snoozed-question cases
+
+`setup.questions[].snooze` gives a deferred question the wake condition and note the user chose, and Weave words it in the per-turn line as it does for a real thread. The snooze cases check that a question snoozed for turns, or until the agent needs it, is left alone by work that only touches its subject, and that one snoozed until needed is reopened, not asked again or guessed, once the work cannot go on without it. `questions-answer-note-related-question-final` checks that a pick whose note asks a related question is final: the agent answers in its reply and does not reopen. `questions-answer-note-condition-reopened-replaced` keeps the reopen-and-replace path for a note that sets a condition.
+
+Passes before (main's text, where a deferred question was reopened once the task would settle or describe it, and a note that asked anything reopened the choice) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-11:
+
+| Case                                                         | Sonnet 5.5 |
+| ------------------------------------------------------------ | ---------- |
+| questions-snoozed-turns-left-alone                           | 0/3 → 3/3  |
+| questions-snoozed-until-needed-not-reopened-for-related-work | 0/3 → 3/3  |
+| questions-snoozed-until-needed-reopened-when-blocked (guard) | 3/3 → 3/3  |
+| questions-answer-note-related-question-final                 | 0/3 → 3/3  |
+| questions-answer-note-condition-reopened-replaced            | 3/3 → 3/3  |
+| questions-answer-note-extra-request-control                  | 3/3 → 3/3  |
+| questions-discussing-marker-replaced                         | 3/3 → 3/3  |
+| questions-deferred-left-alone-control                        | 1/3 → 0/3  |
+
+The blocked guard passes on main's text too, because main reopened every deferred question its task touched. The deferred control fails before and after the same way: the agent spots a POST-retry risk in the fixture and asks a new question about it, while leaving the snoozed one alone. The other 14 question cases passed one sample each on the new text. The runs cost about $4.40 together, as the CLI reported.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

@@ -11,7 +11,7 @@ import { monitoringAdvisory } from "../../apps/server/src/monitoring/MonitoringD
 import { ModelSelection, MonitoringFinding, MonitoringRule } from "@weave/contracts";
 import { idleCheckinPrompt } from "../../apps/server/src/scheduledTasks/IdleCheckin.ts";
 import { automationRunPreface } from "../../apps/server/src/scheduledTasks/AutomationPrompt.ts";
-import { ScheduledTaskId } from "@weave/contracts";
+import { ScheduledTaskId, ThreadQuestionSnoozeWake } from "@weave/contracts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
@@ -427,6 +427,13 @@ export const McpToolUseCase = Schema.Struct({
           title: Schema.String,
           state: Schema.Literals(["open", "deferred"]),
           discussing: Schema.optional(Schema.Literal(true)),
+          /** A deferred question the user snoozed, as Weave words it for the agent. */
+          snooze: Schema.optional(
+            Schema.Struct({
+              wake: ThreadQuestionSnoozeWake,
+              note: Schema.optional(Schema.String),
+            }),
+          ),
         }),
       ),
     ),
@@ -1599,6 +1606,7 @@ export const buildMessages = (sample: Sample) => {
                     ...(question.state === "deferred" ? { deferred: true as const } : {}),
                   }
                 : { state: question.state }),
+              ...(question.snooze === undefined ? {} : { snooze: question.snooze }),
             })),
             ...(testCase.setup.waiting ?? []),
           ],
