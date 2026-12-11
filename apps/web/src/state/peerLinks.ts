@@ -4,14 +4,21 @@ import {
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@weave/client-runtime/link-request";
-import { createPeerLinkEnvironmentAtoms } from "@weave/client-runtime/state/peerLinks";
+import { minuteTickMs } from "@weave/client-runtime/clock";
+import {
+  createPeerLinkEnvironmentAtoms,
+  peerLinksNeedingRenewal,
+} from "@weave/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, type EnvironmentId, type ScopedThreadRef } from "@weave/contracts";
-import { Atom } from "effect/reactivity";
+import * as DateTime from "effect/DateTime";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { desktopSameHostEnvironmentIds } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { useEnvironmentQuery } from "./query";
@@ -105,5 +112,41 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     sameHost: desktopSameHostEnvironmentIds(environments, desktopBootstraps),
+  });
+}
+
+const peerLinkListsAtom = environmentAtomList("peer-links:renewal", (environmentId) =>
+  peerLinkEnvironment.list({ environmentId, input: {} }),
+);
+
+export interface LinkNeedingRenewal {
+  readonly from: EnvironmentId;
+  readonly fromLabel: string;
+  readonly to: EnvironmentId;
+  readonly toLabel: string;
+  readonly refused: boolean;
+}
+
+/**
+ * The links from `environmentIds` that agents can no longer use until a person renews them,
+ * named as this client names their ends. Pass only environments that offer links.
+ */
+export function useLinksNeedingRenewal(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<LinkNeedingRenewal> {
+  const results = useAtomValue(peerLinkListsAtom(environmentIdsKey(environmentIds)));
+  const identities = useEnvironmentIdentities();
+  const now = DateTime.makeUnsafe(minuteTickMs(useNowMinute()));
+  const nameOf = (environmentId: EnvironmentId, fallback: string) =>
+    identities.find((identity) => identity.environmentId === environmentId)?.label ?? fallback;
+  return environmentIds.flatMap((from, index) => {
+    const links = AsyncResult.getOrElse(results[index]!, () => null)?.links ?? [];
+    return peerLinksNeedingRenewal(links, now).map((link) => ({
+      from,
+      fromLabel: nameOf(from, from),
+      to: link.environmentId,
+      toLabel: nameOf(link.environmentId, link.label),
+      refused: link.status === "unauthorized",
+    }));
   });
 }

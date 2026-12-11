@@ -40,15 +40,21 @@ export function EnvironmentMap({
   readonly model: ReachModel;
   readonly change: SquareChangeState;
 }) {
-  const [selectedId, setSelectedId] = useState(APP_PARTY_ID);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const sources = model.rows.filter((party) => party.kind === "app" || party.kind === "server");
-  const source = sources.find((party) => party.id === selectedId) ?? sources[0];
-  if (!source || model.columns.length === 0) return null;
-  const routes = routesOf(model, source);
   const needsRenewal = (party: ReachParty) =>
     routesOf(model, party).some(({ outbound, inbound }) =>
       [outbound, inbound].some((square) => square && renewalAlert(square, change) !== null),
     );
+  // Until a tab is picked, open where a link needs renewing so no tab hides it.
+  const source =
+    sources.find((party) => party.id === selectedId) ??
+    sources.find((party) => party.id === APP_PARTY_ID && needsRenewal(party)) ??
+    sources.find(needsRenewal) ??
+    sources.find((party) => party.id === APP_PARTY_ID) ??
+    sources[0];
+  if (!source || model.columns.length === 0) return null;
+  const routes = routesOf(model, source);
 
   return (
     <SettingsSection title="Environment map">

@@ -4,6 +4,8 @@ import {
   canHandoffThreadAtom,
   cannotHandoffThreadAtom,
   openThreadHandoff,
+  useLinksNeedingRenewal,
+  usePeerLinkHosts,
 } from "../state/peerLinks";
 import { ArrowRightIcon } from "lucide-react";
 import { DraftProjectPicker } from "./chat/DraftProjectPicker";
@@ -95,6 +97,7 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
+  Link2OffIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
@@ -578,6 +581,9 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
+  const linksNeedingRenewal = useLinksNeedingRenewal(
+    usePeerLinkHosts().map((environment) => environment.environmentId),
+  );
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -2527,6 +2533,20 @@ function OpenCommandPaletteDialog(props: {
         );
     },
   });
+
+  for (const link of linksNeedingRenewal) {
+    actionItems.push({
+      kind: "action",
+      value: `action:renew-link:${link.from}:${link.to}`,
+      searchTerms: ["renew", "link", "expired", "environment", link.fromLabel, link.toLabel],
+      title: `Renew ${link.fromLabel}'s link to ${link.toLabel}`,
+      description: link.refused ? `${link.toLabel} refused it` : "Expired",
+      icon: <Link2OffIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/settings/connections" });
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

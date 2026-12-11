@@ -76,18 +76,14 @@ function setup(alphaToBeta: Partial<PeerLinkSummary>, alpha: Partial<ReachServer
 }
 
 describe("EnvironmentMap", () => {
-  it("selects one tab at a time, marks the tab holding an expired link, and offers Renew", async () => {
+  it("opens on the tab holding an expired link, marks it, and offers Renew", async () => {
     const { model, change, request } = setup({ status: "expired" });
     await using _screen = await render(<EnvironmentMap model={model} change={change} />);
 
     const app = page.getByRole("tab", { name: "This app", exact: true });
     const alpha = page.getByRole("tab", { name: "Alpha a link needs renewing" });
-    await expect.element(app).toHaveAttribute("aria-selected", "true");
-    await expect.element(alpha).toHaveAttribute("aria-selected", "false");
-    await userEvent.click(alpha);
     await expect.element(alpha).toHaveAttribute("aria-selected", "true");
     await expect.element(app).toHaveAttribute("aria-selected", "false");
-    await expect.element(page.getByRole("tabpanel")).toBeVisible();
     await expect.element(page.getByText("expired", { exact: true })).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Renew" }));
 
@@ -121,11 +117,16 @@ describe("EnvironmentMap", () => {
     await expect.element(page.getByRole("button", { name: "Renew" })).toBeVisible();
   });
 
-  it("marks no tab when every link works", async () => {
+  it("opens on This app and marks no tab when every link works, and keeps a picked tab", async () => {
     const { model, change } = setup({});
     await using _screen = await render(<EnvironmentMap model={model} change={change} />);
 
-    await expect.element(page.getByRole("tab", { name: "Alpha", exact: true })).toBeVisible();
+    const app = page.getByRole("tab", { name: "This app", exact: true });
+    const alpha = page.getByRole("tab", { name: "Alpha", exact: true });
+    await expect.element(app).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(alpha);
+    await expect.element(alpha).toHaveAttribute("aria-selected", "true");
+    await expect.element(app).toHaveAttribute("aria-selected", "false");
     await expect
       .element(page.getByRole("img", { name: "a link needs renewing" }))
       .not.toBeInTheDocument();

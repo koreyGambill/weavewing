@@ -69,3 +69,15 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
   const days = Math.ceil(Duration.toDays(DateTime.distance(now, link.expiresAt)));
   return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
 }
+
+/**
+ * The links an agent can no longer use and a person must renew: expired by status or by
+ * `now`, or refused by the other side.
+ */
+export const peerLinksNeedingRenewal = (
+  links: ReadonlyArray<PeerLinkSummary>,
+  now: DateTime.Utc,
+): ReadonlyArray<PeerLinkSummary> =>
+  links.filter(
+    (link) => link.status === "unauthorized" || peerLinkHealth(link, now).kind === "expired",
+  );

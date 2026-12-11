@@ -394,6 +394,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { useExpiredLinkBanner } from "./chat/ExpiredLinkBanner";
 import {
   pendingRuntimeModeBannerItem,
   useApplyThreadRuntimeMode,
@@ -1262,6 +1263,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject ?? undefined,
   );
   const activeProjectScripts = activeProject ? resolveProjectScripts(settings, activeProject) : [];
+  const expiredLinkBanner = useExpiredLinkBanner(environmentId);
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
@@ -2807,6 +2809,7 @@ export default function ChatView(props: ChatViewProps) {
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
+    const expiredLinkItems = expiredLinkBanner === null ? [] : [expiredLinkBanner];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
     const freshSessionItems =
       freshSessionAvailable && freshSessionArmed && activePendingApproval === null
@@ -2833,6 +2836,7 @@ export default function ChatView(props: ChatViewProps) {
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
+        ...expiredLinkItems,
         ...freshSessionItems,
         ...pendingRuntimeModeItems,
         ...(waitingStrip === null ? [] : [waitingStrip]),
@@ -2846,6 +2850,7 @@ export default function ChatView(props: ChatViewProps) {
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
+      ...expiredLinkItems,
       ...freshSessionItems,
       ...pendingRuntimeModeItems,
       ...(waitingStrip === null ? [] : [waitingStrip]),

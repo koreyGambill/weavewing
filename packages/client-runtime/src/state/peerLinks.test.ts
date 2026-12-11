@@ -12,7 +12,7 @@ import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connecti
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
+import { createPeerLinkEnvironmentAtoms, peerLinksNeedingRenewal } from "./peerLinks.ts";
 
 it.effect("refreshes a starting peer until it answers without linking again", () =>
   Effect.gen(function* () {
@@ -82,3 +82,27 @@ it.effect("refreshes a starting peer until it answers without linking again", ()
     expect(probes).toBe(3);
   }).pipe(Effect.scoped),
 );
+
+it("names links that are expired by status or clock, or refused, as needing renewal", () => {
+  const base: PeerLinkSummary = {
+    environmentId: EnvironmentId.make("peer"),
+    label: "Windows",
+    urls: ["http://127.0.0.1:3773"],
+    access: "full-access",
+    linkedAt: DateTime.makeUnsafe(0),
+    expiresAt: DateTime.makeUnsafe(30 * 86_400_000),
+    lastReachedAt: null,
+    lastError: null,
+    status: "reachable",
+  };
+  const links = [
+    base,
+    { ...base, label: "past its expiry", expiresAt: DateTime.makeUnsafe(1) },
+    { ...base, label: "expired", status: "expired" as const },
+    { ...base, label: "refused", status: "unauthorized" as const },
+    { ...base, label: "unreachable", status: "unreachable" as const },
+  ];
+  expect(
+    peerLinksNeedingRenewal(links, DateTime.makeUnsafe(86_400_000)).map((link) => link.label),
+  ).toEqual(["past its expiry", "expired", "refused"]);
+});
