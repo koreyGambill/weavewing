@@ -407,6 +407,16 @@ export function ReviewCommentChip(props: {
       comments.map((comment) => (comment.id === record.id ? { ...comment, text } : comment)),
     );
   };
+  // A comment left empty would send as nothing, so closing on one removes it as Remove does.
+  const removeIfEmpty = (open: boolean) => {
+    if (open) return;
+    const store = useComposerDraftStore.getState();
+    const stored = store
+      .getComposerDraft(composerTarget)
+      ?.reviewComments.find((comment) => comment.id === record.id);
+    if (stored !== undefined && stored.text.trim() === "")
+      store.removeReviewComment(composerTarget, record.id);
+  };
   return (
     <ContextChipPopover
       kind="review-comment"
@@ -414,6 +424,7 @@ export function ReviewCommentChip(props: {
       label={label}
       accessibleLabel={`Review comment, ${label}`}
       composerLayer
+      onOpenChange={removeIfEmpty}
     >
       <ComposerReviewCommentDetails
         comment={record}

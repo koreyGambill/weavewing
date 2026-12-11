@@ -663,6 +663,49 @@ it("sends a page answer as edited in its chip, and drops a deleted one", async (
   ).toEqual([expect.objectContaining({ text: "Palette: Harbor, warmer greys\n" })]);
 });
 
+it("removes a review comment cleared in its chip once the chip closes", async () => {
+  const thread = threadWithHistory("review-comment-clear", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const drafts = useComposerDraftStore.getState();
+  drafts.setReviewComments(threadRef, [
+    buildFileReviewComment({
+      id: "rc-clear",
+      filePath: "src/app.ts",
+      startLine: 2,
+      endLine: 3,
+      text: "Rename this",
+      contents: "one\ntwo\nthree\n",
+    }),
+  ]);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const chip = page.getByRole("button", { name: "Review comment, app.ts L2 to L3. Show details" });
+
+  await chip.click();
+  const field = page.getByRole("textbox", { name: "Comment on app.ts L2 to L3" });
+  await field.fill("  ");
+  // Still typing: the comment stays until the chip closes.
+  await expect.element(field).toBeVisible();
+  expect(drafts.getComposerDraft(threadRef)?.reviewComments).toEqual([
+    expect.objectContaining({ id: "rc-clear", text: "  " }),
+  ]);
+  await userEvent.keyboard("{Escape}");
+
+  await expect.element(chip).not.toBeInTheDocument();
+  expect(drafts.getComposerDraft(threadRef)?.reviewComments ?? []).toEqual([]);
+});
+
 it("sends a review comment as edited in its chip", async () => {
   const thread = threadWithHistory("review-comment-edit", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

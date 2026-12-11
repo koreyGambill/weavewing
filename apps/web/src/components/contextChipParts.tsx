@@ -76,10 +76,11 @@ export function ContextChipPopover(props: {
   accent?: string | undefined;
   /** Marks the popup as the composer's own layer, for a popup with controls of its own. */
   composerLayer?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
   children: ReactNode;
 }) {
   return (
-    <Popover>
+    <Popover {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}>
       <PopoverTrigger
         render={
           <ContextChip
