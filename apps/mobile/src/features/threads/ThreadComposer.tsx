@@ -34,7 +34,14 @@ import {
 import { parseSideChatCommand } from "@weave/shared/composerTrigger";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { I18nManager, Keyboard, Platform, View, type ViewStyle } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { composerImageGallery } from "../../lib/composerImageGallery";
@@ -241,6 +248,14 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: 
   };
 }
 
+/** The composer's own send, for a surface that sends the draft without its button. */
+export interface ComposerSendHandle {
+  /** Sends the draft, or resolves null when the composer could not send it now. */
+  readonly send: () => Promise<MessageId | null>;
+  /** Why the draft cannot send right now, as the send button reports it. */
+  readonly blockedReason: string | null;
+}
+
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
@@ -290,6 +305,8 @@ export interface ThreadComposerProps {
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
+  /** Lets a surface outside the composer send its draft as the send button would. */
+  readonly sendRef?: RefObject<ComposerSendHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -737,21 +754,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (!appAtomRegistry.get(threadSubmissionAtom(threadKey))) props.compactContext?.onCompact();
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
+  const handleSend = async (followUp?: ActiveTurnComposerAction): Promise<MessageId | null> => {
     if (
       isSubmissionLocked ||
       sendBlockedReason !== null ||
       pendingPastedTextAttachmentCountRef.current > 0 ||
       pendingNativeImagePasteCountRef.current > 0
     )
-      return;
+      return null;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
-      return;
+      return null;
     }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     const release = beginThreadSubmission(threadKey, { kind: "send" });
-    if (!release) return;
+    if (!release) return null;
     const sent = await settlePromise(async () => {
       await inputRef.current?.flushPendingInput();
       const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
@@ -771,8 +788,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     }).finally(release);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
+      return null;
     }
+    return AsyncResult.isSuccess(sent) ? sent.value : null;
   };
+  useImperativeHandle(props.sendRef, () => ({
+    send: () => (canSend ? handleSend() : Promise.resolve(null)),
+    blockedReason: sendBlockedReason,
+  }));
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined

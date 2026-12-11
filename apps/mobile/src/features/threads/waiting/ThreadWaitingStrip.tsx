@@ -51,6 +51,14 @@ interface WaitingSheetProps {
    * the list; `onDone` closes the sheet. Without it a question row only shows its full title.
    */
   readonly renderQuestion?: (questionId: string, onDone: () => void) => ReactNode;
+  /**
+   * The open questions to answer one after another from `questionId`, filling a full-height sheet
+   * in place of the list; a question outside a design group opens it in place of `renderQuestion`.
+   */
+  readonly renderQuestionQueue?: (
+    questionId: string,
+    controls: { readonly onDone: () => void; readonly onBack: () => void },
+  ) => ReactNode;
   /** The thread's answered questions, listed first under History. */
   readonly questionHistory?: ReactNode;
   /** Resolves relative file links in tracked answers. */
@@ -191,12 +199,22 @@ function WaitingSheet(
   const [question, setQuestion] = useState<{ readonly key: string; readonly ref: string } | null>(
     null,
   );
+  const [queueFrom, setQueueFrom] = useState<string | null>(null);
   const groups = groupWaitingRows(props.rows);
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
 
+  if (queueFrom !== null && props.renderQuestionQueue !== undefined) {
+    const back = () => setQueueFrom(null);
+    return (
+      <Sheet title="Questions" fullHeight onClose={props.onClose} onBack={back}>
+        {props.renderQuestionQueue(queueFrom, { onDone: props.onClose, onBack: back })}
+      </Sheet>
+    );
+  }
+
   if (question !== null && props.renderQuestion !== undefined) {
     return (
-      <Sheet title={question.ref} onClose={props.onClose}>
+      <Sheet title={question.ref} fullHeight onClose={props.onClose}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustKeyboardInsets
@@ -261,7 +279,13 @@ function WaitingSheet(
                   highlighted={row.state === "open" && row.sent !== true}
                   expanded={isOpen}
                   onPress={() => {
-                    if (row.kind === "question" && props.renderQuestion !== undefined)
+                    if (
+                      row.kind === "question" &&
+                      row.group === undefined &&
+                      props.renderQuestionQueue !== undefined
+                    )
+                      setQueueFrom(row.key);
+                    else if (row.kind === "question" && props.renderQuestion !== undefined)
                       setQuestion({ key: row.key, ref: row.ref });
                     else toggle(id);
                   }}

@@ -71,6 +71,24 @@ export interface ThreadQuestionCardProps {
   readonly composerActionsDisabled?: boolean;
   /** Runs once Answer or Discuss put a chip or reference in the composer, such as to close a sheet. */
   readonly onAddedToComposer?: () => void;
+  /** Runs once the server took a Defer or Dismiss of the question. */
+  readonly onSetAside?: () => void;
+  /**
+   * Lays out an open question's body, which keeps Dismiss and Discuss, and its other actions in
+   * place of the card, such as a queue screen that pins its own buttons. Closed questions keep
+   * their one-line row.
+   */
+  readonly frame?: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
+}
+
+/** What a framed question card lets its frame do and show. */
+export interface QuestionCardActions {
+  /** Puts the answer in the composer, replacing one it held; false when it could not. */
+  readonly answer: () => Promise<boolean>;
+  readonly canAnswer: boolean;
+  readonly defer: () => Promise<boolean>;
+  readonly canDefer: boolean;
+  readonly inComposer: boolean;
 }
 
 /**
@@ -88,6 +106,8 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       workspaceRoot={props.workspaceRoot ?? null}
       composerActionsDisabled={props.composerActionsDisabled ?? false}
       onAddedToComposer={props.onAddedToComposer}
+      onSetAside={props.onSetAside}
+      frame={props.frame}
       question={question}
       replaces={threadQuestionReplaced(workspace.questions, question.id)}
       sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
@@ -251,6 +271,8 @@ function QuestionCard(props: {
   readonly composerActionsDisabled: boolean;
   readonly revision: number;
   readonly onAddedToComposer: (() => void) | undefined;
+  readonly onSetAside: (() => void) | undefined;
+  readonly frame: ThreadQuestionCardProps["frame"];
 }) {
   const { threadRef, question } = props;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
@@ -339,10 +361,12 @@ function QuestionCard(props: {
     setBusy(false);
     if (!AsyncResult.isSuccess(result)) {
       setError(`${question.id} did not change. Try again once the connection is back.`);
-      return;
+      return false;
     }
     // Only once the server took it: a refused dismissal leaves the question and its reference alone.
     if (state === "withdrawn") stopDiscussing();
+    if (state !== "open") props.onSetAside?.();
+    return true;
   };
   const toComposer = async () => {
     setBusy(true);
@@ -350,11 +374,12 @@ function QuestionCard(props: {
     // Notes still waiting or in flight are part of what the user means to queue.
     const latest = questionAfterSave(question, props.revision, await flush());
     setBusy(false);
-    if (latest === null) return;
+    if (latest === null) return false;
     const record = threadQuestionAnswerRecord(threadRef.threadId, latest);
-    if (record === null) return;
+    if (record === null) return false;
     addQuestionRecordToComposer(threadRef, record);
     props.onAddedToComposer?.();
+    return true;
   };
   const stopDiscussing = () => {
     removeWaitingItemDiscuss(draftKey, "question", question.id);
@@ -441,89 +466,155 @@ function QuestionCard(props: {
     );
   }
 
+  const body = (
+    <>
+    <View className="flex-row items-start gap-2">
+      <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
+        <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
+        {question.prompt}
+      </Text>
+      <StatusBadge status={status} />
+    </View>
+    {question.details ? (
+      <QuestionText
+        markdown={question.details}
+        environmentId={threadRef.environmentId}
+        threadId={threadRef.threadId}
+        workspaceRoot={props.workspaceRoot}
+        setDirection={undefined}
+        preserveSoftBreaks
+      />
+    ) : null}
+    {question.options.length > 0 ? (
+      <View accessibilityRole={question.multiSelect ? undefined : "radiogroup"} className="gap-2">
+        {question.multiSelect ? (
+          <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
+        ) : null}
+        {question.options.map((option) => {
+          const design = designs?.find((entry) => entry.id === option.id);
+          return (
+            <OptionRow
+              key={option.id}
+              label={option.label}
+              description={option.description}
+              recommended={question.recommendedOptionIds.includes(option.id)}
+              selected={chosenOptionIds.includes(option.id)}
+              multiSelect={question.multiSelect}
+              disabled={!usable}
+              onPress={() => {
+                const next = toggleQuestionOption(question, chosenOptionIds, option.id);
+                setPendingChoice(next);
+                edit({ chosenOptionIds: next });
+              }}
+            >
+              {design === undefined ? null : <DesignOptionDetails option={design} />}
+            </OptionRow>
+          );
+        })}
+      </View>
+    ) : null}
+    {agentWithdrew ? (
+      <Text className="font-sans text-xs text-foreground-muted">
+        The agent withdrew this. You can still answer it.
+      </Text>
+    ) : null}
+    <TextInput
+      accessibilityLabel={`Note for ${question.id}`}
+      maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
+      placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
+      value={notes}
+      editable={canAct && editable}
+      multiline
+      className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
+      onChangeText={(next) => {
+        setPendingNotes(next);
+        edit({ notes: next }, NOTE_SAVE_DELAY_MS);
+      }}
+      onBlur={() => void flush()}
+    />
+    {discussBlock !== null && !agentWithdrew ? (
+      <Text className="font-sans text-xs text-foreground-muted">{discussBlock}</Text>
+    ) : null}
+    {carriedNote !== null && props.replaces !== null ? (
+      <View className="flex-row">
+        <Button
+          label={`Use note from ${props.replaces.id}`}
+          accessibilityHint={`Adds the note you left on ${props.replaces.id} to this one`}
+          disabled={!usable}
+          onPress={() => {
+            const next = withCarriedNote(notes, carriedNote);
+            setPendingNotes(next);
+            edit({ notes: next });
+          }}
+        />
+      </View>
+    ) : null}
+    </>
+  );
+  const dismissButton = (
+    <Button
+      label="Dismiss"
+      accessibilityLabel={`Dismiss ${question.id}`}
+      accessibilityHint="Closes it without answering; the agent is told with your next message"
+      disabled={!usable}
+      onPress={() => void changeState("withdrawn")}
+    />
+  );
+  const discussButton = (
+    <Button
+      label={discussing ? "Stop discussing" : "Discuss"}
+      accessibilityLabel={
+        discussing
+          ? `Take the reference to ${question.id} out of the composer`
+          : `Discuss ${question.id}`
+      }
+      accessibilityHint={
+        discussing
+          ? undefined
+          : "Puts a reference to this question in the composer to write about. It stays open."
+      }
+      disabled={!usable || !canUseComposer || (!discussing && discussBlock !== null)}
+      onPress={discussing ? stopDiscussing : discuss}
+    />
+  );
+  const footnotes = (
+    <>
+      {!canAct ? (
+        <Text className="font-sans text-xs text-foreground-tertiary">
+          This connection cannot answer questions.
+        </Text>
+      ) : null}
+      <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} />
+      {errorNotice}
+    </>
+  );
+  const canAnswer = usable && canUseComposer && hasDraft;
+
+  if (props.frame !== undefined) {
+    return props.frame(
+      <>
+        {body}
+        {agentWithdrew ? null : (
+          <View className="flex-row flex-wrap items-center gap-2">
+            {dismissButton}
+            {discussButton}
+          </View>
+        )}
+        {footnotes}
+      </>,
+      {
+        answer: toComposer,
+        canAnswer,
+        defer: () => changeState("deferred"),
+        canDefer: usable && !agentWithdrew && question.state === "open",
+        inComposer: inComposer === "answer",
+      },
+    );
+  }
+
   return (
     <View className="gap-3 rounded-[20px] border border-border bg-card-alt p-4">
-      <View className="flex-row items-start gap-2">
-        <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
-          <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
-          {question.prompt}
-        </Text>
-        <StatusBadge status={status} />
-      </View>
-      {question.details ? (
-        <QuestionText
-          markdown={question.details}
-          environmentId={threadRef.environmentId}
-          threadId={threadRef.threadId}
-          workspaceRoot={props.workspaceRoot}
-          setDirection={undefined}
-          preserveSoftBreaks
-        />
-      ) : null}
-      {question.options.length > 0 ? (
-        <View accessibilityRole={question.multiSelect ? undefined : "radiogroup"} className="gap-2">
-          {question.multiSelect ? (
-            <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
-          ) : null}
-          {question.options.map((option) => {
-            const design = designs?.find((entry) => entry.id === option.id);
-            return (
-              <OptionRow
-                key={option.id}
-                label={option.label}
-                description={option.description}
-                recommended={question.recommendedOptionIds.includes(option.id)}
-                selected={chosenOptionIds.includes(option.id)}
-                multiSelect={question.multiSelect}
-                disabled={!usable}
-                onPress={() => {
-                  const next = toggleQuestionOption(question, chosenOptionIds, option.id);
-                  setPendingChoice(next);
-                  edit({ chosenOptionIds: next });
-                }}
-              >
-                {design === undefined ? null : <DesignOptionDetails option={design} />}
-              </OptionRow>
-            );
-          })}
-        </View>
-      ) : null}
-      {agentWithdrew ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          The agent withdrew this. You can still answer it.
-        </Text>
-      ) : null}
-      <TextInput
-        accessibilityLabel={`Note for ${question.id}`}
-        maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
-        placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
-        value={notes}
-        editable={canAct && editable}
-        multiline
-        className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
-        onChangeText={(next) => {
-          setPendingNotes(next);
-          edit({ notes: next }, NOTE_SAVE_DELAY_MS);
-        }}
-        onBlur={() => void flush()}
-      />
-      {discussBlock !== null && !agentWithdrew ? (
-        <Text className="font-sans text-xs text-foreground-muted">{discussBlock}</Text>
-      ) : null}
-      {carriedNote !== null && props.replaces !== null ? (
-        <View className="flex-row">
-          <Button
-            label={`Use note from ${props.replaces.id}`}
-            accessibilityHint={`Adds the note you left on ${props.replaces.id} to this one`}
-            disabled={!usable}
-            onPress={() => {
-              const next = withCarriedNote(notes, carriedNote);
-              setPendingNotes(next);
-              edit({ notes: next });
-            }}
-          />
-        </View>
-      ) : null}
+      {body}
       <View className="flex-row flex-wrap items-center gap-2">
         {agentWithdrew ? null : (
           <>
@@ -543,28 +634,8 @@ function QuestionCard(props: {
                 onPress={() => void changeState("deferred")}
               />
             )}
-            <Button
-              label="Dismiss"
-              accessibilityLabel={`Dismiss ${question.id}`}
-              accessibilityHint="Closes it without answering; the agent is told with your next message"
-              disabled={!usable}
-              onPress={() => void changeState("withdrawn")}
-            />
-            <Button
-              label={discussing ? "Stop discussing" : "Discuss"}
-              accessibilityLabel={
-                discussing
-                  ? `Take the reference to ${question.id} out of the composer`
-                  : `Discuss ${question.id}`
-              }
-              accessibilityHint={
-                discussing
-                  ? undefined
-                  : "Puts a reference to this question in the composer to write about. It stays open."
-              }
-              disabled={!usable || !canUseComposer || (!discussing && discussBlock !== null)}
-              onPress={discussing ? stopDiscussing : discuss}
-            />
+            {dismissButton}
+            {discussButton}
           </>
         )}
         <View className="flex-1" />
@@ -578,11 +649,7 @@ function QuestionCard(props: {
           accessibilityHint={
             inComposer === "answer" ? undefined : "Adds the answer to your next message"
           }
-          tone={
-            inComposer !== "answer" && usable && canUseComposer && hasDraft
-              ? "primary"
-              : "secondary"
-          }
+          tone={inComposer !== "answer" && canAnswer ? "primary" : "secondary"}
           disabled={!usable || !canUseComposer || (inComposer !== "answer" && !hasDraft)}
           onPress={() =>
             inComposer === "answer"
@@ -591,13 +658,7 @@ function QuestionCard(props: {
           }
         />
       </View>
-      {!canAct ? (
-        <Text className="font-sans text-xs text-foreground-tertiary">
-          This connection cannot answer questions.
-        </Text>
-      ) : null}
-      <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} />
-      {errorNotice}
+      {footnotes}
     </View>
   );
 }

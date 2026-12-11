@@ -207,6 +207,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadQuestionHistory } from "./questions/ThreadQuestionHistory";
 import { ThreadQuestionPane } from "./questions/ThreadQuestionPane";
+import { ThreadQuestionQueue } from "./questions/ThreadQuestionQueue";
 import { ThreadQuestionsSheet } from "./questions/ThreadQuestionsSheet";
 import { ThreadQuestionsSync } from "./questions/ThreadQuestionsSync";
 import { useWorkspaceQuestionRows } from "./questions/useWorkspaceQuestionRows";
@@ -231,6 +232,7 @@ import {
   COMPOSER_COLLAPSED_CHROME,
   THREAD_COMPOSER_BOTTOM_GUTTER,
   ThreadComposer,
+  type ComposerSendHandle,
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
@@ -582,6 +584,13 @@ function ThreadDetailBody(
   );
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
+  const composerSendRef = useRef<ComposerSendHandle>(null);
+  const sendQuestionAnswers = async () => {
+    const composer = composerSendRef.current;
+    if (composer === null) return "The message box is not ready.";
+    if ((await composer.send()) !== null) return null;
+    return composerSendRef.current?.blockedReason ?? "The message did not send.";
+  };
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
   const openAgents = () => {
     Keyboard.dismiss();
@@ -2009,6 +2018,18 @@ function ThreadDetailBody(
                             onDone={onDone}
                           />
                         )}
+                        renderQuestionQueue={(questionId, controls) => (
+                          <ThreadQuestionQueue
+                            threadRef={questionThreadRef}
+                            workspaceRoot={props.threadCwd}
+                            composerActionsDisabled={props.queuedRunEdit !== null}
+                            startQuestionId={questionId}
+                            onSend={sendQuestionAnswers}
+                            onSent={controls.onDone}
+                            onShowOthers={controls.onBack}
+                            back={{ label: "Waiting and history", onPress: controls.onBack }}
+                          />
+                        )}
                         questionHistory={
                           <ThreadQuestionHistory
                             threadRef={props.selectedThreadDetailRef}
@@ -2024,6 +2045,7 @@ function ThreadDetailBody(
                         threadRef={props.selectedThreadDetailRef}
                         workspaceRoot={props.threadCwd}
                         composerActionsDisabled={props.queuedRunEdit !== null}
+                        onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
                       />
                     )}
@@ -2230,6 +2252,7 @@ function ThreadDetailBody(
                         }
                         onOpenAgents={openAgents}
                         editorRef={composerEditorRef}
+                        sendRef={composerSendRef}
                         placeholder={composerPlaceholder({
                           waitPlaceholder: props.sendWaitPlaceholder,
                           approval: props.activePendingApproval,

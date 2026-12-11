@@ -10,4 +10,6 @@ export interface SheetProps {
   readonly dismissDisabled?: boolean;
   /** False dismisses the sheet with its animation; `onClose` runs once it is gone. */
   readonly open?: boolean;
+  /** Opens at its tallest height only, so scrolling its content never resizes it. */
+  readonly fullHeight?: boolean;
 }

@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
+import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -23,6 +24,7 @@ const harness = vi.hoisted(() => ({
   },
   insert: vi.fn((_key: string, _content: unknown, _target: unknown) => true),
   setText: vi.fn((_key: string, _text: string) => {}),
+  update: vi.fn(async (_input: unknown): Promise<unknown> => undefined),
 }));
 
 vi.mock("react-native", () => ({
@@ -58,7 +60,7 @@ vi.mock("../../../components/ui/Notice", () => ({
   Notice: ({ message }: { message: string }) => <p>{message}</p>,
 }));
 vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
-vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => harness.update }));
 vi.mock("../../../state/thread-questions", () => ({
   threadQuestionDraft: { permissionAtom: () => null },
   threadQuestionUpdate: {},
@@ -88,7 +90,7 @@ vi.mock("../../../state/use-composer-drafts", () => ({
   setComposerDraftText: harness.setText,
 }));
 
-import { ThreadQuestionCard } from "./ThreadQuestionCard";
+import { ThreadQuestionCard, type QuestionCardActions } from "./ThreadQuestionCard";
 import { ThreadQuestionsSync } from "./ThreadQuestionsSync";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
@@ -131,7 +133,10 @@ function setup(input: {
   harness.setText.mockClear();
 }
 
-async function renderCard(composerActionsDisabled = false) {
+async function renderCard(
+  composerActionsDisabled = false,
+  extra: Partial<Parameters<typeof ThreadQuestionCard>[0]> = {},
+) {
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () =>
@@ -140,6 +145,7 @@ async function renderCard(composerActionsDisabled = false) {
         threadRef={threadRef}
         questionId="Q1"
         composerActionsDisabled={composerActionsDisabled}
+        {...extra}
       />,
     ),
   );
@@ -230,4 +236,33 @@ it("drops a saved reference to a closed question when the draft loads after its 
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it.each([
+  { outcome: "takes", result: AsyncResult.success(undefined), setAside: 1 },
+  { outcome: "refuses", result: AsyncResult.failure(new Error("offline")), setAside: 0 },
+])("lets a frame defer the question, moving on only when the server $outcome it", async (input) => {
+  setup({ canAct: true, draftText: null });
+  harness.update.mockReset();
+  harness.update.mockResolvedValue(input.result);
+  const onSetAside = vi.fn();
+  let actions: QuestionCardActions | undefined;
+  await using card = await renderCard(false, {
+    onSetAside,
+    frame: (body, next) => {
+      actions = next;
+      return <section>{body}</section>;
+    },
+  });
+  expect(card.button("Dismiss")).toBeDefined();
+  expect(card.button("Answer")).toBeUndefined();
+  expect(actions?.canAnswer).toBe(false);
+  expect(actions?.canDefer).toBe(true);
+  let deferred: boolean | undefined;
+  await act(async () => {
+    deferred = await actions?.defer();
+  });
+  expect(deferred).toBe(input.setAside === 1);
+  expect(harness.update.mock.calls[0]?.[0]).toMatchObject({ input: { id: "Q1", state: "deferred" } });
+  expect(onSetAside).toHaveBeenCalledTimes(input.setAside);
 });

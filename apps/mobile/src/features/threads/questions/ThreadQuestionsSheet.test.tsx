@@ -29,10 +29,16 @@ vi.mock("@legendapp/list/react-native", () => ({
 }));
 vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("react-native", () => ({
+  Pressable: (props: { children: ReactNode; onPress: () => void }) => (
+    <button type="button" onClick={props.onPress}>
+      {props.children}
+    </button>
+  ),
   ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -67,9 +73,33 @@ vi.mock("./ThreadQuestionCard", () => ({
   ),
 }));
 
+vi.mock("./ThreadQuestionQueue", () => ({
+  ThreadQuestionQueue: (props: {
+    startQuestionId?: string;
+    onSent: () => void;
+    onShowOthers: () => void;
+  }) => (
+    <div data-queue={props.startQuestionId ?? "first"}>
+      <button type="button" onClick={props.onSent}>
+        Send answers
+      </button>
+      <button type="button" onClick={props.onShowOthers}>
+        Show others
+      </button>
+    </div>
+  ),
+}));
+
 import { ThreadQuestionsSheet } from "./ThreadQuestionsSheet";
 
-async function renderSheet(onClose = () => {}) {
+const pressButton = (container: HTMLElement, label: string) =>
+  act(async () =>
+    [...container.querySelectorAll("button")]
+      .find((button) => button.textContent === label)
+      ?.click(),
+  );
+
+async function renderSheet(onClose = () => {}, startQuestionId?: string) {
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => {
@@ -78,12 +108,30 @@ async function renderSheet(onClose = () => {}) {
         threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") }}
         workspaceRoot={null}
         composerActionsDisabled={false}
+        {...(startQuestionId === undefined ? {} : { startQuestionId })}
+        onSend={async () => null}
         onClose={onClose}
       />,
     );
   });
   return { container, unmount: () => act(async () => root.unmount()) };
 }
+
+it("opens on the queue of open questions and closes once it sent", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
+  const onClose = vi.fn();
+  const { container, unmount } = await renderSheet(onClose, "Q1");
+  try {
+    expect(container.querySelector("[data-queue]")?.getAttribute("data-queue")).toBe("Q1");
+    expect(container.querySelector("[data-card]")).toBeNull();
+    await pressButton(container, "Send answers");
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await unmount();
+  }
+});
 
 it("lists waiting, deferred and closed questions in that order, newest closed first", async () => {
   harness.enabled = true;
@@ -98,6 +146,7 @@ it("lists waiting, deferred and closed questions in that order, newest closed fi
   };
   const { container, unmount } = await renderSheet();
   try {
+    await pressButton(container, "Show others");
     const order = [...container.querySelectorAll("[data-card]")].map((card) =>
       card.getAttribute("data-card"),
     );
@@ -108,13 +157,14 @@ it("lists waiting, deferred and closed questions in that order, newest closed fi
   }
 });
 
-it("closes once a card puts its answer or reference in the composer", async () => {
+it("closes once a card in the full list puts its answer or reference in the composer", async () => {
   harness.enabled = true;
   harness.error = null;
   harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
   const onClose = vi.fn();
   const { container, unmount } = await renderSheet(onClose);
   try {
+    await pressButton(container, "Show others");
     await act(async () => container.querySelector<HTMLElement>("[data-card]")?.click());
     expect(onClose).toHaveBeenCalledOnce();
   } finally {
@@ -135,6 +185,7 @@ it("leaves offscreen history cards to the list's render window", async () => {
   };
   const { container, unmount } = await renderSheet();
   try {
+    await pressButton(container, "Show others");
     const cards = [...container.querySelectorAll("[data-card]")].map((card) =>
       card.getAttribute("data-card"),
     );
