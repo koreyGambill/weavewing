@@ -170,6 +170,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     ) => Effect.Effect<ConnectionBlockedError | undefined>;
     readonly initialDisabled?: ReadonlyArray<EnvironmentId>;
     readonly directEndpoints?: ServerConfig["directEndpoints"];
+    readonly listError?: Persistence.ConnectionPersistenceError;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -188,9 +189,13 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const storedDisabled = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(options?.initialDisabled ?? []),
   );
+  const listError = options?.listError;
   const targetStore = Persistence.ConnectionTargetStore.of({
-    list: Ref.get(storedTargets),
-    listDisabled: Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids])),
+    list: listError === undefined ? Ref.get(storedTargets) : Effect.fail(listError),
+    listDisabled:
+      listError === undefined
+        ? Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids]))
+        : Effect.fail(listError),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: (registration, routes) =>
@@ -1230,6 +1235,27 @@ describe("EnvironmentRegistry", () => {
         expect(
           (yield* SubscriptionRef.get(registry.entries)).get(TARGET.environmentId)?.target,
         ).toEqual(TARGET);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("starts platform environments when saved connections cannot be read", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([TARGET], [], [], {
+        listError: new Persistence.ConnectionPersistenceError({
+          operation: "list-targets",
+          message: "catalog unreadable",
+        }),
+      });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePlatform([new PrimaryConnectionRegistration({ target: TARGET })]);
+        yield* awaitConnectionState(
+          registry,
+          TARGET.environmentId,
+          (state) => state.phase === "connected",
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );

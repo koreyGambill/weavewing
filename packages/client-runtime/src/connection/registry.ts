@@ -213,8 +213,18 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
-  const persistedTargets = yield* storage.list;
-  const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
+  // Saved connections must not gate platform environments such as the desktop's own backend.
+  const { persistedTargets, disabledIds } = yield* Effect.all({
+    persistedTargets: storage.list,
+    disabledIds: storage.listDisabled,
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Could not read saved connections; starting without them.", {
+        error,
+      }).pipe(Effect.as({ persistedTargets: [], disabledIds: [] })),
+    ),
+  );
+  const disabledEnvironmentIds = new Set(disabledIds);
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
     target: ConnectionTarget,
   ) {
