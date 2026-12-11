@@ -1973,15 +1973,19 @@ const make = Effect.gen(function* () {
       const {
         userChangedAt: _reported,
         discussedInMessageId: previous,
-        wokenAt: _woken,
+        wokenAt,
         ...stateChanged
       } = input.state === "deferred" ? next : withoutSnooze(next);
-      // The agent reopening a snoozed question wakes it; the user's own reopen keeps its card in
-      // place, and every other change of state ends a wake.
+      // The agent reopening a snoozed question wakes it. A card keeps its place through a
+      // re-snooze and the user's own reopen, and every other change of state ends a wake.
+      const keepsPlace =
+        input.state === "deferred" || (input.state === "open" && question.state === "deferred");
       const changed =
         by === "agent" && input.state === "open" && question.state === "deferred"
           ? { ...stateChanged, wokenAt: now }
-          : stateChanged;
+          : keepsPlace && wokenAt !== undefined
+            ? { ...stateChanged, wokenAt }
+            : stateChanged;
       // The agent reopening the user's answer is answering back, so the answer's message starts
       // a discussion; any other reopening, and every change of the user's own, ends one.
       // A defer keeps a discussion; an answer or withdrawal closes the question and ends it.

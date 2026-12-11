@@ -3196,68 +3196,76 @@ it.effect("stores a user's snooze with its note and clears it once the question 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("records when a snoozed question wakes, and drops it once it changes state again", () =>
-  Effect.gen(function* () {
-    const h = yield* harness();
-    yield* h.service.questionAsk({
-      threadId,
-      questions: [{ prompt: "A?" }, { prompt: "B?" }, { prompt: "C?" }],
-    });
-    yield* TestClock.setTime(DateTime.toEpochMillis(at));
-    const reopen = (by: "user" | "agent", id = "Q1") =>
-      h.writes
-        .questionUpdate({ threadId, id, state: "open" }, by)
-        .pipe(Effect.map((workspace) => workspace.questions.find((q) => q.id === id)!));
-    // The user's own reopen keeps the card where they clicked it, so it sets no wake time.
-    yield* snooze(h.writes, { until: "reopened" });
-    expect((yield* reopen("user")).wokenAt).toBeUndefined();
-    // The agent reopening a snoozed question wakes it; re-snoozing drops the wake time.
-    yield* snooze(h.writes, { until: "needed" });
-    expect((yield* reopen("agent")).wokenAt).toBe(DateTime.formatIso(at));
-    yield* snooze(h.writes, { until: "needed" });
-    expect((yield* h.service.get({ threadId })).questions[0]?.wokenAt).toBeUndefined();
-    yield* TestClock.adjust("1 minute");
-    expect((yield* reopen("agent")).wokenAt).toBe(
-      DateTime.formatIso(DateTime.add(at, { minutes: 1 })),
-    );
-    const answered = yield* h.writes.questionUpdate(
-      { threadId, id: "Q1", state: "answered", answer: { notes: "Yes" } },
-      "agent",
-    );
-    expect(answered.questions[0]?.wokenAt).toBeUndefined();
-    // Reopening an answer is not a wake.
-    expect((yield* reopen("agent")).wokenAt).toBeUndefined();
-    // Withdrawing a woken question drops its wake time.
-    yield* snooze(h.writes, { until: "needed" }, "Q1");
-    expect((yield* reopen("agent", "Q1")).wokenAt).toBeDefined();
-    expect(
-      (yield* h.writes.questionUpdate({ threadId, id: "Q1", state: "withdrawn" }, "user"))
-        .questions[0]?.wokenAt,
-    ).toBeUndefined();
-    // A user's delivered answer drops the wake time too.
-    yield* snooze(h.writes, { until: "needed" }, "Q2");
-    expect((yield* reopen("agent", "Q2")).wokenAt).toBeDefined();
-    const drafted = yield* h.writes.questionDraft({
-      threadId,
-      answers: { Q2: { chosenOptionIds: [], notes: "Ship it" } },
-    });
-    const revision = drafted.questions[1]!.answer!.draftRevision!;
-    h.messages.push(userMessage("m-woken", [answerRecord("Q2", revision, "", "Ship it")]));
-    h.threadRuns.push(threadRun("r-woken", "m-woken", "running"));
-    h.acceptTurn("r-woken");
-    const delivered = (yield* h.service.get({ threadId })).questions[1];
-    expect(delivered?.state).toBe("answered");
-    expect(delivered?.wokenAt).toBeUndefined();
-    // Replacing a woken question drops its wake time.
-    yield* snooze(h.writes, { until: "needed" }, "Q3");
-    expect((yield* reopen("agent", "Q3")).wokenAt).toBeDefined();
-    const replaced = yield* h.service.questionAsk({
-      threadId,
-      questions: [{ prompt: "C2?", replaces: "Q3" }],
-    });
-    expect(replaced.questions[2]?.state).toBe("replaced");
-    expect(replaced.questions[2]?.wokenAt).toBeUndefined();
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+it.effect(
+  "records when a snoozed question wakes, keeps it through a re-snooze or the user's reopen, and drops it on any other change",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [{ prompt: "A?" }, { prompt: "B?" }, { prompt: "C?" }],
+      });
+      yield* TestClock.setTime(DateTime.toEpochMillis(at));
+      const reopen = (by: "user" | "agent", id = "Q1") =>
+        h.writes
+          .questionUpdate({ threadId, id, state: "open" }, by)
+          .pipe(Effect.map((workspace) => workspace.questions.find((q) => q.id === id)!));
+      // The user's own reopen keeps the card where they clicked it, so it sets no wake time.
+      yield* snooze(h.writes, { until: "reopened" });
+      expect((yield* reopen("user")).wokenAt).toBeUndefined();
+      // The agent reopening a snoozed question wakes it; re-snoozing it and the user reopening it
+      // keep the wake time, so its card stays where it woke.
+      yield* snooze(h.writes, { until: "needed" });
+      expect((yield* reopen("agent")).wokenAt).toBe(DateTime.formatIso(at));
+      yield* TestClock.adjust("1 minute");
+      yield* snooze(h.writes, { until: "needed" });
+      expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+        state: "deferred",
+        wokenAt: DateTime.formatIso(at),
+      });
+      expect((yield* reopen("user")).wokenAt).toBe(DateTime.formatIso(at));
+      yield* snooze(h.writes, { until: "needed" });
+      expect((yield* reopen("agent")).wokenAt).toBe(
+        DateTime.formatIso(DateTime.add(at, { minutes: 1 })),
+      );
+      const answered = yield* h.writes.questionUpdate(
+        { threadId, id: "Q1", state: "answered", answer: { notes: "Yes" } },
+        "agent",
+      );
+      expect(answered.questions[0]?.wokenAt).toBeUndefined();
+      // Reopening an answer is not a wake.
+      expect((yield* reopen("agent")).wokenAt).toBeUndefined();
+      // Withdrawing a woken question drops its wake time.
+      yield* snooze(h.writes, { until: "needed" }, "Q1");
+      expect((yield* reopen("agent", "Q1")).wokenAt).toBeDefined();
+      expect(
+        (yield* h.writes.questionUpdate({ threadId, id: "Q1", state: "withdrawn" }, "user"))
+          .questions[0]?.wokenAt,
+      ).toBeUndefined();
+      // A user's delivered answer drops the wake time too.
+      yield* snooze(h.writes, { until: "needed" }, "Q2");
+      expect((yield* reopen("agent", "Q2")).wokenAt).toBeDefined();
+      const drafted = yield* h.writes.questionDraft({
+        threadId,
+        answers: { Q2: { chosenOptionIds: [], notes: "Ship it" } },
+      });
+      const revision = drafted.questions[1]!.answer!.draftRevision!;
+      h.messages.push(userMessage("m-woken", [answerRecord("Q2", revision, "", "Ship it")]));
+      h.threadRuns.push(threadRun("r-woken", "m-woken", "running"));
+      h.acceptTurn("r-woken");
+      const delivered = (yield* h.service.get({ threadId })).questions[1];
+      expect(delivered?.state).toBe("answered");
+      expect(delivered?.wokenAt).toBeUndefined();
+      // Replacing a woken question drops its wake time.
+      yield* snooze(h.writes, { until: "needed" }, "Q3");
+      expect((yield* reopen("agent", "Q3")).wokenAt).toBeDefined();
+      const replaced = yield* h.service.questionAsk({
+        threadId,
+        questions: [{ prompt: "C2?", replaces: "Q3" }],
+      });
+      expect(replaced.questions[2]?.state).toBe("replaced");
+      expect(replaced.questions[2]?.wokenAt).toBeUndefined();
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(

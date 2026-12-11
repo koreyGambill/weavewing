@@ -933,7 +933,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const wokenQuestionAt = new Map(
     (questionsWorkspace?.questions ?? []).flatMap((question) =>
-      question.state === "open" && question.wokenAt !== undefined
+      // A woken card snoozed again stays where it woke.
+      (question.state === "open" || question.state === "deferred") && question.wokenAt !== undefined
         ? [[question.id, question.wokenAt] as const]
         : [],
     ),

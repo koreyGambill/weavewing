@@ -3731,6 +3731,69 @@ describe("question cards of a turn", () => {
     expect(pulsing(reopened.container)).toBe(false);
   });
 
+  it("keeps a woken card in place when snoozed again and on reload, moving it on its next wake", async () => {
+    const laterRunId = RunId.make("run-later");
+    const lastRunId = RunId.make("run-last");
+    const later = "2026-03-17T19:20:00.000Z";
+    const last = "2026-03-17T19:40:00.000Z";
+    const threeTurns = [
+      ...entries("The nightly build runs cold."),
+      message("Now tidy the logs", { runId: laterRunId, createdAt: later }, "ask-later"),
+      message("Logs tidied.", { role: "assistant", runId: laterRunId, createdAt: later }, "later"),
+      message("Now bump the deps", { runId: lastRunId, createdAt: last }, "ask-last"),
+      message("Deps bumped.", { role: "assistant", runId: lastRunId, createdAt: last }, "last"),
+    ];
+    const lastEnded = {
+      isWorking: false,
+      latestRun: { runId: lastRunId, status: "completed", startedAt: last, completedAt: last },
+    } as const;
+    const order = (container: HTMLElement) =>
+      [...container.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
+        .map((row) => row.dataset.timelineRowId)
+        .filter(
+          (id) =>
+            id === "questions-q1" ||
+            id === "entry-reply" ||
+            id === "entry-later" ||
+            id === "entry-last",
+        );
+    const belowLater = ["entry-reply", "entry-later", "questions-q1", "entry-last"];
+    const woken = { ...askedQuestion, wokenAt: "2026-03-17T19:30:00.000Z" };
+    setup({ questions: [woken] });
+    const props = baseProps();
+    const timeline = () => (
+      <MessagesTimeline {...props} {...lastEnded} timelineEntries={[...threeTurns]} />
+    );
+    await using screen = await renderElement(timeline());
+    await vi.waitFor(() => expect(order(screen.container)).toEqual(belowLater));
+
+    const snoozedAgain: ThreadQuestion = {
+      ...woken,
+      state: "deferred",
+      snooze: { wake: { until: "needed" }, since: "2026-03-17T19:35:00.000Z" },
+    };
+    setup({ questions: [snoozedAgain] });
+    await screen.rerender(timeline());
+    expect(order(screen.container)).toEqual(belowLater);
+    expect(pulsing(screen.container)).toBe(false);
+
+    await using reloaded = await renderTimeline(threeTurns, lastEnded);
+    await vi.waitFor(() => expect(order(reloaded.container)).toEqual(belowLater));
+    expect(pulsing(reloaded.container)).toBe(false);
+
+    setup({ questions: [{ ...woken, wokenAt: "2026-03-17T19:50:00.000Z" }] });
+    await screen.rerender(timeline());
+    await vi.waitFor(() =>
+      expect(order(screen.container)).toEqual([
+        "entry-reply",
+        "entry-later",
+        "entry-last",
+        "questions-q1",
+      ]),
+    );
+    expect(pulsing(screen.container)).toBe(true);
+  });
+
   it("opens an ended turn with its cards below the reply and no pulse", async () => {
     setup({ questions: [askedQuestion] });
     await using screen = await renderTimeline(entries("The nightly build runs cold."), ended);
