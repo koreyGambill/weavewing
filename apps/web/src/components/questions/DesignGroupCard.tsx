@@ -17,6 +17,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   Columns3Icon,
+  ListIcon,
   ThumbsUpIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -26,6 +27,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { DiscoveryList, DiscoveryListRow } from "../ui/discovery-list";
 import {
   type DesignOptionView,
   designChoicePicked,
@@ -78,6 +80,7 @@ export function DesignGroupCard({
   const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
   const [viewed, setViewed] = useState<Readonly<Record<string, string>>>({});
   const [comparing, setComparing] = useState(false);
+  const [overview, setOverview] = useState(false);
   const [adding, setAdding] = useState(false);
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
@@ -100,6 +103,11 @@ export function DesignGroupCard({
     });
     setAdding(false);
     if (added) onQueued?.(true);
+  };
+
+  const goTo = (index: number) => {
+    setStepIndex(index);
+    setOverview(false);
   };
 
   const renderOptions = (slot: QuestionOptionsSlot) =>
@@ -158,7 +166,7 @@ export function DesignGroupCard({
             variant="contrast-outline"
             aria-label="Previous choice"
             disabled={step.previous === null}
-            onClick={() => step.previous !== null && setStepIndex(step.previous)}
+            onClick={() => step.previous !== null && goTo(step.previous)}
           >
             <ChevronLeftIcon />
           </Button>
@@ -170,7 +178,7 @@ export function DesignGroupCard({
             variant="contrast-outline"
             aria-label="Next choice"
             disabled={step.next === null}
-            onClick={() => step.next !== null && setStepIndex(step.next)}
+            onClick={() => step.next !== null && goTo(step.next)}
           >
             <ChevronRightIcon />
           </Button>
@@ -184,7 +192,7 @@ export function DesignGroupCard({
                     variant={index === step.index ? "secondary" : "ghost"}
                     aria-current={index === step.index ? "step" : undefined}
                     aria-label={`Choice ${index + 1}: ${question.prompt}${picked ? ", picked" : ""}`}
-                    onClick={() => setStepIndex(index)}
+                    onClick={() => goTo(index)}
                   >
                     <span className="tabular-nums">{index + 1}</span>
                     {picked ? <CheckIcon aria-hidden /> : null}
@@ -193,9 +201,35 @@ export function DesignGroupCard({
               );
             })}
           </ol>
+          <span className="ms-auto">
+            <HelpButton
+              help={
+                overview
+                  ? "Back to one choice at a time."
+                  : "See every choice and its pick in a list."
+              }
+              variant={overview ? "secondary" : "ghost"}
+              aria-pressed={overview}
+              onClick={() => setOverview(!overview)}
+            >
+              <ListIcon aria-hidden />
+              All choices
+            </HelpButton>
+          </span>
         </nav>
       ) : null}
-      {current === undefined ? null : (
+      {overview && questions.length > 1 ? (
+        <DiscoveryList>
+          {questions.map((question, index) => (
+            <DesignChoiceRow
+              key={question.id}
+              question={question}
+              threadRef={threadRef}
+              onOpen={() => goTo(index)}
+            />
+          ))}
+        </DiscoveryList>
+      ) : current === undefined ? null : (
         <ThreadQuestionCard
           key={current.id}
           question={current}
@@ -208,6 +242,52 @@ export function DesignGroupCard({
         />
       )}
     </ThreadCard>
+  );
+}
+
+/** One choice in the overview: its question, its pick, and the picked option's mock in small. */
+function DesignChoiceRow({
+  question,
+  threadRef,
+  onOpen,
+}: {
+  readonly question: ThreadQuestion;
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpen: () => void;
+}) {
+  const chosen = question.answer?.chosenOptionIds ?? [];
+  const picked = designOptions(question).filter((option) => chosen.includes(option.id));
+  const mock = picked.find((option) => option.mockAttachmentId !== null);
+  return (
+    <DiscoveryListRow
+      onClick={onOpen}
+      icon={
+        // Inert and click-through so the row stays one button and the mock is only a picture.
+        <span
+          inert
+          aria-hidden
+          className="pointer-events-none relative h-14 w-20 shrink-0 overflow-hidden rounded-md border border-border bg-muted"
+        >
+          {mock?.mockAttachmentId != null ? (
+            <span className="absolute start-0 top-0 w-[400px] origin-top-left scale-20">
+              <HtmlRenderFrame
+                environmentId={threadRef.environmentId}
+                threadRef={threadRef}
+                htmlRender={{
+                  attachmentId: mock.mockAttachmentId,
+                  title: `Mock: ${mock.title}`,
+                  height: MOCK_INITIAL_HEIGHT,
+                }}
+              />
+            </span>
+          ) : null}
+        </span>
+      }
+      title={question.prompt}
+      description={
+        picked.length > 0 ? picked.map((option) => option.title).join(", ") : "Not picked"
+      }
+    />
   );
 }
 

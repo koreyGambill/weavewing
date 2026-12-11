@@ -257,3 +257,61 @@ it("offers Compare only for a choice with two or more options and room for two c
     .element(narrow.getByRole("button", { name: "Compare", includeHidden: true }))
     .not.toBeVisible();
 });
+
+it("lists every choice with its pick in All choices, and a row opens that choice", async () => {
+  resetServer([
+    {
+      ...choice("Q1", "How should sections sit?"),
+      answer: {
+        chosenOptionIds: ["scroll"],
+        notes: "",
+        submittedAt: null,
+        draftRevision: 1,
+      } as ThreadQuestion["answer"],
+    },
+    choice("Q2", "Where do actions go?"),
+  ]);
+  await using screen = await render(<LiveCard />, { router: false });
+
+  await expect.element(screen.getByText("Choice 2 of 2")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "All choices" }));
+  await expect
+    .element(screen.getByRole("button", { name: "All choices" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(screen.getByRole("button", { name: /How should sections sit\?\s*One scroll/ }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Where do actions go\?\s*Not picked/ }))
+    .toBeVisible();
+  // Only the picked choice has a mock thumbnail, and it is the picked option's.
+  await expect
+    .element(screen.getByTestId("mock-frame"))
+    .toHaveAttribute("data-attachment", "thread-1-scroll-html");
+  await expect.element(screen.getByRole("tab", { name: /Tabs/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Answer G1" })).toBeVisible();
+
+  await userEvent.click(
+    screen.getByRole("button", { name: /How should sections sit\?\s*One scroll/ }),
+  );
+  await expect.element(screen.getByText("Choice 1 of 2")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Pick One scroll" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(screen.getByRole("button", { name: "All choices" }))
+    .toHaveAttribute("aria-pressed", "false");
+});
+
+it("offers All choices only for a group with two or more choices", async () => {
+  resetServer([choice("Q1", "How should sections sit?"), choice("Q2", "Where do actions go?")]);
+  {
+    await using two = await render(<LiveCard />, { router: false });
+    await expect.element(two.getByRole("button", { name: "All choices" })).toBeVisible();
+  }
+
+  resetServer([choice("Q1", "How should sections sit?")]);
+  await using screen = await render(<LiveCard />, { router: false });
+  await expect.element(screen.getByRole("button", { name: "Pick Tabs" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "All choices" })).not.toBeInTheDocument();
+});
