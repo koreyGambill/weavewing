@@ -1613,6 +1613,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetThreadCost,
       staleTimeMs: 60_000,
     }),
+    appSpend: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:app-spend",
+      tag: WS_METHODS.serverGetAppSpend,
+      staleTimeMs: 60_000,
+    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,

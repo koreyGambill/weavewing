@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type AppSpend,
   AuthDiagnosticsReadScope,
   AuthProvidersManageScope,
   USAGE_CONTRACT_VERSION,
@@ -87,6 +88,59 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
     return statuses;
   }).pipe(Atom.withLabel(`web-usage:window:${windowKey}`)),
 );
+
+const appSpendByWindowAtom = Atom.family((windowKey: string) =>
+  Atom.make((get) => {
+    const { sinceDay, untilDay, timeZone, sinceTime, untilTime } = JSON.parse(
+      windowKey,
+    ) as UsageSummaryInput;
+    const spends: { readonly environmentId: EnvironmentId; readonly spend: AppSpend | null }[] = [];
+    for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+      const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+      const access = resolveUsageAccess({
+        connectionPhase: presentation.connection.phase,
+        session: AsyncResult.getOrElse(sessionResult, () => null),
+        hasSessionError: sessionResult._tag === "Failure",
+      });
+      if (!access.canReadDiagnostics) continue;
+      const result = get(
+        serverEnvironment.appSpend({
+          environmentId,
+          input: {
+            sinceDay,
+            untilDay,
+            timeZone,
+            ...(sinceTime === undefined || untilTime === undefined ? {} : { sinceTime, untilTime }),
+          },
+        }),
+      );
+      spends.push({ environmentId, spend: AsyncResult.getOrElse(result, () => null) });
+    }
+    return spends;
+  }).pipe(Atom.withLabel(`web-usage:app-spend:${windowKey}`)),
+);
+
+/**
+ * Spend on turns each selected environment's server ran in the window, from its own turn ledger.
+ * Null until a selected environment answers.
+ */
+export function useAppSpend(
+  input: UsageSummaryInput,
+  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+): readonly AppSpend[] | null {
+  const windowKey = JSON.stringify({
+    sinceDay: input.sinceDay,
+    untilDay: input.untilDay,
+    timeZone: input.timeZone,
+    sinceTime: input.sinceTime,
+    untilTime: input.untilTime,
+  });
+  const answered = useAtomValue(appSpendByWindowAtom(windowKey)).flatMap(
+    ({ environmentId, spend }) =>
+      spend !== null && (selectedEnvironmentIds?.has(environmentId) ?? true) ? [spend] : [],
+  );
+  return answered.length === 0 ? null : answered;
+}
 
 export interface UsageView {
   readonly merged: MergedUsage;

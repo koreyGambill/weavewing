@@ -274,6 +274,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import { readAppSpend } from "./usage/appSpend.ts";
 import { readThreadCost } from "./usage/threadCost.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -2904,6 +2905,11 @@ export const layerWsRpc = (
             Effect.provideService(SqlClient.SqlClient, sql),
             Effect.provideService(UsageService.UsageService, usage),
             Effect.orDie,
+          ),
+        [WS_METHODS.serverGetAppSpend]: (input) =>
+          readAppSpend(input).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.provideService(UsageService.UsageService, usage),
           ),
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

@@ -12276,7 +12276,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 cacheReadInputTokens: 0,
                 cacheCreationInputTokens: 0,
                 webSearchRequests: 0,
-                costUSD: 0,
+                costUSD: 0.0125,
                 contextWindow: 200_000,
                 maxOutputTokens: 32_000,
               },
@@ -12321,6 +12321,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             cachedInputTokens: 0,
             cacheCreationTokens: 0,
             otherUsage: { inputTokens: 0, outputTokens: 0 },
+            reportedCostUsd: 0.0125,
           });
         }
       }).pipe(

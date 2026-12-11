@@ -198,6 +198,37 @@ export const ThreadCost = Schema.Struct({
 });
 export type ThreadCost = typeof ThreadCost.Type;
 
+export const AppSpendInput = Schema.Struct({
+  sinceDay: UsageDay,
+  untilDay: UsageDay,
+  /** IANA zone the days are counted in. */
+  timeZone: TrimmedNonEmptyString,
+  /** Both set: only turns completed in [sinceTime, untilTime) count. */
+  sinceTime: Schema.optional(TrimmedNonEmptyString),
+  untilTime: Schema.optional(TrimmedNonEmptyString),
+});
+export type AppSpendInput = typeof AppSpendInput.Type;
+
+/**
+ * One provider's spend on one day for turns this server ran. The provider's own cost figure
+ * counts where a turn reported one; other turns are priced from their tokens at list price.
+ */
+export const AppSpendDay = Schema.Struct({
+  provider: UsageProviderKind,
+  day: UsageDay,
+  /** Null when no turn on the day has a reported cost or a known rate. */
+  costUsd: Schema.NullOr(Schema.Number),
+  tokens: NonNegativeInt,
+  /** Tokens from turns with neither a reported cost nor a known rate, left out of `costUsd`. */
+  unpricedTokens: NonNegativeInt,
+});
+export type AppSpendDay = typeof AppSpendDay.Type;
+
+export const AppSpend = Schema.Struct({
+  days: ForwardCompatibleArray(AppSpendDay),
+});
+export type AppSpend = typeof AppSpend.Type;
+
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {
   reason: Schema.Literals(["scanFailed", "invalidWindow"]),
   detail: TrimmedNonEmptyString,

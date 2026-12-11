@@ -60,6 +60,18 @@ saved totals first, then updates them when Cursor's API responds.
 If recent work is missing or a new model shows no cost, refresh to rescan session history and
 update model pricing.
 
+## See spend through Weave
+
+On web and desktop, **Usage → Cost** also shows **Spend through this app**: an estimate per
+provider, and per day for periods longer than 24 hours, for the turns each selected server ran.
+It is estimated from token counts at list price and is not your bill; subscription usage is not
+charged this way. Work you ran outside Weave or on another server is not included, unlike the
+history-based cost above. Claude Code turns use the cost Claude Code reports for the turn,
+which includes subagents. Other turns, and Claude Code turns recorded before this figure
+existed, are priced from their token counts with the same model prices as the rest of Usage,
+including your custom prices. Models without a known price show as **Unpriced**; Antigravity
+turns record no model, so they always do. Mobile does not show this figure yet.
+
 ## Set custom model prices
 
 On web or desktop, open the environment dropdown on **Usage**, then choose **Model prices** to add,

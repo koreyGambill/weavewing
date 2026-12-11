@@ -222,6 +222,41 @@ describe("billable native turn usage", () => {
     expect(claudeModelLedger({})).toBeUndefined();
   });
 
+  it("measures Claude's reported cost as ledger growth, unknown when a model reports none", () => {
+    const ledger = (sonnetCost: number, haikuCost?: number) =>
+      claudeModelLedger({
+        "claude-sonnet-4-6": { inputTokens: 100, outputTokens: 10, costUSD: sonnetCost },
+        "claude-haiku-4-5": { inputTokens: 50, outputTokens: 5, costUSD: haikuCost },
+      });
+    expect(claudeLedgerDelta(new Map(), ledger(0.04, 0.01))?.costUsd).toBeCloseTo(0.05);
+    expect(claudeLedgerDelta(ledger(0.04, 0.01), ledger(0.07, 0.02))?.costUsd).toBeCloseTo(0.04);
+    expect(claudeLedgerDelta(ledger(0.04, 0.01), ledger(0.07))?.costUsd).toBeUndefined();
+    expect(claudeLedgerDelta(ledger(0.04, 0.01), ledger(0.03, 0.01))?.costUsd).toBeUndefined();
+  });
+
+  it("stores the turn's ledger cost on every usage status", () => {
+    const ledger = { inputTokens: 0, outputTokens: 0, costUsd: 0.25 };
+    expect(
+      normalizeClaudeTurnTokenUsage(
+        { subtype: "success", usage: { input_tokens: 5, output_tokens: 3 } },
+        false,
+        "completed",
+        [],
+        { ledger: { ...ledger, inputTokens: 5, outputTokens: 3 } },
+      ),
+    ).toMatchObject({ usageStatus: "complete", reportedCostUsd: 0.25 });
+    expect(normalizeClaudeTurnTokenUsage(undefined, false, "failed", [], { ledger })).toMatchObject(
+      { usageStatus: "unavailable", reportedCostUsd: 0.25 },
+    );
+    expect(
+      normalizeClaudeTurnTokenUsage(
+        { subtype: "success", usage: { input_tokens: 5, output_tokens: 3 } },
+        false,
+        "completed",
+      ),
+    ).not.toHaveProperty("reportedCostUsd");
+  });
+
   it("adds Claude steering segments to the final measured result once", () => {
     expect(
       normalizeClaudeTurnTokenUsage(

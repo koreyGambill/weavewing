@@ -68,6 +68,10 @@ const TurnTokenUsageCommonFields = {
   otherUsage: Schema.optional(
     Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
   ),
+  // The provider's own list-price figure for all of the turn's model work, `otherUsage` included.
+  reportedCostUsd: Schema.optional(
+    Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+  ),
 };
 export const TurnTokenUsage = Schema.Union([
   Schema.Struct({

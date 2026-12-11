@@ -493,6 +493,8 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import {
+  AppSpend,
+  AppSpendInput,
   ThreadCost,
   ThreadCostInput,
   UsagePricing,
@@ -822,6 +824,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetThreadCost: "server.getThreadCost",
+  serverGetAppSpend: "server.getAppSpend",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksSubscribeSummaries: "scheduledTasks.subscribeSummaries",
@@ -1336,6 +1339,12 @@ const WsServerGetThreadCostRpc = Rpc.make(WS_METHODS.serverGetThreadCost, {
   payload: ThreadCostInput,
   success: ThreadCost,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetAppSpendRpc = Rpc.make(WS_METHODS.serverGetAppSpend, {
+  payload: AppSpendInput,
+  success: AppSpend,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -2996,6 +3005,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetThreadCostRpc,
+  WsServerGetAppSpendRpc,
   WsServerSignalProcessRpc,
   WsNotificationsSubscribeRpc,
   WsNotificationsUpdateRpc,

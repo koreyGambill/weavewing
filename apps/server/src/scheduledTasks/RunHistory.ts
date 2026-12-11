@@ -278,17 +278,22 @@ export interface RunUsage {
 
 const sum = (total: number | null, add: number) => (total ?? 0) + add;
 
-const pricedRecord = (model: string, totals: PricedRecord["totals"]): PricedRecord => ({
+const pricedRecord = (
+  model: string,
+  totals: PricedRecord["totals"],
+  reportedCostUsd: number | null = null,
+): PricedRecord => ({
   model,
   totals,
   speed: "standard",
-  reportedCostUsd: null,
+  reportedCostUsd,
 });
 
 /**
  * One provider turn's main-agent tokens and record, and its `otherUsage` (native subagents,
  * compaction). The ledger gives `otherUsage` neither a cache split nor a model, so its record takes
- * the turn's main cache shares and `otherModel`, else the main model: an estimate.
+ * the turn's main cache shares and `otherModel`, else the main model: an estimate. A cost the
+ * provider reported covers both, so it rides on the main record and `otherUsage` gets no record.
  */
 export function turnUsage(
   usage: TurnTokenUsage,
@@ -302,16 +307,21 @@ export function turnUsage(
   const cached = usage.cachedInputTokens ?? 0;
   const cacheCreation = usage.cacheCreationTokens ?? 0;
   const model = usage.models?.[0] ?? turnModel;
+  const reported = usage.reportedCostUsd ?? null;
   const record =
     model === null
       ? null
-      : pricedRecord(model, {
-          uncachedInputTokens: Math.max(0, input - cached - cacheCreation),
-          cachedInputTokens: cached,
-          cacheCreationTokens: cacheCreation,
-          outputTokens: output,
-          reasoningTokens: usage.reasoningTokens ?? 0,
-        });
+      : pricedRecord(
+          model,
+          {
+            uncachedInputTokens: Math.max(0, input - cached - cacheCreation),
+            cachedInputTokens: cached,
+            cacheCreationTokens: cacheCreation,
+            outputTokens: output,
+            reasoningTokens: usage.reasoningTokens ?? 0,
+          },
+          reported,
+        );
   const other = usage.otherUsage;
   const otherRecordModel = otherModel ?? model;
   const otherCached =
@@ -325,7 +335,7 @@ export function turnUsage(
     record,
     otherTokens: other === undefined ? null : other.inputTokens + other.outputTokens,
     otherRecord:
-      other === undefined || otherRecordModel === null
+      other === undefined || otherRecordModel === null || reported !== null
         ? null
         : pricedRecord(otherRecordModel, {
             uncachedInputTokens: Math.max(0, other.inputTokens - otherCached - otherCacheCreation),

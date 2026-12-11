@@ -78,6 +78,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { AppSpendSection } from "./AppSpendSection";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -802,6 +803,16 @@ function UsageOverview({
           />
         </div>
       </section>
+
+      {metric === "cost" ? (
+        <AppSpendSection
+          window={shownWindow}
+          selectedEnvironments={selectedEnvironments}
+          hiddenProviders={hiddenProviders}
+          days={days}
+          hour12={hour12}
+        />
+      ) : null}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium text-foreground">Totals</h2>
