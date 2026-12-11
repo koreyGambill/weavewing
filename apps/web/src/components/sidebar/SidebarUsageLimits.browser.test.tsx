@@ -230,6 +230,51 @@ it("hides the meters whole when the footer is too narrow for them, and shows the
   await expect.element(screen.getByRole("button", { name: /^Usage limits:/ })).toBeVisible();
 });
 
+it("reorders accounts from the Usage panel and the sidebar follows the saved order", async () => {
+  setup();
+  localStorage.setItem(
+    SIDEBAR_USAGE_PINS_KEY,
+    JSON.stringify({ pinned: ["fixture:codex", "fixture:cursor"] }),
+  );
+  {
+    await using screen = await render(<Fixture />);
+    await expect.element(screen.getByRole("button", { name: "Move Codex up" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Move Cursor up" }));
+    await userEvent.click(screen.getByRole("button", { name: "Move Cursor up" }));
+    await vi.waitFor(() =>
+      expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
+        "critical",
+        "ok",
+      ]),
+    );
+    const list = screen.getByRole("list", { name: "Sidebar meter order" }).element();
+    expect(
+      [...list.querySelectorAll<HTMLElement>("[data-usage-account]")].map(
+        (row) => row.dataset.usageAccount,
+      ),
+    ).toEqual(["fixture:cursor", "fixture:codex", "fixture:claudeAgent", "fixture:opencode"]);
+    await expect.element(screen.getByRole("button", { name: "Move Cursor up" })).toBeDisabled();
+  }
+  {
+    await using screen = await render(<Fixture />);
+    expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
+      "critical",
+      "ok",
+    ]);
+    // The keyboard drag handle moves an account too.
+    screen.getByRole("button", { name: "Drag Codex" }).element().focus();
+    await userEvent.keyboard(" ");
+    await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() =>
+      expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
+        "ok",
+        "critical",
+      ]),
+    );
+  }
+});
+
 it("opens the Usage panel on click and on Enter", async () => {
   setup();
   await using screen = await render(<Fixture />);

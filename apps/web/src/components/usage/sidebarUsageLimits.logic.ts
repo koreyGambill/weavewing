@@ -62,11 +62,17 @@ export function limitAccountLabel(account: LimitAccount): string {
   return account.email ? `${provider} (${accountInitials(account.email)})` : provider;
 }
 
-/** `null` means the user never chose, so every account shows, as the per-account circles did. */
-export type SidebarUsagePins = { readonly pinned: ReadonlyArray<string> } | null;
+/**
+ * The sidebar meter choices. `null`, or no `pinned` list, means the user never chose which accounts
+ * show, so every account does. No `order` keeps the accounts' own order.
+ */
+export type SidebarUsagePins = {
+  readonly pinned?: ReadonlyArray<string> | undefined;
+  readonly order?: ReadonlyArray<string> | undefined;
+} | null;
 
 export function isPinned(pins: SidebarUsagePins, key: string): boolean {
-  return pins === null || pins.pinned.includes(key);
+  return pins?.pinned === undefined || pins.pinned.includes(key);
 }
 
 /** The first choice fixes the default set, so later accounts are added only when pinned. */
@@ -77,6 +83,36 @@ export function togglePin(
 ): NonNullable<SidebarUsagePins> {
   const current = pins?.pinned ?? accounts.map((account) => account.key);
   return {
+    ...pins,
     pinned: current.includes(key) ? current.filter((pinned) => pinned !== key) : [...current, key],
   };
+}
+
+/** Accounts in the user's order; accounts the order does not name follow in their own order. */
+export function orderAccounts<Account extends { readonly key: string }>(
+  pins: SidebarUsagePins,
+  accounts: ReadonlyArray<Account>,
+): ReadonlyArray<Account> {
+  const order = pins?.order;
+  if (!order?.length) return accounts;
+  const rank = (account: Account) => {
+    const at = order.indexOf(account.key);
+    return at === -1 ? order.length : at;
+  };
+  return accounts.toSorted((left, right) => rank(left) - rank(right));
+}
+
+/** Moves one account to another's place in the displayed order, as a drop or a step does. */
+export function moveAccount(
+  pins: SidebarUsagePins,
+  accounts: ReadonlyArray<LimitAccount>,
+  key: string,
+  toIndex: number,
+): NonNullable<SidebarUsagePins> {
+  const keys = orderAccounts(pins, accounts).map((account) => account.key);
+  const from = keys.indexOf(key);
+  if (from === -1 || toIndex < 0 || toIndex >= keys.length) return { ...pins };
+  keys.splice(from, 1);
+  keys.splice(toIndex, 0, key);
+  return { ...pins, order: keys };
 }

@@ -21,6 +21,7 @@ import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview
 import {
   isPinned,
   limitAccountLabel,
+  orderAccounts,
   sidebarLimitReading,
   type SidebarLimitLevel,
 } from "../usage/sidebarUsageLimits.logic";
@@ -183,7 +184,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
   const accounts = useSidebarLimitAccounts();
   const [slotRef, fits] = useMetersFit();
   const [pins] = useSidebarUsagePins();
-  const pinned = accounts.filter((account) => isPinned(pins, account.key));
+  const pinned = orderAccounts(pins, accounts).filter((account) => isPinned(pins, account.key));
   if (pinned.length === 0) return null;
 
   const openUsage = () => {

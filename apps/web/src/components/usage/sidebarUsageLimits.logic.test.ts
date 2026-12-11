@@ -12,7 +12,14 @@ import {
 } from "@weave/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
 
-import { isPinned, limitLevel, sidebarLimitReading, togglePin } from "./sidebarUsageLimits.logic";
+import {
+  isPinned,
+  limitLevel,
+  moveAccount,
+  orderAccounts,
+  sidebarLimitReading,
+  togglePin,
+} from "./sidebarUsageLimits.logic";
 
 const checkedAt = "2026-11-19T15:00:00Z";
 const session: ServerProviderUsageWindow = {
@@ -76,6 +83,28 @@ it("pins every account until the first choice, then only the chosen ones", () =>
   expect(unpinned).toEqual({ pinned: ["a"] });
   expect(isPinned(unpinned, "new")).toBe(false);
   expect(togglePin(unpinned, "b", accounts)).toEqual({ pinned: ["a", "b"] });
+});
+
+it("orders accounts by the saved order, keeping unnamed accounts after it and pins intact", () => {
+  const accounts = [
+    { key: "a" },
+    { key: "b" },
+    { key: "c" },
+  ] as unknown as ReadonlyArray<LimitAccount>;
+  const keys = (pins: Parameters<typeof orderAccounts>[0]) =>
+    orderAccounts(pins, accounts).map((account) => account.key);
+  // Values saved before order existed keep the accounts' own order.
+  expect(keys(null)).toEqual(["a", "b", "c"]);
+  expect(keys({ pinned: ["b"] })).toEqual(["a", "b", "c"]);
+
+  const moved = moveAccount({ pinned: ["a", "c"] }, accounts, "c", 0);
+  expect(moved).toEqual({ pinned: ["a", "c"], order: ["c", "a", "b"] });
+  expect(keys(moved)).toEqual(["c", "a", "b"]);
+  expect(keys(moveAccount(moved, accounts, "c", 1))).toEqual(["a", "c", "b"]);
+  expect(keys({ order: ["b"] })).toEqual(["b", "a", "c"]);
+  // Reordering before any pin choice still shows every account.
+  expect(isPinned(moveAccount(null, accounts, "b", 0), "c")).toBe(true);
+  expect(togglePin(moved, "a", accounts)).toEqual({ pinned: ["c"], order: ["c", "a", "b"] });
 });
 
 function duplicateReadings(
