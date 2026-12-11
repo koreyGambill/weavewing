@@ -151,6 +151,11 @@ it("draws one bar per account at its tightest limit, unknown readings as outline
     false,
     false,
   ]);
+  // Each bar carries its provider's mark, so the chart reads without a hover.
+  for (const bar of bars(screen.container)) {
+    const mark = bar.previousElementSibling as HTMLElement | null;
+    expect(mark?.querySelector("svg") ?? mark?.textContent).toBeTruthy();
+  }
   // An unread account is an outline with nothing inside, not a short bar on a filled track.
   expect(unknown!.childElementCount).toBe(0);
   expect(getComputedStyle(unknown!).borderStyle).toBe("dashed");

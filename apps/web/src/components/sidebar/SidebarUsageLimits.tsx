@@ -11,6 +11,8 @@ import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
@@ -151,9 +153,22 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
             <Button variant="ghost" size="xs" aria-label={chartLabel(pinned)} onClick={openUsage} />
           }
         >
-          <span aria-hidden className="flex items-center gap-0.75">
+          <span aria-hidden className="flex items-center gap-1.5">
             {pinned.map((account) => (
-              <LimitBar key={account.key} account={account} />
+              // The provider's mark names each bar without a hover.
+              <span key={account.key} className="flex items-center gap-0.5">
+                <ProviderInstanceIcon
+                  driverKind={account.driver}
+                  displayName={
+                    account.displayName ??
+                    providerClients.get(account.driver)?.label ??
+                    String(account.driver)
+                  }
+                  className="size-3"
+                  iconClassName="size-3"
+                />
+                <LimitBar account={account} />
+              </span>
             ))}
           </span>
         </PreviewCardTrigger>
