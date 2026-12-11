@@ -9,6 +9,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   DEFAULT_REVIEW_TARGETS,
+  MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_REVIEW_RULES,
@@ -23,11 +24,14 @@ import {
   changeDraftProject,
   changeNewReviewKind,
   createDraft,
+  draftConfiguresRunThread,
+  draftDestinationError,
   draftWithResolvedEventTrigger,
   draftWorkspace,
   editDraft,
   grantUpdateFromDraft,
   limitsDraftErrors,
+  eventTriggerErrors,
   eventTriggerForNewEnvironment,
   eventTriggerForRunProject,
   eventTriggerNeedsMultipleProjects,
@@ -41,6 +45,7 @@ import {
   updateReviewSettings,
   type ReviewSettingsDraft,
   hasScheduledTaskDraftChanges,
+  moveDraftToThread,
   scheduledTaskDefaultModel,
   DEFAULT_SCHEDULE,
   scheduleDraftForTask,
@@ -288,6 +293,7 @@ describe("event trigger drafts", () => {
     { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
     { type: "event", event: "run_ended", everyTurns: 5 },
     { type: "event", event: "channel_post", channelId: channel, cooldownSeconds: 300 },
+    { type: "event", event: "run_ended", contextPercent: 80, unlessToolUsed: "question_ask" },
   ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
     expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);
   });
@@ -373,6 +379,70 @@ describe("event trigger drafts", () => {
       expect(setEvery(schedule, everyTurns)).toBeNull();
   });
 
+  it("runs a turn-end trigger at a context percent and clears a stored percent with 0", () => {
+    const schedule: ScheduledTaskEventSchedule = { type: "event", event: "run_ended" };
+    const setPercent = (stored: ScheduledTaskEventSchedule, contextPercent: string) =>
+      scheduleFromDraft(withEvent(stored, (event) => ({ ...event, contextPercent })));
+    expect(withEvent({ ...schedule, contextPercent: 80 }).event?.contextPercent).toBe("80");
+    expect(setPercent(schedule, " 75 ")).toEqual({ ...schedule, contextPercent: 75 });
+    expect(setPercent({ ...schedule, contextPercent: 80 }, "")).toEqual({
+      ...schedule,
+      contextPercent: 0,
+    });
+    expect(setPercent(schedule, "")).toEqual(schedule);
+    for (const contextPercent of ["0", "12.5", String(MAX_EVENT_CONTEXT_PERCENT + 1), "half"]) {
+      const event = withEvent(schedule, (draft) => ({ ...draft, contextPercent })).event;
+      if (!event) throw new Error("Missing event draft");
+      expect(eventTriggerErrors(event)).toEqual([
+        `At context must be a whole percent from 1 to ${MAX_EVENT_CONTEXT_PERCENT}, or blank.`,
+      ]);
+    }
+  });
+
+  it("refuses a context percent combined with a turn count", () => {
+    const event = withEvent({ type: "event", event: "run_ended" }, (draft) => ({
+      ...draft,
+      contextPercent: "80",
+      everyTurns: "3",
+    })).event;
+    if (!event) throw new Error("Missing event draft");
+    expect(eventTriggerErrors(event)).toEqual([
+      "A context percent can't be combined with a turn count.",
+    ]);
+    expect(eventTriggerErrors({ ...event, everyTurns: "1" })).toEqual([]);
+  });
+
+  it("skips a turn-end trigger after a tool call and clears a stored tool with an empty name", () => {
+    const schedule: ScheduledTaskEventSchedule = { type: "event", event: "run_ended" };
+    const setTool = (stored: ScheduledTaskEventSchedule, unlessToolUsed: string) =>
+      scheduleFromDraft(withEvent(stored, (event) => ({ ...event, unlessToolUsed })));
+    expect(withEvent({ ...schedule, unlessToolUsed: "question_ask" }).event?.unlessToolUsed).toBe(
+      "question_ask",
+    );
+    expect(setTool(schedule, " question_ask ")).toEqual({
+      ...schedule,
+      unlessToolUsed: "question_ask",
+    });
+    expect(setTool({ ...schedule, unlessToolUsed: "question_ask" }, "  ")).toEqual({
+      ...schedule,
+      unlessToolUsed: "",
+    });
+    expect(setTool(schedule, "")).toEqual(schedule);
+  });
+
+  it("ignores turn-end conditions on other events", () => {
+    const created: ScheduledTaskEventSchedule = { type: "event", event: "thread_created" };
+    expect(
+      scheduleFromDraft(
+        withEvent(created, (event) => ({
+          ...event,
+          contextPercent: "half",
+          unlessToolUsed: "question_ask",
+        })),
+      ),
+    ).toEqual(created);
+  });
+
   it("ignores a turn count on other events", () => {
     const created: ScheduledTaskEventSchedule = { type: "event", event: "thread_created" };
     expect(
@@ -423,6 +493,8 @@ describe("event trigger drafts", () => {
     expect(edit((event) => ({ ...event, cooldownSeconds: "5" }))).toBe(true);
     expect(edit((event) => ({ ...event, coalesceSeconds: "5" }))).toBe(true);
     expect(edit((event) => ({ ...event, everyTurns: "3" }))).toBe(true);
+    expect(edit((event) => ({ ...event, contextPercent: "80" }))).toBe(true);
+    expect(edit((event) => ({ ...event, unlessToolUsed: "question_ask" }))).toBe(true);
   });
 });
 
@@ -895,5 +967,39 @@ describe("new review automations", () => {
       targetState: "closed" as const,
     };
     expect(reviewForNewEnvironment(settings)).toEqual({ ...settings, threadIds: [] });
+  });
+});
+
+describe("triggering thread destination", () => {
+  const triggering = (mode: ScheduleDraft["mode"]) => ({
+    threadMode: "triggering_thread" as const,
+    schedule: { ...DEFAULT_SCHEDULE, mode },
+  });
+
+  it("runs only an event trigger in the thread that triggered it", () => {
+    expect(draftDestinationError(triggering("event"))).toBeNull();
+    for (const mode of ["fixed_time", "once", "interval", "webhook"] as const)
+      expect(draftDestinationError(triggering(mode))).toBe(
+        "Only an event trigger can run in the thread that triggered it.",
+      );
+    expect(draftDestinationError({ ...triggering("interval"), threadMode: "new_thread" })).toBe(
+      null,
+    );
+  });
+
+  it("configures the run thread for every destination but the triggering thread", () => {
+    expect(draftConfiguresRunThread({ threadMode: "triggering_thread" })).toBe(false);
+    for (const threadMode of ["new_thread", "continue", "fresh_session"] as const)
+      expect(draftConfiguresRunThread({ threadMode })).toBe(true);
+  });
+
+  it("continues the conversation when a triggering-thread task moves to a thread", () => {
+    const draft = {
+      ...createDraft(ProjectId.make("project"), null),
+      threadMode: "triggering_thread" as const,
+    };
+    expect(
+      moveDraftToThread(draft, { id: ThreadId.make("thread"), projectId: ProjectId.make("moved") }),
+    ).toMatchObject({ threadMode: "continue", threadId: "thread", projectId: "moved" });
   });
 });

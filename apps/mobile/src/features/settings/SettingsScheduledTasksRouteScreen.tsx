@@ -2,6 +2,7 @@ import {
   DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
   DEFAULT_RUN_ENDED_COOLDOWN_SECONDS,
   MAX_EVENT_FILTER_THREADS,
+  MAX_EVENT_TOOL_NAME_LENGTH,
   MAX_GRANT_SUBAGENTS,
   MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
@@ -97,6 +98,8 @@ import {
   changeDraftProject,
   changeNewReviewKind,
   draftOffersLimits,
+  draftConfiguresRunThread,
+  draftDestinationError,
   draftWithResolvedEventTrigger,
   draftWorkspace,
   editDraft,
@@ -177,7 +180,7 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: "New thread each run",
   continue: "One thread, same conversation",
   fresh_session: "One thread, fresh session",
-  triggering_thread: "The thread that triggered it",
+  triggering_thread: "The thread that triggered the run",
 };
 
 function describeSchedule(task: ScheduledTask, timeZone?: string): string {
@@ -241,6 +244,7 @@ function FormField(props: {
   readonly disabled?: boolean;
   readonly placeholder?: string;
   readonly multiline?: boolean;
+  readonly maxLength?: number;
   readonly borderTop?: boolean;
 }) {
   return (
@@ -258,6 +262,7 @@ function FormField(props: {
         multiline={props.multiline}
         textAlignVertical={props.multiline ? "top" : "center"}
         keyboardType={props.keyboardType}
+        maxLength={props.maxLength}
         placeholder={props.placeholder}
         placeholderTextColorClassName="accent-foreground-muted"
         className="min-h-8 font-sans text-base text-foreground"
@@ -613,6 +618,36 @@ function EventTriggerFields(props: {
           borderTop
           onChange={(everyTurns) => onChange((current) => ({ ...current, everyTurns }))}
         />
+      ) : null}
+      {event.saved.event === "run_ended" ? (
+        <>
+          <FormField
+            label="At context (% used)"
+            value={event.contextPercent}
+            placeholder="Off"
+            keyboardType="number-pad"
+            disabled={disabled}
+            borderTop
+            onChange={(contextPercent) => onChange((current) => ({ ...current, contextPercent }))}
+          />
+          <Text className="px-4 pb-3 text-sm text-foreground-muted">
+            Runs when a turn ends with the thread's context window at least this full, once until
+            usage drops below it again. Providers that don't report a window size never trigger it.
+          </Text>
+          <FormField
+            label="Skip if this tool was used"
+            value={event.unlessToolUsed}
+            placeholder="question_ask"
+            maxLength={MAX_EVENT_TOOL_NAME_LENGTH}
+            disabled={disabled}
+            borderTop
+            onChange={(unlessToolUsed) => onChange((current) => ({ ...current, unlessToolUsed }))}
+          />
+          <Text className="px-4 pb-3 text-sm text-foreground-muted">
+            Skips a run when the thread called this tool since the rule last fired or skipped there.
+            The bare name matches any server prefix, such as mcp__weave__question_ask.
+          </Text>
+        </>
       ) : null}
       <FormField
         label="Cooldown (seconds)"
@@ -1463,6 +1498,7 @@ function TaskForm({
   const allowsNewWorktree = worktreeProvider === "weave";
   const retainsWorktree = draft.task?.workspaceStrategy.type === "worktree";
   const worktreeLabel = allowsNewWorktree ? "New worktree" : "Keep scheduled worktree";
+  const configuresRunThread = draftConfiguresRunThread(draft);
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -1684,14 +1720,20 @@ function TaskForm({
       );
       return;
     }
+    const destinationError = draftDestinationError(draft);
+    if (destinationError !== null) {
+      Dialog.alert("Choose another destination", destinationError);
+      return;
+    }
+    const missingCheckout =
+      draftWorkspace(draft, worktreeProvider) === "existing_worktree" && !draft.checkoutPath.trim();
     if (
       !draft.title.trim() ||
       (!draft.prompt.trim() && !draft.review) ||
       !draft.projectId ||
       !draft.modelSelection ||
       !schedule ||
-      (draftWorkspace(draft, worktreeProvider) === "existing_worktree" &&
-        !draft.checkoutPath.trim())
+      (missingCheckout && draftConfiguresRunThread(draft))
     ) {
       Dialog.alert(
         "Incomplete task",
@@ -1719,8 +1761,9 @@ function TaskForm({
       threadId: draft.threadId,
       ...(draft.task !== null && draft.detachFromThread ? { detachFromThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      // The triggering thread ignores the workspace, so a hidden, unfinished checkout saves as root.
       workspaceStrategy:
-        draftWorkspace(draft, worktreeProvider) === "root"
+        draftWorkspace(draft, worktreeProvider) === "root" || missingCheckout
           ? { type: "root" }
           : draftWorkspace(draft, worktreeProvider) === "existing_worktree"
             ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
@@ -1833,97 +1876,106 @@ function TaskForm({
           {draft.review ? null : promptField}
         </SettingsSection>
 
-        <SettingsSection
-          title="Context"
-          footer={
-            draft.review?.saved.kind === "context-review"
-              ? "Context use reviews need a Claude Haiku model."
-              : undefined
-          }
-        >
-          <SelectRow
-            label="Project"
-            value={
-              projects.find((project) => project.id === draft.projectId)?.title ??
-              (projects.length ? "Choose project" : "No projects available")
+        {configuresRunThread ? (
+          <SettingsSection
+            title="Context"
+            footer={
+              draft.review?.saved.kind === "context-review"
+                ? "Context use reviews need a Claude Haiku model."
+                : undefined
             }
-            actions={projects.map((project) => ({
-              id: project.id,
-              title: project.title,
-              state: project.id === draft.projectId ? "on" : undefined,
-            }))}
-            onSelect={(id) => {
-              const project = projects.find((item) => item.id === id);
-              if (!project) return;
-              setEnvironmentDraft((current) => {
-                const keepsExplicitModel =
-                  current.modelSelectionIsExplicit &&
-                  (current.modelSelection === null ||
-                    !config?.settings ||
-                    resolveProjectProviderInstanceEnabled(
-                      config.settings,
-                      project.id,
-                      current.modelSelection.instanceId,
-                    ));
-                return {
-                  ...changeDraftProject(current, project.id),
-                  modelSelection: keepsExplicitModel
-                    ? current.modelSelection
-                    : scheduledTaskDefaultModel(config, project),
-                  modelSelectionIsExplicit: keepsExplicitModel,
-                };
-              });
-            }}
-          />
-          <PickerRow
-            label="Model"
-            borderTop
-            value={
-              modelOptions.find(
-                (option) =>
-                  option.selection.instanceId === shownSelection?.instanceId &&
-                  option.selection.model === shownSelection?.model,
-              )?.label ??
-              shownSelection?.model ??
-              (modelOptions.length ? "Choose model" : "No models available")
-            }
-            onPress={() => navigation.navigate("SettingsScheduledTaskModel")}
-            // The saved selection only seeds new threads; bound runs ignore it.
-            disabled={
-              saving || dictationPending || environmentUnavailable || draft.threadId !== null
-            }
-          />
-        </SettingsSection>
+          >
+            <SelectRow
+              label="Project"
+              value={
+                projects.find((project) => project.id === draft.projectId)?.title ??
+                (projects.length ? "Choose project" : "No projects available")
+              }
+              actions={projects.map((project) => ({
+                id: project.id,
+                title: project.title,
+                state: project.id === draft.projectId ? "on" : undefined,
+              }))}
+              onSelect={(id) => {
+                const project = projects.find((item) => item.id === id);
+                if (!project) return;
+                setEnvironmentDraft((current) => {
+                  const keepsExplicitModel =
+                    current.modelSelectionIsExplicit &&
+                    (current.modelSelection === null ||
+                      !config?.settings ||
+                      resolveProjectProviderInstanceEnabled(
+                        config.settings,
+                        project.id,
+                        current.modelSelection.instanceId,
+                      ));
+                  return {
+                    ...changeDraftProject(current, project.id),
+                    modelSelection: keepsExplicitModel
+                      ? current.modelSelection
+                      : scheduledTaskDefaultModel(config, project),
+                    modelSelectionIsExplicit: keepsExplicitModel,
+                  };
+                });
+              }}
+            />
+            <PickerRow
+              label="Model"
+              borderTop
+              value={
+                modelOptions.find(
+                  (option) =>
+                    option.selection.instanceId === shownSelection?.instanceId &&
+                    option.selection.model === shownSelection?.model,
+                )?.label ??
+                shownSelection?.model ??
+                (modelOptions.length ? "Choose model" : "No models available")
+              }
+              onPress={() => navigation.navigate("SettingsScheduledTaskModel")}
+              // The saved selection only seeds new threads; bound runs ignore it.
+              disabled={
+                saving || dictationPending || environmentUnavailable || draft.threadId !== null
+              }
+            />
+          </SettingsSection>
+        ) : null}
 
         {!draft.review ? (
           <SettingsSection
             title="Destination"
             footer={
-              draft.threadMode === "new_thread"
-                ? "Each run starts a new thread."
-                : `${
-                    draft.threadMode === "continue"
-                      ? "Runs continue one conversation."
-                      : "Runs share one thread, each in a fresh session without earlier runs' context."
-                  }${
-                    draft.threadId === null ? " The first run starts the thread." : ""
-                  } Deleting it also deletes this task.`
+              draft.threadMode === "triggering_thread"
+                ? "Each run queues its prompt in the thread whose event triggered it, as a message from this automation. That thread's agent acts on it in its next turn."
+                : draft.threadMode === "new_thread"
+                  ? "Each run starts a new thread."
+                  : `${
+                      draft.threadMode === "continue"
+                        ? "Runs continue one conversation."
+                        : "Runs share one thread, each in a fresh session without earlier runs' context."
+                    }${
+                      draft.threadId === null ? " The first run starts the thread." : ""
+                    } Deleting it also deletes this task.`
             }
           >
             {offersThreadModes ? (
               <SelectRow
                 label="Runs go to"
                 value={THREAD_MODE_LABELS[draft.threadMode]}
-                // Mobile can't choose the triggering thread yet; a task that has it keeps it.
+                // Only an event trigger has a thread that triggered the run.
                 actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[])
-                  .filter((mode) => mode !== "triggering_thread")
+                  .filter(
+                    (mode) =>
+                      mode !== "triggering_thread" ||
+                      draft.schedule.mode === "event" ||
+                      draft.threadMode === mode,
+                  )
                   .map((mode) => ({
                     id: mode,
                     title: THREAD_MODE_LABELS[mode],
                     state: draft.threadMode === mode ? "on" : undefined,
                   }))}
                 onSelect={(id) => {
-                  if (id === "new_thread")
+                  if (id === "new_thread" || id === "triggering_thread")
                     setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
                   else if (id === "continue" || id === "fresh_session")
                     setDraft((current) => ({ ...current, threadMode: id }));
@@ -1947,7 +1999,7 @@ function TaskForm({
           </SettingsSection>
         ) : null}
 
-        {draft.review ? null : (
+        {draft.review || !configuresRunThread ? null : (
           <SettingsSection title="Workspace">
             <SelectRow
               label="Run in"

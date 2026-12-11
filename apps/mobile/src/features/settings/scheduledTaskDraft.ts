@@ -1,6 +1,7 @@
 import {
   DEFAULT_REVIEW_TARGETS,
   isWebhookDedupeTemplate,
+  MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
@@ -99,6 +100,10 @@ export type EventTriggerDraft = {
   readonly coalesceSeconds: string;
   /** Turn ends only: run on every this many; blank runs on every one. */
   readonly everyTurns: string;
+  /** Turn ends only: run when context usage crosses this percent; blank turns it off. */
+  readonly contextPercent: string;
+  /** Turn ends only: skip a run when the thread called this tool since the last one; blank turns it off. */
+  readonly unlessToolUsed: string;
   /**
    * Set on a new trigger until its projects are chosen: it watches the task's own project, so
    * `projectIds` means nothing until `eventTriggerForRunProject` resolves it.
@@ -168,6 +173,8 @@ export function eventTriggerDraft(schedule: ScheduledTaskEventSchedule): EventTr
     cooldownSeconds: schedule.cooldownSeconds === undefined ? "" : String(schedule.cooldownSeconds),
     coalesceSeconds: schedule.coalesceSeconds === undefined ? "" : String(schedule.coalesceSeconds),
     everyTurns: schedule.everyTurns === undefined ? "" : String(schedule.everyTurns),
+    contextPercent: schedule.contextPercent === undefined ? "" : String(schedule.contextPercent),
+    unlessToolUsed: schedule.unlessToolUsed ?? "",
   };
 }
 
@@ -193,13 +200,20 @@ export function eventTriggerErrors(event: EventTriggerDraft): ReadonlyArray<stri
     errors.push("Cooldown must be whole seconds from 0 to 86400, or blank.");
   if (parseWholeSeconds(event.coalesceSeconds, 3600) === null)
     errors.push("Coalesce must be whole seconds from 0 to 3600, or blank.");
-  if (
-    event.saved.event === "run_ended" &&
-    parseWhole(event.everyTurns, 1, MAX_EVENT_EVERY_TURNS) === null
-  )
-    errors.push(
-      `Every must be a whole number of turns from 1 to ${MAX_EVENT_EVERY_TURNS}, or blank.`,
-    );
+  if (event.saved.event === "run_ended") {
+    const everyTurns = parseWhole(event.everyTurns, 1, MAX_EVENT_EVERY_TURNS);
+    const contextPercent = parseWhole(event.contextPercent, 1, MAX_EVENT_CONTEXT_PERCENT);
+    if (everyTurns === null)
+      errors.push(
+        `Every must be a whole number of turns from 1 to ${MAX_EVENT_EVERY_TURNS}, or blank.`,
+      );
+    if (contextPercent === null)
+      errors.push(
+        `At context must be a whole percent from 1 to ${MAX_EVENT_CONTEXT_PERCENT}, or blank.`,
+      );
+    else if (contextPercent !== undefined && (everyTurns ?? 1) > 1)
+      errors.push("A context percent can't be combined with a turn count.");
+  }
   if (event.projectIds?.length === 0)
     errors.push("Choose at least one trigger project, or All projects.");
   if (event.threadIds.length > MAX_EVENT_FILTER_THREADS)
@@ -262,16 +276,26 @@ export function eventScheduleFromDraft(
   const { saved } = event;
   const cooldownSeconds = parseWholeSeconds(event.cooldownSeconds, 86_400) ?? undefined;
   const coalesceSeconds = parseWholeSeconds(event.coalesceSeconds, 3600) ?? undefined;
-  // A save without everyTurns keeps the stored count, so clearing a stored count sends 1.
-  const everyTurns =
-    saved.event !== "run_ended"
-      ? undefined
-      : (parseWhole(event.everyTurns, 1, MAX_EVENT_EVERY_TURNS) ??
-        (saved.everyTurns === undefined ? undefined : 1));
+  // A save without a turn-end setting keeps the stored one, so clearing a stored setting sends
+  // its off value: 1 turn, 0 percent or no tool.
+  const turnEnded = saved.event === "run_ended";
+  const everyTurns = !turnEnded
+    ? undefined
+    : (parseWhole(event.everyTurns, 1, MAX_EVENT_EVERY_TURNS) ??
+      (saved.everyTurns === undefined ? undefined : 1));
+  const contextPercent = !turnEnded
+    ? undefined
+    : (parseWhole(event.contextPercent, 1, MAX_EVENT_CONTEXT_PERCENT) ??
+      (saved.contextPercent === undefined ? undefined : 0));
+  const unlessToolUsed = !turnEnded
+    ? undefined
+    : event.unlessToolUsed.trim() || (saved.unlessToolUsed === undefined ? undefined : "");
   const timing = {
     ...(cooldownSeconds === undefined ? {} : { cooldownSeconds }),
     ...(coalesceSeconds === undefined ? {} : { coalesceSeconds }),
     ...(everyTurns === undefined ? {} : { everyTurns }),
+    ...(contextPercent === undefined ? {} : { contextPercent }),
+    ...(unlessToolUsed === undefined ? {} : { unlessToolUsed }),
   };
   const opened = eventTriggerDraft(saved);
   const selectedProjects = event.projectIds ?? [];
@@ -848,6 +872,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
           draft.schedule.event.cooldownSeconds,
           draft.schedule.event.coalesceSeconds,
           draft.schedule.event.everyTurns,
+          draft.schedule.event.contextPercent,
+          draft.schedule.event.unlessToolUsed,
         ]
       : null,
     draft.threadMode,
@@ -889,8 +915,25 @@ export function moveDraftToThread(
     threadId: thread.id,
     detachFromThread: false,
     projectId: thread.projectId,
-    threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
+    threadMode:
+      draft.threadMode === "new_thread" || draft.threadMode === "triggering_thread"
+        ? "continue"
+        : draft.threadMode,
   };
+}
+
+/** A run sent to the thread that triggered it uses that thread's project, checkout and model. */
+export function draftConfiguresRunThread(draft: Pick<ScheduledTaskDraft, "threadMode">): boolean {
+  return draft.threadMode !== "triggering_thread";
+}
+
+/** Why the draft's destination can't save, or `null` when it can. */
+export function draftDestinationError(
+  draft: Pick<ScheduledTaskDraft, "threadMode" | "schedule">,
+): string | null {
+  return draft.threadMode === "triggering_thread" && draft.schedule.mode !== "event"
+    ? "Only an event trigger can run in the thread that triggered it."
+    : null;
 }
 
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */

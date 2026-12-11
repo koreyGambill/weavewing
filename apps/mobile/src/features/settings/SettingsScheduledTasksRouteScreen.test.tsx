@@ -900,6 +900,102 @@ describe("event trigger editing", () => {
   );
 });
 
+describe("turn-end conditions and the triggering thread", () => {
+  const field = (label: string) => container.querySelector(`input[aria-label="${label}"]`);
+  function offerThreadModes() {
+    mocks.config = {
+      environment: { capabilities: { scheduledTaskThreadModes: true }, platform: {} },
+    };
+  }
+
+  it("offers the context and tool conditions only on a turn-end trigger", () => {
+    act(() => editEventTask({ type: "event", event: "run_ended" }));
+    expect(field("At context (% used)")).not.toBeNull();
+    expect(field("Skip if this tool was used")).not.toBeNull();
+    act(() => editEventTask({ type: "event", event: "thread_settled" }));
+    expect(field("At context (% used)")).toBeNull();
+    expect(field("Skip if this tool was used")).toBeNull();
+  });
+
+  it("saves an untouched trigger with its turn-end conditions", async () => {
+    const schedule = {
+      type: "event" as const,
+      event: "run_ended" as const,
+      contextPercent: 80,
+      unlessToolUsed: "question_ask",
+    };
+    act(() => editEventTask(schedule));
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({ schedule }),
+    });
+  });
+
+  it("offers the triggering thread only to an event trigger", () => {
+    offerThreadModes();
+    act(() => editEventTask({ type: "event", event: "run_ended" }));
+    expect(() => button("Select The thread that triggered the run")).not.toThrow();
+    act(() => editEventTask({ type: "fixed_time", timeOfDay: "05:00" }));
+    expect(() => button("Select The thread that triggered the run")).toThrow();
+  });
+
+  it("hides the new thread's settings and saves the triggering thread as the destination", async () => {
+    offerThreadModes();
+    act(() => editEventTask({ type: "event", event: "run_ended" }));
+    const projectRows = () =>
+      Array.from(container.querySelectorAll("button")).filter(
+        (element) => element.textContent === "Select Moved project",
+      ).length;
+    expect(container.textContent).toContain("Select New worktree");
+    expect(container.textContent).toContain("Model");
+    expect(projectRows()).toBe(2);
+    act(() => button("Select The thread that triggered the run").click());
+    expect(container.textContent).toContain("queues its prompt in the thread whose event");
+    expect(container.textContent).not.toContain("Select New worktree");
+    expect(container.textContent).not.toContain("Model");
+    expect(projectRows()).toBe(1);
+    act(() =>
+      updateScheduledTaskEditor(
+        (current) =>
+          current && {
+            ...current,
+            draft: { ...current.draft, workspace: "existing_worktree", checkoutPath: "" },
+          },
+        null,
+      ),
+    );
+    await act(async () => button("Save changes").click());
+    expect(mocks.alert).not.toHaveBeenCalled();
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({
+        threadMode: "triggering_thread",
+        workspaceStrategy: { type: "root" },
+      }),
+    });
+    act(() => button("Select New thread each run").click());
+    expect(projectRows()).toBe(2);
+  });
+
+  it("refuses the triggering thread on a trigger that is not an event", async () => {
+    offerThreadModes();
+    act(() =>
+      updateScheduledTaskEditor(
+        (current) =>
+          current && { ...current, draft: { ...current.draft, threadMode: "triggering_thread" } },
+        null,
+      ),
+    );
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Choose another destination",
+      "Only an event trigger can run in the thread that triggered it.",
+    );
+  });
+});
+
 describe("automation limits", () => {
   const stored: ScheduledTaskGrant = {
     notify: false,

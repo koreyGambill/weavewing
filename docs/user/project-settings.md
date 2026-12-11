@@ -166,8 +166,7 @@ a compaction or a new session, and then crosses it again. A thread whose provide
 context window size never triggers it. With **The thread that triggered the run** as its
 destination, it tells that thread's agent itself, for example "Update your Thread record
 with the goal, state and next step before compaction." It can't be combined with
-**Every**, and agents' scheduling tool does not offer it. Saving from mobile keeps the
-percent.
+**Every**, and agents' scheduling tool does not offer it.
 
 To remind an agent that a tool exists without pushing it to use one, fill in **Skip if this
 tool was used** on a turn-ended task. A run is then skipped when the thread called that tool
@@ -177,8 +176,7 @@ and starts a new window, so one old call never silences the task. For example, e
 turns, unless `question_ask` was used, send to the thread that triggered the run: "Reminder
 only: question_ask exists for decisions that are the user's. Use it only if you have one."
 Word such prompts as a reminder, not an instruction, so the agent doesn't use the tool just
-because it was mentioned. Agents' scheduling tool and mobile don't offer this setting; saving
-from mobile keeps it.
+because it was mentioned. Agents' scheduling tool does not offer this setting.
 
 To start from these two rules, use **New from template** (the template icon beside **New** in
 Automations, also offered when there are no automations yet) and pick **Checkpoint before
@@ -212,10 +210,11 @@ enough to run it. Agents' scheduling tool and mobile don't offer this trigger; s
 mobile keeps the channel.
 
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
-then pick what starts it under **Runs when**. Open an existing event task there to
-edit its filters, cooldown, and coalesce time; use web or desktop to change which
-event starts a saved task, how many turns it counts, or to send runs to the triggering
-thread. Saving there keeps the count and the destination.
+then pick what starts it under **Runs when**. A turn-ended task there also has **Every**,
+**At context** and **Skip if this tool was used**, and an event task can send its runs to
+**The thread that triggered the run**. Open an existing event task there to edit these, its
+filters, cooldown and coalesce time; use web or desktop to change which event starts a saved
+task.
 
 **Limits** caps each run of the task: its cost in dollars, its tokens, how many
 subagents it may start, and runs per hour. In threads the task started, including
