@@ -6,18 +6,7 @@ import { AppWindowIcon } from "lucide-react";
 
 import { textDirection } from "~/textDirection";
 import { ContextChipPopover } from "../contextChipParts";
-
-const EXCERPT_GRAPHEMES = 40;
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** The answer's opening words on one line, so the chip shows what a page button staged. */
-function pageAnswerExcerpt(text: string): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  const parts = Array.from(graphemes.segment(line), (part) => part.segment);
-  return parts.length > EXCERPT_GRAPHEMES
-    ? `${parts.slice(0, EXCERPT_GRAPHEMES).join("").trimEnd()}…`
-    : line;
-}
+import { pageAnswerChipLabel, pageAnswerExcerpt } from "./pageAnswerLabel";
 
 /**
  * Text a rendered page handed to the composer; the popover shows all of it, and with
@@ -34,7 +23,7 @@ export function PageAnswerChip(props: {
     <ContextChipPopover
       kind="neutral"
       icon={<AppWindowIcon />}
-      label={`“${excerpt}” · ${record.title}`}
+      label={pageAnswerChipLabel(record)}
       accessibleLabel={`Page answer from ${record.title}: ${excerpt}`}
       copyMarkdown={props.copyMarkdown}
       composerLayer={onTextChange !== undefined}

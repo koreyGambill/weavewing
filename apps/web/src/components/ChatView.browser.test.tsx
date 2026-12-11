@@ -702,7 +702,7 @@ it("sends a page answer as edited in its chip, and drops a deleted one", async (
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
   await userEvent.keyboard("{Escape}");
   await expect.element(field).not.toBeInTheDocument();
-  await expect.element(page.getByText("“Palette: Harbor, warmer greys” · Palette")).toBeVisible();
+  await expect.element(page.getByText("“Palette: Harbor, warmer greys”")).toBeVisible();
 
   await page.getByRole("button", { name: "Submit message" }).click();
   await vi.waitFor(() =>
