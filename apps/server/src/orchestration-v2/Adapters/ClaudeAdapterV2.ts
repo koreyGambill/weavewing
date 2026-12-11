@@ -113,7 +113,6 @@ import {
 } from "@weave/shared/claudeCompaction";
 import {
   type ChatAttachment,
-  type ProviderSettingSource,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
   type ThreadToolOverrides,
@@ -5477,8 +5476,6 @@ interface ActiveClaudeTurnContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly autoCompactWindow: string;
-  /** Read only when Claude reports tool search off, to say which setting turned it off. */
-  readonly toolSearchSetBy: Effect.Effect<ProviderSettingSource | undefined>;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
@@ -6226,51 +6223,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // Settings env beats the process env, --settings over local over project over user, and a local
   // file an older Claude Code left in cwd applies under the root one. resolveSettings reads local
   // from cwd only.
-  const resolveClaudeEnvSetting = Effect.fn("ClaudeAdapterV2.resolveClaudeEnvSetting")(function* (
+  const resolveClaudeEnv = Effect.fn("ClaudeAdapterV2.resolveClaudeEnv")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
     name: string,
   ) {
     const launchValue = launchArgSettings?.env?.[name];
-    if (typeof launchValue === "string")
-      return { value: launchValue, source: "launch-settings" as const };
-    const userSettings = path.join(homePath, "settings.json");
+    if (typeof launchValue === "string") return launchValue;
     for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
       const value = yield* readSettingsEnv(settingsFile, name);
-      if (value === undefined) continue;
-      const source: ProviderSettingSource =
-        settingsFile === userSettings
-          ? "user"
-          : settingsFile.endsWith("settings.local.json")
-            ? "local"
-            : "project";
-      return { value, source };
+      if (value !== undefined) return value;
     }
-    const value = adapterOptions.environment[name];
-    return value === undefined ? undefined : { value, source: "environment" as const };
+    return adapterOptions.environment[name];
   });
-  const resolveClaudeEnv = (
-    cwd: string | null,
-    launchArgSettings: ClaudeSdkSettings | undefined,
-    name: string,
-  ) =>
-    resolveClaudeEnvSetting(cwd, launchArgSettings, name).pipe(
-      Effect.map((setting) => setting?.value),
-    );
-  const resolveToolSearchOffSource = (
-    cwd: string | null,
-    launchArgSettings: ClaudeSdkSettings | undefined,
-  ) =>
-    resolveClaudeEnvSetting(cwd, launchArgSettings, "ENABLE_TOOL_SEARCH").pipe(
-      Effect.map((setting) =>
-        setting === undefined ||
-        isClaudeEnvTruthy(setting.value) ||
-        claudeToolSearchOverride(setting.value) !== undefined
-          ? undefined
-          : setting.source,
-      ),
-      Effect.orElseSucceed(() => undefined),
-    );
   const resolveToolSearchOverride = (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
@@ -9791,30 +9756,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         // A local control request (about 25 ms) after each prompt's result, so the popup always
-        // shows the tools and servers the current process loaded. Never holds up settlement long.
-        const measureContextBreakdown = Effect.fnUntraced(function* (
-          context: ActiveClaudeTurnContext,
-        ) {
-          const liveQuery = yield* Ref.get(queryContext);
-          const contextUsage = liveQuery?.query.contextUsage;
-          if (liveQuery === null || liveQuery.stopping || contextUsage === undefined)
-            return undefined;
-          const measured = yield* Effect.all([contextUsage, liveQuery.query.mcpServerStatus], {
-            concurrency: 2,
-          }).pipe(Effect.timeout(CLAUDE_CONTEXT_USAGE_TIMEOUT), Effect.option);
-          if (Option.isNone(measured)) return undefined;
-          const [usage, servers] = measured.value;
-          const breakdown = claudeContextBreakdown({
-            usage,
-            servers,
-            measuredAt: DateTime.formatIso(yield* DateTime.now),
-          });
-          if (breakdown.toolSearch?.enabled !== false) return breakdown;
-          const setBy = yield* context.toolSearchSetBy;
-          return setBy === undefined
-            ? breakdown
-            : { ...breakdown, toolSearch: { enabled: false, setBy } };
-        });
+        // shows the tools and servers the current process loaded. Never holds up settlement long,
+        // and any failure, timeout, or defect settles without a breakdown instead of failing the turn.
+        const measureContextBreakdown = Effect.fnUntraced(
+          function* () {
+            const liveQuery = yield* Ref.get(queryContext);
+            const contextUsage = liveQuery?.query.contextUsage;
+            if (liveQuery === null || liveQuery.stopping || contextUsage === undefined)
+              return undefined;
+            const [usage, servers] = yield* Effect.all(
+              [contextUsage, liveQuery.query.mcpServerStatus.pipe(Effect.orElseSucceed(() => []))],
+              { concurrency: 2 },
+            );
+            return claudeContextBreakdown({
+              usage,
+              servers,
+              measuredAt: DateTime.formatIso(yield* DateTime.now),
+            });
+          },
+          Effect.timeout(CLAUDE_CONTEXT_USAGE_TIMEOUT),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            () => Effect.undefined,
+          ),
+          Effect.orDie,
+        );
 
         const finalizeActiveTurn = Effect.fnUntraced(function* (requested: {
           readonly context: ActiveClaudeTurnContext;
@@ -10043,7 +10009,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             input.status === "completed" &&
             input.result !== undefined &&
             input.result.origin?.kind !== "task-notification"
-              ? yield* measureContextBreakdown(input.context)
+              ? yield* measureContextBreakdown()
               : undefined;
           const threadDisposition = input.threadDisposition ?? "reusable";
           const terminalEvent: ProviderAdapter.ProviderAdapterV2Event =
@@ -14086,10 +14052,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const context: ActiveClaudeTurnContext = {
               input: turnInput,
               autoCompactWindow,
-              toolSearchSetBy: resolveToolSearchOffSource(
-                querySession.settingsCwd,
-                querySession.launchArgSettings,
-              ),
               queryPolicy: querySession.queryPolicy,
               nativeThreadId,
               nativeTurnId,

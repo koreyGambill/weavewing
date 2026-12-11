@@ -60,23 +60,41 @@ describe("claudeContextBreakdown", () => {
     ]);
   });
 
-  it("leaves out the threshold when Claude will not compact on its own", () => {
-    const breakdown = claudeContextBreakdown({
+  it("leaves out the threshold and records autoCompactEnabled when Claude will not compact on its own", () => {
+    const disabled = claudeContextBreakdown({
       usage: claudeContextUsageFixture({ isAutoCompactEnabled: false }),
       servers,
       measuredAt,
     });
-    expect(breakdown.autoCompactThreshold).toBeUndefined();
+    expect(disabled.autoCompactEnabled).toBe(false);
+    expect(disabled.autoCompactThreshold).toBeUndefined();
+
+    const enabledWithoutThreshold = claudeContextBreakdown({
+      usage: claudeContextUsageFixture({ isAutoCompactEnabled: true, autoCompactThreshold: 0 }),
+      servers,
+      measuredAt,
+    });
+    expect(enabledWithoutThreshold.autoCompactEnabled).toBe(true);
+    expect(enabledWithoutThreshold.autoCompactThreshold).toBeUndefined();
   });
 
-  it("reports tool search only when Claude does", () => {
+  it("reports tool search and its measured reason only when Claude does", () => {
     expect(
       claudeContextBreakdown({ usage: claudeContextUsageFixture(), servers, measuredAt })
         .toolSearch,
     ).toBeUndefined();
     expect(
       claudeContextBreakdown({
-        usage: claudeContextUsageFixture({ toolSearch: { enabled: false } }),
+        usage: claudeContextUsageFixture({
+          toolSearch: { enabled: false, reason: "  auto_below_threshold  " },
+        }),
+        servers,
+        measuredAt,
+      }).toolSearch,
+    ).toEqual({ enabled: false, reason: "auto_below_threshold" });
+    expect(
+      claudeContextBreakdown({
+        usage: claudeContextUsageFixture({ toolSearch: { enabled: false, reason: "   " } }),
         servers,
         measuredAt,
       }).toolSearch,

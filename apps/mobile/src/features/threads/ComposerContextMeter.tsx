@@ -222,12 +222,16 @@ function MeasuredContextSection({
           <Text className="text-sm tabular-nums">{formatCount(tokens)}</Text>
         </View>
       ))}
-      {breakdown.autoCompactThreshold === undefined ? null : (
+      {breakdown.autoCompactThreshold !== undefined ? (
         <Text className="text-sm text-foreground-secondary">
           Claude compacts this thread itself at about{" "}
           {breakdown.autoCompactThreshold.toLocaleString("en-US")} tokens.
         </Text>
-      )}
+      ) : breakdown.autoCompactEnabled === false ? (
+        <Text className="text-sm text-foreground-secondary">
+          Claude won't compact this thread on its own.
+        </Text>
+      ) : null}
       {notice === null ? null : <Text className="text-sm text-foreground-secondary">{notice}</Text>}
     </View>
   );

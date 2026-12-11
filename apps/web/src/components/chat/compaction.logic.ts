@@ -44,12 +44,16 @@ export function hasAvailableCompactionProvider(input: {
  */
 export function formatContextWindowCompactionMessage(
   autoCompactThreshold?: number | null,
-  measured?: Pick<ProviderTurnContextBreakdown, "autoCompactThreshold"> | null,
+  measured?: Pick<
+    ProviderTurnContextBreakdown,
+    "autoCompactThreshold" | "autoCompactEnabled"
+  > | null,
 ): string {
-  if (measured != null) {
-    return measured.autoCompactThreshold === undefined
-      ? "Claude won't compact this thread on its own."
-      : `Claude compacts this thread itself at about ${measured.autoCompactThreshold.toLocaleString("en-US")} tokens.`;
+  if (measured?.autoCompactThreshold !== undefined) {
+    return `Claude compacts this thread itself at about ${measured.autoCompactThreshold.toLocaleString("en-US")} tokens.`;
+  }
+  if (measured?.autoCompactEnabled === false) {
+    return "Claude won't compact this thread on its own.";
   }
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
     return `Compacts automatically at about ${autoCompactThreshold.toLocaleString("en-US")} tokens.`;

@@ -2,7 +2,6 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
-  type ProviderSettingSource,
   type ProviderTurnContextBreakdown,
   type ThreadTokenUsageSnapshot,
 } from "@weave/contracts";
@@ -486,22 +485,20 @@ export function measuredContextSegments(
   });
 }
 
-const TOOL_SEARCH_SOURCE_LABELS: Record<ProviderSettingSource, string> = {
-  "launch-settings": "Claude's launch arguments in Settings",
-  local: "this project's local Claude settings",
-  project: "this project's Claude settings",
-  user: "your Claude user settings",
-  environment: "the server's environment",
-};
-
-/** One line for a session whose tool search is off, or null when it is on or unreported. */
+/** One line for a session whose tool search Claude reports off, or null when on or unreported. */
 export function toolSearchOffNotice(
   toolSearch: ProviderTurnContextBreakdown["toolSearch"],
 ): string | null {
   if (toolSearch === undefined || toolSearch.enabled) return null;
-  const source =
-    toolSearch.setBy === undefined
-      ? ""
-      : `, set by ENABLE_TOOL_SEARCH in ${TOOL_SEARCH_SOURCE_LABELS[toolSearch.setBy]}`;
-  return `Tool search is off for this session${source}, so every MCP tool's full definition loads at the start.`;
+  const reason = toolSearch.reason?.trim();
+  if (reason === "auto_below_threshold") {
+    return "Claude reports tool search is off for this session because tool definitions are below the auto threshold, so every MCP tool's full definition loads at the start.";
+  }
+  if (reason === "auto_held") {
+    return "Claude reports tool search is off for this session because it is held off for this conversation, so every MCP tool's full definition loads at the start.";
+  }
+  if (!reason || reason === "standard_mode") {
+    return "Claude reports tool search is off for this session (cause not known), so every MCP tool's full definition loads at the start.";
+  }
+  return `Claude reports tool search is off for this session, so every MCP tool's full definition loads at the start. Claude reported: ${reason}`;
 }

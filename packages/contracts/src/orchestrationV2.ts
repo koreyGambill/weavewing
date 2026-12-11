@@ -1598,16 +1598,6 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
 });
 export type OrchestrationV2ContextHandoff = typeof OrchestrationV2ContextHandoff.Type;
 
-/** Where a provider setting came from, as a kind; never a path. */
-export const ProviderSettingSource = Schema.Literals([
-  "launch-settings",
-  "local",
-  "project",
-  "user",
-  "environment",
-]);
-export type ProviderSettingSource = typeof ProviderSettingSource.Type;
-
 /** One MCP server's share of a measured context, with claude.ai connectors marked. */
 export const ProviderContextMcpServer = Schema.Struct({
   name: TrimmedNonEmptyString,
@@ -1629,7 +1619,9 @@ export const ProviderTurnContextBreakdown = Schema.Struct({
   measuredAt: Schema.String,
   totalTokens: NonNegativeInt,
   windowTokens: Schema.optional(PositiveInt),
-  /** Absent when the provider will not compact on its own. */
+  /** Whether the provider reported auto-compaction enabled; absent when unreported. */
+  autoCompactEnabled: Schema.optional(Schema.Boolean),
+  /** Absent when the provider will not compact on its own or did not report a threshold. */
   autoCompactThreshold: Schema.optional(PositiveInt),
   categories: Schema.Struct({
     systemPrompt: NonNegativeInt,
@@ -1647,7 +1639,7 @@ export const ProviderTurnContextBreakdown = Schema.Struct({
   toolSearch: Schema.optional(
     Schema.Struct({
       enabled: Schema.Boolean,
-      setBy: Schema.optional(ProviderSettingSource),
+      reason: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
 });

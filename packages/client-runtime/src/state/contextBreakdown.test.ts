@@ -416,12 +416,26 @@ describe("measured context", () => {
     ]);
   });
 
-  it("says which setting turned tool search off, and nothing when it is on", () => {
-    expect(toolSearchOffNotice({ enabled: false, setBy: "user" })).toBe(
-      "Tool search is off for this session, set by ENABLE_TOOL_SEARCH in your Claude user settings, so every MCP tool's full definition loads at the start.",
+  it("reports Claude's measured tool-search-off reason or that the cause is not known", () => {
+    expect(toolSearchOffNotice({ enabled: false, reason: "auto_below_threshold" })).toBe(
+      "Claude reports tool search is off for this session because tool definitions are below the auto threshold, so every MCP tool's full definition loads at the start.",
+    );
+    expect(toolSearchOffNotice({ enabled: false, reason: "auto_held" })).toBe(
+      "Claude reports tool search is off for this session because it is held off for this conversation, so every MCP tool's full definition loads at the start.",
+    );
+    expect(toolSearchOffNotice({ enabled: false, reason: "standard_mode" })).toBe(
+      "Claude reports tool search is off for this session (cause not known), so every MCP tool's full definition loads at the start.",
     );
     expect(toolSearchOffNotice({ enabled: false })).toBe(
-      "Tool search is off for this session, so every MCP tool's full definition loads at the start.",
+      "Claude reports tool search is off for this session (cause not known), so every MCP tool's full definition loads at the start.",
+    );
+    expect(
+      toolSearchOffNotice({
+        enabled: false,
+        reason: "Tool search is off for this conversation: the endpoint refused it.",
+      }),
+    ).toBe(
+      "Claude reports tool search is off for this session, so every MCP tool's full definition loads at the start. Claude reported: Tool search is off for this conversation: the endpoint refused it.",
     );
     expect(toolSearchOffNotice({ enabled: true })).toBeNull();
     expect(toolSearchOffNotice(undefined)).toBeNull();

@@ -58,16 +58,34 @@ it("shows Claude's categories, each server's cost and connectors, labelled as me
   expect(screen.container.textContent).not.toContain("Tool search is off");
 });
 
-it("says when tool search is off and which settings turned it off", async () => {
+it("says when Claude reports tool search is off and why, or that the cause is not known", async () => {
   await using screen = await render(
     <ComposerMeasuredContext
-      breakdown={breakdown({ toolSearch: { enabled: false, setBy: "project" } })}
+      breakdown={breakdown({
+        toolSearch: {
+          enabled: false,
+          reason: "Tool search is off for this conversation: the endpoint refused it.",
+        },
+      })}
     />,
   );
   await expect
     .element(
       screen.getByText(
-        "Tool search is off for this session, set by ENABLE_TOOL_SEARCH in this project's Claude settings, so every MCP tool's full definition loads at the start.",
+        "Claude reports tool search is off for this session, so every MCP tool's full definition loads at the start. Claude reported: Tool search is off for this conversation: the endpoint refused it.",
+      ),
+    )
+    .toBeVisible();
+
+  await screen.rerender(
+    <ComposerMeasuredContext
+      breakdown={breakdown({ toolSearch: { enabled: false, reason: "standard_mode" } })}
+    />,
+  );
+  await expect
+    .element(
+      screen.getByText(
+        "Claude reports tool search is off for this session (cause not known), so every MCP tool's full definition loads at the start.",
       ),
     )
     .toBeVisible();

@@ -5112,11 +5112,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
     });
 
-    it.effect("stores Claude's measured breakdown on the completed turn", () =>
+    it.effect("stores Claude's measured breakdown and reason without naming settings files", () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarnessWithOptions({
           contextUsage: Effect.succeed(
-            claudeContextUsageFixture({ toolSearch: { enabled: false } }),
+            claudeContextUsageFixture({
+              toolSearch: {
+                enabled: false,
+                reason: "Tool search is off for this conversation: the endpoint refused it.",
+              },
+            }),
           ),
           mcp: {
             mcpServerStatus: Effect.succeed([
@@ -5134,6 +5139,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const [completed] = yield* runOneTurn(harness);
         const breakdown = completed?.contextBreakdown;
         assert.equal(breakdown?.totalTokens, 35272);
+        assert.equal(breakdown?.autoCompactEnabled, true);
         assert.equal(breakdown?.autoCompactThreshold, 917000);
         assert.deepEqual(
           breakdown?.mcpServers.map((server) => [server.name, server.connector]),
@@ -5142,13 +5148,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ["claude.ai Metrics", true],
           ],
         );
-        assert.deepEqual(breakdown?.toolSearch, { enabled: false, setBy: "environment" });
+        assert.deepEqual(breakdown?.toolSearch, {
+          enabled: false,
+          reason: "Tool search is off for this conversation: the endpoint refused it.",
+        });
       }).pipe(Effect.scoped, Effect.provide(layers)),
     );
 
-    it.effect("settles the turn without a breakdown when Claude cannot measure", () =>
+    it.effect("settles the turn without a breakdown when Claude fails or throws", () =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({
+        const failing = yield* makeWakeHarnessWithOptions({
           contextUsage: Effect.fail(
             new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
               cause: new Error("unsupported"),
@@ -5156,10 +5165,94 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             }),
           ),
         });
-        const [completed] = yield* runOneTurn(harness);
-        assert.equal(completed?.status, "completed");
-        assert.isUndefined(completed?.contextBreakdown);
+        const [failedMeasure] = yield* runOneTurn(failing);
+        assert.equal(failedMeasure?.status, "completed");
+        assert.isUndefined(failedMeasure?.contextBreakdown);
+
+        const throwing = yield* makeWakeHarnessWithOptions({
+          contextUsage: Effect.die(new Error("unexpected SDK crash")),
+        });
+        const [thrownMeasure] = yield* runOneTurn(throwing);
+        assert.equal(thrownMeasure?.status, "completed");
+        assert.isUndefined(thrownMeasure?.contextBreakdown);
       }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
+    it.effect("caps a hanging SDK call at two seconds and interrupts its fibre", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          contextUsage: Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          ),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-measured-timeout"),
+            providerTurnOrdinal: 1,
+            text: "Reply with OK.",
+            attachments: [],
+          }),
+        );
+        const turnFiber = yield* Effect.forkChild(
+          harness.offerAndWait(makeResultFrame({ uuid: "measured-timeout", result: "OK" })),
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("2 seconds");
+        yield* Queue.take(harness.terminalReceipts);
+        yield* Fiber.join(turnFiber);
+        yield* Deferred.await(interrupted);
+        const completed = harness.events.find(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        assert.equal(
+          completed?.type === "provider_turn.updated" ? completed.providerTurn.status : undefined,
+          "completed",
+        );
+        assert.isUndefined(
+          completed?.type === "provider_turn.updated"
+            ? completed.providerTurn.contextBreakdown
+            : undefined,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
+    it.effect("interrupts measurement cleanly when the session stops mid-call", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        const sessionScope = yield* Scope.make();
+        const harness = yield* makeWakeHarnessWithOptions({
+          contextUsage: Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          ),
+        }).pipe(Scope.provide(sessionScope));
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-measured-stop"),
+            providerTurnOrdinal: 1,
+            text: "Reply with OK.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: "measured-stop", result: "OK" }),
+        );
+        yield* Deferred.await(started);
+        yield* Scope.close(sessionScope, Exit.void);
+        yield* Deferred.await(interrupted);
+      }).pipe(Effect.provide(layers)),
     );
   });
 

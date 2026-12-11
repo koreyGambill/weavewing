@@ -6,7 +6,7 @@ import type { SDKControlGetContextUsageResponse } from "@anthropic-ai/claude-age
  */
 export function claudeContextUsageFixture(
   overrides: Partial<SDKControlGetContextUsageResponse> & {
-    readonly toolSearch?: { readonly enabled: boolean };
+    readonly toolSearch?: { readonly enabled: boolean; readonly reason?: string };
   } = {},
 ): SDKControlGetContextUsageResponse {
   return {

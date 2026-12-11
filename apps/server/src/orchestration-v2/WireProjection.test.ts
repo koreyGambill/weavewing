@@ -6,6 +6,7 @@ import {
   ContextHandoffId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   NodeId,
   EventId,
   ProjectId,
@@ -15,6 +16,7 @@ import {
   TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
@@ -33,6 +35,7 @@ import {
   projectDomainEventForWire,
   projectStoredEventForWire,
   projectProviderThreadsForWire,
+  projectProviderTurnsForWire,
 } from "./WireProjection.ts";
 import { emptyProjection, threadShellFromProjection } from "./ProjectionStore.ts";
 import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@weave/shared/toolOutput";
@@ -478,6 +481,72 @@ describe("orchestration V2 wire projection", () => {
       title: "Kept",
     });
     expect(providerThread.nativeMetadata?.claudeInstructions).toBeDefined();
+  });
+
+  it("keeps only the newest settled active-thread contextBreakdown on snapshot wire payloads", () => {
+    const activeProviderThreadId = ProviderThreadId.make("provider-thread-active");
+    const retiredProviderThreadId = ProviderThreadId.make("provider-thread-retired");
+    const makeBreakdown = (totalTokens: number) => ({
+      measuredAt: "2026-12-11T00:00:00.000Z",
+      totalTokens,
+      categories: {
+        systemPrompt: 100,
+        tools: 200,
+        mcp: 300,
+        instructions: 100,
+        skills: 100,
+        agents: 0,
+        conversation: totalTokens - 800,
+        other: 0,
+      },
+      deferredTokens: 0,
+      mcpServers: [],
+    });
+    const makeTurn = (
+      ordinal: number,
+      status: OrchestrationV2ProviderTurn["status"],
+      providerThreadId = activeProviderThreadId,
+    ): OrchestrationV2ProviderTurn => ({
+      id: ProviderTurnId.make(`provider-turn-${providerThreadId}-${ordinal}`),
+      providerThreadId,
+      nodeId: NodeId.make("node-wire-turn"),
+      runAttemptId: null,
+      nativeTurnRef: null,
+      ordinal,
+      status,
+      startedAt: base.updatedAt,
+      completedAt: status === "completed" ? base.updatedAt : null,
+      contextBreakdown: makeBreakdown(1_000 + ordinal),
+    });
+    const providerTurns: Array<OrchestrationV2ProviderTurn> = [
+      makeTurn(999, "completed", retiredProviderThreadId),
+      ...Array.from({ length: 200 }, (_, index) => makeTurn(index + 1, "completed")),
+      makeTurn(201, "running"),
+    ];
+    const projection = {
+      thread: { activeProviderThreadId },
+      providerTurns,
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const projected = projectProviderTurnsForWire(projection);
+    const carried = projected.providerTurns.filter((turn) => turn.contextBreakdown !== undefined);
+    expect(carried).toHaveLength(1);
+    expect(carried[0]?.ordinal).toBe(200);
+    expect(carried[0]?.providerThreadId).toBe(activeProviderThreadId);
+    // Idempotent when applied again.
+    expect(projectProviderTurnsForWire(projected)).toBe(projected);
+    // Live provider-turn events still deliver their breakdown.
+    const liveEvent: OrchestrationV2DomainEvent = {
+      id: EventId.make("provider-turn-event"),
+      type: "provider-turn.updated",
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: providerTurns[200]!,
+    };
+    const projectedEvent = projectDomainEventForWire(liveEvent);
+    expect(
+      projectedEvent.type === "provider-turn.updated" && projectedEvent.payload.contextBreakdown,
+    ).toEqual(providerTurns[200]!.contextBreakdown);
   });
 });
 

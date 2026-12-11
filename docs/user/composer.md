@@ -320,10 +320,10 @@ For Claude, the popup shows what Claude itself measured after the latest turn, m
 **Measured by Claude**: a bar of MCP tools, built-in tools, instruction files, the system
 prompt, skills, agents and the conversation, and what each MCP server costs, claude.ai
 connectors included. Tool definitions waiting behind tool search are listed apart, because
-they count only once Claude loads them. When tool search is off for the session, the popup
-says so and names the settings that turned it off, because every MCP tool's full definition
-then loads at the start. Threads from before this, and other providers, show Weavewing's
-estimate instead, labelled as an estimate.
+they count only once Claude loads them. When Claude reports tool search is off for the
+session, the popup says so along with Claude's reason when reported, because every MCP
+tool's full definition then loads at the start. Threads from before this, and other
+providers, show Weavewing's estimate instead, labelled as an estimate.
 
 The last line says when the thread compacts. For Claude it is the point Claude reports.
 Without a measurement or an **Auto-compact after** setting, the provider decides and

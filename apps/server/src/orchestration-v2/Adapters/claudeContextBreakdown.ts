@@ -23,17 +23,29 @@ const CATEGORY_BY_ID: Partial<Record<CategoryId, keyof Categories>> = {
 
 // Claude Code reports tool search state, but its SDK types do not declare the field yet.
 const decodeToolSearch = Schema.decodeUnknownOption(
-  Schema.Struct({ toolSearch: Schema.Struct({ enabled: Schema.Boolean }) }),
+  Schema.Struct({
+    toolSearch: Schema.Struct({
+      enabled: Schema.Boolean,
+      reason: Schema.optional(Schema.String),
+    }),
+  }),
 );
 
 const CLAUDE_AI_SOURCE = "claudeai";
+const MAX_TOOL_SEARCH_REASON_CHARS = 240;
 const count = (tokens: number) => (Number.isFinite(tokens) ? Math.max(0, Math.round(tokens)) : 0);
+const trimReason = (reason: string | undefined): string | undefined => {
+  const trimmed = reason?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length <= MAX_TOOL_SEARCH_REASON_CHARS
+    ? trimmed
+    : `${trimmed.slice(0, MAX_TOOL_SEARCH_REASON_CHARS - 1).trimEnd()}…`;
+};
 
 /**
  * Turns Claude Code's `getContextUsage` answer into the provider-neutral breakdown a provider turn
  * stores. `servers` is the session's `mcpServerStatus`, which marks claude.ai connectors and maps
- * the normalized server names in tool names back to the names users see. The caller adds which
- * setting turned tool search off.
+ * the normalized server names in tool names back to the names users see.
  */
 export function claudeContextBreakdown(input: {
   readonly usage: SDKControlGetContextUsageResponse;
@@ -52,7 +64,7 @@ export function claudeContextBreakdown(input: {
     other: 0,
   };
   let deferredTokens = 0;
-  for (const category of usage.categories) {
+  for (const category of usage.categories ?? []) {
     if (category.kind === "deferred") deferredTokens += count(category.tokens);
     if (category.kind !== "used") continue;
     const key = (category.id === undefined ? undefined : CATEGORY_BY_ID[category.id]) ?? "other";
@@ -82,7 +94,7 @@ export function claudeContextBreakdown(input: {
     }
     return found;
   };
-  for (const tool of usage.mcpTools) {
+  for (const tool of usage.mcpTools ?? []) {
     const name =
       prefixes.find(({ prefix }) => tool.name.startsWith(prefix))?.server.name ?? tool.serverName;
     if (name.trim() === "") continue;
@@ -102,11 +114,15 @@ export function claudeContextBreakdown(input: {
   }
 
   const toolSearch = Option.getOrUndefined(decodeToolSearch(usage))?.toolSearch;
+  const toolSearchReason = trimReason(toolSearch?.reason);
   const threshold = usage.autoCompactThreshold;
   return {
     measuredAt: input.measuredAt,
     totalTokens: count(usage.totalTokens),
     ...(usage.rawMaxTokens > 0 ? { windowTokens: count(usage.rawMaxTokens) } : {}),
+    ...(typeof usage.isAutoCompactEnabled === "boolean"
+      ? { autoCompactEnabled: usage.isAutoCompactEnabled }
+      : {}),
     ...(usage.isAutoCompactEnabled && threshold !== undefined && threshold > 0
       ? { autoCompactThreshold: count(threshold) }
       : {}),
@@ -121,7 +137,10 @@ export function claudeContextBreakdown(input: {
     ...(toolSearch === undefined
       ? {}
       : {
-          toolSearch: { enabled: toolSearch.enabled },
+          toolSearch: {
+            enabled: toolSearch.enabled,
+            ...(toolSearchReason === undefined ? {} : { reason: toolSearchReason }),
+          },
         }),
   };
 }

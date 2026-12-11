@@ -5,6 +5,7 @@ import type {
   OrchestrationV2Checkpoint,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
   OrchestrationV2ContextHandoff,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
@@ -334,6 +335,33 @@ export function projectProviderThreadsForWire(
     : { ...projection, providerThreads };
 }
 
+/**
+ * Only the newest settled turn on the active provider thread needs `contextBreakdown` on the wire;
+ * stripping older turns keeps long-thread snapshots from multiplying the breakdown per turn.
+ */
+export function projectProviderTurnsForWire(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  const activeProviderThreadId = projection.thread.activeProviderThreadId;
+  let keptTurn: OrchestrationV2ProviderTurn | null = null;
+  if (activeProviderThreadId !== null) {
+    for (const turn of projection.providerTurns) {
+      if (turn.providerThreadId !== activeProviderThreadId || turn.contextBreakdown === undefined)
+        continue;
+      if (turn.status === "pending" || turn.status === "running") continue;
+      if (keptTurn === null || turn.ordinal > keptTurn.ordinal) keptTurn = turn;
+    }
+  }
+  let changed = false;
+  const providerTurns = projection.providerTurns.map((turn) => {
+    if (turn.contextBreakdown === undefined || turn === keptTurn) return turn;
+    changed = true;
+    const { contextBreakdown: _omitted, ...rest } = turn;
+    return rest;
+  });
+  return changed ? { ...projection, providerTurns } : projection;
+}
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
@@ -347,7 +375,7 @@ export function projectThreadProjectionForWire(
     return projected;
   };
   return {
-    ...projectProviderThreadsForWire(projection),
+    ...projectProviderTurnsForWire(projectProviderThreadsForWire(projection)),
     checkpoints: projection.checkpoints.map(capCheckpointFiles),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     turnItems: projection.turnItems.map(project),

@@ -985,6 +985,7 @@ describe("OrchestrationV2ProviderTurn context breakdown", () => {
     measuredAt: "2026-12-11T00:00:00.000Z",
     totalTokens: 35_272,
     windowTokens: 950_000,
+    autoCompactEnabled: true,
     autoCompactThreshold: 917_000,
     categories: {
       systemPrompt: 141,
@@ -1007,7 +1008,7 @@ describe("OrchestrationV2ProviderTurn context breakdown", () => {
         loadedTools: 0,
       },
     ],
-    toolSearch: { enabled: false, setBy: "user" },
+    toolSearch: { enabled: false, reason: "standard_mode" },
   };
 
   it("decodes a turn stored before turns carried a breakdown", () => {
