@@ -98,7 +98,8 @@ export function TimelineMinimap({
     });
   };
 
-  if (items.length === 0) {
+  // A lone turn has nowhere to navigate, and its single strip reads as a stray mark in the margin.
+  if (items.length < 2) {
     return null;
   }
 
