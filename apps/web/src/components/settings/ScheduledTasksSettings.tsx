@@ -1977,6 +1977,8 @@ function ScheduledTaskEditorForm({
   const worktreeLabel = allowsNewWorktree
     ? WORKSPACE_MODE_LABELS.worktree
     : "Keep scheduled worktree";
+  // A run sent to the thread that triggered it uses that thread's project, checkout and model.
+  const configuresRunThread = draft.threadMode !== "triggering_thread";
   const workspaceMode: WorkspaceMode =
     !allowsNewWorktree && !retainsWorktree && draft.workspaceMode === "worktree"
       ? "root"
@@ -2111,7 +2113,9 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
-    if (workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
+    const missingCheckout =
+      workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim();
+    if (missingCheckout && configuresRunThread) {
       reportFailure("Checkout path is required", "Enter the path of the checkout to run in.");
       return;
     }
@@ -2121,8 +2125,9 @@ function ScheduledTaskEditorForm({
       draft.baseModelSelection.model === selection.model
         ? draft.baseModelSelection
         : selection;
+    // The triggering thread ignores the workspace, so a hidden, unfinished checkout saves as root.
     const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
-      workspaceMode === "root"
+      workspaceMode === "root" || missingCheckout
         ? { type: "root" }
         : workspaceMode === "existing_worktree"
           ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
@@ -2344,65 +2349,69 @@ function ScheduledTaskEditorForm({
             />
           ) : null}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Project" htmlFor="scheduled-task-project">
-              <Select
-                value={selectedProjectId}
-                onValueChange={(projectId) =>
-                  setDraft((current) => changeDraftProject(current, projectId ?? ""))
-                }
-              >
-                <SelectTrigger size="sm" id="scheduled-task-project">
-                  <SelectValue placeholder="Select a project">{selectedProject?.title}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id} label={project.title}>
-                      <span className="block truncate">{project.title}</span>
-                      {allProjects.some(
-                        (other) =>
-                          other.title === project.title &&
-                          (other.environmentId !== project.environmentId ||
-                            other.id !== project.id),
-                      ) ? (
-                        <span className="block max-w-72 truncate text-xs text-muted-foreground">
-                          {project.workspaceRoot}
-                        </span>
-                      ) : null}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </Field>
-
-            {draft.review === null ? (
-              <Field label="Workspace" htmlFor="scheduled-task-workspace">
+          {configuresRunThread ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Project" htmlFor="scheduled-task-project">
                 <Select
-                  value={workspaceMode}
-                  onValueChange={(value) =>
-                    setDraft((current) => ({ ...current, workspaceMode: value as WorkspaceMode }))
+                  value={selectedProjectId}
+                  onValueChange={(projectId) =>
+                    setDraft((current) => changeDraftProject(current, projectId ?? ""))
                   }
                 >
-                  <SelectTrigger size="sm" id="scheduled-task-workspace">
-                    <SelectValue>
-                      {workspaceMode === "worktree"
-                        ? worktreeLabel
-                        : WORKSPACE_MODE_LABELS[workspaceMode]}
+                  <SelectTrigger size="sm" id="scheduled-task-project">
+                    <SelectValue placeholder="Select a project">
+                      {selectedProject?.title}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    {allowsNewWorktree || retainsWorktree ? (
-                      <SelectItem value="worktree">{worktreeLabel}</SelectItem>
-                    ) : null}
-                    <SelectItem value="root">Use the project checkout</SelectItem>
-                    <SelectItem value="existing_worktree">Use a specific checkout</SelectItem>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id} label={project.title}>
+                        <span className="block truncate">{project.title}</span>
+                        {allProjects.some(
+                          (other) =>
+                            other.title === project.title &&
+                            (other.environmentId !== project.environmentId ||
+                              other.id !== project.id),
+                        ) ? (
+                          <span className="block max-w-72 truncate text-xs text-muted-foreground">
+                            {project.workspaceRoot}
+                          </span>
+                        ) : null}
+                      </SelectItem>
+                    ))}
                   </SelectPopup>
                 </Select>
               </Field>
-            ) : null}
-          </div>
 
-          {draft.review === null && workspaceMode === "worktree" ? (
+              {draft.review === null ? (
+                <Field label="Workspace" htmlFor="scheduled-task-workspace">
+                  <Select
+                    value={workspaceMode}
+                    onValueChange={(value) =>
+                      setDraft((current) => ({ ...current, workspaceMode: value as WorkspaceMode }))
+                    }
+                  >
+                    <SelectTrigger size="sm" id="scheduled-task-workspace">
+                      <SelectValue>
+                        {workspaceMode === "worktree"
+                          ? worktreeLabel
+                          : WORKSPACE_MODE_LABELS[workspaceMode]}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {allowsNewWorktree || retainsWorktree ? (
+                        <SelectItem value="worktree">{worktreeLabel}</SelectItem>
+                      ) : null}
+                      <SelectItem value="root">Use the project checkout</SelectItem>
+                      <SelectItem value="existing_worktree">Use a specific checkout</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+
+          {configuresRunThread && draft.review === null && workspaceMode === "worktree" ? (
             <Field label="Base branch" htmlFor="scheduled-task-base-ref">
               <WorktreeBaseBranchPicker
                 key={`${environmentId}:${selectedProjectId}`}
@@ -2419,7 +2428,7 @@ function ScheduledTaskEditorForm({
               />
             </Field>
           ) : null}
-          {draft.review === null && workspaceMode === "existing_worktree" ? (
+          {configuresRunThread && draft.review === null && workspaceMode === "existing_worktree" ? (
             <Field label="Checkout path" htmlFor="scheduled-task-checkout">
               <Input
                 id="scheduled-task-checkout"
@@ -2464,25 +2473,27 @@ function ScheduledTaskEditorForm({
             </Field>
           )}
 
-          <Field label="Model">
-            <div data-scheduled-task-model>
-              <ProviderModelPicker
-                environmentId={environmentId}
-                // The saved selection only seeds new threads; bound runs ignore it.
-                disabled={saving || !connected || draft.threadId !== ""}
-                activeInstanceId={shownInstanceId}
-                model={shownModel}
-                lockedProvider={null}
-                instanceEntries={instanceEntries}
-                modelOptionsByInstance={modelOptionsByInstance}
-                isComposerOwned={false}
-                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onInstanceModelChange={(instanceId, model) =>
-                  setDraft((current) => ({ ...current, modelKey: `${instanceId}:${model}` }))
-                }
-              />
-            </div>
-          </Field>
+          {configuresRunThread ? (
+            <Field label="Model">
+              <div data-scheduled-task-model>
+                <ProviderModelPicker
+                  environmentId={environmentId}
+                  // The saved selection only seeds new threads; bound runs ignore it.
+                  disabled={saving || !connected || draft.threadId !== ""}
+                  activeInstanceId={shownInstanceId}
+                  model={shownModel}
+                  lockedProvider={null}
+                  instanceEntries={instanceEntries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  isComposerOwned={false}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  onInstanceModelChange={(instanceId, model) =>
+                    setDraft((current) => ({ ...current, modelKey: `${instanceId}:${model}` }))
+                  }
+                />
+              </div>
+            </Field>
+          ) : null}
 
           <div className="space-y-3">
             {task?.schedule.type === "interval" &&

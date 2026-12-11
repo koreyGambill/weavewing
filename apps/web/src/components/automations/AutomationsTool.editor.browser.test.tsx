@@ -364,3 +364,29 @@ it.each(TEMPLATE_CASES)(
     expect(saved).not.toHaveProperty("projectId");
   },
 );
+
+it("hides a new thread's settings while runs go to the triggering thread, and restores them", async () => {
+  setup([existing]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "New from template" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Checkpoint before compaction" }));
+  const threadSettings = () => [
+    editor().getByRole("combobox", { name: "Project" }),
+    editor().getByRole("combobox", { name: "Workspace" }),
+    editor().getByText("Model", { exact: true }),
+  ];
+  for (const field of threadSettings()) await expect.element(field).not.toBeInTheDocument();
+  await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  await userEvent.click(page.getByRole("option", { name: "New thread each run" }));
+  for (const field of threadSettings()) await expect.element(field).toBeVisible();
+  const workspace = editor().getByRole("combobox", { name: "Workspace" });
+  await userEvent.click(workspace);
+  await userEvent.click(page.getByRole("option", { name: "Use the project checkout" }));
+  await expect.element(workspace).toHaveTextContent("Use the project checkout");
+  await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  await userEvent.click(page.getByRole("option", { name: "The thread that triggered the run" }));
+  for (const field of threadSettings()) await expect.element(field).not.toBeInTheDocument();
+  await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  await userEvent.click(page.getByRole("option", { name: "New thread each run" }));
+  await expect.element(workspace).toHaveTextContent("Use the project checkout");
+});
