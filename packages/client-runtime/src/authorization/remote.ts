@@ -4,6 +4,8 @@ import {
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  CLIENT_WIRE_REVISION,
+  CLIENT_WIRE_REVISION_QUERY_PARAM,
   type ClientConnectionMethod,
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
@@ -153,11 +155,15 @@ export const fetchRemoteSessionState = Effect.fn(
 });
 
 /**
- * A connection learns here that the environment refused its session. Declaring capabilities lets
- * the server name an expired session, which it hides from clients that cannot decode the reason.
+ * A connection learns here that the environment refused its session or this client's age.
+ * Declaring capabilities lets the server name an expired session, which it hides from clients that
+ * cannot decode the reason, and the wire revision lets it refuse a client too old for its data.
  */
-const declareClientCapabilities = HttpClient.mapRequest(
-  HttpClientRequest.setUrlParam(CLIENT_CAPABILITIES_QUERY_PARAM, CLIENT_WIRE_CAPABILITIES),
+const declareClientCapabilities = HttpClient.mapRequest((request) =>
+  request.pipe(
+    HttpClientRequest.setUrlParam(CLIENT_CAPABILITIES_QUERY_PARAM, CLIENT_WIRE_CAPABILITIES),
+    HttpClientRequest.setUrlParam(CLIENT_WIRE_REVISION_QUERY_PARAM, String(CLIENT_WIRE_REVISION)),
+  ),
 );
 
 const webSocketTicketPath = (use: AuthWebSocketTicketUse | undefined) =>

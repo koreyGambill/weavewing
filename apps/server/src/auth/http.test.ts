@@ -3,7 +3,10 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  CLIENT_WIRE_REVISION,
+  CLIENT_WIRE_REVISION_QUERY_PARAM,
   EXPIRED_CREDENTIAL_REASON_CAPABILITY,
+  MINIMUM_CLIENT_WIRE_REVISION,
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
@@ -17,6 +20,7 @@ import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Etag from "effect/http/Etag";
@@ -297,6 +301,54 @@ it.effect.each([
   }),
 );
 
+const refusalAt = (path: string, minimum: number) =>
+  AuthHttp.refuseOutdatedClient(minimum).pipe(
+    Effect.provideService(
+      HttpServerRequest.HttpServerRequest,
+      HttpServerRequest.fromWeb(new Request(`http://127.0.0.1${path}`)),
+    ),
+    Effect.flip,
+    Effect.option,
+  );
+
+it.effect("refuses a client below the minimum wire revision, naming the minimum", () =>
+  Effect.gen(function* () {
+    const refusal = yield* refusalAt(
+      `/api/auth/websocket-ticket?${CLIENT_WIRE_REVISION_QUERY_PARAM}=1`,
+      2,
+    );
+    expect(Option.getOrThrow(refusal)).toMatchObject({
+      _tag: "EnvironmentClientOutOfDateError",
+      code: "client_out_of_date",
+      minimumClientWireRevision: 2,
+    });
+  }),
+);
+
+it.effect("refuses a client that declares no revision as an invalid credential", () =>
+  Effect.gen(function* () {
+    const refusal = yield* refusalAt("/api/auth/websocket-ticket", 1);
+    expect(Option.getOrThrow(refusal)).toMatchObject({
+      _tag: "EnvironmentAuthInvalidError",
+      reason: "invalid_credential",
+    });
+  }),
+);
+
+it.effect("accepts this build's clients and clients that predate revisions", () =>
+  Effect.gen(function* () {
+    expect(
+      yield* refusalAt(
+        `/api/auth/websocket-ticket?${CLIENT_WIRE_REVISION_QUERY_PARAM}=${CLIENT_WIRE_REVISION}`,
+        MINIMUM_CLIENT_WIRE_REVISION,
+      ),
+    ).toEqual(Option.none());
+    expect(yield* refusalAt("/api/auth/websocket-ticket", MINIMUM_CLIENT_WIRE_REVISION)).toEqual(
+      Option.none(),
+    );
+  }),
+);
+
 // Served in this test's scope so the test and the routes share one session store.
 it.live("answers an expired session's ticket request by what the client declared", () =>
   Effect.gen(function* () {
@@ -565,6 +617,12 @@ it.effect("holds off repeated failed sign-ins with 429 while a valid session sti
     });
     expect((yield* send(validCode())).status).toBe(429);
     expect((yield* send(ticket(reader.token))).status).toBe(200);
+    const currentClientTicket = postJson(
+      `/api/auth/websocket-ticket/rpc?${CLIENT_WIRE_REVISION_QUERY_PARAM}=${CLIENT_WIRE_REVISION}`,
+      {},
+      { authorization: `Bearer ${reader.token}` },
+    );
+    expect((yield* send(currentClientTicket)).status).toBe(200);
     expect((yield* send(ticket("not-a-session"))).status).toBe(429);
 
     // The refused code was never checked, so it still pairs once the wait is over.

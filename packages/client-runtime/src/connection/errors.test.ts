@@ -1,4 +1,8 @@
-import { EnvironmentAuthInvalidError, EnvironmentTooManyAttemptsError } from "@weave/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentClientOutOfDateError,
+  EnvironmentTooManyAttemptsError,
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { mapRemoteEnvironmentError } from "./errors.ts";
@@ -84,5 +88,35 @@ describe("mapRemoteEnvironmentError", () => {
     });
     expect(connection.phase).toBe("session-expired");
     expect(connectionStatusText(connection)).toBe("Session expired");
+  });
+
+  it("blocks a client the host refuses as out of date and shows it as unsupported", () => {
+    const failure = mapRemoteEnvironmentError(
+      new EnvironmentClientOutOfDateError({
+        code: "client_out_of_date",
+        minimumClientWireRevision: 2,
+        traceId: "trace-1",
+      }),
+    );
+    expect(failure).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "client-out-of-date",
+      detail: "This app is older than the server. Update it to connect.",
+      httpStatus: 426,
+    });
+    const connection = presentConnectionState({
+      desired: true,
+      network: "online",
+      phase: "blocked",
+      stage: null,
+      attempt: 1,
+      generation: 0,
+      retryAt: null,
+      lastFailure: failure,
+    });
+    expect(connection).toMatchObject({
+      phase: "unsupported",
+      error: "This app is older than the server. Update it to connect.",
+    });
   });
 });

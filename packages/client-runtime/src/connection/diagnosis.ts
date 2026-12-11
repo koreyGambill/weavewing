@@ -28,7 +28,7 @@ export interface ConnectionDiagnosisInput {
 
 interface Located {
   readonly hop: ConnectionHop;
-  readonly cause: "offline" | "outdated" | null;
+  readonly cause: "offline" | "outdated" | "client-outdated" | null;
   /** The failure named no hop, so the hops before this one were never probed. */
   readonly guessed?: true;
 }
@@ -40,6 +40,9 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   }
   if (failure?._tag === "ConnectionBlockedError" && failure.serverUpdateRequired) {
     return { hop: "server", cause: "outdated" };
+  }
+  if (failure?.reason === "client-out-of-date") {
+    return { hop: "device", cause: "client-outdated" };
   }
   if (failure === null) return null;
   if (failure.hop !== undefined) return { hop: failure.hop, cause: null };
@@ -74,6 +77,8 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
       return "This device is offline";
     case "outdated":
       return `${host} runs an older version of ${PRODUCT_NAME}`;
+    case "client-outdated":
+      return "This app is older than the server";
     case null:
       break;
   }
@@ -105,6 +110,8 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
       return [`Connect this device to the internet. ${PRODUCT_NAME} reconnects on its own.`];
     case "outdated":
       return [`Update ${PRODUCT_NAME} on ${host}.`];
+    case "client-outdated":
+      return [`Update ${PRODUCT_NAME} on this device to connect.`];
     case null:
       break;
   }

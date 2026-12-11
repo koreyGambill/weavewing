@@ -59,7 +59,8 @@ export function presentConnectionState(
     case "blocked":
       return {
         phase:
-          state.lastFailure?.reason === "unsupported"
+          state.lastFailure?.reason === "unsupported" ||
+          state.lastFailure?.reason === "client-out-of-date"
             ? "unsupported"
             : state.lastFailure?.reason === "session-expired"
               ? "session-expired"

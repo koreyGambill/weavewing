@@ -59,6 +59,14 @@ export function mapRemoteEnvironmentError(
         hop: "server",
         httpStatus: 429,
       });
+    case "EnvironmentClientOutOfDateError":
+      return new ConnectionBlockedError({
+        reason: "client-out-of-date",
+        detail: "This app is older than the server. Update it to connect.",
+        traceId: error.traceId,
+        hop: "server",
+        httpStatus: 426,
+      });
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({

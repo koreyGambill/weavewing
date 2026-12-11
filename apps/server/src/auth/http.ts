@@ -2,7 +2,10 @@ import {
   authScopeRequiredResponse,
   AuthAccessWriteScope,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  CLIENT_WIRE_REVISION_QUERY_PARAM,
+  MINIMUM_CLIENT_WIRE_REVISION,
   AuthStandardClientScopes,
+  EnvironmentClientOutOfDateError,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
   type EnvironmentAuthInvalidReason,
@@ -134,6 +137,30 @@ export function failEnvironmentAuthInvalid(
     ),
   );
 }
+
+/**
+ * Fails when the requesting client's `clientWireRevision` is below `minimum`. A client that declares
+ * none predates `EnvironmentClientOutOfDateError`, so it gets `invalid_credential`, which it treats
+ * as a stop rather than a retry; while `minimum` is 0 such clients pass.
+ */
+export const refuseOutdatedClient =
+  /* Request instrumentation already owns the span; keep this helper in that context. */
+  Effect.fnUntraced(function* (minimum: number) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const declared = Option.getOrNull(
+      Option.map(requestUrl(request), (url) =>
+        url.searchParams.get(CLIENT_WIRE_REVISION_QUERY_PARAM),
+      ),
+    );
+    const revision = declared !== null && /^\d{1,8}$/.test(declared) ? Number(declared) : 0;
+    if (revision >= minimum) return;
+    if (declared === null) return yield* failEnvironmentAuthInvalid("invalid_credential");
+    return yield* new EnvironmentClientOutOfDateError({
+      code: "client_out_of_date",
+      minimumClientWireRevision: minimum,
+      traceId: yield* currentEnvironmentTraceId,
+    });
+  });
 
 /** Answers 429 with `Retry-After` for an address the sign-in backoff is holding off. */
 export function failEnvironmentTooManyAttempts(error: AuthAttemptBackoff.AuthAttemptBackoffError) {
@@ -548,6 +575,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* EnvironmentAuthenticatedPrincipal;
+            yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
             yield* appendCredentialResponseHeaders;
             return yield* serverAuth.issueWebSocketTicket(session);
           },
@@ -562,6 +590,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* EnvironmentAuthenticatedPrincipal;
+            yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
             yield* appendCredentialResponseHeaders;
             return yield* serverAuth.issueWebSocketTicket(session, { use: args.params.use });
           },

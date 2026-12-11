@@ -209,6 +209,8 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
       return 403;
     case "EnvironmentResourceNotFoundError":
       return 404;
+    case "EnvironmentClientOutOfDateError":
+      return 426;
     case "EnvironmentInternalError":
       return 500;
   }

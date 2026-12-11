@@ -66,6 +66,9 @@ export const ConnectionBlockedReason = Schema.Literals([
   "configuration",
   "permission",
   "unsupported",
+  // The environment refused this client as older than the wire revision it accepts; only an app
+  // update reconnects it.
+  "client-out-of-date",
 ]);
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 

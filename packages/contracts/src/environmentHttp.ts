@@ -290,8 +290,32 @@ export class EnvironmentResourceNotFoundError extends Schema.TaggedError<Environ
   }
 }
 
+/**
+ * The client declared a wire revision below the server's minimum, so it cannot decode what the
+ * server sends. Clients that declare no revision get a 401 `invalid_credential` instead, which they
+ * already treat as a stop rather than a retry.
+ */
+export class EnvironmentClientOutOfDateError extends Schema.TaggedError<EnvironmentClientOutOfDateError>()(
+  "EnvironmentClientOutOfDateError",
+  {
+    code: Schema.Literal("client_out_of_date"),
+    minimumClientWireRevision: Schema.Int,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 426 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentClientOutOfDateError)(this, { status: 426 });
+  }
+
+  override get message(): string {
+    return `This client is older than the environment accepts (wire revision ${this.minimumClientWireRevision} or newer).`;
+  }
+}
+
 export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentRequestInvalidError,
+  EnvironmentClientOutOfDateError,
   EnvironmentAuthInvalidError,
   EnvironmentTooManyAttemptsError,
   EnvironmentScopeRequiredError,
@@ -491,7 +515,7 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     HttpApiEndpoint.post("webSocketTicket", "/api/auth/websocket-ticket", {
       headers: OptionalBearerHeaders,
       success: AuthWebSocketTicketResult,
-      error: [EnvironmentInternalError],
+      error: [EnvironmentClientOutOfDateError, EnvironmentInternalError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -499,7 +523,7 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalBearerHeaders,
       params: AuthWebSocketTicketParams,
       success: AuthWebSocketTicketResult,
-      error: [EnvironmentInternalError],
+      error: [EnvironmentClientOutOfDateError, EnvironmentInternalError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

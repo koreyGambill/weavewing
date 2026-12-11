@@ -1,4 +1,9 @@
-import { EnvironmentId, type ServerConfig, type ServerConfigStreamEvent } from "@weave/contracts";
+import {
+  EnvironmentClientOutOfDateError,
+  EnvironmentId,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
@@ -33,6 +38,7 @@ import {
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { presentConnectionState } from "./presentation.ts";
+import { mapRemoteEnvironmentError } from "./errors.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { connectionRouteId } from "./routes.ts";
@@ -672,6 +678,31 @@ describe("EnvironmentSupervisor", () => {
       yield* supervisor.retryNow;
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("stops retrying a client the host refuses as out of date", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: () =>
+          Effect.fail(
+            mapRemoteEnvironmentError(
+              new EnvironmentClientOutOfDateError({
+                code: "client_out_of_date",
+                minimumClientWireRevision: 2,
+                traceId: "trace-1",
+              }),
+            ),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      const state = yield* awaitState(supervisor.state, (current) => current.phase === "blocked");
+      expect(state.lastFailure?.reason).toBe("client-out-of-date");
+      yield* TestClock.adjust("1 hour");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

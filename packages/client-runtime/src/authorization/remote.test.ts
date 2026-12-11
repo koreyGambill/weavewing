@@ -2,7 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { EnvironmentAuthInvalidError } from "@weave/contracts";
+import {
+  CLIENT_WIRE_REVISION,
+  EnvironmentAuthInvalidError,
+  EnvironmentClientOutOfDateError,
+} from "@weave/contracts";
 import { hashTelemetryId } from "@weave/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
@@ -14,6 +18,7 @@ import { CLIENT_WIRE_CAPABILITIES } from "../connection/compatibility.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
+const isEnvironmentClientOutOfDateError = Schema.is(EnvironmentClientOutOfDateError);
 
 type FetchCall = readonly [input: RequestInfo | URL, init: RequestInit];
 
@@ -133,6 +138,33 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("declares its wire revision and revives the host's out-of-date refusal", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch(
+        Response.json(
+          {
+            _tag: "EnvironmentClientOutOfDateError",
+            code: "client_out_of_date",
+            minimumClientWireRevision: CLIENT_WIRE_REVISION + 1,
+            traceId: "trace-revision-test",
+          },
+          { status: 426 },
+        ),
+      );
+
+      const error = yield* issueRemoteWebSocketTicket({
+        httpBaseUrl: "https://remote.example.com/",
+        bearerToken: "bearer-token",
+        use: "rpc",
+      }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.flip);
+
+      expect(new URL(String(fetch.calls[0]?.[0])).searchParams.get("clientWireRevision")).toBe(
+        String(CLIENT_WIRE_REVISION),
+      );
+      expect(isEnvironmentClientOutOfDateError(error)).toBe(true);
+    }),
+  );
+
   it.effect("mints a websocket url that targets the rpc route with a short-lived ticket", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -184,7 +216,7 @@ describe("remote environment authorization", () => {
         "/api/auth/websocket-ticket",
       ]);
       expectFetchCall(fetch.calls, 2, {
-        url: `https://remote.example.com/api/auth/websocket-ticket?clientCapabilities=${encodeURIComponent(CLIENT_WIRE_CAPABILITIES)}`,
+        url: `https://remote.example.com/api/auth/websocket-ticket?clientCapabilities=${encodeURIComponent(CLIENT_WIRE_CAPABILITIES)}&clientWireRevision=${CLIENT_WIRE_REVISION}`,
         method: "POST",
         headers: { authorization: "Bearer bearer-token" },
       });

@@ -20,6 +20,20 @@ export const ORCHESTRATION_PROTOCOL_HEADER = "x-weave-orchestration-protocol";
 export const LEGACY_ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 
 /**
+ * The wire revision this client decodes, sent as `clientWireRevision` when it asks for a WebSocket
+ * ticket. Raise it with any server change that older clients cannot decode, and raise
+ * `MINIMUM_CLIENT_WIRE_REVISION` to match, so older clients are told to update instead of being
+ * served data they cannot read.
+ */
+export const CLIENT_WIRE_REVISION = 1;
+/**
+ * The lowest client wire revision this server accepts. Clients built before revisions existed send
+ * none and count as revision 0.
+ */
+export const MINIMUM_CLIENT_WIRE_REVISION = 0;
+export const CLIENT_WIRE_REVISION_QUERY_PARAM = "clientWireRevision";
+
+/**
  * Wire shapes a client understands, comma-separated. A client that omits one gets the older shape:
  * this server maps the ones its `clientWireCompat.ts` reads, and servers built before the Weave
  * rename map the rest.

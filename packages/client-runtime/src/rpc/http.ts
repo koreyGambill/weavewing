@@ -2,6 +2,7 @@ import {
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
   type EnvironmentAuthInvalidError,
+  type EnvironmentClientOutOfDateError,
   type EnvironmentInternalError,
   type EnvironmentOperationForbiddenError,
   type EnvironmentRequestInvalidError,
@@ -64,6 +65,7 @@ const isRemoteEnvironmentAuthTimeoutError = Schema.is(RemoteEnvironmentAuthTimeo
 
 export type RemoteEnvironmentRequestError =
   | EnvironmentRequestInvalidError
+  | EnvironmentClientOutOfDateError
   | EnvironmentAuthInvalidError
   | EnvironmentTooManyAttemptsError
   | EnvironmentScopeRequiredError

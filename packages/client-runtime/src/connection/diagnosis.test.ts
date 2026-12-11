@@ -1,4 +1,4 @@
-import { EnvironmentTooManyAttemptsError } from "@weave/contracts";
+import { EnvironmentClientOutOfDateError, EnvironmentTooManyAttemptsError } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { connectionDiagnosisText, presentConnectionDiagnosis } from "./diagnosis.ts";
@@ -107,6 +107,24 @@ describe("presentConnectionDiagnosis", () => {
     });
     expect(diagnose(backoff(unlocated))?.headline).toBe("Weavewing on Mac mini did not answer");
     expect(diagnose(backoff(unlocated))?.steps.join(" ")).not.toContain("Pair this device");
+  });
+
+  it("asks to update this app, not to pair again, when the host refuses it as out of date", () => {
+    const failure = mapRemoteEnvironmentError(
+      new EnvironmentClientOutOfDateError({
+        code: "client_out_of_date",
+        minimumClientWireRevision: 2,
+        traceId: "trace-1",
+      }),
+    );
+    const diagnosis = diagnose(backoff(failure));
+    expect(diagnosis?.headline).toBe("This app is older than the server");
+    expect(diagnosis?.steps).toEqual(["Update Weavewing on this device to connect."]);
+    expect(results(backoff(failure))).toEqual(["device:failed", "server:unchecked"]);
+    expect(diagnosis?.facts).toContainEqual([
+      "Error",
+      "This app is older than the server. Update it to connect.",
+    ]);
   });
 
   it("asks to pair again with more access when the host refuses the credential's access", () => {
