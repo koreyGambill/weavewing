@@ -29,13 +29,40 @@ function missing(applies: RegExp, required: ReadonlyArray<RegExp>, exempt: reado
     .map(({ name }) => name);
 }
 
+// The untrusted renderer loads no media at all (EnrichedMarkdownText.untrusted.test.tsx), so a
+// surface whose every Markdown element is unconditionally `untrusted` has nothing to hold.
+function rendersOnlyUntrusted(source: string) {
+  const elements = source.match(/<SelectableMarkdownText\b[\s\S]*?\/>/g) ?? [];
+  return elements.length > 0 && elements.every((element) => /\suntrusted(?=[\s/>])/.test(element));
+}
+
 it("holds native Markdown images on every Markdown surface until consent", () => {
+  const ungated = missing(/<SelectableMarkdownText\b/, [
+    /useRemoteMediaImageSource\(/,
+    /loadPendingRemoteMedia[(}]/,
+  ]);
   expect(
-    missing(/<SelectableMarkdownText\b/, [
-      /useRemoteMediaImageSource\(/,
-      /loadPendingRemoteMedia[(}]/,
-    ]),
+    ungated.filter(
+      (name) => !rendersOnlyUntrusted(files.find((file) => file.name === name)!.source),
+    ),
   ).toEqual([]);
+});
+
+it("exempts only Markdown elements that are always untrusted", () => {
+  expect(rendersOnlyUntrusted("<SelectableMarkdownText\n  untrusted\n  markdown={body}\n/>")).toBe(
+    true,
+  );
+  expect(
+    rendersOnlyUntrusted("<SelectableMarkdownText untrusted={isFeed} markdown={body} />"),
+  ).toBe(false);
+  expect(rendersOnlyUntrusted("<SelectableMarkdownText untrusted={false} markdown={body} />")).toBe(
+    false,
+  );
+  expect(
+    rendersOnlyUntrusted(
+      "<SelectableMarkdownText untrusted markdown={a} />\n<SelectableMarkdownText markdown={b} />",
+    ),
+  ).toBe(false);
 });
 
 it("gates every directly rendered Markdown image and video", () => {
