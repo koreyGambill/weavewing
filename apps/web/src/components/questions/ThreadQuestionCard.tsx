@@ -15,6 +15,7 @@ import {
   threadQuestionAnswerable,
   threadQuestionRefLabel,
   type ScopedThreadRef,
+  type ThreadQuestionUpdateInput,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
@@ -35,6 +36,7 @@ import { QuestionNoteBox } from "./QuestionNoteBox";
 import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionSentNotes } from "./QuestionSentNotes";
+import { QuestionSnoozeMenu } from "./QuestionSnoozeMenu";
 import { QuestionStatusBadge } from "./QuestionStatusBadge";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import {
@@ -51,6 +53,7 @@ import {
   questionNoteDiscussBlock,
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
+  threadQuestionSnoozeLabel,
   withCarriedNote,
 } from "@weave/client-runtime/state/thread-question-card";
 import { questionResponseKind } from "@weave/client-runtime/state/thread-question-composer";
@@ -79,8 +82,6 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { openWaitingTile } from "./openThreadQuestions";
 
 const HELP = {
-  defer:
-    "Set this aside. It leaves your count, and the agent may raise it again when the work needs it.",
   reopen: "Open this again so you can answer it.",
   addAnswer: "Put this answer in your message. It closes the question when you send.",
   addDiscussion: "Put this note in your message. The question stays open to discuss.",
@@ -261,12 +262,20 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     dropQuestionNoteImages(threadRef, question.id, [imageId]);
     changeNotes(withoutThreadQuestionImageMarkers(question.id, notes, new Set([number])));
   };
-  const changeState = async (state: "open" | "deferred") => {
+  const changeState = async (
+    state: "open" | "deferred",
+    snooze?: ThreadQuestionUpdateInput["snooze"],
+  ) => {
     setBusy(true);
     await writer().flush(question.id, saveDraft);
     await update({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, id: question.id, state },
+      input: {
+        threadId: threadRef.threadId,
+        id: question.id,
+        state,
+        ...(snooze === undefined ? {} : { snooze }),
+      },
     });
     setBusy(false);
   };
@@ -519,21 +528,23 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           actions={
             <>
               {agentWithdrew ? null : question.state === "deferred" ? (
-                <HelpButton
-                  help={editable ? HELP.reopen : HELP.sent}
-                  disabled={!usable}
-                  onClick={() => void changeState("open")}
-                >
-                  Reopen
-                </HelpButton>
+                <>
+                  <span className="text-xs text-muted-foreground">
+                    {threadQuestionSnoozeLabel(question.snooze?.wake)}
+                  </span>
+                  <HelpButton
+                    help={editable ? HELP.reopen : HELP.sent}
+                    disabled={!usable}
+                    onClick={() => void changeState("open")}
+                  >
+                    Reopen
+                  </HelpButton>
+                </>
               ) : (
-                <HelpButton
-                  help={editable ? HELP.defer : HELP.sent}
+                <QuestionSnoozeMenu
                   disabled={!usable}
-                  onClick={() => void changeState("deferred")}
-                >
-                  Not yet
-                </HelpButton>
+                  onSnooze={(snooze) => void changeState("deferred", snooze)}
+                />
               )}
               {question.options.length === 0 && !agentWithdrew ? (
                 <Tooltip>

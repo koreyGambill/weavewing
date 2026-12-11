@@ -1,3 +1,4 @@
+import { threadQuestionSnoozeLabel } from "@weave/client-runtime/state/thread-question-card";
 import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -363,17 +364,25 @@ function WaitingRows({
   openKey,
   places,
   detailKeys,
+  setAside = false,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
   readonly places: (row: WaitingToolRow) => string;
   readonly detailKeys: (keys: DetailKeys | null) => void;
+  /** The rows are set-aside questions, which say how each comes back. */
+  readonly setAside?: boolean;
 }) {
   return (
     <ul className="divide-y divide-border border-b border-border">
       {rows.map((row) => (
         <li key={row.key}>
-          <WaitingRowLine row={row} open={row.key === openKey} place={places(row)} />
+          <WaitingRowLine
+            row={row}
+            open={row.key === openKey}
+            place={places(row)}
+            setAside={setAside}
+          />
           {row.key === openKey ? <WaitingRowDetail row={row} detailKeys={detailKeys} /> : null}
         </li>
       ))}
@@ -405,7 +414,7 @@ function DeferredRows({
         )}
         Set aside <span className="tabular-nums">{props.rows.length}</span>
       </button>
-      {expanded ? <WaitingRows {...props} /> : null}
+      {expanded ? <WaitingRows {...props} setAside /> : null}
     </section>
   );
 }
@@ -421,10 +430,12 @@ const WaitingRowLine = memo(function WaitingRowLine({
   row,
   open,
   place,
+  setAside,
 }: {
   readonly row: WaitingToolRow;
   readonly open: boolean;
   readonly place: string;
+  readonly setAside: boolean;
 }) {
   const Icon = TAB_ICON[row.tab];
   return (
@@ -457,6 +468,9 @@ const WaitingRowLine = memo(function WaitingRowLine({
           {row.threadTitle}
         </ThreadTitle>
         {place ? <span className="shrink-0 truncate">· {place}</span> : null}
+        {setAside ? (
+          <span className="shrink-0 truncate">· {threadQuestionSnoozeLabel(row.snooze)}</span>
+        ) : null}
       </span>
     </button>
   );

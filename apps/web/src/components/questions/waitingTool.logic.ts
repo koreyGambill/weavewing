@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
+  ThreadQuestionSnoozeWake,
   TrackedAnswerWaitingRow,
   WaitingItemSummary,
 } from "@weave/contracts";
@@ -45,6 +46,8 @@ export interface WaitingToolRow {
   readonly group?: string;
   /** Question only: its thread has stopped with this question open, so nothing moves until you act. */
   readonly blocksThread: boolean;
+  /** A set-aside question only: how it comes back. Absent, it waits for you to reopen it. */
+  readonly snooze?: ThreadQuestionSnoozeWake;
 }
 
 export interface WaitingToolLists {
@@ -95,6 +98,7 @@ export function waitingToolLists(
         readonly title: string;
         readonly since?: string | undefined;
         readonly group?: string | undefined;
+        readonly snooze?: ThreadQuestionSnoozeWake | undefined;
       },
       blocksThread = false,
       setAside = false,
@@ -112,6 +116,7 @@ export function waitingToolLists(
       since: item.since ?? null,
       ...(item.group === undefined ? {} : { group: item.group }),
       blocksThread,
+      ...(setAside && item.snooze !== undefined ? { snooze: item.snooze } : {}),
     });
     const waiting = thread.waiting ?? [];
     for (const item of collapseWaitingGroups(
@@ -193,7 +198,8 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.group === b.group &&
   a.threadTitle === b.threadTitle &&
   a.projectId === b.projectId &&
-  a.blocksThread === b.blocksThread;
+  a.blocksThread === b.blocksThread &&
+  JSON.stringify(a.snooze) === JSON.stringify(b.snooze);
 
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
   a.length === b.length && a.every((row, index) => sameRow(row, b[index]!));

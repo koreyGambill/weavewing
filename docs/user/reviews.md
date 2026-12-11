@@ -78,7 +78,7 @@ under **Set aside**. The thread filter shows **This thread** when Waiting opens,
 and switches to **All threads** or to another thread. Click a row
 to open its card under it: answering there puts the answer in the composer of
 that question's thread, and opens that thread when it is not the one on screen.
-J and K move between rows, 1 to 9 choose an option, and N defers. **Answer N**
+J and K move between rows, 1 to 9 choose an option, and N snoozes until you reopen. **Answer N**
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
@@ -89,9 +89,14 @@ thread.
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.
 
-- **Not yet** defers a question. It leaves the count and no longer holds the
-  thread open. The agent reopens it when its work comes to need that decision.
-- The agent learns that you deferred or reopened questions with your next
+- **Snooze** sets a question aside. It leaves the count and no longer holds the
+  thread open. Choose when it comes back: when you reopen it, after a number of
+  the thread's turns, at a time, or when the agent needs it. The optional line
+  below the choices tells the agent when to bring it back. A question snoozed
+  for turns or until a time returns to the count by itself, also after a
+  restart; the agent reopens one snoozed until it needs it only when its work
+  cannot go on without the answer.
+- The agent learns that you snoozed or reopened questions with your next
   message. Questions dismissed before cards lost **Dismiss** still show as
   **Dismissed**, with **Reopen**.
 - When the agent records an answer it read from one of your messages, the card
@@ -114,7 +119,7 @@ in your message box, as an answer or a discussion as on its card, and **Done** f
 window each row keeps only its title and button. The strip hides when nothing
 waits on you.
 
-Deferred questions and items you are discussing leave the count. A Checklist
+Snoozed questions and items you are discussing leave the count. A Checklist
 task card has **Discuss**, which puts a reference to the task in your message
 box so you can talk it over.
 

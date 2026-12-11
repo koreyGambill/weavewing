@@ -2,6 +2,7 @@ import {
   COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS,
   threadQuestionAnswerable,
   type ThreadQuestion,
+  type ThreadQuestionSnoozeWake,
 } from "@weave/contracts";
 
 import {
@@ -112,4 +113,29 @@ export function replacedQuestionNote(
 /** `currentNote` with `carried` after it, a blank line apart, or `carried` alone. */
 export function withCarriedNote(currentNote: string, carried: string): string {
   return currentNote.trim() === "" ? carried : `${currentNote.trimEnd()}\n\n${carried}`;
+}
+
+/**
+ * How a snoozed question comes back, for its card and the Waiting list: "Snoozed for 5 turns".
+ * A deferred question with no snooze waits for the user, as one snoozed until reopened does.
+ */
+export function threadQuestionSnoozeLabel(
+  wake: ThreadQuestionSnoozeWake | undefined,
+  formatTime: (epochMs: number) => string = (epochMs) =>
+    new Intl.DateTimeFormat(undefined, {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(epochMs),
+): string {
+  switch (wake?.until) {
+    case "turns":
+      return `Snoozed for ${wake.turns} ${wake.turns === 1 ? "turn" : "turns"}`;
+    case "time":
+      return `Snoozed until ${formatTime(Date.parse(wake.at))}`;
+    case "needed":
+      return "Snoozed until the agent needs it";
+    default:
+      return "Snoozed until you reopen it";
+  }
 }

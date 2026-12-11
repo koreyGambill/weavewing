@@ -20,9 +20,9 @@ const STATUS: Record<
     help: "Waiting on you. Choose an option or add a note to draft an answer.",
   },
   deferred: {
-    label: "Deferred",
+    label: "Snoozed",
     variant: "secondary",
-    help: "Set aside and out of your count. The agent may raise it again when the work needs it.",
+    help: "Set aside and out of your count until it wakes or you reopen it.",
   },
   drafted: {
     label: "Drafted",
