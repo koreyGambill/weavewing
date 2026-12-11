@@ -1882,9 +1882,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 label for the wider row controls. */}
               {pinIndicator}
               {rowVisibility.project !== "hidden" && projectDisplayName ? (
-                <span
-                  className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
-                >
+                // The minimum keeps a few characters; the status slot shrinks before a lone letter.
+                <span className="min-w-12 flex-1 truncate font-normal text-secondary-label text-xs">
                   {projectDisplayName}
                 </span>
               ) : (
@@ -1898,12 +1897,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span
                   className={cn(
-                    "relative ml-auto flex h-5 min-w-8 shrink-0 items-stretch justify-end text-xs",
+                    "relative ml-auto flex h-5 min-w-8 items-stretch justify-end overflow-hidden text-xs",
                     props.sweepAction !== null && "hidden",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
                 >
-                  <span className="flex items-center self-center justify-self-end tabular-nums text-secondary-label">
+                  <span className="flex min-w-0 items-center self-center justify-self-end tabular-nums text-secondary-label">
                     {indefiniteWakeLabel !== null ? null : timedWakeLabel !== null ? (
                       timedWakeLabel
                     ) : topStatus && variantAction !== "unsettle" ? (
@@ -1930,15 +1929,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       ) : (
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1 font-medium",
+                            "inline-flex min-w-0 items-center gap-1 font-medium",
                             topStatus.className,
                           )}
                         >
-                          <TopStatusIcon icon={topStatus.icon} className="size-4" />
+                          <TopStatusIcon icon={topStatus.icon} className="size-4 shrink-0" />
                           {/* Not a live region: a collapsed sidebar is inert, so
                             BackgroundThreadAnnouncer and the open thread's
                             timeline speak status changes instead. */}
-                          {topStatus.label}
+                          <span className="min-w-0 truncate">{topStatus.label}</span>
                           {status === "preparing" || status === "working" ? (
                             <span aria-hidden>
                               <WorkingDuration

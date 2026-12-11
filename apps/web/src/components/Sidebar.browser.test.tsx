@@ -52,6 +52,8 @@ import { THREAD_SIDEBAR_MIN_WIDTH } from "./threadSidebarWidth";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { groupProjectionsAtom } from "../state/groups";
+import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
+import { useThreadHasUnsentDraft } from "../composerDraftStore";
 import { SidebarRowSettings } from "./settings/SidebarRowSettings";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
@@ -86,6 +88,14 @@ vi.mock(import("../state/server"), async (original) => {
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
+vi.mock(import("../state/threadQuestions"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original()),
+    waitingCardsEnvironmentIdsAtom: Atom.make<ReadonlyArray<EnvironmentId>>([]),
+  };
+});
+vi.mock("../composerDraftStore", { spy: true });
 vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
@@ -687,6 +697,61 @@ it("fits dense rows and the search field inside the narrowest sidebar", async ()
   document.body.append(probe);
   restore.defer(() => probe.remove());
   expect(probe.getBoundingClientRect().width).toBeLessThanOrEqual(search.clientWidth);
+});
+
+it("keeps the project label readable beside a draft and Needs Decision", async () => {
+  const activeProject = project("design-demo-workspace");
+  const thread = {
+    ...threadShell(activeProject.id, 0),
+    title: "Design choices demo",
+    waitingCounts: { question: 2, task: 0 },
+  };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  using _draft = vi.mocked(useThreadHasUnsentDraft).mockReturnValue(true);
+  using restore = new DisposableStack();
+  const waitingCards = waitingCardsEnvironmentIdsAtom as ReturnType<
+    typeof import("effect/reactivity").Atom.make<ReadonlyArray<EnvironmentId>>
+  >;
+  restore.defer(appAtomRegistry.mount(waitingCards));
+  appAtomRegistry.set(waitingCards, [EnvironmentId.make("local")]);
+  restore.defer(() => appAtomRegistry.set(waitingCards, []));
+  const previousGroupBy = localStorage.getItem("weave:sidebar:group-by");
+  restore.defer(() => {
+    if (previousGroupBy === null) localStorage.removeItem("weave:sidebar:group-by");
+    else localStorage.setItem("weave:sidebar:group-by", previousGroupBy);
+  });
+  localStorage.setItem("weave:sidebar:group-by", JSON.stringify("none"));
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <style>{appCss}</style>
+      <SidebarProvider
+        style={{ height: 700, minHeight: 700, "--sidebar-width": "230px" } as React.CSSProperties}
+      >
+        <SidebarFrame collapsible="none">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarFrame>
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByText("Needs Decision", { exact: true })).toBeInTheDocument();
+  await expect.element(screen.getByLabelText("Unsent draft")).toBeInTheDocument();
+  const row = screen.getByTestId("sidebar-row-card").element();
+  const label = Array.from(row.querySelectorAll<HTMLElement>("span")).find(
+    (element) => element.textContent === activeProject.title,
+  )!;
+  // Wide enough for a few characters, never a lone letter.
+  expect(label.getBoundingClientRect().width).toBeGreaterThanOrEqual(40);
+  const edge = row.getBoundingClientRect().right;
+  for (const element of row.querySelectorAll<HTMLElement>("*")) {
+    const box = element.getBoundingClientRect();
+    if (box.width === 0) continue;
+    expect
+      .soft(box.right, `${element.tagName} ${element.className}`)
+      .toBeLessThanOrEqual(edge + 0.5);
+  }
 });
 
 it("lays wrapped snoozed and settled titles out in standard thread cards", async () => {
