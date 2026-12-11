@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -95,13 +95,13 @@ const group: ThreadDesignGroup = {
   summary: "How the settings page groups its sections.",
   createdAt: "2026-12-10T12:00:00.000Z",
 };
-const choice = (id: string, prompt: string): ThreadQuestion => ({
+const choice = (id: string, prompt: string, optionCount = 2): ThreadQuestion => ({
   id,
   prompt,
   options: [
     { id: "tabs", label: "Tabs", description: "One section at a time." },
     { id: "scroll", label: "One scroll", description: "Every section on one page." },
-  ],
+  ].slice(0, optionCount),
   recommendedOptionIds: ["tabs"],
   multiSelect: false,
   state: "open",
@@ -132,14 +132,18 @@ function LiveCard() {
   );
 }
 
-it("switches the mock with its tab, and puts a pick and note in the composer without sending", async () => {
+function resetServer(questions: ReadonlyArray<ThreadQuestion>) {
   server.workspace = {
     revision: 1,
-    questions: [choice("Q1", "How should sections sit?"), choice("Q2", "Where do actions go?")],
+    questions,
     designGroups: [group],
   } as unknown as ThreadWorkspace;
   server.sent.length = 0;
   frames.length = 0;
+}
+
+it("switches the mock with its tab, and puts a pick and note in the composer without sending", async () => {
+  resetServer([choice("Q1", "How should sections sit?"), choice("Q2", "Where do actions go?")]);
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   using _composer = {
     [Symbol.dispose]: () => useComposerDraftStore.setState({ draftsByThreadKey: {} }),
@@ -192,4 +196,64 @@ it("switches the mock with its tab, and puts a pick and note in the composer wit
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toMatch(
     /^\[Q1: How should sections sit\?\]\(weave-context:/,
   );
+});
+
+it("compares a choice's options side by side, and a pick there saves like a pick in a tab", async () => {
+  await page.viewport(1200, 900);
+  resetServer([choice("Q1", "How should sections sit?")]);
+  await using screen = await render(<LiveCard />, { router: false });
+
+  await expect
+    .element(screen.getByRole("button", { name: "Pick One scroll" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Compare" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Compare" }))
+    .toHaveAttribute("aria-pressed", "true");
+  const mocks = screen.getByTestId("mock-frame");
+  await expect.element(mocks.nth(0)).toHaveAttribute("data-attachment", "thread-1-tabs-html");
+  await expect.element(mocks.nth(1)).toHaveAttribute("data-attachment", "thread-1-scroll-html");
+  await expect.element(screen.getByText("A day")).toBeVisible();
+  await expect.element(screen.getByText("Nothing hides")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Pick One scroll" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Pick One scroll" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(server.sent).toContainEqual(
+    expect.objectContaining({
+      answers: { Q1: expect.objectContaining({ chosenOptionIds: ["scroll"] }) },
+    }),
+  );
+
+  // A tab leaves Compare for that option, which shows its pick.
+  await userEvent.click(screen.getByRole("tab", { name: /Tabs/ }));
+  await expect
+    .element(screen.getByTestId("mock-frame"))
+    .toHaveAttribute("data-attachment", "thread-1-tabs-html");
+  await expect
+    .element(screen.getByRole("button", { name: "Compare" }))
+    .toHaveAttribute("aria-pressed", "false");
+});
+
+it("offers Compare only for a choice with two or more options and room for two columns", async () => {
+  await page.viewport(1200, 900);
+  resetServer([choice("Q1", "Which section style?", 1)]);
+  {
+    await using screen = await render(<LiveCard />, { router: false });
+    await expect.element(screen.getByRole("button", { name: "Pick Tabs" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Compare" })).not.toBeInTheDocument();
+  }
+
+  resetServer([choice("Q1", "How should sections sit?")]);
+  await using narrow = await render(
+    <div style={{ width: 360 }}>
+      <LiveCard />
+    </div>,
+    { router: false },
+  );
+  await expect.element(narrow.getByRole("button", { name: "Pick Tabs" })).toBeVisible();
+  await expect
+    .element(narrow.getByRole("button", { name: "Compare", includeHidden: true }))
+    .not.toBeVisible();
 });

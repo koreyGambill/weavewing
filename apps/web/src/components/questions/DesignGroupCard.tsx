@@ -12,7 +12,13 @@ import {
   type ThreadQuestionSentNote,
   type ThreadWorkspace,
 } from "@weave/contracts";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, ThumbsUpIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Columns3Icon,
+  ThumbsUpIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useSaveQuestionDraft } from "../../state/threadQuestions";
@@ -21,6 +27,7 @@ import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
+  type DesignOptionView,
   designChoicePicked,
   designDefaultOptionId,
   designOptions,
@@ -32,6 +39,7 @@ import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionC
 import { questionDraftWriter } from "./questionDraftWriter";
 import { CardAge, HelpButton, ThreadCard, ThreadCardHeading } from "./ThreadCardShell";
 import { ThreadQuestionCard, type QuestionOptionsSlot } from "./ThreadQuestionCard";
+import { cn } from "~/lib/utils";
 
 // A mock reports its own height once loaded; this is what it takes until then.
 const MOCK_INITIAL_HEIGHT = 360;
@@ -69,6 +77,7 @@ export function DesignGroupCard({
 }) {
   const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
   const [viewed, setViewed] = useState<Readonly<Record<string, string>>>({});
+  const [comparing, setComparing] = useState(false);
   const [adding, setAdding] = useState(false);
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
@@ -99,7 +108,12 @@ export function DesignGroupCard({
         question={current}
         threadRef={threadRef}
         viewedId={viewed[current.id] ?? designDefaultOptionId(current)}
-        onView={(optionId) => setViewed((previous) => ({ ...previous, [current.id]: optionId }))}
+        onView={(optionId) => {
+          setViewed((previous) => ({ ...previous, [current.id]: optionId }));
+          setComparing(false);
+        }}
+        comparing={comparing}
+        onCompare={setComparing}
         {...slot}
       />
     );
@@ -198,14 +212,17 @@ export function DesignGroupCard({
 }
 
 /**
- * A choice's options as tabs. The shown option says what it is, what it costs and why, and
- * shows its mock; its Pick button is the choice's pick, one option or several as the choice asks.
+ * A choice's options as tabs, or side by side while comparing. Each option says what it is, what
+ * it costs and why, and shows its mock; its Pick button is the choice's pick, one option or several
+ * as the choice asks. Compare is offered only when the card is wide enough for two columns.
  */
 function DesignOptionTabs({
   question,
   threadRef,
   viewedId,
   onView,
+  comparing,
+  onCompare,
   chosenOptionIds,
   disabled,
   onChoose,
@@ -214,100 +231,170 @@ function DesignOptionTabs({
   readonly threadRef: ScopedThreadRef;
   readonly viewedId: string | null;
   readonly onView: (optionId: string) => void;
+  readonly comparing: boolean;
+  readonly onCompare: (comparing: boolean) => void;
 }) {
   const options = designOptions(question);
   const shown = options.find((option) => option.id === viewedId) ?? options[0];
   if (shown === undefined) return null;
-  const picked = chosenOptionIds.includes(shown.id);
+  const compared = comparing && options.length > 1;
+  const detail = (option: DesignOptionView) => (
+    <DesignOptionDetail
+      option={option}
+      question={question}
+      threadRef={threadRef}
+      chosenOptionIds={chosenOptionIds}
+      disabled={disabled}
+      onChoose={onChoose}
+    />
+  );
   return (
     <Tabs.Root
       value={shown.id}
       onValueChange={(value) => onView(String(value))}
-      className="min-w-0 space-y-1.5"
+      className="@container/design-options min-w-0 space-y-1.5"
     >
-      <Tabs.List aria-label={`Options for ${question.id}`} className="flex flex-wrap gap-0.5">
-        {options.map((option) => (
-          <Tabs.Tab
-            key={option.id}
-            value={option.id}
-            className="flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-accent data-active:text-foreground pointer-coarse:min-h-8"
-          >
-            {option.title}
-            {option.recommended ? (
-              <ThumbsUpIcon aria-label="recommended" className="size-3 text-info-foreground" />
-            ) : null}
-            {chosenOptionIds.includes(option.id) ? (
-              <CheckIcon aria-label="picked" className="size-3.5 text-primary" />
-            ) : null}
-          </Tabs.Tab>
-        ))}
-      </Tabs.List>
-      <Tabs.Panel value={shown.id} className="min-w-0 space-y-1.5 outline-none">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="text-sm font-medium">{shown.title}</span>
-          {shown.recommended ? (
-            <Badge variant="info-outline" size="sm">
-              Recommended
-            </Badge>
-          ) : null}
-          {shown.marks.map((mark) => (
-            <Badge key={mark} variant="outline" size="sm">
-              {mark}
-            </Badge>
+      <div className="flex min-w-0 items-start gap-1">
+        <Tabs.List
+          aria-label={`Options for ${question.id}`}
+          className="flex min-w-0 flex-1 flex-wrap gap-0.5"
+        >
+          {options.map((option) => (
+            <Tabs.Tab
+              key={option.id}
+              value={option.id}
+              className={cn(
+                "flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-8",
+                !compared && "data-active:bg-accent data-active:text-foreground",
+              )}
+            >
+              {option.title}
+              {option.recommended ? (
+                <ThumbsUpIcon aria-label="recommended" className="size-3 text-info-foreground" />
+              ) : null}
+              {chosenOptionIds.includes(option.id) ? (
+                <CheckIcon aria-label="picked" className="size-3.5 text-primary" />
+              ) : null}
+            </Tabs.Tab>
           ))}
-          <span className="ms-auto">
+        </Tabs.List>
+        {options.length > 1 ? (
+          // Hidden below two columns' width, unless already comparing so there is a way back.
+          <span className={compared ? "inline-flex" : "hidden @xl/design-options:inline-flex"}>
             <HelpButton
               help={
-                picked
-                  ? "Take this pick back. Your note stays."
-                  : question.multiSelect
-                    ? "Add this option to your picks for this choice."
-                    : "Pick this option for this choice."
+                compared ? "Show one option at a time." : "Show this choice's options side by side."
               }
-              variant={picked ? "default" : "contrast-outline"}
-              aria-pressed={picked}
-              aria-label={`Pick ${shown.title}`}
-              disabled={disabled}
-              onClick={() =>
-                onChoose(designToggledPick(chosenOptionIds, shown.id, question.multiSelect))
-              }
+              variant={compared ? "secondary" : "ghost"}
+              aria-pressed={compared}
+              onClick={() => onCompare(!compared)}
             >
-              {picked ? "Picked" : "Pick"}
+              <Columns3Icon aria-hidden />
+              Compare
             </HelpButton>
           </span>
-        </div>
-        {shown.what ? <p className="text-sm text-muted-foreground">{shown.what}</p> : null}
-        {shown.cost !== null || shown.why !== null ? (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
-            {shown.cost !== null ? (
-              <>
-                <dt className="text-muted-foreground">Cost</dt>
-                <dd className="min-w-0 wrap-break-word">{shown.cost}</dd>
-              </>
-            ) : null}
-            {shown.why !== null ? (
-              <>
-                <dt className="text-muted-foreground">Why</dt>
-                <dd className="min-w-0 wrap-break-word">{shown.why}</dd>
-              </>
-            ) : null}
-          </dl>
         ) : null}
-        {shown.mockAttachmentId !== null ? (
-          <div className="overflow-hidden rounded-md border border-border">
-            <HtmlRenderFrame
-              key={shown.mockAttachmentId}
-              environmentId={threadRef.environmentId}
-              threadRef={threadRef}
-              htmlRender={{
-                attachmentId: shown.mockAttachmentId,
-                title: `Mock: ${shown.title}`,
-                height: MOCK_INITIAL_HEIGHT,
-              }}
-            />
-          </div>
-        ) : null}
-      </Tabs.Panel>
+      </div>
+      {compared ? (
+        <ul
+          aria-label={`Options for ${question.id} side by side`}
+          className="grid min-w-0 gap-3 @xl/design-options:grid-cols-2 @4xl/design-options:grid-cols-3"
+        >
+          {options.map((option) => (
+            <li key={option.id} className="min-w-0 space-y-1.5">
+              {detail(option)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Tabs.Panel value={shown.id} className="min-w-0 space-y-1.5 outline-none">
+          {detail(shown)}
+        </Tabs.Panel>
+      )}
     </Tabs.Root>
+  );
+}
+
+/** One option's title, marks, Pick button, what, cost, why and mock. */
+function DesignOptionDetail({
+  option,
+  question,
+  threadRef,
+  chosenOptionIds,
+  disabled,
+  onChoose,
+}: QuestionOptionsSlot & {
+  readonly option: DesignOptionView;
+  readonly question: ThreadQuestion;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const picked = chosenOptionIds.includes(option.id);
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="text-sm font-medium">{option.title}</span>
+        {option.recommended ? (
+          <Badge variant="info-outline" size="sm">
+            Recommended
+          </Badge>
+        ) : null}
+        {option.marks.map((mark) => (
+          <Badge key={mark} variant="outline" size="sm">
+            {mark}
+          </Badge>
+        ))}
+        <span className="ms-auto">
+          <HelpButton
+            help={
+              picked
+                ? "Take this pick back. Your note stays."
+                : question.multiSelect
+                  ? "Add this option to your picks for this choice."
+                  : "Pick this option for this choice."
+            }
+            variant={picked ? "default" : "contrast-outline"}
+            aria-pressed={picked}
+            aria-label={`Pick ${option.title}`}
+            disabled={disabled}
+            onClick={() =>
+              onChoose(designToggledPick(chosenOptionIds, option.id, question.multiSelect))
+            }
+          >
+            {picked ? "Picked" : "Pick"}
+          </HelpButton>
+        </span>
+      </div>
+      {option.what ? <p className="text-sm text-muted-foreground">{option.what}</p> : null}
+      {option.cost !== null || option.why !== null ? (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+          {option.cost !== null ? (
+            <>
+              <dt className="text-muted-foreground">Cost</dt>
+              <dd className="min-w-0 wrap-break-word">{option.cost}</dd>
+            </>
+          ) : null}
+          {option.why !== null ? (
+            <>
+              <dt className="text-muted-foreground">Why</dt>
+              <dd className="min-w-0 wrap-break-word">{option.why}</dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
+      {option.mockAttachmentId !== null ? (
+        <div className="overflow-hidden rounded-md border border-border">
+          <HtmlRenderFrame
+            key={option.mockAttachmentId}
+            environmentId={threadRef.environmentId}
+            threadRef={threadRef}
+            htmlRender={{
+              attachmentId: option.mockAttachmentId,
+              title: `Mock: ${option.title}`,
+              height: MOCK_INITIAL_HEIGHT,
+            }}
+          />
+        </div>
+      ) : null}
+    </>
   );
 }
