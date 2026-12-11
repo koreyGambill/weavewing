@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
@@ -39,6 +40,8 @@ interface AddressState {
   delayMs: number;
   blockedUntil: number;
   lastFailureAt: number;
+  /** Reserved attempts whose credential is still being checked. */
+  inFlight: number;
 }
 
 /**
@@ -54,6 +57,13 @@ export class AuthAttemptBackoff extends Context.Service<
     readonly check: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<void, AuthAttemptBackoffError>;
+    /**
+     * `check`, and also counts this attempt as in flight until the scope closes, refusing once
+     * in-flight attempts plus recent failures would reach the threshold. Use before an exchange.
+     */
+    readonly reserve: (
+      request: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<void, AuthAttemptBackoffError, Scope.Scope>;
     readonly recordFailure: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void>;
     readonly recordSuccess: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void>;
   }
@@ -91,7 +101,15 @@ const limiterKey = (address: string) => {
 };
 
 const isExpired = (state: AddressState, now: number) =>
-  now - state.lastFailureAt >= BACKOFF_RESET_MS;
+  state.inFlight === 0 && now - state.lastFailureAt >= BACKOFF_RESET_MS;
+
+const freshState = (now: number, inFlight = 0): AddressState => ({
+  recentFailures: [],
+  delayMs: 0,
+  blockedUntil: 0,
+  lastFailureAt: now,
+  inFlight,
+});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -132,13 +150,38 @@ export const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const state = current(address, now);
       if (state === undefined || now >= state.blockedUntil) return;
-      const retryAfterSeconds = Math.ceil((state.blockedUntil - now) / 1_000);
-      yield* attemptLog.record(request, {
-        outcome: "backoff",
-        status: 429,
-        detail: `${retryAfterSeconds}s`,
-      });
-      return yield* new AuthAttemptBackoffError({ retryAfterSeconds });
+      return yield* refuse(request, Math.ceil((state.blockedUntil - now) / 1_000));
+    },
+  );
+
+  const refuse = (request: HttpServerRequest.HttpServerRequest, retryAfterSeconds: number) =>
+    attemptLog
+      .record(request, { outcome: "backoff", status: 429, detail: `${retryAfterSeconds}s` })
+      .pipe(Effect.andThen(Effect.fail(new AuthAttemptBackoffError({ retryAfterSeconds }))));
+
+  const reserve: AuthAttemptBackoff["Service"]["reserve"] = Effect.fn("AuthAttemptBackoff.reserve")(
+    function* (request) {
+      yield* check(request);
+      const address = addressOf(request);
+      const now = yield* Clock.currentTimeMillis;
+      if (address === undefined || !trackable(address, now)) return;
+      const state = current(address, now) ?? freshState(now);
+      // Once backing off, every failure doubles the wait, so only one attempt may be in flight.
+      const allowed =
+        state.delayMs > 0
+          ? 1
+          : FAILURES_BEFORE_BACKOFF -
+            state.recentFailures.filter((at) => now - at < FAILURE_WINDOW_MS).length;
+      if (state.inFlight >= allowed)
+        return yield* refuse(request, Math.ceil(FIRST_BACKOFF_MS / 1_000));
+      state.inFlight++;
+      states.set(address, state);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          const held = states.get(address);
+          if (held !== undefined) held.inFlight = Math.max(0, held.inFlight - 1);
+        }),
+      );
     },
   );
 
@@ -149,9 +192,7 @@ export const make = Effect.gen(function* () {
         if (address === undefined || !trackable(address, now)) return;
         const previous = states.get(address);
         const state =
-          previous === undefined || isExpired(previous, now)
-            ? { recentFailures: [], delayMs: 0, blockedUntil: 0, lastFailureAt: now }
-            : previous;
+          previous === undefined || isExpired(previous, now) ? freshState(now) : previous;
         state.lastFailureAt = now;
         if (state.delayMs > 0) {
           state.delayMs = Math.min(state.delayMs * 2, MAX_BACKOFF_MS);
@@ -174,10 +215,14 @@ export const make = Effect.gen(function* () {
   const recordSuccess: AuthAttemptBackoff["Service"]["recordSuccess"] = (request) =>
     Effect.sync(() => {
       const address = addressOf(request);
-      if (address !== undefined) states.delete(address);
+      const state = address === undefined ? undefined : states.get(address);
+      if (address === undefined || state === undefined) return;
+      // Other attempts may still be in flight; keep their count and forget only the failures.
+      if (state.inFlight > 0) states.set(address, freshState(state.lastFailureAt, state.inFlight));
+      else states.delete(address);
     });
 
-  return AuthAttemptBackoff.of({ check, recordFailure, recordSuccess });
+  return AuthAttemptBackoff.of({ check, reserve, recordFailure, recordSuccess });
 });
 
 export const layer = Layer.effect(AuthAttemptBackoff, make).pipe(

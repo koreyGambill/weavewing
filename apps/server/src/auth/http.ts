@@ -419,7 +419,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
-            yield* backoff.check(request);
+            yield* backoff.reserve(request);
             const previousCredential = EnvironmentAuth.selectRequestCredential(
               request,
               sessions.cookieName,
@@ -476,7 +476,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
-            yield* backoff.check(request);
+            yield* backoff.reserve(request);
             const requestedScopes =
               args.payload.scope === undefined
                 ? undefined

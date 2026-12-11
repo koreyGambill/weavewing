@@ -504,6 +504,7 @@ const make = Effect.gen(function* () {
     return code;
   });
 
+  // Scoped so the sign-in backoff's reservation is released when the call settles.
   const approve: McpOAuth["Service"]["approve"] = Effect.fn("McpOAuth.approve")(function* (input) {
     const { decision } = input;
     let access = decision.access;
@@ -514,7 +515,7 @@ const make = Effect.gen(function* () {
           description: "Linking needs a plain pairing code, not an app approval code.",
         });
       }
-      yield* backoff.check(input.request);
+      yield* backoff.reserve(input.request);
       access = yield* environmentAuth.consumeMcpApprovalCode(decision.code, decision.access).pipe(
         Effect.tapError((error) =>
           error._tag === "ServerAuthMcpApprovalCodeError" && error.reason === "unknown_or_used"
@@ -557,7 +558,7 @@ const make = Effect.gen(function* () {
       state: input.authorization.state,
       iss: input.authorization.issuer,
     });
-  });
+  }, Effect.scoped);
 
   const deny: McpOAuth["Service"]["deny"] = (authorization) =>
     redirectWith(authorization.redirectUri, {
@@ -585,7 +586,7 @@ const make = Effect.gen(function* () {
       if ((yield* parseClientId(clientId)) === undefined) {
         return yield* fail("invalid_client", "The client is unknown.");
       }
-      yield* backoff.check(request);
+      yield* backoff.reserve(request);
       // A presented code is spent even when a later check fails (RFC 6749 §4.1.2).
       const pending = yield* Ref.modify(codes, (current) => {
         const found = current.get(code);
@@ -629,11 +630,12 @@ const make = Effect.gen(function* () {
         );
       return {
         access_token: issued.token,
-        token_type: "Bearer",
+        token_type: "Bearer" as const,
         expires_in: Math.max(0, Math.floor((issued.expiresAt.epochMilliseconds - now) / 1000)),
         scope: encodeOAuthScope(mcpClientScopes(pending.access)),
       };
     },
+    Effect.scoped,
   );
 
   const managedPolicy = serverSettings.managedPolicy;

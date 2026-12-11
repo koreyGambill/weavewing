@@ -196,3 +196,33 @@ it.effect("keys IPv6 by its /64, except inside the tailnet range", () =>
     assert.strictEqual(yield* retryAfter(requestFrom("198.51.100.10")), 0);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("counts attempts still in flight, so a parallel burst cannot pass the threshold", () =>
+  Effect.gen(function* () {
+    const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
+    const client = requestFrom("192.0.2.30");
+    const reserved = (request: HttpServerRequest.HttpServerRequest) =>
+      backoff.reserve(request).pipe(
+        Effect.as(0),
+        Effect.catchTags({
+          AuthAttemptBackoffError: (error) => Effect.succeed(error.retryAfterSeconds),
+        }),
+      );
+
+    const burst = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const waits: Array<number> = [];
+        for (let i = 0; i <= AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF; i++) {
+          waits.push(yield* reserved(client));
+        }
+        return waits;
+      }),
+    );
+    assert.deepStrictEqual(burst, [0, 0, 0, 0, 0, 1]);
+
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF - 1);
+    const afterFailures = yield* Effect.scoped(Effect.all([reserved(client), reserved(client)]));
+    assert.deepStrictEqual(afterFailures, [0, 1]);
+    assert.strictEqual(yield* Effect.scoped(reserved(client)), 0);
+  }).pipe(Effect.provide(layer)),
+);
