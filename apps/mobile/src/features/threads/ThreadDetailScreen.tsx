@@ -285,6 +285,10 @@ export interface ThreadDetailScreenProps {
   readonly onWaitingSheetOpenChange?: (open: boolean) => void;
   /** The thread's "Questions" sheet, opened from the header. */
   readonly questionsSheetOpen?: boolean;
+  /** The question the Questions sheet's queue opens on; its first open question otherwise. */
+  readonly questionsSheetStartId?: string | null;
+  /** Opens the Questions sheet's queue at a question shown in the chat. */
+  readonly onOpenQuestion?: (questionId: string) => void;
   readonly onQuestionsSheetClose?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
   readonly screenTone: StatusTone;
@@ -1861,6 +1865,9 @@ function ThreadDetailBody(
                   onIsAtEndChange={setIsAtEnd}
                   skills={selectedProviderSkills}
                   onUseArtifactTemplate={handleUseArtifactTemplate}
+                  {...(props.onOpenQuestion === undefined
+                    ? {}
+                    : { onOpenQuestion: props.onOpenQuestion })}
                 />
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
@@ -2045,6 +2052,9 @@ function ThreadDetailBody(
                         threadRef={props.selectedThreadDetailRef}
                         workspaceRoot={props.threadCwd}
                         composerActionsDisabled={props.queuedRunEdit !== null}
+                        {...(props.questionsSheetStartId == null
+                          ? {}
+                          : { startQuestionId: props.questionsSheetStartId })}
                         onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
                       />

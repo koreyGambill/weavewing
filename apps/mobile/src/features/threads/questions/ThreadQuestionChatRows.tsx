@@ -1,0 +1,130 @@
+import { threadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
+import {
+  threadQuestionAnswerable,
+  threadQuestionRefLabel,
+  threadQuestionTitle,
+  type ThreadQuestion,
+} from "@weave/contracts";
+import { useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
+
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { AppText as Text } from "../../../components/ui/AppText";
+import { Button } from "../../../components/ui/Button";
+import {
+  useThreadQuestionsWorkspace,
+  useWaitingCardsEnabled,
+  type QuestionThreadRef,
+} from "../../../state/thread-questions";
+import { useQuestionsInComposer } from "./questionComposer";
+import { OptionRow, StatusBadge } from "./ThreadQuestionCard";
+
+/**
+ * The questions one `question_ask` or `design_ask` call created, where the agent asked them: one
+ * line each with its state, which expands to the options and the saved answer, read-only, and
+ * offers Answer to open the answer queue at it. Shows the call's own tool row while waiting
+ * cards are off or the questions are not loaded.
+ */
+export function ThreadQuestionChatRows(props: {
+  readonly threadRef: QuestionThreadRef;
+  readonly questionIds: ReadonlyArray<string>;
+  readonly renderToolRow: () => ReactNode;
+  readonly onOpenQuestion: ((questionId: string) => void) | undefined;
+}) {
+  const cardsOn = useWaitingCardsEnabled(props.threadRef.environmentId) === true;
+  const { workspace } = useThreadQuestionsWorkspace(props.threadRef);
+  const inComposer = useQuestionsInComposer(props.threadRef);
+  const questions = props.questionIds.flatMap(
+    (id) => workspace?.questions.find((question) => question.id === id) ?? [],
+  );
+  if (!cardsOn || questions.length === 0) return props.renderToolRow();
+  return (
+    <View className="gap-1.5 py-1">
+      {questions.map((question) => (
+        <QuestionChatRow
+          key={question.id}
+          question={question}
+          inComposer={inComposer.get(question.id)}
+          onOpen={props.onOpenQuestion}
+        />
+      ))}
+    </View>
+  );
+}
+
+function QuestionChatRow(props: {
+  readonly question: ThreadQuestion;
+  readonly inComposer: "answer" | "discuss" | undefined;
+  readonly onOpen: ((questionId: string) => void) | undefined;
+}) {
+  const { question } = props;
+  const [expanded, setExpanded] = useState(false);
+  const status = threadQuestionStatus(question, props.inComposer);
+  const chosen = question.answer?.chosenOptionIds ?? [];
+  const note = question.answer?.notes.trim() ?? "";
+  const answerable = threadQuestionAnswerable(question) && question.sentInMessageId === undefined;
+  return (
+    <View className="rounded-2xl border border-border bg-card-alt">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${question.id}: ${question.prompt}`}
+        accessibilityHint={expanded ? "Hides the options" : "Shows the options and your answer"}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((current) => !current)}
+        className="min-h-11 flex-row items-center gap-2 px-3.5 py-2 active:opacity-70"
+      >
+        <SymbolView
+          name="questionmark.bubble"
+          size={13}
+          tintColorClassName="accent-foreground-muted"
+        />
+        <Text
+          numberOfLines={expanded ? undefined : 1}
+          className="min-w-0 flex-1 font-weave-medium text-sm text-foreground"
+        >
+          <Text className="font-weave-bold text-foreground-muted">
+            {threadQuestionRefLabel(question)}{" "}
+          </Text>
+          {expanded ? question.prompt : threadQuestionTitle(question.prompt)}
+        </Text>
+        <StatusBadge status={status} />
+        <SymbolView
+          name={expanded ? "chevron.up" : "chevron.down"}
+          size={11}
+          tintColorClassName="accent-foreground-muted"
+        />
+      </Pressable>
+      {expanded ? (
+        <View className="gap-2 px-3.5 pb-3">
+          {question.options.map((option) => (
+            <OptionRow
+              key={option.id}
+              label={option.label}
+              description={option.description}
+              recommended={question.recommendedOptionIds.includes(option.id)}
+              selected={chosen.includes(option.id)}
+              multiSelect={question.multiSelect}
+              disabled
+            />
+          ))}
+          {note ? (
+            <Text selectable className="font-sans text-sm text-foreground-secondary">
+              <Text className="text-foreground-muted">Note: </Text>
+              {note}
+            </Text>
+          ) : null}
+          {answerable && props.onOpen !== undefined ? (
+            <View className="flex-row">
+              <Button
+                label="Answer"
+                accessibilityLabel={`Answer ${question.id}`}
+                accessibilityHint="Opens the open questions, starting at this one"
+                onPress={() => props.onOpen?.(question.id)}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}

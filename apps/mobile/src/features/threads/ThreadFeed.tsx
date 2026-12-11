@@ -31,6 +31,7 @@ import { InlineSideChatGroup } from "./InlineSideChat";
 import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./inlineSideChat.logic";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
+import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AssistantRewindWithSummaryButton } from "./AssistantRewindWithSummaryButton";
@@ -226,6 +227,7 @@ import {
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
   decisionIdOfActivityGroup,
+  questionIdsOfActivityGroup,
   isLinkRequestActivityGroup,
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
@@ -373,6 +375,8 @@ export interface ThreadFeedProps {
   readonly onScrollBeginDrag?: () => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  /** Opens the answer queue at a question the chat shows where it was asked. */
+  readonly onOpenQuestion?: (questionId: string) => void;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -1788,6 +1792,7 @@ function renderFeedEntry(
     ThreadFeedProps,
     | "environmentId"
     | "onUseArtifactTemplate"
+    | "onOpenQuestion"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -1795,7 +1800,7 @@ function renderFeedEntry(
     | "workspaceRoot"
   > & {
     readonly formatMessageTime: (input: string) => string;
-    /** Render a `decision_record` call as its tool row, as when waiting cards are off. */
+    /** Render a `decision_record` or question call as its tool row, as when waiting cards are off. */
     readonly decisionToolRow?: boolean;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
@@ -2011,6 +2016,18 @@ function renderFeedEntry(
       <DecisionCard
         threadRef={scopeThreadRef(props.environmentId, props.threadId)}
         decisionId={decisionId}
+        renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
+      />
+    );
+  }
+
+  const questionIds = entry.type === "activity-group" ? questionIdsOfActivityGroup(entry) : [];
+  if (questionIds.length > 0 && props.decisionToolRow !== true) {
+    return (
+      <ThreadQuestionChatRows
+        threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+        questionIds={questionIds}
+        onOpenQuestion={props.onOpenQuestion}
         renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
       />
     );
@@ -4059,6 +4076,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             dispatchingMessageId: props.dispatchingMessageId,
             onEditPendingMessage: props.onEditPendingMessage,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
+            onOpenQuestion: props.onOpenQuestion,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,

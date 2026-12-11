@@ -86,6 +86,7 @@ import {
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
+  questionIdsFromToolItem,
 } from "@weave/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "@weave/client-runtime/user-message";
@@ -481,6 +482,20 @@ export function decisionIdOfActivityGroup(entry: ThreadFeedActivityGroup): strin
   return entry.activities.length === 1 && activity !== undefined
     ? itemDecisionId(activity.projectedItem.item)
     : undefined;
+}
+
+function itemQuestionIds(item: OrchestrationV2TurnItem): ReadonlyArray<string> {
+  return item.type === "dynamic_tool" && item.status === "completed"
+    ? questionIdsFromToolItem(item)
+    : [];
+}
+
+/** The questions a lone `question_ask` or `design_ask` call created, whose rows take its place. */
+export function questionIdsOfActivityGroup(entry: ThreadFeedActivityGroup): ReadonlyArray<string> {
+  const [activity] = entry.activities;
+  return entry.activities.length === 1 && activity !== undefined
+    ? itemQuestionIds(activity.projectedItem.item)
+    : [];
 }
 
 function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
@@ -933,6 +948,7 @@ function toFeedActivity(
     prominent:
       itemIsProminent(item) ||
       itemDecisionId(item) !== undefined ||
+      itemQuestionIds(item).length > 0 ||
       (item.type === "error" && item.status === "failed") ||
       workEntryOutgoingMessage(workEntry) !== null,
     status:

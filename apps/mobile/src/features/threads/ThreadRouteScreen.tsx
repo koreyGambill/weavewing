@@ -473,7 +473,10 @@ function ThreadRouteContent(
   const [rewindingContext, setRewindingContext] = useState(false);
   // Keyed by thread, so moving to another thread never opens its sheet.
   const [waitingSheetFor, setWaitingSheetFor] = useState<string | null>(null);
-  const [questionsSheetFor, setQuestionsSheetFor] = useState<string | null>(null);
+  const [questionsSheetFor, setQuestionsSheetFor] = useState<{
+    readonly threadKey: string;
+    readonly startQuestionId: string | null;
+  } | null>(null);
   const rewindRun =
     selectedThread &&
     !isSideChat &&
@@ -1170,7 +1173,8 @@ function ThreadRouteContent(
                 ? {}
                 : {
                     onOpenWaiting: () => setWaitingSheetFor(waitingThreadKey),
-                    onOpenQuestions: () => setQuestionsSheetFor(waitingThreadKey),
+                    onOpenQuestions: () =>
+                      setQuestionsSheetFor({ threadKey: waitingThreadKey, startQuestionId: null }),
                     onOpenAgents: () =>
                       navigation.navigate("ThreadAgents", selectedThreadDetailRef),
                   })}
@@ -1187,7 +1191,17 @@ function ThreadRouteContent(
           selectedThreadDetailRef={selectedThreadDetailRef}
           waitingSheetOpen={waitingSheetFor === waitingThreadKey}
           onWaitingSheetOpenChange={(open) => setWaitingSheetFor(open ? waitingThreadKey : null)}
-          questionsSheetOpen={questionsSheetFor === waitingThreadKey}
+          questionsSheetOpen={questionsSheetFor?.threadKey === waitingThreadKey}
+          questionsSheetStartId={questionsSheetFor?.startQuestionId ?? null}
+          {...(selectedThreadDetailRef === null
+            ? {}
+            : {
+                onOpenQuestion: (questionId: string) =>
+                  setQuestionsSheetFor({
+                    threadKey: waitingThreadKey,
+                    startQuestionId: questionId,
+                  }),
+              })}
           onQuestionsSheetClose={() => setQuestionsSheetFor(null)}
           contentPresentation={contentPresentation}
           screenTone={connectionTone(routeConnectionState)}
