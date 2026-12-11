@@ -30,7 +30,7 @@ export const layer = Layer.effectDiscard(
     const timed = yield* Ref.make<TimedIndex>({ ready: false, pending: new Map() });
 
     const setTimed = (threadId: ThreadId, atMs: number | null) =>
-      Ref.update(timed, (state) => {
+      Ref.update(timed, (state): TimedIndex => {
         if (!state.ready) {
           const pending = new Map(state.pending);
           pending.set(threadId, atMs);
