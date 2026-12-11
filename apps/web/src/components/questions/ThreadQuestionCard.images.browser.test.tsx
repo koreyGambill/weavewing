@@ -2,12 +2,20 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@weave/contracts";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import {
+  useComposerArtifactAnswers,
+  useComposerDraftStore,
+  useComposerQuestionNoteImages,
+  useComposerThreadDraft,
+} from "../../composerDraftStore";
 import { render } from "../../../test/render";
+import { useComposerImageGroups } from "../chat/useComposerImageGroups";
+import { ComposerContextActionsContext } from "../composerContextActions";
+import { QuestionAnswerChip } from "./QuestionAnswerChip";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-images"));
@@ -45,9 +53,19 @@ const saved = vi.hoisted(() => {
 // and the card then renders the saved question, as a workspace refresh does in the app.
 vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const { useSyncExternalStore } = await import("react");
   let revision = 1;
   return {
     ...(await original()),
+    useThreadQuestionsWorkspace: () => {
+      const shown = useSyncExternalStore(saved.subscribe, () => saved.latest) ?? question;
+      return {
+        workspace: { revision, questions: [shown] },
+        sentNotes: [],
+        refresh: () => {},
+        error: null,
+      } as never;
+    },
     threadQuestionDraft: { permissionAtom: () => Atom.make(true) } as never,
     useSaveQuestionDraft:
       () =>
@@ -84,6 +102,37 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 function SavedQuestionCard() {
   const shown = useSyncExternalStore(saved.subscribe, () => saved.latest) ?? question;
   return <ThreadQuestionCard question={shown} threadRef={threadRef} />;
+}
+
+/** The composer's answer chips and the attachment strip beside them, as the composer wires them. */
+function ComposerWithChips(props: { readonly onExpandImage: (imageId: string) => void }) {
+  const records = useComposerArtifactAnswers(threadRef);
+  const images = useComposerThreadDraft(threadRef).images;
+  const chipImages = useComposerQuestionNoteImages(threadRef);
+  const { standaloneComposerImages } = useComposerImageGroups(threadRef, images, [], chipImages);
+  return (
+    <ComposerContextActionsContext
+      value={{
+        environmentId: threadRef.environmentId,
+        threadRef,
+        composerTarget: threadRef,
+        expandImage: props.onExpandImage,
+        expandVideo: () => {},
+        openFile: () => {},
+        openMention: () => {},
+        openPullRequest: () => {},
+      }}
+    >
+      {records.map((record) => (
+        <QuestionAnswerChip key={record.contextId} record={record} />
+      ))}
+      <ul aria-label="Attachment strip">
+        {standaloneComposerImages.map((image) => (
+          <li key={image.id}>{image.name}</li>
+        ))}
+      </ul>
+    </ComposerContextActionsContext>
+  );
 }
 
 /** Forgets the saved question and every draft when the test ends. */
@@ -173,4 +222,52 @@ it("discusses with a reference and leaves a typed note on the card, not in the c
   await userEvent.click(discuss);
   await vi.waitFor(() => expect(draft()?.waitingItems ?? []).toEqual([]));
   await expect.element(discuss).toHaveAttribute("aria-pressed", "false");
+});
+
+it("shows an answer's note images as glyphs on its chip, not in the strip, and removes one", async () => {
+  using _drafts = freshDrafts();
+  const onExpandImage = vi.fn();
+  // router: false because the card and the chip never navigate.
+  await using screen = await render(
+    <>
+      <SavedQuestionCard />
+      <ComposerWithChips onExpandImage={onExpandImage} />
+    </>,
+    { router: false },
+  );
+  const note = screen.getByRole("textbox", { name: "Note for Q1" });
+  await userEvent.click(note);
+  await pasteImage(note.element() as HTMLElement);
+  await expect.element(note).toHaveValue("[Q1 image 1]");
+  await pasteImage(note.element() as HTMLElement);
+  await expect.element(note).toHaveValue("[Q1 image 1] [Q1 image 2]");
+  await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+  await vi.waitFor(() =>
+    expect(composerImageNames()).toEqual(["Q1-image-1.png", "Q1-image-2.png"]),
+  );
+
+  const glyph = (number: number) =>
+    screen.getByRole("button", { name: `Image Q1-image-${number}.png on Q1. Show the image` });
+  await expect.element(glyph(1)).toBeVisible();
+  await expect.element(glyph(2)).toBeVisible();
+  await expect
+    .element(screen.getByRole("list", { name: "Attachment strip" }))
+    .toBeEmptyDOMElement();
+
+  await userEvent.click(glyph(1));
+  await userEvent.click(page.getByRole("button", { name: "Open", exact: true }));
+  expect(onExpandImage).toHaveBeenCalledWith(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.images[0]?.id,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Remove image" }));
+
+  await expect.element(note).toHaveValue("[Q1 image 2]");
+  await vi.waitFor(() => expect(composerImageNames()).toEqual(["Q1-image-2.png"]));
+  expect(glyph(1).query()).toBeNull();
+  await expect.element(glyph(2)).toBeVisible();
+  expect(screen.getByRole("img", { name: "[Q1 image 1]" }).query()).toBeNull();
+  await expect.element(screen.getByRole("img", { name: "[Q1 image 2]" })).toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers[0]?.note,
+  ).toBe("[Q1 image 2]");
 });

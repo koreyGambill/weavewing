@@ -98,6 +98,7 @@ import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
+import { sentChipNoteImages } from "../questions/sentChipNoteImages";
 import { useMessageReferenceMark } from "./questionReferenceReveal";
 import { sentContextBlocks } from "@weave/shared/sentContext";
 import {
@@ -458,7 +459,18 @@ function UserTimelineRow({
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
-  const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
+  // A question answer chip shows its note's images as glyphs, so the media block leaves them out.
+  const noteImageIds = new Set(
+    collectComposerContextReferences(resolvedContext.text).flatMap((occurrence) => {
+      const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
+      return record?.kind === "artifact-answer"
+        ? sentChipNoteImages(record, userImages).map((image) => image.id)
+        : [];
+    }),
+  );
+  const regularImages = userImages.filter(
+    (image) => !image.name.startsWith("preview-annotation-") && !noteImageIds.has(image.id),
+  );
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
@@ -613,6 +625,9 @@ function UserTimelineRow({
           record={record}
           annotationImage={annotationImage}
           attachment={attachment}
+          noteImages={
+            record?.kind === "artifact-answer" ? sentChipNoteImages(record, userImages) : undefined
+          }
           onExpandImage={(image) => {
             const preview = buildExpandedImagePreview(userImages, image.id);
             if (preview) onImageExpand(preview);

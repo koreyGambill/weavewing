@@ -119,6 +119,7 @@ import {
   composerDraftHasUserContent,
   composerTargetKey,
   useComposerDraftStore,
+  useComposerQuestionNoteImages,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { ComposerStashBadge } from "./ComposerStashBadge";
@@ -761,12 +762,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerWaitingItems = composerDraft.waitingItems;
   const composerPageAnswers = composerDraft.pageAnswers;
   const composerArtifactAnswers = composerDraft.artifactAnswers;
+  // A question answer chip shows its note's images as glyphs, so the strip leaves them out.
+  const questionChipImages = useComposerQuestionNoteImages(composerDraftTarget);
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
     uncommittedSnapShotIds,
     standaloneComposerImages,
-  } = useComposerImageGroups(attachmentDraftTarget, composerImages, composerPreviewAnnotations);
+  } = useComposerImageGroups(
+    attachmentDraftTarget,
+    composerImages,
+    composerPreviewAnnotations,
+    questionChipImages,
+  );
   const preparingComposerImages = usePreparingComposerImages(attachmentTargetKey).filter(
     (image) => !image.hidden,
   );

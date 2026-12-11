@@ -72,6 +72,7 @@ import {
 } from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
+import { NoteImageGlyphs } from "../questions/NoteImageGlyphs";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -292,6 +293,8 @@ interface UserMessageContextRenderContext {
   onExpandImage: (image: ChatImageAttachment) => void;
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
+  /** The message's images a question answer chip's note marks. */
+  noteImages: ReadonlyArray<ChatImageAttachment>;
 }
 
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
@@ -328,16 +331,27 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
     {
       kind: "artifact-answer",
       canRender: (record) => record.kind === "artifact-answer",
-      render: (record) =>
+      render: (record, context) =>
         record.kind === "artifact-answer" ? (
-          <Tooltip>
-            <TooltipTrigger render={<span />}>
-              <ArtifactAnswerChipLabel record={record} />
-            </TooltipTrigger>
-            <TooltipPopup>
-              {[record.question, record.choice, record.note].filter(Boolean).join("\n")}
-            </TooltipPopup>
-          </Tooltip>
+          <>
+            <Tooltip>
+              <TooltipTrigger render={<span />}>
+                <ArtifactAnswerChipLabel record={record} />
+              </TooltipTrigger>
+              <TooltipPopup>
+                {[record.question, record.choice, record.note].filter(Boolean).join("\n")}
+              </TooltipPopup>
+            </Tooltip>
+            <NoteImageGlyphs
+              images={context.noteImages}
+              owner={record.questionId}
+              kind="neutral"
+              onOpen={(imageId) => {
+                const image = context.noteImages.find((entry) => entry.id === imageId);
+                if (image) context.onExpandImage(image);
+              }}
+            />
+          </>
         ) : null,
     },
     {
@@ -578,6 +592,7 @@ export function UserMessageContextReferenceChip(props: {
   onExpandImage: (image: ChatImageAttachment) => void;
   onExpandVideo: (file: ChatFileAttachment) => void;
   onOpenFile: (file: ChatFileAttachment) => void;
+  noteImages?: ReadonlyArray<ChatImageAttachment> | undefined;
 }) {
   const { resolvedTheme, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const copyMarkdown = formatComposerContextReference({
@@ -595,6 +610,7 @@ export function UserMessageContextReferenceChip(props: {
     onExpandImage: props.onExpandImage,
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
+    noteImages: props.noteImages ?? [],
   });
 }
 

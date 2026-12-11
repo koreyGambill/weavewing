@@ -5,6 +5,8 @@ import {
   isThreadQuestionRecord,
   sentAnswerChosenOptionIds,
   threadQuestionChipLabel,
+  threadQuestionImageNumber,
+  withoutThreadQuestionImageMarkers,
   type ComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
 import {
@@ -18,10 +20,12 @@ import {
 import { CircleHelpIcon, MessageCircleIcon, NotebookTextIcon } from "lucide-react";
 import { type ChangeEvent, type ReactNode, use } from "react";
 
+import { useComposerDraftStore, useComposerQuestionNoteImages } from "../../composerDraftStore";
 import { threadQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
+import { NoteImageGlyphs } from "./NoteImageGlyphs";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
@@ -65,7 +69,7 @@ function StagedQuestionChip(props: {
       />
     );
   const discuss = record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID;
-  return (
+  const chip = (
     <ContextChipShell
       kind={discuss ? "neutral" : "question"}
       {...(props.answer?.status === "closed" ? { state: "unresolved" as const } : {})}
@@ -76,6 +80,32 @@ function StagedQuestionChip(props: {
       tooltip={[`${record.questionId}: ${record.question}`, record.choice, record.note]
         .filter(Boolean)
         .join("\n")}
+    />
+  );
+  return isThreadQuestionRecord(record) ? (
+    <>
+      {chip}
+      <StagedChipNoteImages questionId={record.questionId} />
+    </>
+  ) : (
+    chip
+  );
+}
+
+/** A staged chip's note images, which open but change only with the question's draft. */
+function StagedChipNoteImages(props: { readonly questionId: string }) {
+  const actions = use(ComposerContextActionsContext);
+  const images = useComposerQuestionNoteImages(
+    actions.composerTarget ?? actions.threadRef ?? null,
+    props.questionId,
+  );
+  return (
+    <NoteImageGlyphs
+      images={images}
+      owner={props.questionId}
+      kind="question"
+      composerLayer
+      onOpen={actions.expandImage}
     />
   );
 }
@@ -113,7 +143,9 @@ function EditableQuestionAnswerChip(props: {
   readonly question: ThreadQuestion;
 }) {
   const { record, threadRef, question } = props;
-  const composerTarget = use(ComposerContextActionsContext).composerTarget ?? threadRef;
+  const actions = use(ComposerContextActionsContext);
+  const composerTarget = actions.composerTarget ?? threadRef;
+  const noteImages = useComposerQuestionNoteImages(composerTarget, question.id);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
     toastManager.add({
@@ -147,6 +179,19 @@ function EditableQuestionAnswerChip(props: {
   const choose = (next: ReadonlyArray<string>) => markOnSave(draft.choose(next));
   const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) =>
     markOnSave(draft.changeNotes(event.target.value, NOTE_SAVE_DELAY_MS));
+  // Out of the message first, which also takes the marker off this chip's note, then out of the
+  // question's draft, so the card follows.
+  const removeImage = (imageId: string) => {
+    const image = noteImages.find((entry) => entry.id === imageId);
+    const number = image ? threadQuestionImageNumber(question.id, image.name) : null;
+    if (number === null) return;
+    useComposerDraftStore.getState().removeImage(composerTarget, imageId);
+    markOnSave(
+      draft.changeNotes(
+        withoutThreadQuestionImageMarkers(question.id, draft.notes, new Set([number])),
+      ),
+    );
+  };
   if (label === null) return null;
   const shownEmpty =
     status !== "sent" && draft.chosenOptionIds.length === 0 && draft.notes.trim() === "";
@@ -163,43 +208,55 @@ function EditableQuestionAnswerChip(props: {
         ? statusLine.empty
         : null;
   return (
-    <QuestionChipPopover
-      kind="question"
-      chipState={chipState}
-      icon={<CircleHelpIcon />}
-      label={label.text}
-      note={label.note}
-      aria-label={`${accessible}${draft.failed ? ", not saved" : ""}. Show and edit the answer`}
-      question={question}
-      subtitle={`${question.id} · ${question.multiSelect ? "pick any" : "pick one"}`}
-      failed={draft.failed}
-      onRetry={draft.retry}
-      message={message}
-      onRemove={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
-    >
-      {question.options.length > 0 ? (
-        <QuestionOptions
-          question={question}
-          chosenOptionIds={
-            status === "sent" ? sentAnswerChosenOptionIds(question, record) : draft.chosenOptionIds
-          }
+    <>
+      <QuestionChipPopover
+        kind="question"
+        chipState={chipState}
+        icon={<CircleHelpIcon />}
+        label={label.text}
+        note={label.note}
+        aria-label={`${accessible}${draft.failed ? ", not saved" : ""}. Show and edit the answer`}
+        question={question}
+        subtitle={`${question.id} · ${question.multiSelect ? "pick any" : "pick one"}`}
+        failed={draft.failed}
+        onRetry={draft.retry}
+        message={message}
+        onRemove={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
+      >
+        {question.options.length > 0 ? (
+          <QuestionOptions
+            question={question}
+            chosenOptionIds={
+              status === "sent"
+                ? sentAnswerChosenOptionIds(question, record)
+                : draft.chosenOptionIds
+            }
+            disabled={!editable}
+            collapsed
+            onChoose={choose}
+          />
+        ) : null}
+        <QuestionNoteField
+          size="sm"
+          rows={2}
+          aria-label={`Note for ${question.id}`}
+          maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
+          placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
+          value={status === "sent" ? record.note : draft.notes}
           disabled={!editable}
-          collapsed
-          onChoose={choose}
+          onBlur={draft.flushNote}
+          onChange={typeNote}
         />
-      ) : null}
-      <QuestionNoteField
-        size="sm"
-        rows={2}
-        aria-label={`Note for ${question.id}`}
-        maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
-        placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
-        value={status === "sent" ? record.note : draft.notes}
-        disabled={!editable}
-        onBlur={draft.flushNote}
-        onChange={typeNote}
+      </QuestionChipPopover>
+      <NoteImageGlyphs
+        images={noteImages}
+        owner={question.id}
+        kind="question"
+        composerLayer
+        onOpen={actions.expandImage}
+        onRemove={editable ? removeImage : undefined}
       />
-    </QuestionChipPopover>
+    </>
   );
 }
 

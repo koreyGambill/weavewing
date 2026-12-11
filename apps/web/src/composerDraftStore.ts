@@ -1924,19 +1924,48 @@ function planQuestionNoteImages(
   return { leaving, arriving };
 }
 
-/** The composer's images its question chips bring from their notes; their questions hold them. */
-export function composerQuestionNoteImageIds(target: ComposerThreadTarget): ReadonlySet<string> {
-  const state = composerDraftStore.getState();
+/**
+ * The composer's images its question chips bring from their notes, or only `questionId`'s chip's.
+ * Their questions hold them, and each chip shows its own.
+ */
+function selectComposerQuestionNoteImages(
+  state: ComposerThreadLookupState,
+  target: ComposerThreadTarget,
+  questionId?: string,
+): ComposerImageAttachment[] {
   const threadKey = resolveComposerDraftKey(state, target);
-  if (!threadKey) return new Set();
+  if (!threadKey) return [];
   const draft = state.draftsByThreadKey[threadKey];
   const threadRef = scopedThreadRefOfDraft(state, target, threadKey);
-  if (!draft || threadRef === null) return new Set();
-  return new Set(
+  if (!draft || threadRef === null) return [];
+  const held = new Set(
     draft.artifactAnswers
       .filter(isThreadQuestionRecord)
+      .filter((record) => questionId === undefined || record.questionId === questionId)
       .flatMap((record) => heldQuestionNoteImages(state, threadRef, record.questionId))
       .map((image) => image.id),
+  );
+  return held.size === 0 ? [] : draft.images.filter((image) => held.has(image.id));
+}
+
+/** The ids of the composer's images its question chips bring from their notes. */
+export function composerQuestionNoteImageIds(target: ComposerThreadTarget): ReadonlySet<string> {
+  return new Set(
+    selectComposerQuestionNoteImages(composerDraftStore.getState(), target).map(
+      (image) => image.id,
+    ),
+  );
+}
+
+/** The composer's images that its question chips show, all chips' or only `questionId`'s. */
+export function useComposerQuestionNoteImages(
+  target: ComposerThreadTarget | null,
+  questionId?: string,
+): ReadonlyArray<ComposerImageAttachment> {
+  return useComposerDraftStore(
+    useShallow((state) =>
+      target === null ? [] : selectComposerQuestionNoteImages(state, target, questionId),
+    ),
   );
 }
 

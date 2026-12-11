@@ -15,6 +15,8 @@ export function useComposerImageGroups(
   composerDraftTarget: ScopedThreadRef | DraftId,
   composerImages: ReadonlyArray<ComposerImageAttachment>,
   composerPreviewAnnotations: ReadonlyArray<{ readonly id: string }>,
+  /** Images a chip shows as its own glyphs, such as a question answer's note images. */
+  chipImages: ReadonlyArray<{ readonly id: string }>,
 ) {
   const pendingSnapShotAnimations = useSyncExternalStore(
     subscribeToPendingSnapShotAnimations,
@@ -25,9 +27,7 @@ export function useComposerImageGroups(
     pendingSnapShotAnimations,
     composerDraftTarget,
   );
-  const previewAnnotationIds = new Set(
-    composerPreviewAnnotations.map((annotation) => annotation.id),
-  );
+  const ownedIds = new Set([...composerPreviewAnnotations, ...chipImages].map((owned) => owned.id));
   return {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -35,6 +35,6 @@ export function useComposerImageGroups(
     uncommittedSnapShotIds: pendingSnapShotIds.filter(
       (id) => !composerImages.some((image) => image.id === id),
     ),
-    standaloneComposerImages: composerImages.filter((image) => !previewAnnotationIds.has(image.id)),
+    standaloneComposerImages: composerImages.filter((image) => !ownedIds.has(image.id)),
   };
 }

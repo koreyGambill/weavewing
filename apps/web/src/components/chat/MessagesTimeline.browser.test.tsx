@@ -2195,6 +2195,41 @@ describe("MessagesTimeline sent references", () => {
     expect(screen.text()).not.toContain("#save");
   });
 
+  it("shows a sent answer's note images as glyphs on its chip, not with the message's images", async () => {
+    setup();
+    const withImage = { ...answer, note: "Like this [Q1 image 1]" };
+    const image = (name: string) => ({
+      type: "image" as const,
+      id: `attachment-${name}`,
+      name,
+      mimeType: "image/png",
+      sizeBytes: 100,
+    });
+    await using screen = await renderTimeline([
+      message(`Here is my answer ${formatComposerContextReference(withImage)}`, {
+        attachments: [image("Q1-image-1.png"), image("other.png")],
+        context: { version: 1, records: [withImage] },
+      }),
+    ]);
+    const glyph = screen.getByRole("button", {
+      name: "Image Q1-image-1.png on Q1. Show the image",
+    });
+    await expect.element(glyph).toBeVisible();
+    await expect.element(screen.getByText("other.png", { exact: true })).toBeVisible();
+    expect(
+      screen.container.querySelectorAll('[data-slot="note-image-glyphs"] button'),
+    ).toHaveLength(1);
+    await userEvent.click(glyph);
+    await expect.element(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: "Remove image" }).query()).toBeNull();
+    // The media above the message leaves the chip's image out.
+    expect(
+      [...screen.container.querySelectorAll("div")].filter(
+        (node) => node.childElementCount === 0 && node.textContent === "Q1-image-1.png",
+      ),
+    ).toHaveLength(0);
+  });
+
   it("shows a page answer's full text under the message", async () => {
     setup();
     const pageAnswer = {
