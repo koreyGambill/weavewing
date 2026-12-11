@@ -48,6 +48,7 @@ import {
 import {
   buildMessageContext,
   isResponseContextRecord,
+  terminalContextReference,
   unattachedContextMessage,
 } from "../../lib/composerContextRecords";
 import {
@@ -129,7 +130,17 @@ async function submitQueuedRunEdit(input: {
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
-  const editText = content.prompt.trim();
+  const sendableTerminalContexts = content.terminalContexts.filter(
+    (context) => context.text.trim().length > 0,
+  );
+  const editText = content.terminalContexts
+    .filter((context) => !sendableTerminalContexts.includes(context))
+    .reduce(
+      (text, context) =>
+        removeInlineContextReference(text, terminalContextReference(context).contextId).prompt,
+      content.prompt,
+    )
+    .trim();
   const answerDraft = useComposerDraftStore.getState().getComposerDraft(draftTarget)?.trackedAnswer;
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
@@ -171,9 +182,7 @@ async function submitQueuedRunEdit(input: {
           editing.existingAttachments.some((attachment) => attachment.id === record.attachmentId)),
     );
     const context = buildMessageContext({
-      terminalContexts: content.terminalContexts.filter(
-        (context) => context.text.trim().length > 0,
-      ),
+      terminalContexts: sendableTerminalContexts,
       reviewComments: content.reviewComments,
       previewAnnotations: content.previewAnnotations,
       threadContexts: content.threadContexts,
@@ -371,6 +380,21 @@ export function useQueuedRunEdit(input: {
     focusComposerSoon();
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
+    const current = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
+    if (current) {
+      const target = queuedRunEditDraftId(routeThreadRef, current.runId);
+      const store = useComposerDraftStore.getState();
+      let nextPrompt = store.getComposerDraft(target)?.prompt ?? "";
+      const initialPrompt = nextPrompt;
+      for (const record of current.context?.records ?? []) {
+        if (!("attachmentId" in record) || record.attachmentId !== attachmentId) continue;
+        nextPrompt = removeInlineContextReference(nextPrompt, record.contextId).prompt;
+      }
+      if (nextPrompt !== initialPrompt) {
+        promptRef.current = nextPrompt;
+        store.setPrompt(target, nextPrompt);
+      }
+    }
     queuedRunEdits.update(editKey, (current) => ({
       ...current,
       removedExistingAttachment: true,

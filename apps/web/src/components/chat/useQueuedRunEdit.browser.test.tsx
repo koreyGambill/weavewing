@@ -1,5 +1,6 @@
 import type { ThreadStructure } from "@weave/client-runtime/state/shell";
 import {
+  ComposerContextId,
   EnvironmentId,
   ChatAttachmentId,
   MessageId,
@@ -609,5 +610,87 @@ describe("useQueuedRunEdit", () => {
     expect(
       useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)?.prompt,
     ).toBe("newer");
+  });
+
+  it("removes a dropped existing attachment's inline chip so the edit still saves", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const messageId = MessageId.make("message-image-chip");
+    const attachmentId = ChatAttachmentId.make("att-shot");
+    const contextId = ComposerContextId.make("image_shot");
+    const text = `Check ![shot.png](weave-context://v1/image/${contextId}) please`;
+    const messages = [
+      {
+        id: messageId,
+        text,
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "image",
+              contextId,
+              label: "shot.png",
+              attachmentId,
+              name: "shot.png",
+              mimeType: "image/png",
+              sizeBytes: 10,
+            },
+          ],
+        },
+      },
+    ];
+    await using screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId,
+        text,
+        attachments: [
+          {
+            type: "image",
+            id: attachmentId,
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+          },
+        ],
+      }),
+    );
+
+    await act(() => requireHook(hook).removeEditingAttachment(attachmentId));
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)?.prompt,
+    ).toBe("Check please");
+
+    await screen.getByRole("button", { name: "Update queued message" }).click();
+    await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
+    expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          text: "Check please",
+          edit: expect.objectContaining({ attachments: [] }),
+        }),
+      }),
+    );
+  });
+
+  it("refuses to save a queued edit whose chip has no record and keeps the edit open", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    const errors: Array<string | null> = [];
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const orphanPrompt = "Go with [Proposal](weave-context://v1/page-answer/page-answer_lost)";
+    await act(() =>
+      requireHook(hook).saveEdit(savedContent(orphanPrompt), (_threadId, error) =>
+        errors.push(error),
+      ),
+    );
+    expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    expect(errors).toEqual([
+      "“Proposal” is in your message, but its content could not be attached. Remove it and add it again.",
+    ]);
   });
 });

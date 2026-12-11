@@ -1560,23 +1560,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (isLiteralPendingAnswer) return;
     promptRef.current = prompt;
   }, [isLiteralPendingAnswer, prompt, promptRef]);
-  const storedPrompt = useEffectEvent(
-    () => useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "",
-  );
+  const isAnsweringPendingInput =
+    isLiteralPendingAnswer || typeof activePendingProgress?.customAnswer === "string";
+  const storedPromptState = useEffectEvent(() => ({
+    key: composerDraftTargetKey,
+    prompt: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "",
+  }));
   // A page answer or a Discuss reference staged from outside the composer changes the stored
   // prompt before the next render; an insertion at the caret in between must start from it, or it
   // writes the older prompt back and the chip's reference is lost.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes the shared prompt ref to the draft store, so imperative handlers read a prompt written outside this composer
   useEffect(() => {
-    if (isLiteralPendingAnswer) return;
-    let last = storedPrompt();
+    if (isAnsweringPendingInput) return;
+    let last = storedPromptState();
     return useComposerDraftStore.subscribe(() => {
-      const next = storedPrompt();
-      if (next === last) return;
+      const next = storedPromptState();
+      if (next.key === last.key && next.prompt === last.prompt) return;
       last = next;
-      promptRef.current = next;
+      promptRef.current = next.prompt;
     });
-  }, [isLiteralPendingAnswer, promptRef]);
+  }, [isAnsweringPendingInput, promptRef]);
   const [cursorClampedFor, setCursorClampedFor] = useState({ prompt, isLiteralPendingAnswer });
   if (
     cursorClampedFor.prompt !== prompt ||

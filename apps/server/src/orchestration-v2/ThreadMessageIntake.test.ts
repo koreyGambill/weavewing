@@ -24,6 +24,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import {
   createAttachmentId,
   createPendingAttachmentId,
@@ -658,5 +659,43 @@ it.effect("cleans page answers from any client and drops one left with no text",
         text: "Palette: Harbor\n\nwarmgreys",
       }),
     ]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("logs only the kind and id of unavailable references, never message text or labels", () =>
+  Effect.gen(function* () {
+    const warnings: Array<unknown> = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+    const accepted = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+    });
+    const threadId = ThreadId.make("thread-unavailable-log");
+    yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("command-unavailable-log"),
+      threadId,
+      messageId: MessageId.make("message-unavailable-log"),
+      text: "Secret user prose [Secret chip label](weave-context://v1/page-answer/page-answer_gone)",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      origin: { kind: "user" },
+      context: { version: 1, records: [] },
+      dispatchMode: { type: "queue_after_active" },
+    }).pipe(
+      Effect.provide(Layer.merge(accepted, Logger.layer([logger], { mergeWithExisting: false }))),
+    );
+    expect(warnings).toEqual([
+      [
+        "A user message references context it does not carry",
+        {
+          threadId,
+          references: [{ kind: "page-answer", contextId: "page-answer_gone" }],
+        },
+      ],
+    ]);
+    expect(JSON.stringify(warnings)).not.toContain("Secret");
   }).pipe(Effect.provide(layerIntakeTest)),
 );
