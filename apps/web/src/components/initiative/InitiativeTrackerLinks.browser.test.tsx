@@ -40,7 +40,7 @@ it.each([true, false])("names each link's tracker beside its key, editable %s", 
       link("5a0f2c43-1b8e-4f6a-9d2c-7e1b3a4c5d60", "BW-4255"),
       link("6b1e3d54-2c9f-4a7b-8e3d-8f2c4b5d6e71", "BW-7", "https://example.com/BW-7"),
     ],
-  } as Group;
+  } as Partial<Group> as Group;
   await using screen = await render(
     <InitiativeTrackerLinks environmentId={EnvironmentId.make("local")} initiative={initiative} />,
   );

@@ -43,7 +43,7 @@ export function TrackerLink({ link }: { link: GroupTrackerLink }) {
       {link.key}
     </a>
   ) : (
-    link.key
+    <span>{link.key}</span>
   );
 }
 
