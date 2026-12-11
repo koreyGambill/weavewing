@@ -109,10 +109,10 @@ export const QuestionToolkit = Toolkit.make(
   Tool.make("question_update", {
     ...common,
     description:
-      "Change one of your questions: `answered` with the answer as you understood it, `withdrawn` when it no longer matters, `deferred`, or `open` to reopen.",
+      "Change one of your questions: `answered` with the answer as you understood it, `withdrawn` when it no longer matters, or `open` to reopen.",
     parameters: Schema.Struct({
       id: ThreadQuestionUpdateInput.fields.id,
-      state: ThreadQuestionUpdateInput.fields.state,
+      state: Schema.Literals(["open", "answered", "withdrawn"]),
       answer: ThreadQuestionUpdateInput.fields.answer,
     }),
     success: Schema.Struct({ id: Schema.String, state: Schema.String }),

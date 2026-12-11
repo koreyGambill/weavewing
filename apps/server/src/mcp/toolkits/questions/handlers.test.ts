@@ -245,3 +245,12 @@ it.effect("lists the calling thread's questions without the user's unsent drafts
     expect(requested).toHaveLength(1);
   }),
 );
+
+it.effect("rejects deferring a question through question_update", () =>
+  Effect.gen(function* () {
+    const failed = yield* call({ id: "Q1", state: "deferred" }, scope, "question_update").pipe(
+      Effect.flip,
+    );
+    expect(failed).toBeDefined();
+  }),
+);

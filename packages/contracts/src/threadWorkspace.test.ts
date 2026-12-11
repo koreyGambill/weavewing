@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadQuestion, ThreadWorkspace, threadDesignGroup } from "./threadWorkspace.ts";
+import {
+  ThreadQuestion,
+  ThreadQuestionUpdateInput,
+  ThreadWorkspace,
+  threadDesignGroup,
+} from "./threadWorkspace.ts";
 
 const decodeQuestion = Schema.decodeUnknownSync(ThreadQuestion);
 const decodeWorkspace = Schema.decodeUnknownSync(ThreadWorkspace);
@@ -142,9 +147,12 @@ describe("snoozed questions", () => {
       since: "2026-12-10T10:00:00.000Z",
     },
   };
-  // The question schema as clients built before snoozes declare it.
+  // The question and update schemas as clients/servers built before snoozes declare them.
   const decodeOlderQuestion = Schema.decodeUnknownSync(
     ThreadQuestion.mapFields(({ snooze: _snooze, ...fields }) => fields),
+  );
+  const decodeOlderUpdate = Schema.decodeUnknownSync(
+    ThreadQuestionUpdateInput.mapFields(({ snooze: _snooze, ...fields }) => fields),
   );
 
   it("reads a deferred question stored before snoozes as one with no wake condition", () => {
@@ -172,5 +180,12 @@ describe("snoozed questions", () => {
     const older = decodeOlderQuestion(snoozed);
     expect(older.state).toBe("deferred");
     expect(older).not.toHaveProperty("snooze");
+    const olderUpdate = decodeOlderUpdate({
+      threadId: "thread-1",
+      id: "Q1",
+      state: "deferred",
+      snooze: { wake: { until: "turns", turns: 3 }, note: "Later" },
+    });
+    expect(olderUpdate).toEqual({ threadId: "thread-1", id: "Q1", state: "deferred" });
   });
 });

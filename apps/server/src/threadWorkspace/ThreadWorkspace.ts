@@ -704,7 +704,7 @@ const make = Effect.gen(function* () {
       const delivery = deliveries.get(question.id);
       if (delivery?.received && question.answer) {
         changed = true;
-        const { discussedInMessageId: _ended, ...answered } = question;
+        const { discussedInMessageId: _ended, snooze: _snooze, ...answered } = question;
         return {
           ...answered,
           state: "answered",
@@ -1797,7 +1797,7 @@ const make = Effect.gen(function* () {
             return yield* invalid(
               `${old.id} is ${old.state}; only an open or deferred question can be replaced.`,
             );
-          const { discussedInMessageId: _discussed, ...replaced } = old;
+          const { discussedInMessageId: _discussed, snooze: _snooze, ...replaced } = old;
           questions[index] = {
             ...replaced,
             state: "replaced",
@@ -1937,8 +1937,7 @@ const make = Effect.gen(function* () {
             return yield* invalid(
               `${question.id} is ${question.state}; only an open question can be deferred.`,
             );
-          if (input.snooze !== undefined && by !== "user")
-            return yield* invalid("Only the user snoozes a question.");
+          if (by !== "user") return yield* invalid("Only the user snoozes a question.");
           next = {
             ...question,
             state: "deferred",
@@ -1948,6 +1947,8 @@ const make = Effect.gen(function* () {
         case "withdrawn":
           if (!isWaiting(question))
             return yield* invalid(`${question.id} is already ${question.state}.`);
+          if (by === "agent" && question.state === "deferred")
+            return yield* invalid(`${question.id} is snoozed; leave it until it wakes.`);
           next = { ...question, state: "withdrawn", closedAt: now };
           break;
         case "answered": {
@@ -1959,6 +1960,8 @@ const make = Effect.gen(function* () {
             return yield* invalid(`${question.id} is already ${question.state}.`);
           if (by === "user")
             return yield* invalid("Send answers with a message so the agent receives them.");
+          if (question.state === "deferred")
+            return yield* invalid(`${question.id} is snoozed; leave it until it wakes.`);
           const chosenOptionIds = input.answer?.chosenOptionIds ?? [];
           const notes = input.answer?.notes ?? "";
           if (!chosenOptionIds.length && !notes.trim())

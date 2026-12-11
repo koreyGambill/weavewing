@@ -22,16 +22,24 @@ export const layer = Layer.effectDiscard(
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const scheduler = yield* Scheduler.Scheduler;
     const due = DueHint.make();
-    // Each thread's earliest timed wake in epoch ms; null until the first tick reads the store.
-    const timed = yield* Ref.make<ReadonlyMap<ThreadId, number> | null>(null);
+    // Each thread's earliest timed wake in epoch ms; changes arriving before the first startup
+    // scan finishes are held in `pending` and overlaid atomically when the scan completes.
+    type TimedIndex =
+      | { readonly ready: false; readonly pending: ReadonlyMap<ThreadId, number | null> }
+      | { readonly ready: true; readonly entries: ReadonlyMap<ThreadId, number> };
+    const timed = yield* Ref.make<TimedIndex>({ ready: false, pending: new Map() });
 
     const setTimed = (threadId: ThreadId, atMs: number | null) =>
-      Ref.update(timed, (current) => {
-        if (current === null) return current;
-        const next = new Map(current);
-        if (atMs === null) next.delete(threadId);
-        else next.set(threadId, atMs);
-        return next;
+      Ref.update(timed, (state) => {
+        if (!state.ready) {
+          const pending = new Map(state.pending);
+          pending.set(threadId, atMs);
+          return { ready: false, pending };
+        }
+        const entries = new Map(state.entries);
+        if (atMs === null) entries.delete(threadId);
+        else entries.set(threadId, atMs);
+        return { ready: true, entries };
       }).pipe(Effect.andThen(due.invalidate));
 
     const wake = (threadId: ThreadId) =>
@@ -64,7 +72,9 @@ export const layer = Layer.effectDiscard(
           ? orchestrator.getThreadRecords(event.threadId, []).pipe(
               Effect.flatMap(({ thread }) =>
                 (thread.waiting ?? []).some(
-                  (item) => item.state === "deferred" && item.snooze?.until === "turns",
+                  (item) =>
+                    (item.state === "deferred" || item.deferred === true) &&
+                    item.snooze?.until === "turns",
                 )
                   ? wake(event.threadId)
                   : Effect.void,
@@ -84,11 +94,21 @@ export const layer = Layer.effectDiscard(
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       if (yield* due.isIdle(nowMs)) return;
       const readVersion = yield* due.version;
-      let current = yield* Ref.get(timed);
-      if (current === null) {
+      const state = yield* Ref.get(timed);
+      let current: ReadonlyMap<ThreadId, number>;
+      if (!state.ready) {
         const stored = yield* workspaces.timedSnoozeWakes;
-        current = new Map(stored.map(({ threadId, atMs }) => [threadId, atMs] as const));
-        yield* Ref.set(timed, current);
+        current = yield* Ref.modify(timed, (latest) => {
+          if (latest.ready) return [latest.entries, latest] as const;
+          const entries = new Map(stored.map(({ threadId, atMs }) => [threadId, atMs] as const));
+          for (const [threadId, atMs] of latest.pending) {
+            if (atMs === null) entries.delete(threadId);
+            else entries.set(threadId, atMs);
+          }
+          return [entries, { ready: true, entries }] as const;
+        });
+      } else {
+        current = state.entries;
       }
       let woke = false;
       let nextAtMs = Infinity;

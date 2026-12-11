@@ -3205,14 +3205,28 @@ it.effect("stores a user's snooze with its note and clears it once the question 
       state: "deferred",
       snooze: { until: "needed" },
     });
+    for (const attempt of [
+      h.writes.questionUpdate(
+        { threadId, id: "Q2", state: "deferred", snooze: { wake: { until: "reopened" } } },
+        "agent",
+      ),
+      h.writes.questionUpdate({ threadId, id: "Q2", state: "deferred" }, "agent"),
+    ])
+      expect((yield* Effect.flip(attempt)).message).toBe("Only the user snoozes a question.");
+    for (const attempt of [
+      h.writes.questionUpdate(
+        { threadId, id: "Q1", state: "answered", answer: { notes: "Decided" } },
+        "agent",
+      ),
+      h.writes.questionUpdate({ threadId, id: "Q1", state: "withdrawn" }, "agent"),
+    ])
+      expect((yield* Effect.flip(attempt)).message).toBe("Q1 is snoozed; leave it until it wakes.");
+    // The user can still dismiss a snoozed question.
+    yield* snooze(h.writes, { until: "reopened" }, "Q2");
     expect(
-      (yield* Effect.flip(
-        h.writes.questionUpdate(
-          { threadId, id: "Q2", state: "deferred", snooze: { wake: { until: "reopened" } } },
-          "agent",
-        ),
-      )).message,
-    ).toBe("Only the user snoozes a question.");
+      (yield* h.writes.questionUpdate({ threadId, id: "Q2", state: "withdrawn" }, "user"))
+        .questions[1]?.state,
+    ).toBe("withdrawn");
     // A draft written from another device, such as a phone that knows nothing of snoozes, keeps it.
     const drafted = yield* h.writes.questionDraft({
       threadId,
@@ -3283,4 +3297,72 @@ it.effect("wakes a timed snooze that fell due while the server was down, and no 
       (yield* restarted.get({ threadId })).questions.map((question) => question.state),
     ).toEqual(["open", "deferred"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("wakes a discussed turns-snoozed question back into the user's waiting count", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Flag name?" }] });
+    const later = DateTime.add(at, { minutes: 1 });
+    yield* TestClock.setTime(DateTime.toEpochMillis(at));
+    yield* snooze(h.writes, { until: "turns", turns: 1 });
+    const drafted = yield* h.writes.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "Any convention?" } },
+    });
+    const revision = drafted.questions[0]!.answer!.draftRevision!;
+    h.messages.push(
+      userMessage("m1", [
+        answerRecord("Q1", revision, "", "Any convention?", THREAD_QUESTION_COMMENTS_ARTIFACT_ID),
+      ]),
+    );
+    h.threadRuns.push(threadRun("done", "m1", "running"));
+    h.acceptTurn("done");
+    expect((yield* h.mirrored())[0]).toMatchObject({
+      state: "discussing",
+      deferred: true,
+      snooze: { until: "turns", turns: 1 },
+    });
+    yield* startWaker(h, h.writes);
+    yield* Queue.clear(h.changed);
+    h.threadRuns[0] = threadRun("done", "m1", "completed", { completedAt: later });
+    yield* Queue.offer(h.domainEvents, {
+      type: "run.updated",
+      threadId,
+      payload: h.threadRuns[0],
+    } as unknown as OrchestrationV2DomainEvent);
+    yield* Queue.take(h.changed);
+    const [woken] = (yield* h.service.get({ threadId })).questions;
+    expect(woken?.state).toBe("open");
+    expect(woken?.discussedInMessageId).toBeUndefined();
+    expect((yield* h.mirrored())[0]).toMatchObject({ state: "open" });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "keeps a timed snooze that arrives while the waker's first startup scan is in flight",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.service.questionAsk({ threadId, questions: [{ prompt: "A?" }] });
+      const scanStarted = yield* Deferred.make<void>();
+      const releaseScan = yield* Deferred.make<void>();
+      const gated: Workspaces.ThreadWorkspace["Service"] = {
+        ...h.writes,
+        timedSnoozeWakes: Deferred.succeed(scanStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseScan)),
+          Effect.andThen(Effect.succeed([])),
+        ),
+      };
+      yield* startWaker(h, gated);
+      yield* Deferred.await(scanStarted);
+      yield* Queue.clear(h.changed);
+      // Snooze arrives after the initial scan started and before it publishes its snapshot.
+      yield* snooze(h.writes, { until: "time", at: "1970-01-01T00:01:00.000Z" });
+      yield* Queue.take(h.changed);
+      yield* Deferred.succeed(releaseScan, undefined);
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* Queue.take(h.changed)).toBe(threadId);
+      expect((yield* h.service.get({ threadId })).questions[0]?.state).toBe("open");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
