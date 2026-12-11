@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -39,7 +40,7 @@ it("goes from a sent answer's popup to the page it came from", async () => {
   await using screen = await render(
     <PageAnswerChip record={answer("Use Harbor")} threadRef={threadRef} />,
   );
-  await screen.getByRole("button", { name: /Show details$/ }).click();
-  await screen.getByRole("button", { name: "Go to page" }).click();
+  await userEvent.click(screen.getByRole("button", { name: /Show details$/ }));
+  await userEvent.click(page.getByRole("button", { name: "Go to page" }));
   expect(reveal).toHaveBeenCalledWith("page:thread-page", expect.any(Function));
 });
