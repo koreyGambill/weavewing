@@ -25,7 +25,7 @@ export function ThreadQuestionsTimelineRow({
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
   const dockedToolClearanceRef = useDockedToolClearanceRef();
   return (
-    <div ref={dockedToolClearanceRef} className="docked-tool-clearance">
+    <div ref={dockedToolClearanceRef} className="docked-tool-clearance docked-tool-gap">
       <div ref={ref} className="flex min-w-0 flex-col gap-2 rounded-lg px-1 py-0.5">
         {questionRowUnits(questionIds, workspace ?? null).map((unit) =>
           unit.kind === "design" && workspace != null ? (

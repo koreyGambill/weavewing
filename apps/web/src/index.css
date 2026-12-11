@@ -2681,8 +2681,18 @@ code {
 }
 
 @layer components {
+  /* min() adds the gap only while the panel overlaps: a zero clearance times 1000 stays zero. */
   .docked-tool-clearance {
-    padding-right: max(var(--docked-tool-clearance, 0px), var(--thread-header-controls-inset, 0px));
+    padding-right: max(
+      min(
+        var(--docked-tool-clearance, 0px) * 1000,
+        var(--docked-tool-clearance, 0px) + var(--docked-tool-gap, 0px)
+      ),
+      var(--thread-header-controls-inset, 0px)
+    );
+  }
+  .docked-tool-gap {
+    --docked-tool-gap: calc(var(--spacing) * 2);
   }
   .thread-header-controls-clearance {
     --thread-header-controls-inset: calc(var(--spacing) * 10);
