@@ -109,12 +109,13 @@ export async function logged(
 
 /**
  * Whether dir is a checkout Sparkwing made for a committed source, such as a child run on a branch:
- * `<home>/workspaces/revision-*\/checkout` inside private directories this user owns, with a
- * detached HEAD and a clean tree. A developer's checkout never has that shape.
+ * `<home>/workspaces/revision-*\/checkout` or a run's `<home>/runs/<run id>/committed-source/checkout`,
+ * inside private directories this user owns, with a detached HEAD and a clean tree. A developer's
+ * checkout never has that shape.
  */
 export function isCommittedCheckout(dir: string): boolean {
   const real = NodeFS.realpathSync(dir);
-  if (!/\/workspaces\/revision-[^/]+\/checkout$/.test(real)) return false;
+  if (!/\/(workspaces\/revision-[^/]+|runs\/run-[^/]+\/committed-source)\/checkout$/.test(real)) return false;
   const revision = NodePath.dirname(real);
   for (const path of [revision, NodePath.dirname(revision)]) {
     const stat = NodeFS.lstatSync(path);

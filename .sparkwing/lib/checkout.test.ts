@@ -241,24 +241,35 @@ test("a chain of tracked symlinks into an excluded directory makes the gate refu
 test("only a private, detached and clean Sparkwing branch checkout counts as committed", () => {
   const dir = FS.realpathSync(FS.mkdtempSync(Path.join(OS.tmpdir(), "committed-")));
   try {
-    const revision = Path.join(dir, "home/workspaces/revision-1");
-    const root = Path.join(revision, "checkout");
-    FS.mkdirSync(root, { recursive: true });
-    FS.chmodSync(Path.join(dir, "home/workspaces"), 0o700);
-    FS.chmodSync(revision, 0o700);
-    git(root, "init", "--initial-branch=main");
-    FS.writeFileSync(Path.join(root, "a.ts"), "1\n");
-    git(root, "add", ".");
-    git(root, "commit", "-m", "first");
-    assert.equal(isCommittedCheckout(root), false, "a branch is checked out");
-    git(root, "checkout", "--quiet", "--detach");
-    assert.equal(isCommittedCheckout(root), true);
-    FS.writeFileSync(Path.join(root, "b.ts"), "2\n");
-    assert.equal(isCommittedCheckout(root), false, "an untracked file");
-    FS.rmSync(Path.join(root, "b.ts"));
-    FS.chmodSync(revision, 0o755);
-    assert.equal(isCommittedCheckout(root), false, "a directory others can read");
-    FS.chmodSync(revision, 0o700);
+    for (const revision of [
+      Path.join(dir, "home/workspaces/revision-1"),
+      Path.join(dir, "home/runs/run-1/committed-source"),
+    ]) {
+      const root = Path.join(revision, "checkout");
+      FS.mkdirSync(root, { recursive: true });
+      FS.chmodSync(Path.dirname(revision), 0o700);
+      FS.chmodSync(revision, 0o700);
+      git(root, "init", "--initial-branch=main");
+      FS.writeFileSync(Path.join(root, "a.ts"), "1\n");
+      git(root, "add", ".");
+      git(root, "commit", "-m", "first");
+      assert.equal(isCommittedCheckout(root), false, `${revision}: a branch is checked out`);
+      git(root, "checkout", "--quiet", "--detach");
+      assert.equal(isCommittedCheckout(root), true, revision);
+      FS.writeFileSync(Path.join(root, "b.ts"), "2\n");
+      assert.equal(isCommittedCheckout(root), false, `${revision}: an untracked file`);
+      FS.rmSync(Path.join(root, "b.ts"));
+      FS.chmodSync(revision, 0o755);
+      assert.equal(isCommittedCheckout(root), false, `${revision}: a directory others can read`);
+      FS.chmodSync(revision, 0o700);
+    }
+    const pipelineSource = Path.join(dir, "home/runs/run-1/pipeline-source/checkout");
+    FS.mkdirSync(pipelineSource, { recursive: true });
+    FS.chmodSync(Path.dirname(pipelineSource), 0o700);
+    git(pipelineSource, "init", "--initial-branch=main");
+    git(pipelineSource, "commit", "--allow-empty", "-m", "first");
+    git(pipelineSource, "checkout", "--quiet", "--detach");
+    assert.equal(isCommittedCheckout(pipelineSource), false, "a run's pipeline source");
     const plain = Path.join(dir, "code/weavewing");
     FS.mkdirSync(plain, { recursive: true });
     git(plain, "init", "--initial-branch=main");
