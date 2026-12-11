@@ -24,6 +24,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -744,10 +745,14 @@ it.each(["before receipt", "after reopening"] as const)(
   },
 );
 
-// A thread waiting on Q1, a multi-select question whose draft picks Lint, with its answer chip in
-// the composer. Each draft save rewrites the fake server's workspace as the real one does, once
+// A thread waiting on Q1, a multi-select question whose draft picks Lint, with its answer chip, or
+// its Discuss reference, in the composer. Each draft save rewrites the fake server's workspace as the real one does, once
 // `scene.saving` lets it through.
-async function answerChipScene(name: string, state: ThreadQuestion["state"] = "open") {
+async function answerChipScene(
+  name: string,
+  state: ThreadQuestion["state"] = "open",
+  staged: "answer" | "discuss" = "answer",
+) {
   const thread = {
     ...threadWithHistory(name, 1),
     // A waiting question with no tool item gets its card at the top of the timeline.
@@ -835,7 +840,17 @@ async function answerChipScene(name: string, state: ThreadQuestion["state"] = "o
   });
   const drafts = useComposerDraftStore.getState();
   drafts.setPrompt(threadRef, "Here is my answer ");
-  drafts.setArtifactAnswers(threadRef, [threadQuestionAnswerRecord(thread.id, asked)!]);
+  if (staged === "answer")
+    drafts.setArtifactAnswers(threadRef, [threadQuestionAnswerRecord(thread.id, asked)!]);
+  else
+    drafts.setWaitingItems(threadRef, [
+      waitingItemDiscussRecord({
+        itemKind: "question",
+        key: "Q1",
+        ref: "Q1",
+        title: "Merge checks",
+      }),
+    ]);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -844,6 +859,7 @@ async function answerChipScene(name: string, state: ThreadQuestion["state"] = "o
     scene,
     router,
     chip: page.getByRole("button", { name: /^Q1 · Which checks should block a… · / }),
+    discussChip: page.getByRole("button", { name: /^Q1 · discuss · Merge checks/ }),
     [Symbol.dispose]() {
       save[Symbol.dispose]();
       read[Symbol.dispose]();
@@ -939,6 +955,77 @@ it("a refused draft save shows on the card and its answer chip, stops Send, and 
   await expect.element(chip).toHaveAccessibleName(/picked 1, 3\. Show/);
   await expect.element(card.getByText(/^Q1's edit is not saved/)).not.toBeInTheDocument();
   expect(scene.workspace.questions[0]!.answer?.chosenOptionIds).toEqual(["check-1", "check-3"]);
+});
+
+it("a Discuss chip and its card edit one note, and Send carries it as it is then", async () => {
+  using discussing = await answerChipScene("thread-discuss-chip", "open", "discuss");
+  const { discussChip: chip } = discussing;
+  await using _app = await render(<AppRoot router={discussing.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const card = page.getByRole("region", { name: /^Q1: Which checks/ });
+  const popover = page.getByRole("dialog", { name: "Which checks should block a merge?" });
+  const cardNote = card.getByRole("textbox", { name: "Note for Q1" });
+
+  // A note written in the chip's popover shows on the card.
+  await userEvent.click(chip);
+  await userEvent.type(popover.getByRole("textbox", { name: "Note for Q1" }), "Why lint?");
+  await expect.element(cardNote).toHaveValue("Why lint?");
+  await expect.element(chip).toHaveAccessibleName(/with a note\. Show/);
+  await userEvent.keyboard("{Escape}");
+
+  // An edit on the card shows in the chip's popover.
+  await userEvent.fill(cardNote, "Is lint too slow to block?");
+  await userEvent.click(chip);
+  await expect
+    .element(popover.getByRole("textbox", { name: "Note for Q1" }))
+    .toHaveValue("Is lint too slow to block?");
+  await userEvent.keyboard("{Escape}");
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        context: expect.objectContaining({
+          records: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "waiting-item",
+              itemKind: "question",
+              key: "Q1",
+              note: "Is lint too slow to block?",
+            }),
+          ]),
+        }),
+      }),
+    ),
+  );
+});
+
+it("Remove from message on a Discuss chip takes the reference out of the composer", async () => {
+  using discussing = await answerChipScene("thread-discuss-chip-remove", "open", "discuss");
+  const { discussChip: chip, scene } = discussing;
+  await using _app = await render(<AppRoot router={discussing.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const discuss = page.getByRole("button", { name: "Discuss Q1" });
+  await expect.element(discuss).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.click(chip);
+  await userEvent.click(
+    page
+      .getByRole("dialog", { name: "Which checks should block a merge?" })
+      .getByRole("button", { name: "Remove from message" }),
+  );
+
+  await expect.element(chip).not.toBeInTheDocument();
+  await expect.element(discuss).toHaveAttribute("aria-pressed", "false");
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scene.threadRef)?.waitingItems ?? [],
+  ).toEqual([]);
 });
 
 it("an answer chip whose question no longer waits stops Send and says why", async () => {

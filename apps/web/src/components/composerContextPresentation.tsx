@@ -38,9 +38,8 @@ import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
-import { WaitingItemChip } from "./waiting/WaitingItemChip";
 import { PageAnswerChip } from "./chat/PageAnswerChip";
-import { QuestionAnswerChip } from "./questions/QuestionAnswerChip";
+import { QuestionAnswerChip, QuestionDiscussChip } from "./questions/QuestionAnswerChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -419,7 +418,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === "waiting-item",
       render: (entry, context) =>
         entry.kind === "waiting-item" ? (
-          <WaitingItemChip record={entry.record} />
+          <QuestionDiscussChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

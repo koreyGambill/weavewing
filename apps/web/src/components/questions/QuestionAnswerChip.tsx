@@ -9,12 +9,14 @@ import {
 } from "@weave/client-runtime/state/thread-questions";
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
+  threadQuestionAnswerable,
   type ArtifactAnswerContextRecord,
   type ScopedThreadRef,
   type ThreadQuestion,
+  type WaitingItemContextRecord,
 } from "@weave/contracts";
 import { CircleHelpIcon, MessageCircleIcon, NotebookTextIcon } from "lucide-react";
-import { type ChangeEvent, use } from "react";
+import { type ChangeEvent, type ReactNode, use } from "react";
 
 import { threadQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { ComposerContextActionsContext } from "../composerContextActions";
@@ -23,6 +25,8 @@ import { ContextChipShell } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
+import { removeWaitingItemDiscuss } from "../waiting/waitingItemComposer";
+import { WaitingItemChip } from "../waiting/WaitingItemChip";
 import { removeQuestionAnswerFromComposer } from "./questionComposer";
 import { QuestionDraftNotSaved } from "./QuestionDraftNotSaved";
 import { QuestionNoteField } from "./QuestionNoteField";
@@ -159,71 +163,176 @@ function EditableQuestionAnswerChip(props: {
         ? statusLine.empty
         : null;
   return (
+    <QuestionChipPopover
+      kind="question"
+      chipState={chipState}
+      icon={<CircleHelpIcon />}
+      label={label.text}
+      note={label.note}
+      aria-label={`${accessible}${draft.failed ? ", not saved" : ""}. Show and edit the answer`}
+      question={question}
+      subtitle={`${question.id} · ${question.multiSelect ? "pick any" : "pick one"}`}
+      failed={draft.failed}
+      onRetry={draft.retry}
+      message={message}
+      onRemove={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
+    >
+      {question.options.length > 0 ? (
+        <QuestionOptions
+          question={question}
+          chosenOptionIds={
+            status === "sent" ? sentAnswerChosenOptionIds(question, record) : draft.chosenOptionIds
+          }
+          disabled={!editable}
+          collapsed
+          onChoose={choose}
+        />
+      ) : null}
+      <QuestionNoteField
+        size="sm"
+        rows={2}
+        aria-label={`Note for ${question.id}`}
+        maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
+        placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
+        value={status === "sent" ? record.note : draft.notes}
+        disabled={!editable}
+        onBlur={draft.flushNote}
+        onChange={typeNote}
+      />
+    </QuestionChipPopover>
+  );
+}
+
+/**
+ * A question's chip that opens to the question and fields editing its draft, with the draft's
+ * save state and a way to take the chip out of the message. The answer and Discuss chips share it.
+ */
+function QuestionChipPopover(props: {
+  readonly kind: "question" | "neutral";
+  readonly chipState: { readonly state?: "invalid" | "unresolved" };
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly note: boolean;
+  readonly "aria-label": string;
+  readonly question: ThreadQuestion;
+  readonly subtitle: string;
+  readonly failed: boolean;
+  readonly onRetry: () => void;
+  readonly message: string | null;
+  readonly onRemove: () => void;
+  readonly children: ReactNode;
+}) {
+  const { question } = props;
+  return (
     <Popover>
       <PopoverTrigger
         render={
           <ContextChip
-            kind="question"
-            {...chipState}
+            kind={props.kind}
+            {...props.chipState}
             render={<button type="button" />}
-            aria-label={`${accessible}${draft.failed ? ", not saved" : ""}. Show and edit the answer`}
+            aria-label={props["aria-label"]}
           />
         }
       >
-        <CircleHelpIcon />
-        <ContextChipLabel>{label.text}</ContextChipLabel>
-        {label.note ? <NotebookTextIcon aria-hidden="true" /> : null}
+        {props.icon}
+        <ContextChipLabel>{props.label}</ContextChipLabel>
+        {props.note ? <NotebookTextIcon aria-hidden="true" /> : null}
       </PopoverTrigger>
       <PopoverPopup side="top" width="lg" padding="compact">
         <div className="flex flex-col gap-2">
           <div>
             <PopoverTitle>{question.prompt}</PopoverTitle>
-            <p className="text-xs text-muted-foreground">
-              {question.id} · {question.multiSelect ? "pick any" : "pick one"}
-            </p>
+            <p className="text-xs text-muted-foreground">{props.subtitle}</p>
           </div>
-          {question.options.length > 0 ? (
-            <QuestionOptions
-              question={question}
-              chosenOptionIds={
-                status === "sent"
-                  ? sentAnswerChosenOptionIds(question, record)
-                  : draft.chosenOptionIds
-              }
-              disabled={!editable}
-              collapsed
-              onChoose={choose}
-            />
-          ) : null}
-          <QuestionNoteField
-            size="sm"
-            rows={2}
-            aria-label={`Note for ${question.id}`}
-            maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
-            placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
-            value={status === "sent" ? record.note : draft.notes}
-            disabled={!editable}
-            onBlur={draft.flushNote}
-            onChange={typeNote}
-          />
+          {props.children}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {draft.failed ? (
-              <QuestionDraftNotSaved questionId={question.id} onRetry={draft.retry} />
+            {props.failed ? (
+              <QuestionDraftNotSaved questionId={question.id} onRetry={props.onRetry} />
             ) : (
               <p className="text-xs text-muted-foreground">
-                {message ?? `Edits here change the ${question.id} card too.`}
+                {props.message ?? `Edits here change the ${question.id} card too.`}
               </p>
             )}
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
-            >
+            <Button size="xs" variant="outline" onClick={props.onRemove}>
               Remove from message
             </Button>
           </div>
         </div>
       </PopoverPopup>
     </Popover>
+  );
+}
+
+/**
+ * A Discuss reference to one of this thread's questions in the composer. It opens to the
+ * question and its note, the same draft note the card edits and the message sends with the
+ * reference; anything else shows the reference as staged.
+ */
+export function QuestionDiscussChip({ record }: { readonly record: WaitingItemContextRecord }) {
+  const { threadRef } = use(ComposerContextActionsContext);
+  if (record.itemKind !== "question" || threadRef === undefined)
+    return <WaitingItemChip record={record} />;
+  return <LiveQuestionDiscussChip record={record} threadRef={threadRef} />;
+}
+
+function LiveQuestionDiscussChip(props: {
+  readonly record: WaitingItemContextRecord;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const { workspace } = useThreadQuestionsWorkspace(props.threadRef, true);
+  const question = workspace?.questions.find((entry) => entry.id === props.record.key);
+  if (question === undefined) return <WaitingItemChip record={props.record} />;
+  return <EditableQuestionDiscussChip {...props} question={question} />;
+}
+
+function EditableQuestionDiscussChip(props: {
+  readonly record: WaitingItemContextRecord;
+  readonly threadRef: ScopedThreadRef;
+  readonly question: ThreadQuestion;
+}) {
+  const { record, threadRef, question } = props;
+  const composerTarget = use(ComposerContextActionsContext).composerTarget ?? threadRef;
+  const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
+    toastManager.add({
+      type: "error",
+      title: `${id}'s draft did not save`,
+      description: `${reason} What you typed stays in the composer.`,
+    }),
+  );
+  const waiting = threadQuestionAnswerable(question) && question.sentInMessageId === undefined;
+  const hasNote = draft.notes.trim() !== "";
+  const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) =>
+    void draft
+      .changeNotes(event.target.value, NOTE_SAVE_DELAY_MS)
+      .then((ok) => ok && markQuestionEditedFromComposer(threadRef, question.id));
+  return (
+    <QuestionChipPopover
+      kind="neutral"
+      chipState={draft.failed ? { state: "invalid" } : waiting ? {} : { state: "unresolved" }}
+      icon={<MessageCircleIcon />}
+      label={record.label}
+      note={hasNote}
+      aria-label={`${record.label}${hasNote ? ", with a note" : ""}${draft.failed ? ", not saved" : ""}. Show and edit the discussion`}
+      question={question}
+      subtitle={`${question.id} · discuss`}
+      failed={draft.failed}
+      onRetry={draft.retry}
+      message={waiting ? null : statusLine.closed}
+      onRemove={() => removeWaitingItemDiscuss(composerTarget, "question", question.id)}
+    >
+      <QuestionNoteField
+        size="sm"
+        rows={3}
+        aria-label={`Note for ${question.id}`}
+        maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
+        placeholder="What to discuss…"
+        value={draft.notes}
+        disabled={!canAct || !waiting}
+        onBlur={draft.flushNote}
+        onChange={typeNote}
+      />
+    </QuestionChipPopover>
   );
 }

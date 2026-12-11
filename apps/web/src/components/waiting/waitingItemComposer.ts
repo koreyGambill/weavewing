@@ -1,7 +1,11 @@
 import { discussesStillWaiting } from "@weave/client-runtime/state/waiting-item-references";
 import type { ScopedThreadRef, ThreadWorkspace, WaitingItemContextRecord } from "@weave/contracts";
 
-import { useComposerDraftStore, useComposerWaitingItems } from "../../composerDraftStore";
+import {
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+  useComposerWaitingItems,
+} from "../../composerDraftStore";
 
 type ItemKind = WaitingItemContextRecord["itemKind"];
 
@@ -53,7 +57,7 @@ export function toggleWaitingItemDiscuss(
 
 /** Takes an item's Discuss reference out of the composer, if it holds one. */
 export function removeWaitingItemDiscuss(
-  threadRef: ScopedThreadRef,
+  threadRef: ComposerThreadTarget,
   itemKind: ItemKind,
   key: string,
 ) {
