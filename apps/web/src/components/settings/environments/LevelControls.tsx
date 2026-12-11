@@ -226,6 +226,27 @@ export function renewalOf(square: ReachSquare, change: SquareChangeState) {
 
 export const expiryText = (days: number) => `expires in ${days} ${days === 1 ? "day" : "days"}`;
 
+/**
+ * The words for a link that is expired, refused or about to expire, with its renewal offer, or
+ * null for one that needs nothing. An uncertain line gets none, since Link again is its way out.
+ */
+export function renewalAlert(square: ReachSquare, change: SquareChangeState) {
+  const { state } = square;
+  if (state.kind !== "level" || change.uncertain.has(squareKey(square.from.id, square.to.id))) {
+    return null;
+  }
+  const { offer, daysLeft } = renewalOf(square, change);
+  const text =
+    state.broken === "expired"
+      ? "expired"
+      : state.broken === "unauthorized"
+        ? "refused"
+        : daysLeft !== null
+          ? expiryText(daysLeft)
+          : null;
+  return text === null ? null : { text, offer };
+}
+
 /** Links again at the line's own level, with a fresh code from the receiving server. */
 export function RenewButton({
   change,

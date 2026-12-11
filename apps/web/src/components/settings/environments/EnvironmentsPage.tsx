@@ -43,6 +43,7 @@ import { ConnectWizard } from "./ConnectWizard";
 import { openConnectWizard } from "./connectWizardStore";
 import { ReachGrid } from "./ReachGrid";
 import { EnvironmentMap } from "./EnvironmentMap";
+import { TrustedTogether } from "./TrustedTogether";
 import { type ReachServer, useReachModel } from "./useReachModel";
 import { type SquareChangeState, useSquareChange } from "./useSquareChange";
 import { WslBackendSettings } from "./WslBackendSettings";
@@ -66,8 +67,8 @@ export function EnvironmentsPage() {
   return (
     <SettingsPageContainer>
       <ConnectWizard model={data.model} servers={data.servers} change={change} />
-      <EnvironmentMap model={data.model} />
-      {data.servers.length > 1 ? <TrustedTogether model={data.model} /> : null}
+      <EnvironmentMap model={data.model} change={change} />
+      {data.servers.length > 1 ? <TrustedTogether model={data.model} change={change} /> : null}
       {data.thisComputer !== null ? (
         <SettingsSection
           {...searchableSetting("connections-environment")}
@@ -101,36 +102,6 @@ export function EnvironmentsPage() {
       <LoadBalancingSettings environments={balanced} />
       <PullRequestRoutingSettings environments={balanced} />
     </SettingsPageContainer>
-  );
-}
-
-/** The groups of servers with Full access to each other both ways; derived, never set. */
-function TrustedTogether({ model }: { readonly model: ReachModel }) {
-  return (
-    <SettingsSection title="Trusted together">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5 sm:px-4">
-        {model.trusted.length === 0 ? (
-          <span className="text-sm text-muted-foreground">
-            No servers have Full access to each other both ways.
-          </span>
-        ) : (
-          model.trusted.map((group) => (
-            <span key={group.map((party) => party.id).join("+")} className="flex gap-1.5">
-              {group.map((party) => (
-                <Badge key={party.id} variant="success" size="lg">
-                  {party.label}
-                </Badge>
-              ))}
-            </span>
-          ))
-        )}
-        {model.trusted.length > 0 ? (
-          <span className="ml-auto text-xs text-muted-foreground">
-            Full access to each other, both ways
-          </span>
-        ) : null}
-      </div>
-    </SettingsSection>
   );
 }
 

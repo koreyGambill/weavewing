@@ -422,8 +422,10 @@ an address you trust: the code is sent there.
 - Once the other machine refuses the link, after a removal, its square shows it
   as refused, even though that machine still answers.
 - A link stays signed in while its agents use it, and expires after 30 days
-  without use. Select Renew on a link that is expired,
-  refused or about to expire to link again with a new pairing code. Renewing an
+  without use. A link that is expired, refused or about to expire says so in
+  words on its row in the **Environment map**, and the map's tab for each server
+  it joins carries a warning dot. Select Renew on that row, or beside the pair
+  in **Trusted together**, to link again with a new pairing code. Renewing an
   expired or refused link asks first, because it gives the access back.
 - When the other machine stops answering at a link's address, the link looks for
   it on ports within 8 of that address on the same host. This covers a desktop

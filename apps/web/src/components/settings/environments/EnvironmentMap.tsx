@@ -3,21 +3,51 @@ import { useState } from "react";
 
 import { Button } from "../../ui/button";
 import { SettingsSection } from "../settingsLayout";
-import { ArrivalTag, SquareGlyph, squareSentence } from "./LevelControls";
+import {
+  ArrivalTag,
+  RenewButton,
+  renewalAlert,
+  SquareChangeStatus,
+  SquareGlyph,
+  squareSentence,
+} from "./LevelControls";
 import {
   APP_PARTY_ID,
   REACH_LEVEL_LABELS,
   squareKey,
   type ReachModel,
+  type ReachParty,
   type ReachSquare,
 } from "./reachModel.logic";
+import type { SquareChangeState } from "./useSquareChange";
 
-export function EnvironmentMap({ model }: { readonly model: ReachModel }) {
+/** The squares a source's tab lists: both directions with every other column. */
+function routesOf(model: ReachModel, source: ReachParty) {
+  return model.columns
+    .filter((party) => party.id !== source.id)
+    .map((party) => ({
+      party,
+      outbound: model.squares.get(squareKey(source.id, party.id)),
+      inbound: model.squares.get(squareKey(party.id, source.id)),
+    }));
+}
+
+export function EnvironmentMap({
+  model,
+  change,
+}: {
+  readonly model: ReachModel;
+  readonly change: SquareChangeState;
+}) {
   const [selectedId, setSelectedId] = useState(APP_PARTY_ID);
   const sources = model.rows.filter((party) => party.kind === "app" || party.kind === "server");
   const source = sources.find((party) => party.id === selectedId) ?? sources[0];
   if (!source || model.columns.length === 0) return null;
-  const destinations = model.columns.filter((party) => party.id !== source.id);
+  const routes = routesOf(model, source);
+  const needsRenewal = (party: ReachParty) =>
+    routesOf(model, party).some(({ outbound, inbound }) =>
+      [outbound, inbound].some((square) => square && renewalAlert(square, change) !== null),
+    );
 
   return (
     <SettingsSection title="Environment map">
@@ -33,33 +63,44 @@ export function EnvironmentMap({ model }: { readonly model: ReachModel }) {
             >
               {party.kind === "app" ? <LaptopIcon /> : <ServerIcon />}
               {party.label}
+              {needsRenewal(party) ? (
+                <span
+                  role="img"
+                  aria-label="a link needs renewing"
+                  className="size-1.5 shrink-0 rounded-full bg-warning"
+                />
+              ) : null}
             </Button>
           ))}
         </div>
-        {destinations.length === 0 ? (
+        {routes.length === 0 ? (
           <p className="text-sm text-muted-foreground">No other servers in this map.</p>
         ) : (
           <ul
             className="space-y-2 border-l border-border pl-3"
             aria-label={`Routes for ${source.label}`}
           >
-            {destinations.map((party) => {
-              const outbound = model.squares.get(squareKey(source.id, party.id));
-              const inbound = model.squares.get(squareKey(party.id, source.id));
-              return (
-                <li
-                  key={party.id}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-muted/30 px-3 py-2"
-                >
+            {routes.map(({ party, outbound, inbound }) => (
+              <li key={party.id} className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span className="flex min-w-32 items-center gap-2 text-sm font-medium">
                     <ServerIcon aria-hidden className="size-4 text-muted-foreground" />
                     {party.label}
                   </span>
-                  {outbound && <MapRoute square={outbound} inbound={false} />}
-                  {inbound && <MapRoute square={inbound} inbound />}
-                </li>
-              );
-            })}
+                  {outbound && <MapRoute square={outbound} inbound={false} change={change} />}
+                  {inbound && <MapRoute square={inbound} inbound change={change} />}
+                </div>
+                {[outbound, inbound].map((square) =>
+                  square ? (
+                    <RouteFooter
+                      key={squareKey(square.from.id, square.to.id)}
+                      square={square}
+                      change={change}
+                    />
+                  ) : null,
+                )}
+              </li>
+            ))}
           </ul>
         )}
       </div>
@@ -70,12 +111,15 @@ export function EnvironmentMap({ model }: { readonly model: ReachModel }) {
 function MapRoute({
   square,
   inbound,
+  change,
 }: {
   readonly square: ReachSquare;
   readonly inbound: boolean;
+  readonly change: SquareChangeState;
 }) {
   const Arrow = inbound ? ArrowLeftIcon : ArrowRightIcon;
   const { state } = square;
+  const alert = renewalAlert(square, change);
   return (
     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
       <span className="sr-only">{squareSentence(square)}</span>
@@ -84,7 +128,28 @@ function MapRoute({
         <SquareGlyph state={state} />
         {state.kind === "level" ? REACH_LEVEL_LABELS[state.level] : null}
       </span>
+      {alert !== null ? <span className="text-warning-foreground">{alert.text}</span> : null}
       <ArrivalTag square={square} />
+      {alert?.offer?.kind === "renew" ? <RenewButton change={change} square={square} /> : null}
     </span>
+  );
+}
+
+/** Where a route says why it cannot renew here, and where its Renew confirms or fails. */
+function RouteFooter({
+  square,
+  change,
+}: {
+  readonly square: ReachSquare;
+  readonly change: SquareChangeState;
+}) {
+  const offer = renewalAlert(square, change)?.offer;
+  return (
+    <>
+      {offer?.kind === "elsewhere" ? (
+        <p className="mt-1 text-xs text-muted-foreground">{offer.advice}</p>
+      ) : null}
+      <SquareChangeStatus change={change} square={square} />
+    </>
   );
 }
