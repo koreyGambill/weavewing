@@ -137,6 +137,7 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ThreadAnswerCard } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
+import { useQuietThreadVisibleTurnItems } from "~/state/entities";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
@@ -2044,6 +2045,9 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
   const { threadRef } = ctx;
   const key = threadRef ? scopedThreadKey(threadRef) : "";
   const ask = useTrackedAsks(threadRef).find((entry) => entry.id === answerRef.id);
+  const asked = useQuietThreadVisibleTurnItems(threadRef).find(
+    ({ item }) => item.type === "user_message" && item.messageId === ask?.askedInMessageId,
+  )?.item;
   const draft = useTrackedAnswerDraft(threadRef);
   if (!threadRef) return null;
   const answer = ask?.answers.find((entry) => entry.n === answerRef.n);
@@ -2062,6 +2066,11 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
       ask={ask}
       answer={answer}
       threadRef={threadRef}
+      askedMessage={
+        asked?.type === "user_message" && asked.text.length > 0
+          ? { text: asked.text, context: asked.context }
+          : null
+      }
       {...(ctx.markdownCwd === undefined ? {} : { cwd: ctx.markdownCwd })}
       discussInComposer={discuss}
       onDiscuss={(from) => {

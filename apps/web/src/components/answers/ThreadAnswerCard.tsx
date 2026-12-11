@@ -5,10 +5,12 @@ import {
   type TrackedAsk,
 } from "@weave/contracts";
 import { trackedAnswerPointers } from "@weave/client-runtime/state/waiting-item-references";
+import { MessageSquareReplyIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import ChatMarkdown from "../ChatMarkdown";
+import { ContextChipPopover } from "../contextChipParts";
 import { findRevealRef } from "../chat/markdownFindContext";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { useTallEnoughToFold } from "../chat/useTallEnoughToFold";
@@ -21,6 +23,7 @@ import {
   ThreadCardHeading,
 } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
+import { AskedMessagePreview, type AskedMessage } from "./AskedMessagePreview";
 import { useUpdateTrackedAsk } from "./trackedAnswers-web-state";
 
 function answerCardElementId(id: string) {
@@ -105,7 +108,7 @@ export function ThreadAnswerCard({
   ask,
   answer,
   threadRef,
-  onAsked,
+  askedMessage,
   discussInComposer,
   onDiscuss,
   cwd,
@@ -113,6 +116,8 @@ export function ThreadAnswerCard({
   readonly ask: TrackedAsk;
   readonly answer: TrackedAnswer;
   readonly threadRef: ScopedThreadRef;
+  /** The message the question was asked in, when the thread has it loaded. */
+  readonly askedMessage: AskedMessage | null;
   readonly onAsked: () => void;
   readonly discussInComposer: boolean;
   readonly onDiscuss: (from: HTMLElement) => void;
@@ -215,16 +220,29 @@ export function ThreadAnswerCard({
       }
       onCollapse={collapsible ? () => setExpanded(false) : undefined}
     >
-      <div className="flex items-baseline gap-2 px-1.5 py-1">
-        <span className="shrink-0 text-xs text-muted-foreground">Asked</span>
-        <Button
-          size="xs"
-          variant="link"
-          title={new Date(ask.createdAt).toLocaleString()}
-          onClick={onAsked}
+      <div className="flex items-baseline gap-2 px-1.5 py-1 text-xs">
+        <span className="shrink-0 text-muted-foreground">Asked</span>
+        <ContextChipPopover
+          kind="neutral"
+          icon={<MessageSquareReplyIcon />}
+          label={ask.about ? `Follow-up on ${ask.about.ref}` : "In your message"}
+          accessibleLabel={`What you asked for ${ask.id}`}
         >
-          {ask.about ? `Follow-up on ${ask.about.ref}` : "In your message"}
-        </Button>
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-muted-foreground">
+              {ask.id} · asked {new Date(ask.createdAt).toLocaleString()}
+            </p>
+            {askedMessage ? (
+              <AskedMessagePreview
+                message={askedMessage}
+                threadRef={threadRef}
+                {...(cwd === undefined ? {} : { cwd })}
+              />
+            ) : (
+              <p className="text-sm whitespace-pre-wrap wrap-break-word">{question}</p>
+            )}
+          </div>
+        </ContextChipPopover>
       </div>
       <TrackedAnswerBody
         answer={answer}

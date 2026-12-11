@@ -7,6 +7,7 @@ import {
   type TrackedAsk,
 } from "@weave/contracts";
 import { useState } from "react";
+import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -110,6 +111,7 @@ it("returns focus to the collapsed answer after Got it and to Got it after Reope
         ask={{ ...ask, state: closed ? "closed" : "answered" }}
         answer={ask.answers[0]!}
         threadRef={threadRef}
+        askedMessage={null}
         onAsked={() => {}}
         onDiscuss={() => {}}
         discussInComposer={false}
@@ -127,4 +129,46 @@ it("returns focus to the collapsed answer after Got it and to Got it after Reope
   await screen.getByRole("button", { name: "Reopen" }).click();
   await expect.element(gotIt).toHaveFocus();
   expect(commands.update.mock.calls.map(([input]) => input.action)).toEqual(["close", "reopen"]);
+});
+
+it("opens what was asked, quote and comment included, from the card's Asked pill", async () => {
+  const at = "2026-11-01T12:00:00.000Z";
+  const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
+    messageId: MessageId.make("reply"),
+    text: "The base adds no cost of its own.",
+    start: 0,
+    end: 33,
+    prefix: "",
+    suffix: "",
+    comment: "Is this written anyway?",
+  });
+  const ask: TrackedAsk = {
+    id: "A1",
+    state: "answered",
+    question: "Is this written anyway?",
+    askedInMessageId: MessageId.make("message"),
+    createdAt: at,
+    closedAt: null,
+    answers: [{ n: 1, text: "Yes.", answeredAt: at, runId: null }],
+    followUps: [],
+  };
+  await using screen = await render(
+    <ThreadAnswerCard
+      ask={ask}
+      answer={ask.answers[0]!}
+      threadRef={threadRef}
+      askedMessage={{ text: quote }}
+      onAsked={() => {}}
+      onDiscuss={() => {}}
+      discussInComposer={false}
+    />,
+  );
+  await screen.getByRole("button", { name: "What you asked for A1. Show details" }).click();
+  const popup = screen.getByRole("dialog");
+  await expect.element(popup.getByText("The base adds no cost of its own.")).toBeVisible();
+  await expect.element(popup.getByText("Is this written anyway?")).toBeVisible();
 });
