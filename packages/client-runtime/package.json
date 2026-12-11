@@ -11,6 +11,10 @@
       "types": "./src/threadTools.ts",
       "default": "./src/threadTools.ts"
     },
+    "./accent-colors": {
+      "types": "./src/accentColors.ts",
+      "default": "./src/accentColors.ts"
+    },
     "./thread-glyphs": {
       "types": "./src/threadGlyphs.ts",
       "default": "./src/threadGlyphs.ts"

@@ -1,3 +1,4 @@
+import { ACCENT_COLORS } from "@weave/client-runtime/accent-colors";
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@weave/contracts";
 import { hasVisibleUsageWindows, type LimitAccount } from "@weave/shared/usageLimits";
 
@@ -7,24 +8,51 @@ import { accountInitials } from "./usageProviders";
 /** A sidebar reading goes stale one hour after its window was observed. */
 const READING_FRESH_MS = 60 * 60 * 1_000;
 
-/** The one home for usage limit colours: the sidebar rings and the thread details limit rows. */
-const WARNING_USED_PERCENT = 80;
-const CRITICAL_USED_PERCENT = 90;
+export const SIDEBAR_METER_STYLES = ["numbers", "bars", "cubes", "rings"] as const;
+export type SidebarMeterStyle = (typeof SIDEBAR_METER_STYLES)[number];
 
-export type SidebarLimitLevel = "ok" | "warning" | "critical";
+/**
+ * From `usedPercent` up, a limit draws in `color`, a name from the accent palette. Below the
+ * lowest step it draws in the base colour. The one home for usage limit colours: every sidebar
+ * meter style and the thread details limit rows read these steps.
+ */
+export interface LimitColorStep {
+  readonly usedPercent: number;
+  readonly color: string;
+}
+
+export const DEFAULT_LIMIT_STEPS: ReadonlyArray<LimitColorStep> = [
+  { usedPercent: 50, color: "Yellow" },
+  { usedPercent: 75, color: "Orange" },
+  { usedPercent: 90, color: "Red" },
+];
+export const MAX_LIMIT_STEPS = 10;
 
 export interface SidebarLimitReading {
   readonly window: ServerProviderUsageWindow;
   readonly usedPercent: number;
-  readonly level: SidebarLimitLevel;
   readonly observedAt: number;
   readonly staleAt: number;
 }
 
-export function limitLevel(usedPercent: number): SidebarLimitLevel {
-  if (usedPercent >= CRITICAL_USED_PERCENT) return "critical";
-  if (usedPercent >= WARNING_USED_PERCENT) return "warning";
-  return "ok";
+/** The highest step the percentage has reached, or null below every step. */
+export function limitStepFor(
+  usedPercent: number,
+  steps: ReadonlyArray<LimitColorStep>,
+): LimitColorStep | null {
+  return steps.reduce<LimitColorStep | null>(
+    (reached, step) =>
+      usedPercent >= step.usedPercent && (!reached || step.usedPercent >= reached.usedPercent)
+        ? step
+        : reached,
+    null,
+  );
+}
+
+/** The step's palette colour for both themes, or null when the palette has no such name. */
+export function limitStepColor(step: LimitColorStep | null): string | null {
+  const accent = step ? ACCENT_COLORS.find((color) => color.name === step.color) : undefined;
+  return accent ? `light-dark(${accent.light}, ${accent.dark})` : null;
 }
 
 /**
@@ -48,7 +76,6 @@ export function sidebarLimitReading(limits: ServerProviderUsageLimits): SidebarL
   return {
     window,
     usedPercent,
-    level: limitLevel(usedPercent),
     observedAt,
     // A failed refresh that keeps the last reading should also mark it stale; the limits contract
     // does not report one yet.
@@ -64,14 +91,54 @@ export function limitAccountLabel(account: LimitAccount): string {
 
 /**
  * The sidebar meter choices. `null`, or no `pinned` list, means the user never chose which accounts
- * show, so every account does. No `order` keeps the accounts' own order, and provider icons show
- * unless `showIcons` is false.
+ * show, so every account does. No `order` keeps the accounts' own order, provider icons show
+ * unless `showIcons` is false, and no `style` or `steps` means rings coloured by the default steps.
  */
 export type SidebarUsagePins = {
   readonly pinned?: ReadonlyArray<string> | undefined;
   readonly order?: ReadonlyArray<string> | undefined;
   readonly showIcons?: boolean | undefined;
+  readonly style?: SidebarMeterStyle | undefined;
+  readonly steps?: ReadonlyArray<LimitColorStep> | undefined;
 } | null;
+
+export function sidebarMeterStyle(pins: SidebarUsagePins): SidebarMeterStyle {
+  return pins?.style ?? "rings";
+}
+
+export function limitSteps(pins: SidebarUsagePins): ReadonlyArray<LimitColorStep> {
+  return pins?.steps ?? DEFAULT_LIMIT_STEPS;
+}
+
+/** Adds a step five points above the highest, in a palette colour no step uses yet. */
+export function addLimitStep(steps: ReadonlyArray<LimitColorStep>): ReadonlyArray<LimitColorStep> {
+  if (steps.length >= MAX_LIMIT_STEPS) return steps;
+  const highest = Math.max(0, ...steps.map((step) => step.usedPercent));
+  const color =
+    ACCENT_COLORS.find((accent) => !steps.some((step) => step.color === accent.name)) ??
+    ACCENT_COLORS[0]!;
+  return [
+    ...steps,
+    { usedPercent: steps.length === 0 ? 50 : Math.min(100, highest + 5), color: color.name },
+  ];
+}
+
+export function updateLimitStep(
+  steps: ReadonlyArray<LimitColorStep>,
+  index: number,
+  patch: Partial<LimitColorStep>,
+): ReadonlyArray<LimitColorStep> {
+  return steps.map((step, at) =>
+    at === index
+      ? {
+          usedPercent: Math.round(
+            Math.max(0, Math.min(100, patch.usedPercent ?? step.usedPercent)),
+          ),
+          color: patch.color ?? step.color,
+        }
+      : step,
+  );
+}
 
 export function showsProviderIcons(pins: SidebarUsagePins): boolean {
   return pins?.showIcons !== false;

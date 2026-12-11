@@ -38,6 +38,7 @@ import {
   togglePin,
 } from "./sidebarUsageLimits.logic";
 import { useSidebarLimitAccounts, useSidebarUsagePins } from "./sidebarUsagePins";
+import { UsageMeterSettings } from "./UsageMeterSettings";
 
 /** Chooses which accounts the sidebar's limits chart shows, their order, and whether icons mark them. */
 export function UsageSidebarPins() {
@@ -93,6 +94,7 @@ export function UsageSidebarPins() {
           }
         />
       </label>
+      <UsageMeterSettings />
     </section>
   );
 }

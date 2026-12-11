@@ -115,10 +115,10 @@ function Fixture() {
 }
 
 function rings(container: HTMLElement) {
-  return [...container.querySelectorAll<SVGSVGElement>("[data-limit-ring]")];
+  return [...container.querySelectorAll<HTMLElement>("[data-limit-meter]")];
 }
 
-it("draws one ring per account filled to its tightest limit, unknown readings dashed", async () => {
+it("draws one ring per account filled to its tightest limit in its step colour, unknown dashed", async () => {
   setup();
   using _timers = fakeTimers();
   vi.setSystemTime(now);
@@ -129,20 +129,25 @@ it("draws one ring per account filled to its tightest limit, unknown readings da
   });
   await expect.element(chart).toBeVisible();
   const [codex, claude, cursor, unknown] = rings(screen.container);
-  expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
-    "ok",
-    "warning",
-    "critical",
+  // The default steps: green below 50%, Yellow from 50%, Orange from 75%, Red from 90%.
+  expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual([
+    "base",
+    "Orange",
+    "Red",
     "unknown",
   ]);
-  for (const [ring, stroke, used] of [
-    [codex, "text-success", 40],
-    [claude, "text-warning", 85],
-    [cursor, "text-destructive", 95],
+  expect(codex!.classList).toContain("text-success");
+  const success = getComputedStyle(codex!).color;
+  for (const [ring, color, used] of [
+    [codex, success, 40],
+    [claude, "rgb(183, 92, 23)", 85],
+    [cursor, "rgb(233, 23, 12)", 95],
   ] as const) {
+    expect(ring!.dataset.limitMeter).toBe("rings");
     expect(ring!.getBoundingClientRect().width).toBe(14);
     const arc = ring!.querySelector("[data-limit-arc]")!;
-    expect(arc.classList).toContain(stroke);
+    // The arc itself paints in the step colour, whatever the trigger Button does to its icons.
+    expect(getComputedStyle(arc).stroke).toBe(color);
     // pathLength 100 turned a quarter back: the arc starts at the top and runs clockwise.
     expect(arc.getAttribute("stroke-dasharray")).toBe(`${used} 100`);
     expect(arc.getAttribute("transform")).toBe("rotate(-90 7 7)");
@@ -162,7 +167,7 @@ it("draws one ring per account filled to its tightest limit, unknown readings da
   }
   // An unread account is a dashed outline with no arc.
   expect(unknown!.querySelector("[data-limit-arc]")).toBeNull();
-  expect(getComputedStyle(unknown!.firstElementChild!).strokeDasharray).not.toBe("none");
+  expect(getComputedStyle(unknown!.querySelector("circle")!).strokeDasharray).not.toBe("none");
 
   await userEvent.hover(chart);
   vi.advanceTimersByTime(1_000);
@@ -187,9 +192,9 @@ it("pins and unpins accounts from the Usage panel and keeps the choice", async (
     await expect
       .element(screen.getByRole("button", { name: "Show Claude in sidebar" }))
       .toHaveAttribute("aria-pressed", "false");
-    expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
-      "ok",
-      "critical",
+    expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual([
+      "base",
+      "Red",
       "unknown",
     ]);
     await userEvent.click(screen.getByRole("button", { name: "Show Claude in sidebar" }));
@@ -242,9 +247,9 @@ it("reorders accounts from the Usage panel and the sidebar follows the saved ord
     await userEvent.click(screen.getByRole("button", { name: "Move Cursor up" }));
     await userEvent.click(screen.getByRole("button", { name: "Move Cursor up" }));
     await vi.waitFor(() =>
-      expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
-        "critical",
-        "ok",
+      expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual([
+        "Red",
+        "base",
       ]),
     );
     const list = screen.getByRole("list", { name: "Sidebar meter order" }).element();
@@ -257,19 +262,16 @@ it("reorders accounts from the Usage panel and the sidebar follows the saved ord
   }
   {
     await using screen = await render(<Fixture />);
-    expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
-      "critical",
-      "ok",
-    ]);
+    expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual(["Red", "base"]);
     // The keyboard drag handle moves an account too.
     screen.getByRole("button", { name: "Drag Codex" }).element().focus();
     await userEvent.keyboard(" ");
     await userEvent.keyboard("{ArrowUp}");
     await userEvent.keyboard(" ");
     await vi.waitFor(() =>
-      expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
-        "ok",
-        "critical",
+      expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual([
+        "base",
+        "Red",
       ]),
     );
   }
@@ -311,6 +313,63 @@ it("hides provider icons beside the meters on request, and the hover still names
   for (const name of ["Codex", "Claude", "Cursor", "OpenCode"]) {
     await expect.element(page.getByText(name, { exact: true })).toBeVisible();
   }
+});
+
+it("draws every meter in the style picked in the Usage tool and recolours on edited steps", async () => {
+  setup();
+  await using screen = await render(<Fixture />);
+  const styles = () => rings(screen.container).map((meter) => meter.dataset.limitMeter);
+  const [codex, claude, cursor] = [0, 1, 2];
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Numbers" }));
+  await vi.waitFor(() => expect(styles()).toEqual(["numbers", "numbers", "numbers", "numbers"]));
+  expect(rings(screen.container).map((meter) => meter.textContent)).toEqual([
+    "40%",
+    "85%",
+    "95%",
+    "–",
+  ]);
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Bars" }));
+  await vi.waitFor(() => expect(styles()).toEqual(["bars", "bars", "bars", "bars"]));
+  const fill = rings(screen.container)[claude]!.querySelector<HTMLElement>("[data-limit-fill]")!;
+  expect(fill.offsetHeight / fill.parentElement!.clientHeight).toBeCloseTo(0.85, 1);
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Cubes" }));
+  await vi.waitFor(() => expect(styles()).toEqual(["cubes", "cubes", "cubes", "cubes"]));
+  expect(
+    [codex, claude, cursor].map(
+      (at) => rings(screen.container)[at]!.querySelectorAll("[data-limit-cube='filled']").length,
+    ),
+  ).toEqual([2, 3, 4]);
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Meter style" }));
+  await userEvent.click(page.getByRole("option", { name: "Circles" }));
+  await vi.waitFor(() => expect(styles()).toEqual(["rings", "rings", "rings", "rings"]));
+
+  // Without the 90% step, 95% falls back to the 75% step's colour.
+  await userEvent.click(screen.getByRole("button", { name: "Remove step 3" }));
+  await vi.waitFor(() =>
+    expect(rings(screen.container).map((meter) => meter.dataset.limitStep)).toEqual([
+      "base",
+      "Orange",
+      "Orange",
+      "unknown",
+    ]),
+  );
+  await userEvent.click(screen.getByRole("combobox", { name: "Step 2 colour" }));
+  await userEvent.click(page.getByRole("option", { name: "Teal" }));
+  await vi.waitFor(() => expect(rings(screen.container)[cursor]!.dataset.limitStep).toBe("Teal"));
+  expect(JSON.parse(localStorage.getItem(SIDEBAR_USAGE_PINS_KEY)!)).toMatchObject({
+    style: "rings",
+    steps: [
+      { usedPercent: 50, color: "Yellow" },
+      { usedPercent: 75, color: "Teal" },
+    ],
+  });
 });
 
 it("toggles the Usage panel on click and on Enter", async () => {
@@ -374,7 +433,7 @@ it("shows live turn windows alongside the probe failure warning note", async () 
     name: "Usage limits: Claude Weekly 20% used. Open Usage",
   });
   await expect.element(chart).toBeVisible();
-  expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual(["ok"]);
+  expect(rings(screen.container).map((ring) => ring.dataset.limitStep)).toEqual(["base"]);
   await userEvent.hover(chart);
   vi.advanceTimersByTime(1_000);
   await expect.element(page.getByText("20% used")).toBeVisible();

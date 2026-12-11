@@ -14,7 +14,13 @@ import { expect, it } from "vite-plus/test";
 
 import {
   isPinned,
-  limitLevel,
+  addLimitStep,
+  DEFAULT_LIMIT_STEPS,
+  limitStepColor,
+  limitStepFor,
+  limitSteps,
+  MAX_LIMIT_STEPS,
+  updateLimitStep,
   moveAccount,
   orderAccounts,
   sidebarLimitReading,
@@ -35,25 +41,16 @@ const weekly: ServerProviderUsageWindow = {
   usedPercent: 75,
 };
 
-it("reads the tightest account-wide window and levels it at 80% and 90% used", () => {
+it("reads the tightest account-wide window", () => {
   const tight = { ...session, usedPercent: 92 };
   const scoped = { ...weekly, id: "scoped", usedPercent: 100, modelIds: ["special"] };
   expect(sidebarLimitReading({ checkedAt, windows: [tight, scoped, weekly] })).toEqual({
     window: tight,
     usedPercent: 92,
-    level: "critical",
     observedAt: Date.UTC(2026, 10, 19, 15),
     staleAt: Date.UTC(2026, 10, 19, 16),
   });
   expect(sidebarLimitReading({ checkedAt, windows: [scoped] })?.window).toBe(scoped);
-  expect([0, 79, 80, 89, 90, 100].map(limitLevel)).toEqual([
-    "ok",
-    "ok",
-    "warning",
-    "warning",
-    "critical",
-    "critical",
-  ]);
 });
 
 it("withholds readings when their timestamp is invalid or no windows can be shown", () => {
@@ -70,7 +67,6 @@ it("withholds readings when their timestamp is invalid or no windows can be show
   ).toEqual({
     window: weekly,
     usedPercent: 75,
-    level: "ok",
     observedAt: Date.UTC(2026, 10, 19, 15),
     staleAt: Date.UTC(2026, 10, 19, 16),
   });
@@ -105,6 +101,43 @@ it("orders accounts by the saved order, keeping unnamed accounts after it and pi
   // Reordering before any pin choice still shows every account.
   expect(isPinned(moveAccount(null, accounts, "b", 0), "c")).toBe(true);
   expect(togglePin(moved, "a", accounts)).toEqual({ pinned: ["c"], order: ["c", "a", "b"] });
+});
+
+it("colours by the highest step reached, with defaults for settings saved without steps", () => {
+  // Settings saved before steps existed, or never saved, colour by the defaults.
+  for (const pins of [null, { pinned: ["a"] }]) expect(limitSteps(pins)).toBe(DEFAULT_LIMIT_STEPS);
+  expect(
+    [0, 49, 50, 74, 75, 77, 89, 90, 95].map(
+      (used) => limitStepFor(used, DEFAULT_LIMIT_STEPS)?.color ?? null,
+    ),
+  ).toEqual([null, null, "Yellow", "Yellow", "Orange", "Orange", "Orange", "Red", "Red"]);
+  // Steps apply by percentage, whatever order they were saved in, and none means base colour.
+  expect(limitStepFor(80, DEFAULT_LIMIT_STEPS.toReversed())?.color).toBe("Orange");
+  expect(limitStepFor(100, limitSteps({ steps: [] }))).toBeNull();
+  expect(limitStepColor({ usedPercent: 50, color: "Yellow" })).toBe("light-dark(#8a7010, #f5df79)");
+  expect(limitStepColor({ usedPercent: 50, color: "Not a palette colour" })).toBeNull();
+});
+
+it("adds steps up to the cap and clamps edited percentages", () => {
+  let steps = addLimitStep([]);
+  expect(steps).toEqual([{ usedPercent: 50, color: "Blue" }]);
+  while (steps.length < MAX_LIMIT_STEPS + 2) {
+    const next = addLimitStep(steps);
+    if (next === steps) break;
+    steps = next;
+  }
+  expect(steps).toHaveLength(MAX_LIMIT_STEPS);
+  expect(new Set(steps.map((step) => step.color)).size).toBe(MAX_LIMIT_STEPS);
+  expect(steps.at(-1)?.usedPercent).toBe(95);
+  expect(addLimitStep(DEFAULT_LIMIT_STEPS).at(-1)).toEqual({ usedPercent: 95, color: "Blue" });
+  expect(updateLimitStep(DEFAULT_LIMIT_STEPS, 1, { usedPercent: 140.4 })[1]).toEqual({
+    usedPercent: 100,
+    color: "Orange",
+  });
+  expect(updateLimitStep(DEFAULT_LIMIT_STEPS, 0, { color: "Teal" })[0]).toEqual({
+    usedPercent: 50,
+    color: "Teal",
+  });
 });
 
 function duplicateReadings(

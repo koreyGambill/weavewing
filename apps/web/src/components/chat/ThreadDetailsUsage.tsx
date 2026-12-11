@@ -24,16 +24,11 @@ import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { limitLevel, type SidebarLimitLevel } from "../usage/sidebarUsageLimits.logic";
+import { limitStepColor, limitStepFor, limitSteps } from "../usage/sidebarUsageLimits.logic";
+import { useSidebarUsagePins } from "../usage/sidebarUsagePins";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { threadCostNotes, type ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
-
-const LIMIT_TONE: Record<SidebarLimitLevel, UsageTone> = {
-  ok: null,
-  warning: "warning",
-  critical: "error",
-};
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: "Ahead of pace",
@@ -211,6 +206,7 @@ function LimitRow({
   readonly now: number;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const [pins] = useSidebarUsagePins();
   const left = remainingPercent(window);
   const pace = paceOf(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
@@ -218,7 +214,8 @@ function LimitRow({
     <UsageRow
       label={window.label}
       fill={left}
-      tone={LIMIT_TONE[limitLevel(100 - left)]}
+      tone={null}
+      color={limitStepColor(limitStepFor(100 - left, limitSteps(pins)))}
       value={`${left}%`}
       ariaValue={`${left}% left`}
       tooltip={
@@ -244,6 +241,7 @@ export function UsageRow({
   label,
   fill,
   tone,
+  color = null,
   tick = null,
   value,
   ariaValue = value,
@@ -254,6 +252,8 @@ export function UsageRow({
   /** Bar fill from 0 to 100. Null hides the bar. */
   readonly fill: number | null;
   readonly tone: UsageTone;
+  /** A usage limit step colour, which paints the fill and value in place of the tone. */
+  readonly color?: string | null;
   /** A marker on the bar, from 0 to 100. */
   readonly tick?: number | null;
   readonly value: string;
@@ -287,7 +287,10 @@ export function UsageRow({
                         ? "bg-muted-foreground"
                         : "bg-foreground/80",
                 )}
-                style={{ width: `max(${fill}%, 6px)` }}
+                style={{
+                  width: `max(${fill}%, 6px)`,
+                  ...(color ? { backgroundColor: color } : {}),
+                }}
               />
             ) : null}
             {tick !== null ? (
@@ -312,6 +315,7 @@ export function UsageRow({
                   ? "text-muted-foreground"
                   : "text-foreground/80",
           )}
+          style={color ? { color } : undefined}
         >
           {value}
         </span>

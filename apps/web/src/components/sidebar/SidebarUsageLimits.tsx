@@ -23,50 +23,31 @@ import {
   limitAccountLabel,
   orderAccounts,
   showsProviderIcons,
+  limitStepColor,
+  limitStepFor,
+  limitSteps,
   sidebarLimitReading,
-  type SidebarLimitLevel,
+  sidebarMeterStyle,
+  type LimitColorStep,
+  type SidebarMeterStyle,
 } from "../usage/sidebarUsageLimits.logic";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { useSidebarLimitAccounts, useSidebarUsagePins } from "../usage/sidebarUsagePins";
-
-const LEVEL_STROKE: Record<SidebarLimitLevel, string> = {
-  ok: "text-success",
-  warning: "text-warning",
-  critical: "text-destructive",
-};
 
 // A 14px ring with a 36% hole, so the arc is thick enough to read at sidebar size.
 const RING_CENTER = 7;
 const RING_STROKE = 4.5;
 const RING_RADIUS = RING_CENTER - RING_STROKE / 2;
+// The trigger Button pulls every svg in by 2px each side and recolours any svg without a text
+// colour; a ring keeps its full 14px of room and its step colour.
+const RING_CLASS = "mx-0! size-3.5 text-current";
+const CUBES = 4;
+// Cubes fill from the bottom row up, left to right; the grid lays them out top row first.
+const CUBE_FILL_ORDER = [2, 3, 0, 1];
 
-/** Fills clockwise from the top to the tightest limit's used percent. Static: no animation. */
-function LimitRing({ account }: { readonly account: LimitAccount }) {
-  const reading = sidebarLimitReading(account.limits);
-  const stale = useDeadlinePassed(reading?.staleAt ?? null);
-  if (!reading) {
-    return (
-      <svg data-limit-ring="unknown" viewBox="0 0 14 14" className="size-3.5 shrink-0" aria-hidden>
-        <circle
-          cx={RING_CENTER}
-          cy={RING_CENTER}
-          r={RING_CENTER - 0.5}
-          fill="none"
-          strokeWidth="1"
-          strokeDasharray="2 2"
-          className="stroke-muted-foreground"
-        />
-      </svg>
-    );
-  }
+function RingMeter({ usedPercent }: { readonly usedPercent: number }) {
   return (
-    <svg
-      data-limit-ring={reading.level}
-      data-stale={stale || undefined}
-      viewBox="0 0 14 14"
-      className={cn("size-3.5 shrink-0", stale && "opacity-45")}
-      aria-hidden
-    >
+    <svg viewBox="0 0 14 14" className={RING_CLASS} aria-hidden>
       <circle
         cx={RING_CENTER}
         cy={RING_CENTER}
@@ -84,11 +65,117 @@ function LimitRing({ account }: { readonly account: LimitAccount }) {
         strokeWidth={RING_STROKE}
         stroke="currentColor"
         pathLength={100}
-        strokeDasharray={`${reading.usedPercent} 100`}
+        strokeDasharray={`${usedPercent} 100`}
         transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
-        className={LEVEL_STROKE[reading.level]}
       />
     </svg>
+  );
+}
+
+function BarMeter({ usedPercent }: { readonly usedPercent: number }) {
+  return (
+    <span className="relative block h-3.5 w-1.75 overflow-hidden rounded-xs bg-muted-foreground/25">
+      <span
+        data-limit-fill=""
+        className="absolute inset-x-0 bottom-0 bg-current"
+        style={{ height: `${usedPercent}%` }}
+      />
+    </span>
+  );
+}
+
+/** Each cube is a quarter; one fills per quarter reached, rounded, and any use fills the first. */
+function CubeMeter({ usedPercent }: { readonly usedPercent: number }) {
+  const filled = usedPercent > 0 ? Math.max(1, Math.round(usedPercent / (100 / CUBES))) : 0;
+  return (
+    <span className="grid size-3.5 grid-cols-2 gap-0.5">
+      {Array.from({ length: CUBES }, (_, cell) => (
+        <span
+          key={cell}
+          data-limit-cube={CUBE_FILL_ORDER.indexOf(cell) < filled ? "filled" : "empty"}
+          className={cn(
+            "rounded-xs",
+            CUBE_FILL_ORDER.indexOf(cell) < filled ? "bg-current" : "bg-muted-foreground/25",
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
+function NumberMeter({ usedPercent }: { readonly usedPercent: number }) {
+  return <span className="text-2xs leading-none font-semibold tabular-nums">{usedPercent}%</span>;
+}
+
+/** The unread state of each style: a dashed outline of its shape, or a dash for numbers. */
+function UnknownMeter({ style }: { readonly style: SidebarMeterStyle }) {
+  if (style === "numbers") {
+    return <span className="text-2xs leading-none text-muted-foreground">–</span>;
+  }
+  if (style === "rings") {
+    return (
+      <svg viewBox="0 0 14 14" className={RING_CLASS} aria-hidden>
+        <circle
+          cx={RING_CENTER}
+          cy={RING_CENTER}
+          r={RING_CENTER - 0.5}
+          fill="none"
+          strokeWidth="1"
+          strokeDasharray="2 2"
+          className="stroke-muted-foreground"
+        />
+      </svg>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "block h-3.5 rounded-xs border border-dashed border-muted-foreground",
+        style === "bars" ? "w-1.75" : "w-3.5",
+      )}
+    />
+  );
+}
+
+/** One account's tightest limit in the chosen style and step colour. Static: no animation. */
+function LimitMeter({
+  account,
+  style,
+  steps,
+}: {
+  readonly account: LimitAccount;
+  readonly style: SidebarMeterStyle;
+  readonly steps: ReadonlyArray<LimitColorStep>;
+}) {
+  const reading = sidebarLimitReading(account.limits);
+  const stale = useDeadlinePassed(reading?.staleAt ?? null);
+  if (!reading) {
+    return (
+      <span data-limit-meter={style} data-limit-step="unknown" className="flex shrink-0">
+        <UnknownMeter style={style} />
+      </span>
+    );
+  }
+  const step = limitStepFor(reading.usedPercent, steps);
+  const color = limitStepColor(step);
+  return (
+    <span
+      data-limit-meter={style}
+      data-limit-step={step && color ? step.color : "base"}
+      data-stale={stale || undefined}
+      className={cn("flex shrink-0", !color && "text-success", stale && "opacity-45")}
+      style={color ? { color } : undefined}
+    >
+      {style === "rings" ? (
+        <RingMeter usedPercent={reading.usedPercent} />
+      ) : style === "bars" ? (
+        <BarMeter usedPercent={reading.usedPercent} />
+      ) : style === "cubes" ? (
+        <CubeMeter usedPercent={reading.usedPercent} />
+      ) : (
+        <NumberMeter usedPercent={reading.usedPercent} />
+      )}
+    </span>
   );
 }
 
@@ -180,7 +267,7 @@ function useMetersFit() {
   return [setSlot, fits] as const;
 }
 
-/** One ring per pinned account, filled to its tightest limit. Opens and closes the Usage panel. */
+/** One meter per pinned account, at its tightest limit. Opens and closes the Usage panel. */
 export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void }) {
   const accounts = useSidebarLimitAccounts();
   const [slotRef, fits] = useMetersFit();
@@ -189,6 +276,8 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
   const pinned = orderAccounts(pins, accounts).filter((account) => isPinned(pins, account.key));
   if (pinned.length === 0) return null;
   const icons = showsProviderIcons(pins);
+  const style = sidebarMeterStyle(pins);
+  const steps = limitSteps(pins);
 
   const toggleUsage = () => {
     // A second show request would keep the panel open and also cancel the outside-click dismissal.
@@ -228,7 +317,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
           >
             <span aria-hidden className="flex items-center gap-1.5">
               {pinned.map((account) => (
-                // The provider's mark names each ring without a hover; without it the summary does.
+                // The provider's mark names each meter without a hover; without it the summary does.
                 <span key={account.key} className="flex items-center gap-0.5">
                   {icons ? (
                     <ProviderInstanceIcon
@@ -242,7 +331,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
                       iconClassName="size-3"
                     />
                   ) : null}
-                  <LimitRing account={account} />
+                  <LimitMeter account={account} style={style} steps={steps} />
                 </span>
               ))}
             </span>

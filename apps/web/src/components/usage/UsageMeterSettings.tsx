@@ -1,0 +1,156 @@
+import { ACCENT_COLORS } from "@weave/client-runtime/accent-colors";
+import { PlusIcon, XIcon } from "lucide-react";
+
+import { Button } from "../ui/button";
+import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  addLimitStep,
+  limitStepColor,
+  limitSteps,
+  MAX_LIMIT_STEPS,
+  SIDEBAR_METER_STYLES,
+  sidebarMeterStyle,
+  type LimitColorStep,
+  type SidebarMeterStyle,
+  updateLimitStep,
+} from "./sidebarUsageLimits.logic";
+import { useSidebarUsagePins } from "./sidebarUsagePins";
+
+const STYLE_LABEL: Record<SidebarMeterStyle, string> = {
+  numbers: "Numbers",
+  bars: "Bars",
+  cubes: "Cubes",
+  rings: "Circles",
+};
+
+function Swatch({ color }: { readonly color: string }) {
+  const value = limitStepColor({ usedPercent: 0, color });
+  return (
+    <span
+      aria-hidden
+      className="size-3 shrink-0 rounded-full"
+      style={value ? { backgroundColor: value } : undefined}
+    />
+  );
+}
+
+/** How every sidebar meter is drawn, and the colour steps all meters and limit rows share. */
+export function UsageMeterSettings() {
+  const [pins, setPins] = useSidebarUsagePins();
+  const style = sidebarMeterStyle(pins);
+  const steps = limitSteps(pins);
+  const setSteps = (next: ReadonlyArray<LimitColorStep>) =>
+    setPins((current) => ({ ...current, steps: next }));
+  const lowest = steps.reduce<number | null>(
+    (low, step) => (low === null || step.usedPercent < low ? step.usedPercent : low),
+    null,
+  );
+  return (
+    <div className="flex flex-col gap-1.5 pt-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">Meter style</span>
+        <Select
+          items={SIDEBAR_METER_STYLES.map((value) => ({ value, label: STYLE_LABEL[value] }))}
+          value={style}
+          onValueChange={(value) => {
+            const picked = SIDEBAR_METER_STYLES.find((option) => option === value);
+            if (picked) setPins((current) => ({ ...current, style: picked }));
+          }}
+        >
+          <SelectTrigger size="xs" aria-label="Meter style" className="w-28">
+            <SelectValue>{STYLE_LABEL[style]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {SIDEBAR_METER_STYLES.map((value) => (
+              <SelectItem key={value} value={value}>
+                {STYLE_LABEL[value]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">Colour steps</span>
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={steps.length >= MAX_LIMIT_STEPS}
+          onClick={() => setSteps(addLimitStep(steps))}
+        >
+          <PlusIcon />
+          Add step
+        </Button>
+      </div>
+      <ul aria-label="Colour steps" className="flex flex-col gap-1">
+        {steps.map((step, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- rows are positional; editing a percent must not remount its field
+          <li key={index} data-limit-step-row="" className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">From</span>
+            <NumberField
+              value={step.usedPercent}
+              min={0}
+              max={100}
+              step={1}
+              size="sm"
+              className="w-14 shrink-0"
+              onValueChange={(next) => {
+                if (next !== null) setSteps(updateLimitStep(steps, index, { usedPercent: next }));
+              }}
+            >
+              <NumberFieldGroup>
+                <NumberFieldInput
+                  aria-label={`Step ${index + 1} percent used`}
+                  size={3}
+                  className="text-right"
+                />
+              </NumberFieldGroup>
+            </NumberField>
+            <span className="text-muted-foreground">%</span>
+            <Select
+              items={ACCENT_COLORS.map((accent) => ({ value: accent.name, label: accent.name }))}
+              value={step.color}
+              onValueChange={(value) => {
+                if (value) setSteps(updateLimitStep(steps, index, { color: value }));
+              }}
+            >
+              <SelectTrigger
+                size="xs"
+                aria-label={`Step ${index + 1} colour`}
+                className="min-w-24 flex-1"
+              >
+                <SelectValue>
+                  <span className="flex items-center gap-1.5">
+                    <Swatch color={step.color} />
+                    {step.color}
+                  </span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {ACCENT_COLORS.map((accent) => (
+                  <SelectItem key={accent.name} value={accent.name}>
+                    <span className="flex items-center gap-1.5">
+                      <Swatch color={accent.name} />
+                      {accent.name}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`Remove step ${index + 1}`}
+              onClick={() => setSteps(steps.filter((_, at) => at !== index))}
+            >
+              <XIcon />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <span className="text-muted-foreground">
+        {lowest === null ? "Every meter is green." : `Green below ${lowest}%.`}
+      </span>
+    </div>
+  );
+}
