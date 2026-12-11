@@ -9,6 +9,7 @@ import { openThreadQuestions, openWaitingTool } from "../../questions/openThread
 import { buildThreadRouteParams } from "../../../threadRoutes";
 import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../../ToolSidebar.logic";
+import { ThreadSymbol } from "../../ThreadTitle";
 import { Badge } from "../../ui/badge";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../../ui/sheet";
 import { SidebarMenuButton, useSidebar } from "../../ui/sidebar";
@@ -283,6 +284,7 @@ function ThreadEntry({
       className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       onClick={() => onOpen(thread)}
     >
+      <ThreadSymbol thread={thread.ref} className="size-4 shrink-0" />
       <span
         className={
           quiet

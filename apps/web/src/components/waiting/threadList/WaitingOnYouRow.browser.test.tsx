@@ -1,4 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -43,6 +44,15 @@ vi.mock(import("./waitingOnYou"), () => ({
     enabledCount: 1,
   })),
 }));
+
+vi.mock(import("../../../state/entities"), async (original) => {
+  const actual = await original();
+  const useQuietThreadShell: typeof actual.useQuietThreadShell = (ref) =>
+    ref?.threadId === "t1"
+      ? ({ id: "t1" as ThreadId, glyphSeed: 7 } as never)
+      : actual.useQuietThreadShell(ref);
+  return { ...actual, useQuietThreadShell };
+});
 
 it("loads without the cards and chat markdown, so the always-mounted row stays light", () => {
   // ChatMarkdown's file icons add this sprite when their module loads.
@@ -101,6 +111,14 @@ it("shows only waiting threads in the narrow sheet", async () => {
   const sheet = page.getByRole("dialog", { name: "Waiting" });
   await expect.element(sheet.getByText("Retry toast")).toBeVisible();
   expect(sheet.query()?.textContent).not.toMatch(/Inbox|Alerts/);
+  // Rows lead with the thread's symbol, as the wide Waiting tool's rows do.
+  const glyph = resolveThreadGlyph("t1" as ThreadId, 7);
+  expect(
+    sheet
+      .getByRole("button", { name: "Retry toast: 2 questions" })
+      .element()
+      .querySelector(`svg[aria-label="${glyph.colorName} ${glyph.name}"]`),
+  ).not.toBeNull();
 });
 
 it("replaces the wide thread-list row with the Waiting tool", async () => {
