@@ -191,7 +191,11 @@ export function ComposerContextMeter({
 }
 
 /** Claude's own measurement, the same categories and servers the web popup shows, as rows. */
-function MeasuredContextSection({ breakdown }: { readonly breakdown: ProviderTurnContextBreakdown }) {
+function MeasuredContextSection({
+  breakdown,
+}: {
+  readonly breakdown: ProviderTurnContextBreakdown;
+}) {
   const notice = toolSearchOffNotice(breakdown.toolSearch);
   const servers = breakdown.mcpServers.filter((server) => server.tokens > 0);
   return (

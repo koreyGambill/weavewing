@@ -962,6 +962,13 @@ describe("context carry", () => {
   });
 });
 
+const decodeProviderTurn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn);
+const encodeProviderTurn = Schema.encodeSync(OrchestrationV2ProviderTurn);
+const { contextBreakdown: _added, ...olderProviderTurnFields } = OrchestrationV2ProviderTurn.fields;
+const decodeOlderClientProviderTurn = Schema.decodeUnknownSync(
+  Schema.Struct(olderProviderTurnFields),
+);
+
 describe("OrchestrationV2ProviderTurn context breakdown", () => {
   const storedTurn = {
     id: "provider-turn-1",
@@ -1004,22 +1011,17 @@ describe("OrchestrationV2ProviderTurn context breakdown", () => {
   };
 
   it("decodes a turn stored before turns carried a breakdown", () => {
-    const turn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn)(storedTurn);
+    const turn = decodeProviderTurn(storedTurn);
     expect(turn.contextBreakdown).toBeUndefined();
   });
 
   it("round-trips a measured breakdown", () => {
-    const turn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn)({
-      ...storedTurn,
-      contextBreakdown: breakdown,
-    });
-    expect(Schema.encodeSync(OrchestrationV2ProviderTurn)(turn).contextBreakdown).toEqual(breakdown);
+    const turn = decodeProviderTurn({ ...storedTurn, contextBreakdown: breakdown });
+    expect(encodeProviderTurn(turn).contextBreakdown).toEqual(breakdown);
   });
 
   it("lets a client built before the field decode a turn that carries it", () => {
-    const { contextBreakdown: _added, ...olderFields } = OrchestrationV2ProviderTurn.fields;
-    const olderClientTurn = Schema.Struct(olderFields);
-    const turn = Schema.decodeUnknownSync(olderClientTurn)({
+    const turn = decodeOlderClientProviderTurn({
       ...storedTurn,
       contextBreakdown: breakdown,
     });

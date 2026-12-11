@@ -2,10 +2,7 @@ import type {
   McpServerStatus,
   SDKControlGetContextUsageResponse,
 } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  ProviderContextMcpServer,
-  ProviderTurnContextBreakdown,
-} from "@weave/contracts";
+import type { ProviderContextMcpServer, ProviderTurnContextBreakdown } from "@weave/contracts";
 import { claudeMcpToolPrefix } from "@weave/shared/mcpApp";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -65,7 +62,10 @@ export function claudeContextBreakdown(input: {
   const prefixes = input.servers
     .map((server) => ({ server, prefix: claudeMcpToolPrefix(server.name) }))
     .toSorted((left, right) => right.prefix.length - left.prefix.length);
-  const byName = new Map<string, { -readonly [Key in keyof ProviderContextMcpServer]: ProviderContextMcpServer[Key] }>();
+  const byName = new Map<
+    string,
+    { -readonly [Key in keyof ProviderContextMcpServer]: ProviderContextMcpServer[Key] }
+  >();
   const entry = (name: string) => {
     let found = byName.get(name);
     if (found === undefined) {

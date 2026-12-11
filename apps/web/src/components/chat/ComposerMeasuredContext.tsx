@@ -57,7 +57,7 @@ export function ComposerMeasuredContext({
           <div key={segment.key} className="flex min-w-0 items-center gap-1.5">
             <span
               aria-hidden="true"
-              className={cn("size-2 shrink-0 rounded-[2px]", SEGMENT_COLORS[segment.key])}
+              className={cn("size-2 shrink-0 rounded-xs", SEGMENT_COLORS[segment.key])}
             />
             <dt className="min-w-0 truncate">{segment.label}</dt>
             <dd className="ml-auto text-muted-foreground tabular-nums">

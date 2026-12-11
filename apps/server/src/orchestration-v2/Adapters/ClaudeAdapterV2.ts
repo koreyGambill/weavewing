@@ -9799,10 +9799,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const contextUsage = liveQuery?.query.contextUsage;
           if (liveQuery === null || liveQuery.stopping || contextUsage === undefined)
             return undefined;
-          const measured = yield* Effect.all(
-            [contextUsage, liveQuery.query.mcpServerStatus],
-            { concurrency: 2 },
-          ).pipe(Effect.timeout(CLAUDE_CONTEXT_USAGE_TIMEOUT), Effect.option);
+          const measured = yield* Effect.all([contextUsage, liveQuery.query.mcpServerStatus], {
+            concurrency: 2,
+          }).pipe(Effect.timeout(CLAUDE_CONTEXT_USAGE_TIMEOUT), Effect.option);
           if (Option.isNone(measured)) return undefined;
           const [usage, servers] = measured.value;
           const breakdown = claudeContextBreakdown({

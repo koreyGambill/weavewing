@@ -68,7 +68,10 @@ export function latestProviderTurnTokenUsage(
  */
 export function latestProviderTurnContextBreakdown(
   turns: ReadonlyArray<
-    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "status" | "contextBreakdown">
+    Pick<
+      OrchestrationV2ProviderTurn,
+      "providerThreadId" | "ordinal" | "status" | "contextBreakdown"
+    >
   >,
   providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
 ): ProviderTurnContextBreakdown | null {

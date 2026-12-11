@@ -32,7 +32,14 @@ const breakdown = (
       tools: 112,
       loadedTools: 112,
     },
-    { name: "tracker", connector: false, tokens: 3_100, deferredTokens: 0, tools: 14, loadedTools: 14 },
+    {
+      name: "tracker",
+      connector: false,
+      tokens: 3_100,
+      deferredTokens: 0,
+      tools: 14,
+      loadedTools: 14,
+    },
   ],
   ...overrides,
 });

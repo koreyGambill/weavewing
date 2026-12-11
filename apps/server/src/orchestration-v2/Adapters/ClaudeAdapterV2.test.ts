@@ -5115,7 +5115,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     it.effect("stores Claude's measured breakdown on the completed turn", () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarnessWithOptions({
-          contextUsage: Effect.succeed(claudeContextUsageFixture({ toolSearch: { enabled: false } })),
+          contextUsage: Effect.succeed(
+            claudeContextUsageFixture({ toolSearch: { enabled: false } }),
+          ),
           mcp: {
             mcpServerStatus: Effect.succeed([
               { name: "artifacts", status: "connected", source: "user" },

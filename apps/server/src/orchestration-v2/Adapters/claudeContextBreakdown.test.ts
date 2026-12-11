@@ -71,7 +71,8 @@ describe("claudeContextBreakdown", () => {
 
   it("reports tool search only when Claude does", () => {
     expect(
-      claudeContextBreakdown({ usage: claudeContextUsageFixture(), servers, measuredAt }).toolSearch,
+      claudeContextBreakdown({ usage: claudeContextUsageFixture(), servers, measuredAt })
+        .toolSearch,
     ).toBeUndefined();
     expect(
       claudeContextBreakdown({

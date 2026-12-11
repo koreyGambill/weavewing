@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { cn } from "~/lib/utils";
@@ -553,11 +554,7 @@ function McpServerSwitchRow({
       >
         <Switch size="sm" checked={row.on} onCheckedChange={onChange} />
         {name}
-        {measuredTokens === undefined ? (
-          <span />
-        ) : (
-          <MeasuredTokens tokens={measuredTokens} />
-        )}
+        {measuredTokens === undefined ? <span /> : <MeasuredTokens tokens={measuredTokens} />}
       </label>
     </li>
   );
@@ -602,12 +599,16 @@ function ToolSwitchRow({
 /** A count Claude measured, so it carries no "~" and says where it came from on hover. */
 function MeasuredTokens({ tokens, className }: { tokens: number; className?: string }) {
   return (
-    <span
-      className={cn("font-mono text-muted-foreground text-xs tabular-nums", className)}
-      title="Measured by Claude after the latest turn"
-    >
-      {formatTokenEstimate(tokens)}
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className={cn("font-mono text-muted-foreground text-xs tabular-nums", className)} />
+        }
+      >
+        {formatTokenEstimate(tokens)}
+      </TooltipTrigger>
+      <TooltipPopup side="top">Measured by Claude after the latest turn</TooltipPopup>
+    </Tooltip>
   );
 }
 
