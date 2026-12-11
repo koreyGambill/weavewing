@@ -310,7 +310,7 @@ it("keeps the title row to the ref, the title and the status, with the rest on a
   );
 });
 
-it("keeps the title's width as the status badge changes", async () => {
+it("keeps the title's width as an open card's status changes, and lets it reflow once sent", async () => {
   const widths = async (question: ThreadQuestion, label: string) => {
     // router: false because the card never navigates.
     await using screen = await render(
@@ -329,10 +329,16 @@ it("keeps the title's width as the status badge changes", async () => {
   };
   const open = await widths(openQuestion, "Open");
   const snoozed = await widths({ ...openQuestion, state: "deferred" }, "Snoozed");
+  const drafted = await widths(
+    { ...openQuestion, answer: { chosenOptionIds: ["mac"], notes: "", submittedAt: null } },
+    "Drafted",
+  );
   const received = await widths(answered, "Received by the agent");
   expect(open.status).toBeGreaterThan(0);
   expect(snoozed).toEqual(open);
-  expect(received).toEqual(open);
+  expect(drafted).toEqual(open);
+  // The open card reserves no room for the long sent and received labels.
+  expect(received.status).toBeGreaterThan(open.status);
 });
 
 // Starts each composer test with an empty composer and empties it again, even after a failure.

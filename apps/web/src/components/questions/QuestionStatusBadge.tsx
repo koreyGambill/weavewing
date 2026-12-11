@@ -80,12 +80,23 @@ export function questionStatusLabel(status: ThreadQuestionStatus): string {
   return STATUS[status].label;
 }
 
-const STATUS_LABELS = [...new Set(Object.values(STATUS).map((entry) => entry.label))];
+// The states an open card moves through while the user drafts. Sent and closed labels are
+// longer, and the title may reflow once when the card reaches one.
+const RESERVED_STATUSES: ReadonlyArray<ThreadQuestionStatus> = [
+  "open",
+  "drafted",
+  "in-composer",
+  "comment-in-composer",
+  "deferred",
+  "discussing",
+  "withdrawn",
+];
+const RESERVED_LABELS = [...new Set(RESERVED_STATUSES.map((status) => STATUS[status].label))];
 
 /**
  * A question's status, with what it means on hover; the same hue everywhere it shows. With
- * `reserveWidth` it takes the width of its widest label, so the title beside it never reflows
- * as the status changes.
+ * `reserveWidth` it takes the width of the widest label an open card shows, so the title beside
+ * it does not reflow while the user drafts an answer.
  */
 export function QuestionStatusBadge({
   status,
@@ -104,7 +115,7 @@ export function QuestionStatusBadge({
       data-slot="question-status"
       className="inline-grid shrink-0 justify-items-end @max-[28rem]:basis-full @max-[28rem]:justify-items-start *:col-start-1 *:row-start-1 [&>[aria-hidden]>*]:before:content-[attr(data-label)]"
     >
-      {STATUS_LABELS.map((label) => (
+      {RESERVED_LABELS.map((label) => (
         <span key={label} aria-hidden className="invisible flex">
           <Badge size="sm" data-label={label} />
         </span>
