@@ -915,7 +915,7 @@ async function answerChipScene(
     scene,
     router,
     chip: page.getByRole("button", { name: /^Q1 · Which checks should block a… · / }),
-    discussChip: page.getByRole("button", { name: /^Q1 · discuss · Merge checks/ }),
+    discussChip: page.getByRole("button", { name: /^Q1 · discuss · / }),
     [Symbol.dispose]() {
       save[Symbol.dispose]();
       read[Symbol.dispose]();
@@ -1083,6 +1083,88 @@ it("Remove from message on a Discuss chip takes the reference out of the compose
     useComposerDraftStore.getState().getComposerDraft(scene.threadRef)?.waitingItems ?? [],
   ).toEqual([]);
 });
+
+/** The answers and Discuss references the one message sent so far carries. */
+async function sentQuestionRecords() {
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  const sent = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  const records = sent?.type === "message.dispatch" ? (sent.context?.records ?? []) : [];
+  return records.filter(
+    (record) => record.kind === "waiting-item" || record.kind === "artifact-answer",
+  );
+}
+
+it("Discuss on a card whose answer is in the composer replaces the answer chip and keeps the note", async () => {
+  using answering = await answerChipScene("thread-answer-to-discuss");
+  const { chip, discussChip, scene } = answering;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const card = page.getByRole("region", { name: /^Q1: Which checks/ });
+  const discuss = card.getByRole("button", { name: "Discuss Q1" });
+  await userEvent.fill(card.getByRole("textbox", { name: "Note for Q1" }), "Is lint enough?");
+  await expect.element(chip).toHaveAccessibleName(/with a note\. Show/);
+
+  await userEvent.click(discuss);
+
+  await expect.element(discussChip).toHaveAccessibleName(/with a note\. Show/);
+  await expect.element(chip).not.toBeInTheDocument();
+  await expect.element(discuss).toHaveAttribute("aria-pressed", "true");
+  await expect.element(card.getByRole("button", { name: "Answer" })).toBeVisible();
+  const draft = useComposerDraftStore.getState().getComposerDraft(scene.threadRef);
+  expect(draft?.artifactAnswers ?? []).toEqual([]);
+  expect((draft?.waitingItems ?? []).map((record) => record.key)).toEqual(["Q1"]);
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  expect(await sentQuestionRecords()).toEqual([
+    expect.objectContaining({ kind: "waiting-item", key: "Q1", note: "Is lint enough?" }),
+  ]);
+});
+
+it.each(["picking an option", "pressing Answer"] as const)(
+  "%s on a card the composer discusses replaces the Discuss chip with the answer chip",
+  async (how) => {
+    using discussing = await answerChipScene(
+      `thread-discuss-to-${how.replaceAll(" ", "-")}`,
+      "open",
+      "discuss",
+    );
+    const { chip, discussChip, scene } = discussing;
+    await using _app = await render(<AppRoot router={discussing.router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    const card = page.getByRole("region", { name: /^Q1: Which checks/ });
+    const discuss = card.getByRole("button", { name: "Discuss Q1" });
+    await expect.element(discussChip).toBeVisible();
+
+    await userEvent.click(
+      how === "picking an option"
+        ? card.getByText("Unit tests")
+        : card.getByRole("button", { name: "Answer" }),
+    );
+
+    await expect
+      .element(chip)
+      .toHaveAccessibleName(how === "picking an option" ? /picked 1, 3\. Show/ : /picked 1\. Show/);
+    await expect.element(discussChip).not.toBeInTheDocument();
+    await expect.element(discuss).toHaveAttribute("aria-pressed", "false");
+    await expect.element(card.getByRole("button", { name: "Cancel" })).toBeVisible();
+    const draft = useComposerDraftStore.getState().getComposerDraft(scene.threadRef);
+    expect(draft?.waitingItems ?? []).toEqual([]);
+    expect((draft?.artifactAnswers ?? []).map((record) => record.questionId)).toEqual(["Q1"]);
+
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.keyboard("{Enter}");
+    expect(await sentQuestionRecords()).toEqual([
+      expect.objectContaining({ kind: "artifact-answer", questionId: "Q1" }),
+    ]);
+  },
+);
 
 it("an answer chip whose question no longer waits stops Send and says why", async () => {
   using answering = await answerChipScene("thread-answer-chip-closed", "answered");

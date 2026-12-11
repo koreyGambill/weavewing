@@ -19,6 +19,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { toastManager } from "../ui/toast";
+import { removeWaitingItemDiscuss } from "../waiting/waitingItemComposer";
 import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import type { questionDraftWriter, SaveQuestionDraft } from "./questionDraftWriter";
 
@@ -33,9 +34,9 @@ export function useQuestionsInComposer(
 }
 
 /**
- * Puts answers in the thread's composer, each replacing an earlier one for its question, with
- * the images their notes mark. Adds nothing and says why when those images would pass the
- * message's attachment limit, so no chip is staged without its images.
+ * Puts answers in the thread's composer, each replacing an earlier answer or Discuss reference
+ * for its question, with the images their notes mark. Adds nothing and says why when those
+ * images would pass the message's attachment limit, so no chip is staged without its images.
  */
 export function addQuestionAnswersToComposer(
   threadRef: ScopedThreadRef,
@@ -54,6 +55,7 @@ export function addQuestionAnswersToComposer(
     return false;
   }
   useComposerDraftStore.getState().setArtifactAnswers(threadRef, next);
+  for (const record of records) removeWaitingItemDiscuss(threadRef, "question", record.questionId);
   return true;
 }
 

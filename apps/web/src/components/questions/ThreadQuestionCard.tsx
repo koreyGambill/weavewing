@@ -79,6 +79,7 @@ import {
   toggleWaitingItemDiscuss,
   useWaitingItemsInComposer,
 } from "../waiting/waitingItemComposer";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { openWaitingTile } from "./openThreadQuestions";
 
 const HELP = {
@@ -87,7 +88,7 @@ const HELP = {
   reopen: "Open this again so you can answer it.",
   dismiss: "Close this without answering. The agent is told with your next message.",
   discuss:
-    "Put a reference to this question in the composer and write about it there. It stays open.",
+    "Put a reference to this question in the composer, in place of its answer, and write about it there. It stays open.",
   discussOff: "Take the reference to this question out of the composer.",
   answer: "Queue this answer to go with your next message.",
   answerDisabled: "Choose an option or add a note first.",
@@ -205,10 +206,6 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   });
 
   // An edit here supersedes the composer's, so the card stops saying the composer changed it.
-  const choose = (next: ReadonlyArray<string>) => {
-    clearQuestionEditedFromComposer(threadRef, question.id);
-    chooseDraft(next);
-  };
   const changeNotes = (next: string, delayMs?: number) => {
     clearQuestionEditedFromComposer(threadRef, question.id);
     changeDraftNotes(next, delayMs);
@@ -285,6 +282,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         description: "Try again once the connection is back.",
       });
   };
+  // Like a note edit, a pick supersedes the composer's; while the composer discusses the
+  // question, it answers instead. Stable, so a keystroke in the note does not render the options.
+  const choose = useStableCallback((next: ReadonlyArray<string>) => {
+    clearQuestionEditedFromComposer(threadRef, question.id);
+    chooseDraft(next);
+    if (discussing) void toComposer();
+  });
 
   const closed = outcome !== null;
   const cardRef = useRef<HTMLElement>(null);
@@ -541,7 +545,9 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
                   aria-label={`Discuss ${question.id}`}
                   aria-pressed={discussing}
                   disabled={!canAct || !editable || (!discussing && discussBlock !== null)}
-                  onClick={(event) =>
+                  onClick={(event) => {
+                    // The question's one chip becomes the discussion; the note stays on the draft.
+                    if (!discussing) removeQuestionAnswerFromComposer(threadRef, question.id);
                     toggleWaitingItemDiscuss(
                       threadRef,
                       waitingItemDiscussRecord({
@@ -551,8 +557,8 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
                         title: threadQuestionTitle(question.prompt),
                       }),
                       event.currentTarget,
-                    )
-                  }
+                    );
+                  }}
                 >
                   Discuss
                 </HelpButton>
