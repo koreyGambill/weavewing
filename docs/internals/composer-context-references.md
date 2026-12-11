@@ -210,7 +210,8 @@ A **page answer** (`page-answer`) is text an `html_render` page handed over thro
 and invisible characters stripped). Each answer gets a fresh context id, so every answer is its own
 chip, and a page is heard at most once a second. Nothing sends it: it waits in the composer for
 the user, who can open the chip to edit its text. The agent reads it as an entry that says the
-page wrote the text and the user chose to forward it. A page answer belongs to the thread that
+text came from its page, that the user may have edited it, and that anything beyond the answer the
+page asked for needs the user's confirmation. A page answer belongs to the thread that
 made its page, so a fork refuses answers from the pages it inherited. Stashing keeps it in the
 entry; pasting or restoring cleans it again and brings it back only into that thread, dropping its
 link anywhere else, and mobile pastes it as plain text. The server drops a page answer whose page
