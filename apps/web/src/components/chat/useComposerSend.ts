@@ -27,7 +27,6 @@ import {
   AuthOrchestrationOperateScope,
   CommandId,
   DEFAULT_MODEL,
-  type ArtifactAnswerContextRecord,
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -35,7 +34,6 @@ import {
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
   type ThreadId,
-  type ThreadWorkspace,
   type WaitingItemContextRecord,
   ProviderInteractionMode,
   RuntimeMode,
@@ -61,6 +59,7 @@ import {
 } from "@weave/client-runtime/environment";
 import { createModelSelection } from "@weave/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -139,17 +138,15 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { enqueueOfflineSubmission, offlineOutbox } from "../../state/offlineOutbox";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import {
+  readReturnedQuestionsWorkspace,
+  useSaveQuestionDraft,
+  useThreadQuestionsWorkspace,
+} from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
-import { removeQuestionAnswerFromComposer } from "../questions/questionComposer";
-import {
-  composerQuestionAnswersForSend,
-  isThreadQuestionRecord,
-} from "@weave/client-runtime/state/thread-questions";
-import {
-  saveDiscussedNotes,
-  withDiscussNotes,
-} from "@weave/client-runtime/state/waiting-item-references";
+import { prepareQuestionSend, type QuestionSendPrepared } from "../questions/prepareQuestionSend";
+import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
+import { withDiscussNotes } from "@weave/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
@@ -297,6 +294,8 @@ interface ComposerSendInput {
  * thread, a feedback upload, and resuming an interrupted run. Each path restores the draft
  * when it fails.
  */
+const NO_DISCUSS_NOTES: ReadonlyMap<string, string> = new Map();
+
 export function useComposerSend(input: ComposerSendInput) {
   const {
     environmentId,
@@ -386,90 +385,19 @@ export function useComposerSend(input: ComposerSendInput) {
     input.waitingCardsEnabled === true && (discussesQuestion || answersQuestion),
   );
   const saveQuestionDraft = useSaveQuestionDraft(questionThreadRef);
-  // The notes discussed cards held when Send saved them, for the send that follows.
-  const savedDiscussNotesRef = useRef<ReadonlyMap<string, string>>(new Map());
   /** The Discuss references as they send: each question's carries the note its card holds now. */
-  const discussRecordsForSend = <R extends WaitingItemContextRecord>(records: ReadonlyArray<R>) => {
-    const saved = savedDiscussNotesRef.current;
-    savedDiscussNotesRef.current = new Map();
+  const discussRecordsForSend = <R extends WaitingItemContextRecord>(
+    records: ReadonlyArray<R>,
+    discussNotes: ReadonlyMap<string, string>,
+  ) => {
     if (questionThreadRef === null || !records.some((record) => record.itemKind === "question"))
       return records;
     const writer = questionDraftWriter(scopedThreadKey(questionThreadRef));
     return withDiscussNotes(records, {
       questions: questionWorkspace?.questions ?? [],
-      pendingNote: (questionId) => writer.pending(questionId)?.notes ?? saved.get(questionId),
+      pendingNote: (questionId) =>
+        writer.state(questionId).unsaved?.notes ?? discussNotes.get(questionId),
     });
-  };
-  /**
-   * Saves the notes of discussed cards still waiting to save, so the server compares the note
-   * the message cites with the draft it holds. Null when nothing waits.
-   */
-  const saveDiscussedDrafts = () => {
-    if (questionThreadRef === null) return null;
-    const writer = questionDraftWriter(scopedThreadKey(questionThreadRef));
-    const records =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.waitingItems ?? [];
-    if (!records.some((record) => record.itemKind === "question" && writer.pending(record.key)))
-      return null;
-    return saveDiscussedNotes(records, {
-      pendingNote: (questionId) => writer.pending(questionId)?.notes,
-      save: (questionId) => writer.flush(questionId, saveQuestionDraft),
-    });
-  };
-  // The newest questions the saves at Send returned, for the send that follows.
-  const savedQuestionWorkspaceRef = useRef<ThreadWorkspace | null>(null);
-  /**
-   * Saves the waiting edits of questions the composer answers, so the message carries the draft
-   * the cards show. Resolves with the newest workspace a save returned; null when nothing waits.
-   */
-  const saveAnsweredDrafts = () => {
-    if (questionThreadRef === null) return null;
-    const writer = questionDraftWriter(scopedThreadKey(questionThreadRef));
-    const waiting = (
-      useComposerDraftStore.getState().getComposerDraft(questionThreadRef)?.artifactAnswers ?? []
-    ).flatMap((record) =>
-      isThreadQuestionRecord(record) && writer.pending(record.questionId) !== null
-        ? [record.questionId]
-        : [],
-    );
-    if (waiting.length === 0) return null;
-    return Promise.all(waiting.map((id) => writer.flush(id, saveQuestionDraft))).then((results) =>
-      results.reduce<ThreadWorkspace | null>((newest, result) => {
-        const saved = result?.saved ?? null;
-        return saved !== null && saved.revision > (newest?.revision ?? -1) ? saved : newest;
-      }, null),
-    );
-  };
-  /**
-   * The composer's question answers as they send, each its question's draft as saved now. Null
-   * when a chip's question no longer takes it: those chips leave the message, and a toast asks
-   * the user to check it and send again, so nothing stale or dead goes unseen.
-   */
-  const answerRecordsForSend = (records: ReadonlyArray<ArtifactAnswerContextRecord>) => {
-    const saved = savedQuestionWorkspaceRef.current;
-    savedQuestionWorkspaceRef.current = null;
-    if (questionThreadRef === null) return [...records];
-    const workspace =
-      saved !== null && saved.revision > (questionWorkspace?.revision ?? -1)
-        ? saved
-        : (questionWorkspace ?? null);
-    const { records: next, closed } = composerQuestionAnswersForSend(
-      questionThreadRef.threadId,
-      records,
-      workspace,
-    );
-    if (closed.length === 0) return next;
-    for (const questionId of closed)
-      removeQuestionAnswerFromComposer(questionThreadRef, questionId);
-    const names = closed.join(", ");
-    toastManager.add(
-      stackedThreadToast({
-        type: "warning",
-        title: `${closed.length === 1 ? "An answer was" : "Answers were"} taken out of your message`,
-        description: `${names} no longer ${closed.length === 1 ? "takes" : "take"} this answer: answered, closed, already sent or left empty. Check your message and send again.`,
-      }),
-    );
-    return null;
   };
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
@@ -515,8 +443,10 @@ export function useComposerSend(input: ComposerSendInput) {
       annotation: PreviewAnnotationPayload;
       image: ComposerImageAttachment | null;
     },
+    prepared?: QuestionSendPrepared,
   ) => {
     e?.preventDefault();
+    const discussNotes = prepared?.discussNotes ?? NO_DISCUSS_NOTES;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     const promptAtSend = promptRef.current;
@@ -680,7 +610,7 @@ export function useComposerSend(input: ComposerSendInput) {
                   previewAnnotations: context.previewAnnotations,
                   threadContexts: context.threadContexts,
                   environmentContexts: context.environmentContexts,
-                  waitingItems: discussRecordsForSend(context.waitingItems),
+                  waitingItems: discussRecordsForSend(context.waitingItems, discussNotes),
                   pageAnswers: context.pageAnswers,
                   artifactAnswers: context.artifactAnswers,
                   attachments: [],
@@ -848,12 +778,9 @@ export function useComposerSend(input: ComposerSendInput) {
     // A queued message keeps the notes it was sent with; its cards no longer hold them.
     const composerWaitingItems = queuedRunEdit.isEditing
       ? draftWaitingItems
-      : discussRecordsForSend(draftWaitingItems);
-    // Likewise its answers; a new message carries each question's draft as it is now.
-    const composerArtifactAnswers = queuedRunEdit.isEditing
-      ? draftArtifactAnswers
-      : answerRecordsForSend(draftArtifactAnswers);
-    if (composerArtifactAnswers === null) return;
+      : discussRecordsForSend(draftWaitingItems, discussNotes);
+    // Send's question step already rewrote the answer chips to their saved drafts.
+    const composerArtifactAnswers = draftArtifactAnswers;
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
     const draftPrompt = directAnnotation
@@ -1896,22 +1823,50 @@ export function useComposerSend(input: ComposerSendInput) {
     if (ready && !submission.stopRequested) return onSendLatest(...args);
   };
   const routeSendLatest = useStableCallback(routeSend);
+  /**
+   * Send in one awaited sequence: save the composer's question drafts, stop if one did not save
+   * or its chip no longer sends, abandon if the user left the thread, rewrite the chips to the
+   * saved drafts, then send with what that step returned.
+   */
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
-    const savingDiscussed = sendInFlightRef.current ? null : saveDiscussedDrafts();
-    const savingAnswered = sendInFlightRef.current ? null : saveAnsweredDrafts();
-    if (savingDiscussed === null && savingAnswered === null) return routeSend(...args);
-    // A failed save still sends; its note then stays on the card.
+    const [event, dispatchMode, submissionIntent, directAnnotation] = args;
+    const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const answers = draft?.artifactAnswers ?? [];
+    const waitingItems = draft?.waitingItems ?? [];
+    if (
+      sendInFlightRef.current ||
+      queuedRunEdit.isEditing ||
+      questionThreadRef === null ||
+      (!answers.some(isThreadQuestionRecord) &&
+        !waitingItems.some((record) => record.itemKind === "question"))
+    )
+      return routeSend(...args);
+    const startedOn = routeThreadKey;
+    const target = composerDraftTarget;
     sendInFlightRef.current = true;
-    const [discussedNotes, answeredWorkspace] = await Promise.all([
-      savingDiscussed,
-      savingAnswered,
-    ]).finally(() => {
+    const prepared = await prepareQuestionSend({
+      threadId: questionThreadRef.threadId,
+      answers,
+      waitingItems,
+      writer: questionDraftWriter(scopedThreadKey(questionThreadRef)),
+      save: saveQuestionDraft,
+      workspace: () => {
+        const returned = readReturnedQuestionsWorkspace(questionThreadRef);
+        return returned !== null && returned.revision > (questionWorkspace?.revision ?? -1)
+          ? returned
+          : (questionWorkspace ?? null);
+      },
+      isCurrent: () => currentRouteThreadKeyRef.current === startedOn,
+      // Synchronously, so the composer's send context and note images read the rewritten chips.
+      apply: (next) =>
+        flushSync(() => useComposerDraftStore.getState().setArtifactAnswers(target, next)),
+      warn: (toast) => toastManager.add(stackedThreadToast({ type: "warning", ...toast })),
+    }).finally(() => {
       sendInFlightRef.current = false;
     });
-    if (discussedNotes !== null) savedDiscussNotesRef.current = discussedNotes;
-    savedQuestionWorkspaceRef.current = answeredWorkspace;
-    return routeSendLatest(...args);
+    if (prepared === null) return;
+    return routeSendLatest(event, dispatchMode, submissionIntent, directAnnotation, prepared);
   };
   return { onSend: onSendWithRouting };
 }

@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "./presentation";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "./query";
 import { useAtomCommand } from "./use-atom-command";
@@ -117,6 +118,13 @@ export function useSaveQuestionDraft(
     onRefused?.(id, error instanceof Error ? error.message : "The server refused it.");
     return null;
   };
+}
+
+/** The newest workspace a question command returned for the thread, read outside render. */
+export function readReturnedQuestionsWorkspace(threadRef: ScopedThreadRef): ThreadWorkspace | null {
+  return appAtomRegistry.get(
+    returnedWorkspaceAtom(threadKey(threadRef.environmentId, threadRef.threadId)),
+  );
 }
 
 /**

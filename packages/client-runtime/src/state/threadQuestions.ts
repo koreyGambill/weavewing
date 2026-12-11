@@ -256,9 +256,9 @@ export function threadQuestionDiscussRecord(
 
 /**
  * A composer's question records brought up to date with a workspace snapshot at least as new as
- * each chip's draft: an answer follows a newer draft and a discussion a newer note, and one whose
- * question closed, was sent, or lost what it carries is dropped. An older snapshot changes
- * nothing. Returns null when nothing changed.
+ * each chip's draft, so the images their notes mark stay attached: an answer follows a newer
+ * draft and stays when it has none, since its chip shows why it cannot send; a discussion follows
+ * a newer note and leaves once its question closed. Null when nothing changed.
  */
 export function syncComposerQuestionAnswers(
   threadId: string,
@@ -276,6 +276,7 @@ export function syncComposerQuestionAnswers(
       ? threadQuestionAnswerRecord(threadId, question)
       : threadQuestionDiscussRecord(threadId, question);
     if (fresh === null) {
+      if (isQuestionAnswer(record)) return [record];
       changed = true;
       return [];
     }
@@ -372,6 +373,18 @@ export function threadQuestionChipLabel(
   if (picks.length > 0)
     return { text: `${head} · picked ${picks.join(", ")}`, note: hasNote(notes) };
   return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };
+}
+
+/** The questions of `threadId` the composer answers, whose drafts Send saves first. */
+export function composerAnsweredQuestionIds(
+  threadId: string,
+  records: ReadonlyArray<ArtifactAnswerContextRecord>,
+): string[] {
+  return records.flatMap((record) =>
+    isQuestionAnswer(record) && record.contextId === answerContextId(threadId, record.questionId)
+      ? [record.questionId]
+      : [],
+  );
 }
 
 /**

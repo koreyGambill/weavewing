@@ -743,9 +743,12 @@ it.each(["before receipt", "after reopening"] as const)(
   },
 );
 
-it("an answer chip and its card edit one draft, and Send carries it as it is then", async () => {
+// A thread waiting on Q1, a multi-select question whose draft picks Lint, with its answer chip in
+// the composer. Each draft save rewrites the fake server's workspace as the real one does, once
+// `scene.saving` lets it through.
+async function answerChipScene(name: string, state: ThreadQuestion["state"] = "open") {
   const thread = {
-    ...threadWithHistory("thread-answer-chip", 1),
+    ...threadWithHistory(name, 1),
     // A waiting question with no tool item gets its card at the top of the timeline.
     shell: {
       waitingCounts: { question: 1, task: 0 },
@@ -778,39 +781,41 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
     answeredBy: null,
     replacedBy: null,
   };
-  // The server's workspace, which each draft save rewrites as the real one does once `saving`
-  // lets it through.
-  let workspace: ThreadWorkspace = {
-    threadId: thread.id,
-    revision: 1,
-    items: [],
-    artifacts: [],
-    questions: [asked],
-    summaryNotes: "",
-    childPreamble: "",
-    updatedAt: null,
+  const scene = {
+    thread,
+    threadRef,
+    workspace: {
+      threadId: thread.id,
+      revision: 1,
+      items: [],
+      artifacts: [],
+      questions: [{ ...asked, state }],
+      summaryNotes: "",
+      childPreamble: "",
+      updatedAt: null,
+    } as ThreadWorkspace,
+    saving: Promise.resolve(),
   };
-  let saving = Promise.resolve();
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const environment = installFakeEnvironment([thread], { acceptCommands: true });
   setFakeServerSettings({ waitingCardsEnabled: true });
-  using _read = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
-  using _save = answerRpc(
+  const read = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(scene.workspace));
+  const save = answerRpc(
     WS_METHODS.threadQuestionDraft,
     (input: { readonly answers: Record<string, { chosenOptionIds: string[]; notes: string }> }) =>
-      Effect.promise(() => saving).pipe(
+      Effect.promise(() => scene.saving).pipe(
         Effect.map(() => {
-          const revision = workspace.revision + 1;
-          workspace = {
-            ...workspace,
+          const revision = scene.workspace.revision + 1;
+          scene.workspace = {
+            ...scene.workspace,
             revision,
-            questions: workspace.questions.map((question) => {
+            questions: scene.workspace.questions.map((question) => {
               const draft = input.answers[question.id];
               return draft === undefined
                 ? question
                 : { ...question, answer: { ...draft, submittedAt: null, draftRevision: revision } };
             }),
           };
-          return workspace;
+          return scene.workspace;
         }),
       ),
   );
@@ -827,12 +832,27 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
+  return {
+    scene,
+    router,
+    chip: page.getByRole("button", { name: /^Q1 · Which checks should block a… · / }),
+    [Symbol.dispose]() {
+      save[Symbol.dispose]();
+      read[Symbol.dispose]();
+      environment[Symbol.dispose]();
+    },
+  };
+}
+
+it("an answer chip and its card edit one draft, and Send carries it as it is then", async () => {
+  using answering = await answerChipScene("thread-answer-chip");
+  const { scene, router } = answering;
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
   const card = page.getByRole("region", { name: /^Q1: Which checks/ });
-  const chip = page.getByRole("button", { name: /^Q1 · Which checks should block a… · picked/ });
+  const { chip } = answering;
   await expect.element(chip).toHaveAccessibleName(/picked 1\. Show/);
 
   // A pick on the card shows in the chip.
@@ -841,7 +861,7 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
 
   // A note written in the chip's popover is still saving when Send is pressed.
   let releaseSaves = () => {};
-  saving = new Promise((resolve) => {
+  scene.saving = new Promise((resolve) => {
     releaseSaves = resolve;
   });
   await userEvent.click(chip);
@@ -851,12 +871,14 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
       .getByRole("textbox", { name: "Note for Q1" }),
     "Keep e2e advisory",
   );
-  await expect.element(card.getByText("Updated from the composer")).toBeVisible();
   await expect.element(chip).toHaveAccessibleName(/picked 1, 3, with a note\. Show/);
+  // The card says the composer changed it only once that change saved.
+  expect(card.getByText("Updated from the composer").query()).toBeNull();
   await userEvent.keyboard("{Escape}");
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Enter}");
   releaseSaves();
+  await expect.element(card.getByText("Updated from the composer")).toBeVisible();
 
   // The message carries the draft as saved at Send, and the card shows the composer's note.
   await vi.waitFor(() =>
@@ -870,7 +892,7 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
               questionId: "Q1",
               choice: "Lint, Unit tests",
               note: "Keep e2e advisory",
-              answerRevision: workspace.revision,
+              answerRevision: scene.workspace.revision,
             }),
           ]),
         }),
@@ -880,6 +902,65 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
   await expect
     .element(card.getByRole("textbox", { name: "Note for Q1" }))
     .toHaveValue("Keep e2e advisory");
+});
+
+it("an answer chip whose question no longer waits stops Send and says why", async () => {
+  using answering = await answerChipScene("thread-answer-chip-closed", "answered");
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toHaveAccessibleName(/no longer waiting\. Show/);
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByText("Your message did not send")).toBeVisible();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+  await expect.element(answering.chip).toBeVisible();
+});
+
+it("unticking an answer chip's only pick keeps the chip and its popover open", async () => {
+  using answering = await answerChipScene("thread-answer-chip-untick");
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await userEvent.click(answering.chip);
+  const popover = page.getByRole("dialog", { name: "Which checks should block a merge?" });
+  await userEvent.click(popover.getByText("Lint"));
+
+  await vi.waitFor(() => expect(answering.scene.workspace.revision).toBe(2));
+  await expect.element(popover.getByText(/^Nothing is chosen or written/)).toBeVisible();
+  await expect.element(answering.chip).toHaveAccessibleName(/no answer yet\. Show/);
+});
+
+it("stashing a message takes its answer chip along, and restoring brings it back", async () => {
+  for (const entry of usePromptStashStore.getState().entries)
+    usePromptStashStore.getState().takeEntry(entry.id);
+  using answering = await answerChipScene("thread-answer-chip-stash");
+  const { threadRef } = answering.scene;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toHaveAccessibleName(/picked 1\. Show/);
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toHaveLength(1));
+  expect(usePromptStashStore.getState().entries[0]!.records).toContainEqual(
+    expect.objectContaining({ kind: "artifact-answer", questionId: "Q1" }),
+  );
+  await expect.element(answering.chip).not.toBeInTheDocument();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers ?? [],
+  ).toEqual([]);
+
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
+  await expect.element(answering.chip).toHaveAccessibleName(/picked 1\. Show/);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
