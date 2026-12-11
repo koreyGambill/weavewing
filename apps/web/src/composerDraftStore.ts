@@ -1139,7 +1139,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     trackedAnswer: undefined,
     artifactAnswers: [],
     replyTo: null,
-    modelSelectionByProvider: {},
+    modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
     runtimeMode: null,
     interactionMode: null,

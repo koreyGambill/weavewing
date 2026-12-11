@@ -339,8 +339,10 @@ it("app-type-in-composer", async () => {
     await userEvent.type(editor, TYPED_TEXT);
     await expect.element(editor).toHaveTextContent(TYPED_TEXT);
   });
-  // The footer controls re-render for the first character only, not per keystroke.
-  expect(counted.components.ComposerControlsBar).toBe(1);
+  // A new draft starts with the shared empty model selection, so neither the footer controls
+  // nor the model picker re-render for the first character.
+  expect(counted.components.ComposerControlsBar).toBeUndefined();
+  expect(counted.components.ProviderModelPicker).toBeUndefined();
   // The first character creates the draft; with no branch mismatch to warn about, the chat
   // view around the composer does not render for it.
   expect(counted.components.ChatView).toBeUndefined();
