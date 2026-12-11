@@ -112,7 +112,7 @@ it("returns focus to the collapsed answer after Got it and to Got it after Reope
         answer={ask.answers[0]!}
         threadRef={threadRef}
         askedMessage={null}
-        onAsked={() => {}}
+        goTo={[]}
         onDiscuss={() => {}}
         discussInComposer={false}
       />
@@ -131,7 +131,8 @@ it("returns focus to the collapsed answer after Got it and to Got it after Reope
   expect(commands.update.mock.calls.map(([input]) => input.action)).toEqual(["close", "reopen"]);
 });
 
-it("opens what was asked, quote and comment included, from the card's Asked pill", async () => {
+it("opens what was asked from the card's Asked pill, and goes to the message from there", async () => {
+  const goToMessage = vi.fn();
   const at = "2026-11-01T12:00:00.000Z";
   const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
   const quote = serializeAssistantCitation({
@@ -162,7 +163,7 @@ it("opens what was asked, quote and comment included, from the card's Asked pill
       answer={ask.answers[0]!}
       threadRef={threadRef}
       askedMessage={{ text: quote }}
-      onAsked={() => {}}
+      goTo={[{ label: "Go to message", onSelect: goToMessage }]}
       onDiscuss={() => {}}
       discussInComposer={false}
     />,
@@ -171,4 +172,7 @@ it("opens what was asked, quote and comment included, from the card's Asked pill
   const popup = screen.getByRole("dialog");
   await expect.element(popup.getByText("The base adds no cost of its own.")).toBeVisible();
   await expect.element(popup.getByText("Is this written anyway?")).toBeVisible();
+  await popup.getByRole("button", { name: "Go to message" }).click();
+  expect(goToMessage).toHaveBeenCalledOnce();
+  await expect.element(popup).not.toBeInTheDocument();
 });

@@ -23,10 +23,18 @@ import { CircleHelpIcon, MessageCircleIcon, NotebookTextIcon } from "lucide-reac
 import { type ChangeEvent, type ReactNode, use } from "react";
 
 import { useComposerDraftStore, useComposerQuestionNoteImages } from "../../composerDraftStore";
-import { threadQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import {
+  threadQuestionDraft,
+  useThreadQuestionsWorkspace,
+  waitingCardsEnvironmentIdsAtom,
+} from "../../state/threadQuestions";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
-import { ContextChipShell } from "../contextChipParts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { TimelineRowCtx } from "../chat/timelineRowContext";
+import { ContextChipGoTo, ContextChipShell, type ContextChipGoToTarget } from "../contextChipParts";
+import { openWaitingTile } from "./openThreadQuestions";
+import { revealQuestionInChat } from "./questionReveal";
 import { NoteImageGlyphs, type NoteImage } from "./NoteImageGlyphs";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -158,6 +166,7 @@ function SentQuestionAnswerChip(props: {
   readonly sent: SentChip;
 }) {
   const { record, sent } = props;
+  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.questionId);
   const label = threadQuestionChipLabel(record, null);
   if (label === null || !isThreadQuestionRecord(record))
     return (
@@ -182,6 +191,7 @@ function SentQuestionAnswerChip(props: {
         copyMarkdown={sent.copyMarkdown}
         question={{ id: record.questionId, prompt: record.question }}
         subtitle={`${record.questionId} · ${discuss ? "discuss" : "sent answer"}`}
+        goTo={goTo}
       >
         <SentAnswerBody
           choice={discuss ? "" : record.choice}
@@ -197,6 +207,24 @@ function SentQuestionAnswerChip(props: {
       />
     </>
   );
+}
+
+/** Go to a question's card, where the thread shows question cards. */
+function useQuestionGoTo(
+  threadRef: ScopedThreadRef | null | undefined,
+  questionId: string,
+): ReadonlyArray<ContextChipGoToTarget> | undefined {
+  const enabledIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  if (!threadRef || !enabledIds.includes(threadRef.environmentId)) return undefined;
+  return [
+    {
+      label: `Go to ${questionId}`,
+      onSelect: () =>
+        revealQuestionInChat(scopedThreadKey(threadRef), questionId, () =>
+          openWaitingTile(threadRef),
+        ),
+    },
+  ];
 }
 
 function SentAnswerBody(props: {
@@ -233,6 +261,7 @@ function EditableQuestionAnswerChip(props: {
   const actions = use(ComposerContextActionsContext);
   const composerTarget = actions.composerTarget ?? threadRef;
   const noteImages = useComposerQuestionNoteImages(composerTarget, question.id);
+  const goTo = useQuestionGoTo(threadRef, question.id);
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
   const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
     toastManager.add({
@@ -309,6 +338,7 @@ function EditableQuestionAnswerChip(props: {
         onRetry={draft.retry}
         message={message}
         onRemove={() => removeQuestionAnswerFromComposer(composerTarget, question.id)}
+        goTo={goTo}
       >
         {question.options.length > 0 ? (
           <QuestionOptions
@@ -366,6 +396,7 @@ function QuestionChipPopover(props: {
   readonly onRetry?: (() => void) | undefined;
   readonly message?: string | null | undefined;
   readonly onRemove?: (() => void) | undefined;
+  readonly goTo?: ReadonlyArray<ContextChipGoToTarget> | undefined;
   readonly children: ReactNode;
 }) {
   const { question } = props;
@@ -408,6 +439,7 @@ function QuestionChipPopover(props: {
             </div>
           ) : null}
         </div>
+        <ContextChipGoTo targets={props.goTo} />
       </PopoverPopup>
     </Popover>
   );
@@ -441,6 +473,7 @@ function SentQuestionDiscussChip(props: {
   readonly sent: SentChip;
 }) {
   const { record } = props;
+  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.key);
   const hasNote = (record.note ?? "").trim() !== "";
   return (
     <QuestionChipPopover
@@ -453,6 +486,7 @@ function SentQuestionDiscussChip(props: {
       copyMarkdown={props.sent.copyMarkdown}
       question={{ id: record.ref, prompt: record.title }}
       subtitle={`${record.ref} · discuss`}
+      goTo={goTo}
     >
       <SentAnswerBody
         choice=""
@@ -481,6 +515,7 @@ function EditableQuestionDiscussChip(props: {
   const { record, threadRef, question } = props;
   const composerTarget = use(ComposerContextActionsContext).composerTarget ?? threadRef;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
+  const goTo = useQuestionGoTo(threadRef, question.id);
   const draft = useQuestionDraftEdits(threadRef, question, (id, reason) =>
     toastManager.add({
       type: "error",
@@ -516,6 +551,7 @@ function EditableQuestionDiscussChip(props: {
             : null
       }
       onRemove={() => removeWaitingItemDiscuss(composerTarget, "question", question.id)}
+      goTo={goTo}
     >
       <QuestionNoteField
         size="sm"

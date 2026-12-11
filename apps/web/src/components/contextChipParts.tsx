@@ -18,7 +18,8 @@ import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { middleTruncateAttachmentName } from "./composerInlineChip";
 import { PullRequestContextDetails } from "./PullRequestContextDetails";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "./ContextChip";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
+import { Button } from "./ui/button";
+import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
@@ -77,6 +78,8 @@ export function ContextChipPopover(props: {
   /** Marks the popup as the composer's own layer, for a popup with controls of its own. */
   composerLayer?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
+  /** Where the chip came from, each offered as a button that closes the popup and goes there. */
+  goTo?: ReadonlyArray<ContextChipGoToTarget> | undefined;
   children: ReactNode;
 }) {
   return (
@@ -107,8 +110,34 @@ export function ContextChipPopover(props: {
       >
         <PopoverTitle className="sr-only">{props.accessibleLabel}</PopoverTitle>
         {props.children}
+        <ContextChipGoTo targets={props.goTo} />
       </PopoverPopup>
     </Popover>
+  );
+}
+
+export interface ContextChipGoToTarget {
+  readonly label: string;
+  readonly onSelect: () => void;
+}
+
+/** A chip popup's buttons to its sources; each closes the popup, then reveals its source. */
+export function ContextChipGoTo(props: {
+  targets: ReadonlyArray<ContextChipGoToTarget> | undefined;
+}) {
+  if (!props.targets?.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap justify-end gap-1">
+      {props.targets.map((target) => (
+        <PopoverClose
+          key={target.label}
+          render={<Button size="xs" variant="outline" />}
+          onClick={target.onSelect}
+        >
+          {target.label}
+        </PopoverClose>
+      ))}
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@weave/contracts";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -16,6 +16,7 @@ import { render } from "../../../test/render";
 import { useComposerImageGroups } from "../chat/useComposerImageGroups";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { QuestionAnswerChip } from "./QuestionAnswerChip";
+import { subscribeQuestionReveal } from "./questionReveal";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-images"));
@@ -57,6 +58,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
   let revision = 1;
   return {
     ...(await original()),
+    waitingCardsEnvironmentIdsAtom: Atom.make(["env-1" as EnvironmentId]),
     useThreadQuestionsWorkspace: () => {
       const shown = useSyncExternalStore(saved.subscribe, () => saved.latest) ?? question;
       return {
@@ -268,4 +270,26 @@ it("shows an answer's note images as glyphs on its chip, not in the strip, and r
   expect(
     useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers[0]?.note,
   ).toBe("[Q1 image 2]");
+});
+
+it("goes from an answer chip's popup to its question card", async () => {
+  using _drafts = freshDrafts();
+  const reveal = vi.fn(() => true);
+  using _subscription = {
+    [Symbol.dispose]: subscribeQuestionReveal(scopedThreadKey(threadRef), reveal),
+  };
+  // router: false because the card and the chip never navigate.
+  await using screen = await render(
+    <>
+      <SavedQuestionCard />
+      <ComposerWithChips onExpandImage={() => {}} />
+    </>,
+    { router: false },
+  );
+  await userEvent.fill(screen.getByRole("textbox", { name: "Note for Q1" }), "A sidebar");
+  await userEvent.tab();
+  await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
+  await userEvent.click(screen.getByRole("button", { name: /Show and edit the answer$/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Go to Q1" }));
+  expect(reveal).toHaveBeenCalledWith("Q1", expect.any(Function));
 });

@@ -483,10 +483,11 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
 }
 
 function ComposerPageAnswerChip(props: { record: PageAnswerContextRecord }) {
-  const { editPageAnswer } = use(ComposerContextActionsContext);
+  const { editPageAnswer, threadRef } = use(ComposerContextActionsContext);
   return (
     <PageAnswerChip
       record={props.record}
+      threadRef={threadRef}
       onTextChange={
         editPageAnswer ? (text) => editPageAnswer(props.record.contextId, text) : undefined
       }

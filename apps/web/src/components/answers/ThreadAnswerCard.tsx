@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import ChatMarkdown from "../ChatMarkdown";
-import { ContextChipPopover } from "../contextChipParts";
+import { ContextChipPopover, type ContextChipGoToTarget } from "../contextChipParts";
 import { findRevealRef } from "../chat/markdownFindContext";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { useTallEnoughToFold } from "../chat/useTallEnoughToFold";
@@ -109,6 +109,7 @@ export function ThreadAnswerCard({
   answer,
   threadRef,
   askedMessage,
+  goTo,
   discussInComposer,
   onDiscuss,
   cwd,
@@ -118,7 +119,8 @@ export function ThreadAnswerCard({
   readonly threadRef: ScopedThreadRef;
   /** The message the question was asked in, when the thread has it loaded. */
   readonly askedMessage: AskedMessage | null;
-  readonly onAsked: () => void;
+  /** The asking message, then the item a follow-up is about. */
+  readonly goTo: ReadonlyArray<ContextChipGoToTarget>;
   readonly discussInComposer: boolean;
   readonly onDiscuss: (from: HTMLElement) => void;
   readonly cwd?: string;
@@ -227,6 +229,7 @@ export function ThreadAnswerCard({
           icon={<MessageSquareReplyIcon />}
           label={ask.about ? `Follow-up on ${ask.about.ref}` : "In your message"}
           accessibleLabel={`What you asked for ${ask.id}`}
+          goTo={goTo}
         >
           <div className="flex flex-col gap-2">
             <p className="text-xs text-muted-foreground">

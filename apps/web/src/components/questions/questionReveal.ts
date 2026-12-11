@@ -110,6 +110,8 @@ export function revealTaskInChat(threadKey: string, ref: string, openChecklist: 
 }
 
 export function parseAnswerReveal(target: string) {
+  if (target.startsWith("page:"))
+    return { kind: "page", id: target.slice("page:".length) } as const;
   if (target.startsWith("tracked-message:"))
     return { kind: "message", id: target.slice("tracked-message:".length) } as const;
   const answer = /^answer:(A[1-9][0-9]*):([1-9][0-9]*)$/.exec(target);
@@ -128,5 +130,12 @@ export function revealAnswerInChat(threadKey: string, id: string, revision: numb
 export function revealTrackedMessageInChat(threadKey: string, messageId: string) {
   requestQuestionReveal(threadKey, `tracked-message:${messageId}`, () =>
     toastManager.add({ type: "info", title: "This message is not in the loaded part of the chat" }),
+  );
+}
+
+/** Scrolls the thread's chat to the page shown with `html_render` whose attachment is `attachmentId`. */
+export function revealPageInChat(threadKey: string, attachmentId: string, title: string) {
+  requestQuestionReveal(threadKey, `page:${attachmentId}`, () =>
+    toastManager.add({ type: "info", title: `${title} is not in the loaded part of the chat` }),
   );
 }

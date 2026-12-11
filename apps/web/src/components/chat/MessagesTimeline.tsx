@@ -28,9 +28,12 @@ import {
   type RunAttemptId,
   type ServerProviderSkill,
   type RunId,
+  type ScopedThreadRef,
   ThreadId,
   type ThreadUserTurn,
+  type TrackedAsk,
 } from "@weave/contracts";
+import type { ContextChipGoToTarget } from "../contextChipParts";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@weave/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
@@ -130,7 +133,6 @@ import {
   parseAnswerReveal,
   revealQuestionInChat,
   revealTaskInChat,
-  revealTrackedMessageInChat,
   taskRevealRef,
 } from "../questions/questionReveal";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -142,6 +144,7 @@ import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/tracke
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
   revealInFlowRow,
+  revealItemReference,
   scrollQuestionReferenceIntoRow,
   useQuestionReferenceReveal,
 } from "./questionReferenceReveal";
@@ -1044,15 +1047,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       throughEntryId: answer?.kind === "message" ? answer.id : undefined,
       locate: (list) =>
         list.findIndex((row) =>
-          answer?.kind === "answer"
-            ? row.kind === "thread-answer" &&
-              row.answerRef.id === answer.id &&
-              row.answerRef.n === answer.n
-            : answer?.kind === "message"
-              ? row.kind === "message" && row.message.id === answer.id
-              : taskRef !== null
-                ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
-                : row.kind === "thread-questions" && row.questionIds.includes(target),
+          answer?.kind === "page"
+            ? row.kind === "html-render" && row.htmlRender.attachmentId === answer.id
+            : answer?.kind === "answer"
+              ? row.kind === "thread-answer" &&
+                row.answerRef.id === answer.id &&
+                row.answerRef.n === answer.n
+              : answer?.kind === "message"
+                ? row.kind === "message" && row.message.id === answer.id
+                : taskRef !== null
+                  ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
+                  : row.kind === "thread-questions" && row.questionIds.includes(target),
         ),
     });
   });
@@ -2040,6 +2045,22 @@ function ThreadTasksRow({ taskRefs }: { taskRefs: ReadonlyArray<string> }) {
   ) : null;
 }
 
+function aboutGoTo(
+  threadRef: ScopedThreadRef,
+  key: string,
+  about: NonNullable<TrackedAsk["about"]>,
+): ContextChipGoToTarget {
+  return {
+    label: `Go to ${about.ref}`,
+    onSelect: () =>
+      about.kind === "question"
+        ? revealQuestionInChat(key, about.ref, () => openWaitingTile(threadRef))
+        : revealTaskInChat(key, about.ref, () =>
+            useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),
+          ),
+  };
+}
+
 function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }) {
   const ctx = use(TimelineRowCtx);
   const { threadRef } = ctx;
@@ -2077,15 +2098,14 @@ function ThreadAnswerRow({ answerRef }: { answerRef: { id: string; n: number } }
         toggleAnswerDiscussion(threadRef, ask);
         if (!discuss) focusNearestComposer(from);
       }}
-      onAsked={() => {
-        if (ask.about?.kind === "question")
-          revealQuestionInChat(key, ask.about.ref, () => openWaitingTile(threadRef));
-        else if (ask.about?.kind === "task")
-          revealTaskInChat(key, ask.about.ref, () =>
-            useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef }),
-          );
-        else revealTrackedMessageInChat(key, ask.askedInMessageId);
-      }}
+      goTo={[
+        {
+          label: "Go to message",
+          onSelect: () =>
+            revealItemReference(threadRef, { label: ask.id, messageId: ask.askedInMessageId }),
+        },
+        ...(ask.about === undefined ? [] : [aboutGoTo(threadRef, key, ask.about)]),
+      ]}
     />
   );
 }

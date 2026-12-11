@@ -260,6 +260,7 @@ function UserMessageElementDetails({
 
 interface UserMessageContextRenderContext {
   environmentId: import("@weave/contracts").EnvironmentId;
+  threadRef: import("@weave/contracts").ScopedThreadRef | null;
   reference: ChatMarkdownContextReference;
   annotationImage: ChatImageAttachment | null;
   attachment: ChatImageAttachment | ChatFileAttachment | null;
@@ -302,7 +303,11 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "page-answer",
       render: (record, context) =>
         record.kind === "page-answer" ? (
-          <PageAnswerChip record={record} copyMarkdown={context.copyMarkdown} />
+          <PageAnswerChip
+            record={record}
+            copyMarkdown={context.copyMarkdown}
+            threadRef={context.threadRef ?? undefined}
+          />
         ) : null,
     },
     {
@@ -563,7 +568,7 @@ export function UserMessageContextReferenceChip(props: {
   onOpenFile: (file: ChatFileAttachment) => void;
   noteImages?: ReadonlyArray<ChatImageAttachment> | undefined;
 }) {
-  const { resolvedTheme, activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { resolvedTheme, activeThreadEnvironmentId, threadRef } = use(TimelineRowCtx);
   const copyMarkdown = formatComposerContextReference({
     kind: props.reference.kind,
     contextId: props.reference.contextId as ComposerContextId,
@@ -571,6 +576,7 @@ export function UserMessageContextReferenceChip(props: {
   });
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     environmentId: activeThreadEnvironmentId,
+    threadRef,
     reference: props.reference,
     annotationImage: props.annotationImage,
     attachment: props.attachment,
