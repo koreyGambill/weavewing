@@ -5,6 +5,7 @@ import {
   type TrackedAsk,
 } from "@weave/contracts";
 import { trackedAnswerPointers } from "@weave/client-runtime/state/waiting-item-references";
+import { trackedAskContextForMessage } from "@weave/shared/composerContextReferences";
 import { MessageSquareReplyIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { cn } from "../../lib/utils";
@@ -135,7 +136,12 @@ export function ThreadAnswerCard({
   const closed = latest && ask.state === "closed";
   const collapsible = !waiting && !discussing;
   const id = latest ? answerCardElementId(ask.id) : `${answerCardElementId(ask.id)}-${answer.n}`;
-  const question = markdownPlainText(ask.question) || "Tracked question";
+  // Asks titled before quotes were read stored a quote's raw link; the asking message retitles them.
+  const storedTitle =
+    askedMessage && ask.question.startsWith("[Assistant quote](")
+      ? trackedAskContextForMessage(askedMessage.text, askedMessage.context?.records ?? []).question
+      : ask.question;
+  const question = markdownPlainText(storedTitle) || "Tracked question";
   const label = `${ask.id}: ${question}`;
   const [status, variant]: [string, CardBadgeVariant] = !latest
     ? ["Replaced", "outline"]

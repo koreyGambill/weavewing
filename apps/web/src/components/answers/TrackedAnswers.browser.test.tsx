@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import { useState } from "react";
 import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -150,7 +150,8 @@ it("opens what was asked from the card's Asked pill, and goes to the message fro
   const ask: TrackedAsk = {
     id: "A1",
     state: "answered",
-    question: "Is this written anyway?",
+    // Titled from the raw quote link, as asks made of quotes were before their quotes were read.
+    question: "[Assistant quote](weave-citation://v1/environment/thread/reply?",
     askedInMessageId: MessageId.make("message"),
     createdAt: at,
     closedAt: null,
@@ -168,11 +169,17 @@ it("opens what was asked from the card's Asked pill, and goes to the message fro
       discussInComposer={false}
     />,
   );
-  await screen.getByRole("button", { name: "What you asked for A1. Show details" }).click();
-  const popup = screen.getByRole("dialog");
-  await expect.element(popup.getByText("The base adds no cost of its own.")).toBeVisible();
+  await expect.element(screen.getByText("Is this written anyway?")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("[Assistant");
+  await userEvent.click(
+    screen.getByRole("button", { name: "What you asked for A1. Show details" }),
+  );
+  const popup = page.getByRole("dialog");
+  await expect
+    .element(popup.getByRole("link", { name: /The base adds no cost of its own\./ }))
+    .toBeVisible();
   await expect.element(popup.getByText("Is this written anyway?")).toBeVisible();
-  await popup.getByRole("button", { name: "Go to message" }).click();
+  await userEvent.click(popup.getByRole("button", { name: "Go to message" }));
   expect(goToMessage).toHaveBeenCalledOnce();
   await expect.element(popup).not.toBeInTheDocument();
 });
