@@ -1,5 +1,7 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { withTurnOriginPrefix } from "./turnOriginText.ts";
-import type { TurnOrigin, ProviderInteractionMode } from "@weave/contracts";
+import type { TurnOrigin, ProviderInteractionMode, ThreadQuestionSnooze } from "@weave/contracts";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const WEAVE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
@@ -92,6 +94,8 @@ export interface WaitingContextItem {
   readonly state: "open" | "deferred" | "discussing";
   /** A discussing question that the user had deferred. */
   readonly deferred?: true | undefined;
+  /** How a deferred question the user snoozed comes back; absent, it waits for the user. */
+  readonly snooze?: Pick<ThreadQuestionSnooze, "wake" | "note"> | undefined;
   /** A question whose answer rides a user message that has not reached the agent yet. */
   readonly sent?: true | undefined;
 }
@@ -101,7 +105,7 @@ export interface WaitingContextChange {
   readonly kind: WaitingContextKind | "answer";
   readonly ref: string;
   readonly title: string;
-  readonly change: "withdrew" | "deferred" | "reopened" | "done" | "cancelled" | "closed";
+  readonly change: "withdrew" | "snoozed" | "reopened" | "done" | "cancelled" | "closed";
 }
 
 export interface WaitingContextOwedAnswer {
@@ -117,12 +121,36 @@ const capped = (entries: ReadonlyArray<string>, separator: string) =>
     ? entries.join(separator)
     : `${entries.slice(0, WAITING_CONTEXT_LIST_LIMIT).join(separator)}${separator}and ${entries.length - WAITING_CONTEXT_LIST_LIMIT} more`;
 
+const snoozeTime = (at: string) =>
+  Option.match(DateTime.make(at), {
+    onNone: () => at,
+    onSome: (time) => {
+      const iso = DateTime.formatIso(time);
+      return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+    },
+  });
+
+/** A snoozed question's condition, in the words the questions instructions use. */
+export const snoozeWords = (snooze: WaitingContextItem["snooze"]): string => {
+  const wake = snooze?.wake ?? { until: "reopened" as const };
+  const words =
+    wake.until === "turns"
+      ? `snoozed for ${wake.turns} ${wake.turns === 1 ? "turn" : "turns"}; leave it until it wakes`
+      : wake.until === "time"
+        ? `snoozed until ${snoozeTime(wake.at)}; leave it until it wakes`
+        : wake.until === "needed"
+          ? "snoozed until you need it; reopen it only when your work cannot go on without the answer"
+          : "snoozed until the user reopens it; leave it";
+  const note = snooze?.note?.trim() ?? "";
+  return note === "" ? words : `${words}; the user's note: ${JSON.stringify(note)}`;
+};
+
 const waitingEntry = (item: WaitingContextItem) => {
   const notes =
     item.kind === "question"
       ? [
           ...(item.state === "deferred" || item.deferred === true
-            ? ["deferred; reopen it if this task settles or describes it"]
+            ? [snoozeWords(item.snooze)]
             : []),
           ...(item.state === "discussing"
             ? [
@@ -143,7 +171,7 @@ const CHANGE_ORDER: ReadonlyArray<WaitingContextChange["change"]> = [
   "cancelled",
   "closed",
   "withdrew",
-  "deferred",
+  "snoozed",
   "reopened",
 ];
 

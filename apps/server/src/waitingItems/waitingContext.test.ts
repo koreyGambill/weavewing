@@ -37,7 +37,15 @@ describe("waitingContextInput", () => {
     const input = waitingContextInput({
       questions: [
         question("Q1"),
-        question("Q2", { state: "deferred", discussedInMessageId: MessageId.make("m") }),
+        question("Q2", {
+          state: "deferred",
+          discussedInMessageId: MessageId.make("m"),
+          snooze: {
+            wake: { until: "turns", turns: 3 },
+            note: "After the refactor.",
+            since: before,
+          },
+        }),
         question("Q3", { sentInMessageId: MessageId.make("m") }),
         question("Q4", { state: "answered" }),
       ],
@@ -51,7 +59,14 @@ describe("waitingContextInput", () => {
     });
     expect(input.waiting).toEqual([
       { kind: "question", ref: "Q1", title: "Question Q1?", state: "open" },
-      { kind: "question", ref: "Q2", title: "Question Q2?", state: "discussing", deferred: true },
+      {
+        kind: "question",
+        ref: "Q2",
+        title: "Question Q2?",
+        state: "discussing",
+        deferred: true,
+        snooze: { wake: { until: "turns", turns: 3 }, note: "After the refactor." },
+      },
       { kind: "question", ref: "Q3", title: "Question Q3?", state: "open", sent: true },
       { kind: "task", ref: "T1", title: "Task T1", state: "discussing" },
     ]);
@@ -62,6 +77,7 @@ describe("waitingContextInput", () => {
       questions: [
         question("Q1", { state: "withdrawn", userChangedAt: after }),
         question("Q2", { state: "deferred", userChangedAt: before }),
+        question("Q3", { state: "deferred", userChangedAt: after }),
       ],
       tasks: [
         task("T1", { state: "done", settledBy: "user", userChangedAt: after }),
@@ -73,6 +89,7 @@ describe("waitingContextInput", () => {
     });
     expect(input.changes.map(({ ref, change }) => `${change} ${ref}`)).toEqual([
       "withdrew Q1",
+      "snoozed Q3",
       "done T1",
       "cancelled T2",
     ]);

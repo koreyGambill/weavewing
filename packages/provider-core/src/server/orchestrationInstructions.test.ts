@@ -119,7 +119,7 @@ describe("Weave question instructions", () => {
           { kind: "task", ref: "T2", title: "Rotate the webhook secret", state: "discussing" },
         ],
       }),
-      `${prefix}Q1 Which database?; Q3 Flag name? (deferred; reopen it if this task settles or describes it); T2 Rotate the webhook secret (discussing)`,
+      `${prefix}Q1 Which database?; Q3 Flag name? (snoozed until the user reopens it; leave it); T2 Rotate the webhook secret (discussing)`,
     );
     assert.equal(
       weaveWaitingContext({
@@ -128,7 +128,29 @@ describe("Weave question instructions", () => {
           { kind: "question", ref: "Q4", title: "Region?", state: "discussing", deferred: true },
         ],
       }),
-      `${prefix}Q2 Cache size? (discussing; once you have replied, ask it again with replaces while the decision is still open); Q4 Region? (deferred; reopen it if this task settles or describes it; discussing; once you have replied, ask it again with replaces while the decision is still open)`,
+      `${prefix}Q2 Cache size? (discussing; once you have replied, ask it again with replaces while the decision is still open); Q4 Region? (snoozed until the user reopens it; leave it; discussing; once you have replied, ask it again with replaces while the decision is still open)`,
+    );
+    const snoozed = (
+      snooze: NonNullable<Parameters<typeof weaveWaitingContext>[0]["waiting"]>[number]["snooze"],
+    ) =>
+      weaveWaitingContext({
+        waiting: [{ kind: "question", ref: "Q5", title: "Retry POST?", state: "deferred", snooze }],
+      });
+    assert.equal(
+      snoozed({ wake: { until: "turns", turns: 5 } }),
+      `${prefix}Q5 Retry POST? (snoozed for 5 turns; leave it until it wakes)`,
+    );
+    assert.equal(
+      snoozed({ wake: { until: "time", at: "2026-12-10T14:00:00.000Z" } }),
+      `${prefix}Q5 Retry POST? (snoozed until 2026-12-10 14:00 UTC; leave it until it wakes)`,
+    );
+    assert.equal(
+      snoozed({ wake: { until: "needed" }, note: "When you touch createOrder." }),
+      `${prefix}Q5 Retry POST? (snoozed until you need it; reopen it only when your work cannot go on without the answer; the user's note: "When you touch createOrder.")`,
+    );
+    assert.equal(
+      snoozed({ wake: { until: "reopened" } }),
+      `${prefix}Q5 Retry POST? (snoozed until the user reopens it; leave it)`,
     );
     // A message already carries the answer, so the question no longer waits on the user.
     assert.equal(

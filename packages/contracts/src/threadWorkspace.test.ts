@@ -128,3 +128,49 @@ describe("design groups", () => {
     });
   });
 });
+
+describe("snoozed questions", () => {
+  const snoozed = {
+    ...question,
+    state: "deferred",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    snooze: {
+      wake: { until: "time", at: "2026-12-10T14:00:00.000Z" },
+      note: "After the release.",
+      since: "2026-12-10T10:00:00.000Z",
+    },
+  };
+  // The question schema as clients built before snoozes declare it.
+  const decodeOlderQuestion = Schema.decodeUnknownSync(
+    ThreadQuestion.mapFields(({ snooze: _snooze, ...fields }) => fields),
+  );
+
+  it("reads a deferred question stored before snoozes as one with no wake condition", () => {
+    const { snooze: _snooze, ...stored } = snoozed;
+    expect(decodeQuestion(stored)).toMatchObject({ state: "deferred" });
+    expect(decodeQuestion(stored).snooze).toBeUndefined();
+  });
+
+  it("keeps each wake condition, and lets an older client see a plain deferred question", () => {
+    for (const wake of [
+      { until: "reopened" },
+      { until: "turns", turns: 5 },
+      { until: "time", at: "2026-12-10T14:00:00.000Z" },
+      { until: "needed" },
+    ])
+      expect(
+        decodeQuestion({ ...snoozed, snooze: { ...snoozed.snooze, wake } }).snooze?.wake,
+      ).toEqual(wake);
+    expect(() =>
+      decodeQuestion({
+        ...snoozed,
+        snooze: { ...snoozed.snooze, wake: { until: "turns", turns: 0 } },
+      }),
+    ).toThrow();
+    const older = decodeOlderQuestion(snoozed);
+    expect(older.state).toBe("deferred");
+    expect(older).not.toHaveProperty("snooze");
+  });
+});

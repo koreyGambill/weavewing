@@ -1,7 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ArtifactQuestion, ArtifactAnswer } from "./artifactQuestions.ts";
-import { IsoDateTime, MessageId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  MessageId,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { TrackedAsk } from "./trackedAnswers.ts";
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -149,6 +155,37 @@ export const ThreadDesignGroup = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type ThreadDesignGroup = typeof ThreadDesignGroup.Type;
+/** The most turns a snooze can wait for. */
+export const THREAD_QUESTION_SNOOZE_MAX_TURNS = 99;
+/** The longest note the user can leave the agent on a snooze. */
+export const THREAD_QUESTION_SNOOZE_NOTE_MAX_LENGTH = 280;
+/**
+ * When a snoozed question comes back: `reopened` only when the user reopens it, `turns` after that
+ * many more of the thread's turns complete, `time` at or after `at`, and `needed` when the agent
+ * reopens it because its work cannot go on without the answer.
+ */
+export const ThreadQuestionSnoozeWake = Schema.Union([
+  Schema.Struct({ until: Schema.Literal("reopened") }),
+  Schema.Struct({
+    until: Schema.Literal("turns"),
+    turns: PositiveInt.check(Schema.isLessThanOrEqualTo(THREAD_QUESTION_SNOOZE_MAX_TURNS)),
+  }),
+  Schema.Struct({ until: Schema.Literal("time"), at: IsoDateTime }),
+  Schema.Struct({ until: Schema.Literal("needed") }),
+]);
+export type ThreadQuestionSnoozeWake = typeof ThreadQuestionSnoozeWake.Type;
+const ThreadQuestionSnoozeNote = Schema.String.check(
+  Schema.isMaxLength(THREAD_QUESTION_SNOOZE_NOTE_MAX_LENGTH),
+);
+/** What the user asked for when they snoozed a deferred question. */
+export const ThreadQuestionSnooze = Schema.Struct({
+  wake: ThreadQuestionSnoozeWake,
+  /** The user's line telling the agent when to bring it back. */
+  note: Schema.optional(ThreadQuestionSnoozeNote),
+  /** When the user snoozed it; turns count from here. */
+  since: IsoDateTime,
+});
+export type ThreadQuestionSnooze = typeof ThreadQuestionSnooze.Type;
 export const ThreadQuestion = Schema.Struct({
   ...ArtifactQuestion.fields,
   kind: Schema.optional(ThreadQuestionKind),
@@ -175,6 +212,11 @@ export const ThreadQuestion = Schema.Struct({
   discussedInMessageId: Schema.optional(MessageId),
   /** The user message an agent recorded this answer from; cleared when the question reopens. */
   settledFromMessageId: Schema.optional(MessageId),
+  /**
+   * How a deferred question the user snoozed comes back. Absent on a plain deferral, which waits
+   * for the user to reopen it; a client that does not know it shows a deferred question.
+   */
+  snooze: Schema.optional(ThreadQuestionSnooze),
 });
 export type ThreadQuestion = typeof ThreadQuestion.Type;
 /** A note the user sent about a question with a message, from its Discuss reference or comment. */
@@ -373,6 +415,13 @@ export const ThreadQuestionUpdateInput = Schema.Struct({
     Schema.Struct({
       chosenOptionIds: Schema.optional(ArtifactAnswer.fields.chosenOptionIds),
       notes: Schema.optional(Schema.String),
+    }),
+  ),
+  /** With `deferred` from the user: when it comes back, and a note for the agent. */
+  snooze: Schema.optional(
+    Schema.Struct({
+      wake: ThreadQuestionSnoozeWake,
+      note: Schema.optional(ThreadQuestionSnoozeNote),
     }),
   ),
 });

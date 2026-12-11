@@ -16,6 +16,7 @@ import * as ThreadTimeline from "../threadInsights/ThreadTimeline.ts";
 import * as InstructionFootprints from "../threadInsights/InstructionFootprints.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
+import * as QuestionSnoozeWaker from "../threadWorkspace/QuestionSnoozeWaker.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -550,6 +551,9 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerThreadManagementProvided)),
   ),
   layerThreadWorkspaceProvided,
+  QuestionSnoozeWaker.layer.pipe(
+    Layer.provide(Layer.merge(layerThreadWorkspaceProvided, layerOrchestratorProvided)),
+  ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),

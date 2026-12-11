@@ -90,6 +90,11 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
                     question("Q2", {
                       state: "deferred",
                       discussedInMessageId: MessageId.make("discuss"),
+                      snooze: {
+                        wake: { until: "needed" },
+                        note: "Before billing.",
+                        since: "2026-01-02T00:00:00.000Z",
+                      },
                     }),
                     question("Q3", {
                       state: "answered",
@@ -205,6 +210,8 @@ it.effect("lists the calling thread's questions without the user's unsent drafts
         {
           id: "Q2",
           state: "deferred",
+          snoozed:
+            'snoozed until you need it; reopen it only when your work cannot go on without the answer; the user\'s note: "Before billing."',
           discussing: true,
           prompt: "Question Q2?",
           options,

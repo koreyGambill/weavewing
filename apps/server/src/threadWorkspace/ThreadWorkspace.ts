@@ -99,6 +99,14 @@ import {
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import {
+  dueSnoozedQuestionIds,
+  hasTurnSnooze,
+  nextTimedWakeMs,
+  snoozeOf,
+  withoutSnooze,
+  wokenQuestion,
+} from "./questionSnooze.ts";
+import {
   addTrackedAsk,
   appendTrackedAnswer,
   invalidAsk,
@@ -200,6 +208,25 @@ export class ThreadWorkspace extends Context.Service<
     readonly questionDraft: (
       input: ThreadQuestionDraftInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    /**
+     * Reopens the thread's snoozed questions whose time has come or whose turns have completed,
+     * so they wait on the user again. Returns the ids it reopened.
+     */
+    readonly wakeSnoozedQuestions: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<string>, ThreadWorkspaceError>;
+    /**
+     * When each stored thread's earliest timed snooze is due, in epoch ms, for threads that hold
+     * one. Unreadable workspaces are skipped.
+     */
+    readonly timedSnoozeWakes: Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly atMs: number }>,
+      ThreadWorkspaceError
+    >;
+    /** When one thread's earliest timed snooze is due, in epoch ms, or null for none. */
+    readonly timedSnoozeWake: (
+      threadId: ThreadId,
+    ) => Effect.Effect<number | null, ThreadWorkspaceError>;
     /**
      * The thread's open and deferred questions, or every question with `all`, newest last and
      * at most `THREAD_QUESTION_LIST_LIMIT` of them; `more` counts the older ones left out.
@@ -979,6 +1006,11 @@ const make = Effect.gen(function* () {
   ) {
     return yield* commit(current, { ...current, questions }, current.revision);
   });
+  const timedSnoozeWake = Effect.fn("ThreadWorkspace.timedSnoozeWake")(function* (
+    threadId: ThreadId,
+  ) {
+    return nextTimedWakeMs((yield* load(threadId)).questions);
+  }, lock.withPermit);
   const findQuestion = (workspace: Workspace, id: string) => {
     const index = workspace.questions.findIndex((question) => question.id === id);
     return index < 0
@@ -1905,7 +1937,13 @@ const make = Effect.gen(function* () {
             return yield* invalid(
               `${question.id} is ${question.state}; only an open question can be deferred.`,
             );
-          next = { ...question, state: "deferred" };
+          if (input.snooze !== undefined && by !== "user")
+            return yield* invalid("Only the user snoozes a question.");
+          next = {
+            ...question,
+            state: "deferred",
+            ...(input.snooze === undefined ? {} : { snooze: snoozeOf(input.snooze, now) }),
+          };
           break;
         case "withdrawn":
           if (!isWaiting(question))
@@ -1943,7 +1981,11 @@ const make = Effect.gen(function* () {
           break;
         }
       }
-      const { userChangedAt: _reported, discussedInMessageId: previous, ...changed } = next;
+      const {
+        userChangedAt: _reported,
+        discussedInMessageId: previous,
+        ...changed
+      } = input.state === "deferred" ? next : withoutSnooze(next);
       // The agent reopening the user's answer is answering back, so the answer's message starts
       // a discussion; any other reopening, and every change of the user's own, ends one.
       // A defer keeps a discussion; an answer or withdrawal closes the question and ends it.
@@ -1991,6 +2033,43 @@ const make = Effect.gen(function* () {
       }
       return yield* commitQuestions(current, questions);
     }, lock.withPermit),
+    wakeSnoozedQuestions: Effect.fn("ThreadWorkspace.wakeSnoozedQuestions")(function* (threadId) {
+      const current = yield* read(threadId);
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const runs = hasTurnSnooze(current.questions)
+        ? (yield* orchestrator.getThreadRecords(threadId, ["runs"]).pipe(Effect.mapError(storage)))
+            .runs
+        : [];
+      const due = dueSnoozedQuestionIds(current.questions, runs, nowMs);
+      if (due.size === 0) return [];
+      yield* commitQuestions(
+        current,
+        current.questions.map((question) =>
+          due.has(question.id) ? wokenQuestion(question) : question,
+        ),
+      );
+      return [...due];
+    }, lock.withPermit),
+    timedSnoozeWakes: storedWorkspaces("skip").pipe(
+      Effect.flatMap((stored) =>
+        Effect.forEach(
+          stored.filter((entry) => entry.hasWaitingSources),
+          ({ threadId }) =>
+            timedSnoozeWake(threadId).pipe(
+              Effect.map((atMs) => (atMs === null ? [] : [{ threadId, atMs }])),
+              Effect.catch((cause) =>
+                Effect.logWarning("Skipped a thread workspace's snoozes.", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as([])),
+              ),
+            ),
+        ),
+      ),
+      Effect.map((entries) => entries.flat()),
+      Effect.withSpan("ThreadWorkspace.timedSnoozeWakes"),
+    ),
+    timedSnoozeWake,
     artifactRead: Effect.fn("ThreadWorkspace.artifactRead")(function* (input) {
       const workspace = yield* read(input.threadId);
       const artifact = workspace.artifacts.find((entry) => entry.id === input.id);

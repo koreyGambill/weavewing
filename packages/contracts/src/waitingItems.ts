@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, RetiredKey, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
+  ThreadQuestionSnoozeWake,
   threadQuestionTitle,
   type ListItem,
   type ThreadDesignGroup,
@@ -43,6 +44,8 @@ export const WaitingItemSummary = Schema.Struct({
   sent: Schema.optional(Schema.Literal(true)),
   /** Question only: discussed after the user deferred it, so the agent hears both. */
   deferred: Schema.optional(Schema.Literal(true)),
+  /** Question only: when a deferred question the user snoozed comes back. */
+  snooze: Schema.optional(ThreadQuestionSnoozeWake),
   /** When the user last deferred, dismissed or reopened it. */
   userChangedAt: Schema.optional(IsoDateTime),
   /** When the agent asked it. Absent from older servers. */
@@ -210,6 +213,7 @@ const sameItem = (a: WaitingItemSummary, b: WaitingItemSummary) =>
   a.settledBy === b.settledBy &&
   a.sent === b.sent &&
   a.deferred === b.deferred &&
+  JSON.stringify(a.snooze) === JSON.stringify(b.snooze) &&
   a.userChangedAt === b.userChangedAt &&
   a.since === b.since &&
   a.group === b.group &&
@@ -267,6 +271,9 @@ export const questionWaitingItems = (workspace: {
           ...(question.sentInMessageId ? { sent: true as const } : {}),
           ...(question.discussedInMessageId && question.state === "deferred"
             ? { deferred: true as const }
+            : {}),
+          ...(question.state === "deferred" && question.snooze
+            ? { snooze: question.snooze.wake }
             : {}),
         },
       ];

@@ -37,6 +37,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
@@ -44,6 +45,8 @@ import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as Workspaces from "./ThreadWorkspace.ts";
+import * as QuestionSnoozeWaker from "./QuestionSnoozeWaker.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
 import fixture from "./testdata/legacy-workspace.json" with { type: "json" };
 
 const threadId = ThreadId.make("thread-test");
@@ -3148,5 +3151,136 @@ it.effect("numbers a new design group above every group a question names", () =>
       choices: [designChoice("What shows first?")],
     });
     expect(next.groupId).toBe("G5");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const snooze = (
+  service: Workspaces.ThreadWorkspace["Service"],
+  wake: NonNullable<
+    Parameters<Workspaces.ThreadWorkspace["Service"]["questionUpdate"]>[0]["snooze"]
+  >["wake"],
+  id = "Q1",
+  note?: string,
+) =>
+  service.questionUpdate(
+    { threadId, id, state: "deferred", snooze: { wake, ...(note === undefined ? {} : { note }) } },
+    "user",
+  );
+/** Starts the snooze waker against `service`, as the server does, with its own scheduler. */
+const startWaker = (
+  h: Effect.Success<ReturnType<typeof harness>>,
+  service: Workspaces.ThreadWorkspace["Service"],
+) =>
+  Layer.build(
+    QuestionSnoozeWaker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Workspaces.ThreadWorkspace, service),
+          h.dependencies,
+          Scheduler.layer,
+        ),
+      ),
+    ),
+  );
+
+it.effect("stores a user's snooze with its note and clears it once the question reopens", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "A?" }, { prompt: "B?" }] });
+    const snoozed = yield* snooze(
+      h.writes,
+      { until: "needed" },
+      "Q1",
+      "  Before you touch billing.  ",
+    );
+    expect(snoozed.questions[0]).toMatchObject({
+      state: "deferred",
+      snooze: {
+        wake: { until: "needed" },
+        note: "Before you touch billing.",
+        since: expect.any(String),
+      },
+    });
+    expect((yield* h.mirrored())[0]).toMatchObject({
+      state: "deferred",
+      snooze: { until: "needed" },
+    });
+    expect(
+      (yield* Effect.flip(
+        h.writes.questionUpdate(
+          { threadId, id: "Q2", state: "deferred", snooze: { wake: { until: "reopened" } } },
+          "agent",
+        ),
+      )).message,
+    ).toBe("Only the user snoozes a question.");
+    // A draft written from another device, such as a phone that knows nothing of snoozes, keeps it.
+    const drafted = yield* h.writes.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "Leaning to yes" } },
+    });
+    expect(drafted.questions[0]).toMatchObject({
+      state: "deferred",
+      snooze: { wake: { until: "needed" }, note: "Before you touch billing." },
+    });
+    // The agent reopening a question snoozed until it is needed brings it back to the user.
+    const reopened = yield* h.writes.questionUpdate({ threadId, id: "Q1", state: "open" }, "agent");
+    expect(reopened.questions[0]?.state).toBe("open");
+    expect(reopened.questions[0]?.snooze).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "wakes a question snoozed for turns once that many turns completed after the snooze",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Flag name?" }] });
+      const later = DateTime.add(at, { minutes: 1 });
+      // A turn that completed before the snooze, and one that failed after it, do not count.
+      h.threadRuns.push(threadRun("before", "m0", "completed", { completedAt: at }));
+      yield* TestClock.setTime(DateTime.toEpochMillis(at));
+      yield* snooze(h.writes, { until: "turns", turns: 2 });
+      h.threadRuns.push(threadRun("failed", "m1", "failed", { completedAt: later }));
+      h.threadRuns.push(threadRun("first", "m2", "completed", { completedAt: later }));
+      expect(yield* h.writes.wakeSnoozedQuestions(threadId)).toEqual([]);
+      yield* h.mirrored();
+      yield* startWaker(h, h.writes);
+      yield* Queue.clear(h.changed);
+      h.threadRuns.push(threadRun("second", "m3", "completed", { completedAt: later }));
+      yield* Queue.offer(h.domainEvents, {
+        type: "run.updated",
+        threadId,
+        payload: h.threadRuns.at(-1),
+      } as unknown as OrchestrationV2DomainEvent);
+      yield* Queue.take(h.changed);
+      const [woken] = (yield* h.service.get({ threadId })).questions;
+      expect(woken?.state).toBe("open");
+      expect(woken?.snooze).toBeUndefined();
+      expect(woken?.userChangedAt).toBeUndefined();
+      expect((yield* h.mirrored())[0]).toMatchObject({ state: "open" });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("wakes a timed snooze that fell due while the server was down, and no other", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "A?" }, { prompt: "B?" }] });
+    yield* snooze(h.writes, { until: "time", at: "1970-01-01T01:00:00.000Z" });
+    yield* snooze(h.writes, { until: "time", at: "1970-01-01T03:00:00.000Z" }, "Q2");
+    yield* TestClock.adjust("2 hours");
+    // The restarted server reads the workspace from disk and starts its waker.
+    const restarted = Context.get(
+      yield* Layer.build(Workspaces.layer.pipe(Layer.provide(h.dependencies))),
+      Workspaces.ThreadWorkspace,
+    );
+    const changed = yield* Queue.unbounded<ThreadId>();
+    yield* Stream.runForEach(restarted.changes, (id) => Queue.offer(changed, id)).pipe(
+      Effect.forkScoped,
+    );
+    yield* startWaker(h, restarted);
+    expect(yield* Queue.take(changed)).toBe(threadId);
+    expect(
+      (yield* restarted.get({ threadId })).questions.map((question) => question.state),
+    ).toEqual(["open", "deferred"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -17,11 +17,20 @@ const after = (at: string | undefined, sinceMs: number | null) => {
 
 const questionWaiting = (question: ThreadQuestion): ReadonlyArray<WaitingContextItem> => {
   if (question.state !== "open" && question.state !== "deferred") return [];
+  const snooze = question.state === "deferred" ? question.snooze : undefined;
   const line = {
     kind: "question" as const,
     ref: question.id,
     title: threadQuestionTitle(question.prompt),
     ...(question.sentInMessageId === undefined ? {} : { sent: true as const }),
+    ...(snooze === undefined
+      ? {}
+      : {
+          snooze: {
+            wake: snooze.wake,
+            ...(snooze.note === undefined ? {} : { note: snooze.note }),
+          },
+        }),
   };
   return question.discussedInMessageId === undefined
     ? [{ ...line, state: question.state }]
@@ -36,7 +45,7 @@ const questionWaiting = (question: ThreadQuestion): ReadonlyArray<WaitingContext
 
 const QUESTION_CHANGE: Partial<Record<ThreadQuestion["state"], WaitingContextChange["change"]>> = {
   withdrawn: "withdrew",
-  deferred: "deferred",
+  deferred: "snoozed",
   open: "reopened",
 };
 const TASK_CHANGE: Partial<Record<ListItem["state"], WaitingContextChange["change"]>> = {

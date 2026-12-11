@@ -3,6 +3,7 @@ import {
   type ThreadQuestion,
   type ThreadWorkspaceError,
 } from "@weave/contracts";
+import { snoozeWords } from "@weave/provider-core/server/orchestrationInstructions";
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -28,6 +29,7 @@ const callerThreadId = McpInvocationContext.McpInvocationContext.pipe(
 const listed = (question: ThreadQuestion): ListedQuestion => ({
   id: question.id,
   state: question.state,
+  ...(question.state === "deferred" ? { snoozed: snoozeWords(question.snooze) } : {}),
   ...((question.state === "open" || question.state === "deferred") &&
   question.discussedInMessageId !== undefined
     ? { discussing: true as const }

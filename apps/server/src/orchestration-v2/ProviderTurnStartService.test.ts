@@ -2585,7 +2585,7 @@ effectIt.effect.each([
     if (input.expected)
       expect(text).toBe(
         withInlineContext(
-          `${WAITING_PREFIX}Q1 Q1 prompt?; Q2 Q2 prompt? (deferred; reopen it if this task settles or describes it); T1 T1 task`,
+          `${WAITING_PREFIX}Q1 Q1 prompt?; Q2 Q2 prompt? (snoozed until the user reopens it; leave it); T1 T1 task`,
           "My own prompt",
         ),
       );
@@ -2911,7 +2911,7 @@ effectIt.effect("marks what the user is discussing, keeping the question reminde
     // A deferred question the user is discussing keeps its deferred note beside the reminder.
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       withInlineContext(
-        `${WAITING_PREFIX}Q1 Q1 prompt? (discussing; once you have replied, ask it again with replaces while the decision is still open); Q2 Q2 prompt? (deferred; reopen it if this task settles or describes it; discussing; once you have replied, ask it again with replaces while the decision is still open); T1 T1 task (discussing)`,
+        `${WAITING_PREFIX}Q1 Q1 prompt? (discussing; once you have replied, ask it again with replaces while the decision is still open); Q2 Q2 prompt? (snoozed until the user reopens it; leave it; discussing; once you have replied, ask it again with replaces while the decision is still open); T1 T1 task (discussing)`,
         "My own prompt",
       ),
     );
@@ -2980,7 +2980,7 @@ effectIt.effect("tells the agent what the user changed since the previous user m
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       withInlineContext(
-        `Since your last message the user marked T2 done; withdrew Q3 (Q3 prompt?); deferred Q4.\n${WAITING_PREFIX}Q1 Q1 prompt?; Q4 Q4 prompt? (deferred; reopen it if this task settles or describes it)`,
+        `Since your last message the user marked T2 done; withdrew Q3 (Q3 prompt?); snoozed Q4.\n${WAITING_PREFIX}Q1 Q1 prompt?; Q4 Q4 prompt? (snoozed until the user reopens it; leave it)`,
         "My own prompt",
       ),
     );

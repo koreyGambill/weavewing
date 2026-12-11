@@ -18,6 +18,8 @@ import { ThreadWorkspace } from "../../../threadWorkspace/ThreadWorkspace.ts";
 const ListedQuestion = Schema.Struct({
   id: Schema.String,
   state: ThreadQuestionState,
+  /** A deferred question's snooze in words: until when, and what to do meanwhile. */
+  snoozed: Schema.optional(Schema.String),
   discussing: Schema.optional(Schema.Literal(true)),
   kind: Schema.optional(ThreadQuestionKind),
   prompt: Schema.String,
