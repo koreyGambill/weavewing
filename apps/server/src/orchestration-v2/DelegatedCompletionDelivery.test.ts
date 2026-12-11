@@ -5541,8 +5541,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           const followup = childTasks.find((task) => task.id === followupTaskId);
           assert.equal(followup?.status, "completed");
-          // The wake that ends the task keeps the child's earlier report ahead of its own.
-          assert.equal(followup?.result, "INTERIM\n\nFINAL CHECK-OK");
+          // The wake that ends the task reports alone; the earlier interim line is not prepended.
+          assert.equal(followup?.result, "FINAL CHECK-OK");
         }),
     );
 
@@ -7833,7 +7833,12 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         yield* sink.write({ events: [blockerEvent(true)] });
         yield* sink.write({
           events: [
-            message("report", blocked.run.id, "assistant", "The real report."),
+            message(
+              "report",
+              blocked.run.id,
+              "assistant",
+              "The gate is running; I will push when it passes.",
+            ),
             ended(blocked),
           ],
         });
@@ -7848,7 +7853,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           "running",
         );
 
-        // The finishing work wakes the child once more; that wake ends with only a note or a reaction.
+        // The finishing work wakes the child once more; that wake ends with its final report or a bare reaction.
         const wakeMessageId = MessageId.make(`message:late-settle-${key}-wake`);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -7871,7 +7876,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           (row) => row.userMessageId === wakeMessageId,
         )!;
         assert.equal(wakeRun.delegatedTaskId, blocked.task.id);
-        const wakeText = blocker === "a background command" ? "[quiet]" : "Nothing new.";
+        const wakeText = blocker === "a background command" ? "[quiet]" : "Both fixes are pushed.";
         yield* sink.write({
           events: [
             message("wake-reply", wakeRun.id, "assistant", wakeText),
@@ -7900,8 +7905,8 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         assert.equal(
           finished?.result,
           blocker === "a background command"
-            ? "The real report."
-            : "The real report.\n\nNothing new.",
+            ? "The gate is running; I will push when it passes."
+            : "Both fixes are pushed.",
         );
         assert.notEqual(finished?.completionDelivery?.state, "disposed");
       }),

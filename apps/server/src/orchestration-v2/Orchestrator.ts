@@ -17181,25 +17181,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
   );
 
-  // A task can end on a wake after its report, such as background work finishing; the wake's
-  // note or bare reaction would otherwise replace the report its parent is owed.
+  // A task can end on a wake after its report, such as background work finishing. A wake that
+  // writes no report, such as a bare reaction, falls back to the latest earlier one; the parent
+  // gets one message, never an interim status joined to a later report.
   const withEarlierTaskReport = Effect.fn("Orchestrator.withEarlierTaskReport")(function* (
     child: ProjectionRecords<"runs" | "messages" | "providerTurns">,
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
     resultRun: OrchestrationV2Run,
   ) {
     const latest = subagentResultForRun(projection, resultRun);
-    const inputs = child.messages.filter(
-      (message) => message.runId === resultRun.id && message.role === "user",
-    );
-    const woke =
-      resultRun.restartContinuationOfRunId === undefined &&
-      inputs.length > 0 &&
-      inputs.every(
-        (message) =>
-          message.notification !== undefined || message.delegatedCompletion !== undefined,
-      );
-    if (latest.messageId !== null && !woke) return latest;
+    if (latest.messageId !== null) return latest;
     const monitorRunIds = new Set(
       child.messages
         .filter((message) => message.notification?.source.kind === "monitor")
@@ -17236,10 +17227,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .map((run) => subagentResultForRun({ ...records, providerTurns: [] }, run))
       .find((candidate) => candidate.messageId !== null);
     if (report === undefined) return latest;
-    const body =
-      latest.messageId === null
-        ? report.text
-        : `${report.text}\n\n${subagentResultForRun({ ...projection, providerTurns: [] }, resultRun).text}`;
     const executedModel = latestProviderTurnForAttempt(
       projection.providerTurns,
       resultRun.activeAttemptId,
@@ -17248,8 +17235,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...latest,
       text:
         executedModel === undefined
-          ? body
-          : withExecutedModelNote(body, resultRun.modelSelection.model, executedModel),
+          ? report.text
+          : withExecutedModelNote(report.text, resultRun.modelSelection.model, executedModel),
     };
   });
 
