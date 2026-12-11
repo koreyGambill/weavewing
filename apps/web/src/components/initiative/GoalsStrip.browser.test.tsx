@@ -768,7 +768,7 @@ it.effect("shows who last confirmed each goal and confirms a stale one from its 
 );
 
 it.effect(
-  "offers to close once every linked ticket is done, until Not yet, a new link or a reopen",
+  "offers to close once every ticket and goal is done, until Not yet, a new link or a reopen",
   () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.acquireDisposable(setup({ tickets: true }));
@@ -782,6 +782,11 @@ it.effect(
       fixture.doneTickets.add("BW-2");
       yield* fixture.bump;
       yield* Effect.promise(async () => {
+        const reads = fixture.ticketStates.mock.calls.length;
+        await expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(reads);
+        expect(page.getByText(/Close this initiative\?/).query()).toBeNull();
+        await goalAction("First goal", "Mark done");
+        await goalAction("Other goal", "Drop");
         const banner = page.getByRole("status").filter({ hasText: "Close this initiative?" });
         await expect
           .element(banner.getByText("All 2 linked tickets are done. Close this initiative?"))

@@ -21,6 +21,7 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { TrackerLink, TrackerLinks } from "./GoalRows";
+import { InitiativeBlock } from "./InitiativeBlock";
 import { useGoalMutation } from "./state";
 
 const isTrackerLink = Schema.is(GroupTrackerLinkInput);
@@ -43,20 +44,23 @@ export function InitiativeTrackerLinks({
   const { trackerLinks, id: groupId } = initiative;
   if (!mutation.allowed && !trackerLinks.length) return null;
   return (
-    <section className="space-y-2" aria-label="Tracker links">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="font-medium">Tracker links</h2>
-        {mutation.allowed && (
+    <InitiativeBlock
+      title="Tracker links"
+      count={trackerLinks.length}
+      className="order-6"
+      action={
+        mutation.allowed && (
           <Button
-            size="sm"
+            size="xs"
             variant="outline"
             disabled={trackerLinks.length >= MAX_GROUP_TRACKER_LINKS}
             onClick={() => setAdding(true)}
           >
             Add tracker link
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
       {mutation.allowed ? (
         <ul className="space-y-1">
           {trackerLinks.map((link) => (
@@ -93,7 +97,7 @@ export function InitiativeTrackerLinks({
           onClose={() => setAdding(false)}
         />
       )}
-    </section>
+    </InitiativeBlock>
   );
 }
 

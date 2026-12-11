@@ -10,7 +10,7 @@ import {
   MoreHorizontalIcon,
   PlusIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState } from "react";
 import { isElectron } from "../../env";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
@@ -41,6 +41,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
 import { GoalEditor, ThreadLink } from "./GoalRows";
 import { GoalList } from "./GoalsStrip";
+import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { goalLinkedThreads, initiativeGoals } from "./goals";
@@ -135,38 +136,6 @@ export function InitiativePage({
         </>
       )}
     </SidebarInset>
-  );
-}
-
-function Block({
-  title,
-  count,
-  action,
-  className,
-  children,
-}: {
-  title: string;
-  count?: number | undefined;
-  action?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section
-      aria-labelledby={id}
-      className={cn("border-b border-border px-4 py-3 @3xl/initiative:order-none", className)}
-    >
-      <div className="mb-1.5 flex min-h-6 items-center gap-1.5 text-xs font-semibold">
-        <h2 id={id}>{title}</h2>
-        {count !== undefined && (
-          <span className="font-medium text-muted-foreground tabular-nums">{count}</span>
-        )}
-        <span className="flex-1" />
-        {action}
-      </div>
-      {children}
-    </section>
   );
 }
 
@@ -320,7 +289,11 @@ function InitiativeContent({
       )}
       <div className="@container/initiative min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
         <div className="mx-auto max-w-[600px] @3xl/initiative:max-w-6xl">
-          <InitiativeCloseBanner environmentId={environmentId} initiative={initiative} />
+          <InitiativeCloseBanner
+            environmentId={environmentId}
+            initiative={initiative}
+            goals={goals.map(({ goal }) => goal)}
+          />
         </div>
         <div className="mx-auto flex max-w-[600px] flex-col pb-6 @3xl/initiative:max-w-6xl @3xl/initiative:flex-row @3xl/initiative:items-start">
           <div className="contents @3xl/initiative:flex @3xl/initiative:min-w-0 @3xl/initiative:flex-[1.55] @3xl/initiative:flex-col @3xl/initiative:border-r @3xl/initiative:border-border">
@@ -480,9 +453,7 @@ function InitiativeContent({
                 </ul>
               )}
             </Block>
-            <div className="order-6 border-b border-border px-4 py-3 @3xl/initiative:order-none">
-              <InitiativeTrackerLinks {...{ environmentId, initiative }} />
-            </div>
+            <InitiativeTrackerLinks {...{ environmentId, initiative }} />
             {related.length > 0 && (
               <Block title="Related" className="order-7">
                 <ul className="space-y-1 text-sm">

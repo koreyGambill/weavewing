@@ -128,14 +128,17 @@ export function relatedInitiatives(
 }
 
 /**
- * Whether to offer closing the initiative. Every linked ticket must be known done, and a dismissal
- * holds only for the set of tickets that was linked when "Not yet" was chosen.
+ * Whether to offer closing the initiative. Every linked ticket must be known done and every goal
+ * done or dropped, and a dismissal holds only for the set of tickets that was linked when "Not yet"
+ * was chosen.
  */
 export function closeOffer(
   states: GroupTicketStates | null,
+  goals: readonly Pick<Group, "status">[],
   dismissed: string | null,
 ): { readonly count: number; readonly signature: string } | null {
   if (!states?.length || !states.every((state) => state.done === true)) return null;
+  if (!goals.every((goal) => goal.status === "done" || goal.status === "dropped")) return null;
   const signature = states
     .map((state) => state.linkId)
     .toSorted()

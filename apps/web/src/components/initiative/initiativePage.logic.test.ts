@@ -185,14 +185,15 @@ describe("close offer", () => {
   const second = GroupTrackerLinkId.make("00000000-0000-4000-8000-00000000000b");
 
   it("offers to close only when every linked ticket is known done", () => {
-    expect(closeOffer(null, null)).toBeNull();
-    expect(closeOffer([], null)).toBeNull();
+    expect(closeOffer(null, [], null)).toBeNull();
+    expect(closeOffer([], [], null)).toBeNull();
     expect(
       closeOffer(
         [
           { linkId: first, done: true },
           { linkId: second, done: false },
         ],
+        [],
         null,
       ),
     ).toBeNull();
@@ -202,6 +203,7 @@ describe("close offer", () => {
           { linkId: first, done: true },
           { linkId: second, done: null },
         ],
+        [],
         null,
       ),
     ).toBeNull();
@@ -211,15 +213,24 @@ describe("close offer", () => {
           { linkId: second, done: true },
           { linkId: first, done: true },
         ],
+        [],
         null,
       ),
     ).toEqual({ count: 2, signature: `${first},${second}` });
   });
 
+  it("waits until every goal is done or dropped", () => {
+    const done = [{ linkId: first, done: true }];
+    expect(closeOffer(done, [{ status: "done" }, { status: null }], null)).toBeNull();
+    expect(closeOffer(done, [{ status: "done" }, { status: "dropped" }], null)?.count).toBe(1);
+  });
+
   it("stays dismissed until the linked tickets change", () => {
     const done = [{ linkId: first, done: true }];
-    const offer = closeOffer(done, null)!;
-    expect(closeOffer(done, offer.signature)).toBeNull();
-    expect(closeOffer([...done, { linkId: second, done: true }], offer.signature)?.count).toBe(2);
+    const offer = closeOffer(done, [], null)!;
+    expect(closeOffer(done, [], offer.signature)).toBeNull();
+    expect(closeOffer([...done, { linkId: second, done: true }], [], offer.signature)?.count).toBe(
+      2,
+    );
   });
 });

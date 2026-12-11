@@ -12,13 +12,18 @@ import { groupTicketStates, useGoalMutation } from "./state";
 
 const DismissedSignature = Schema.NullOr(Schema.String);
 
-/** Offers to close an open initiative once every ticket linked to it or its goals is done. */
+/**
+ * Offers to close an open initiative once every ticket linked to it or its goals is done and every
+ * goal is done or dropped.
+ */
 export function InitiativeCloseBanner({
   environmentId,
   initiative,
+  goals,
 }: {
   environmentId: EnvironmentId;
   initiative: Group;
+  goals: readonly Pick<Group, "status">[];
 }) {
   const mutation = useGoalMutation(environmentId);
   const canRead = useAtomValue(groupTicketStates.permissionAtom(environmentId));
@@ -38,7 +43,7 @@ export function InitiativeCloseBanner({
   useEffect(() => {
     if (reopened && dismissed !== null) setDismissed(null);
   }, [reopened, dismissed, setDismissed]);
-  const offer = open ? closeOffer(query.data, dismissed) : null;
+  const offer = open ? closeOffer(query.data, goals, dismissed) : null;
   if (!offer) return null;
   return (
     <Alert variant="success" role="status" className="mx-4 mt-3">
