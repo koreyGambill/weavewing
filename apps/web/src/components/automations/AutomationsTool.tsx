@@ -3,7 +3,7 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
+import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
 import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -37,9 +37,11 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuTrigger,
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AutomationDetail } from "./AutomationDetail";
+import { AUTOMATION_TEMPLATES } from "./automationTemplates";
 import { EnvironmentAutomationHistory } from "./AutomationHistory";
 import {
   AUTOMATION_COLUMNS,
@@ -391,6 +393,30 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
               </TooltipTrigger>
               <TooltipPopup>Open automations in Settings</TooltipPopup>
             </Tooltip>
+            <Menu>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <MenuTrigger
+                      disabled={!canCreate}
+                      render={
+                        <Button variant="ghost" size="icon-sm" aria-label="New from template" />
+                      }
+                    />
+                  }
+                >
+                  <LayoutTemplateIcon />
+                </TooltipTrigger>
+                <TooltipPopup>New from template</TooltipPopup>
+              </Tooltip>
+              <MenuPopup align="end">
+                {AUTOMATION_TEMPLATES.map((template) => (
+                  <MenuItem key={template.label} onClick={() => openNew(template.preset)}>
+                    {template.label}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
             <Button variant="outline" size="sm" disabled={!canCreate} onClick={() => openNew()}>
               <PlusIcon />
               New

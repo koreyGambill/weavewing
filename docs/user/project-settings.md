@@ -180,6 +180,13 @@ Word such prompts as a reminder, not an instruction, so the agent doesn't use th
 because it was mentioned. Agents' scheduling tool and mobile don't offer this setting; saving
 from mobile keeps it.
 
+To start from these two rules, use **New from template** (the template icon beside **New** in
+Automations, also offered when there are no automations yet) and pick **Checkpoint before
+compaction** (at 80% context, the thread records its goal, state and next step) or **Tool
+reminder** (every 20 turns, unless `question_ask` was used). Both run in the thread that
+triggered them and watch all projects; the editor opens filled in, and nothing is created until
+you save.
+
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. Open an existing event task there to
 edit its filters, cooldown, and coalesce time; use web or desktop to change which

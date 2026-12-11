@@ -115,13 +115,18 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
   };
 }
 
-/** Fields a new automation's editor can start from, such as a starter's trigger. */
+/** Fields a new automation's editor can start from, such as a starter's trigger or a template. */
 export type ScheduledTaskDraftPreset = Partial<
   Pick<
     DraftState,
+    | "title"
+    | "prompt"
     | "scheduleMode"
     | "eventKind"
     | "eventEveryTurns"
+    | "eventContextPercent"
+    | "eventUnlessToolUsed"
+    | "eventProjectIds"
     | "timeOfDay"
     | "weekdays"
     | "threadId"

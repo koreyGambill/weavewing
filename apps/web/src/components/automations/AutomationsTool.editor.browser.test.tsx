@@ -304,3 +304,63 @@ it("saves a turn-ended automation that skips runs after a tool call", async () =
     ),
   );
 });
+
+const TEMPLATE_CASES = [
+  {
+    template: "Checkpoint before compaction",
+    prompt: /^Your context is about 80% full\./,
+    fields: [{ name: /^At context/, value: 80 }],
+    schedule: { type: "event", event: "run_ended", contextPercent: 80, unlessToolUsed: "" },
+  },
+  {
+    template: "Tool reminder",
+    prompt: /^Reminder only: question_ask exists/,
+    fields: [{ name: /^Every/, value: 20 }],
+    schedule: {
+      type: "event",
+      event: "run_ended",
+      everyTurns: 20,
+      contextPercent: 0,
+      unlessToolUsed: "question_ask",
+    },
+  },
+] as const;
+
+it.each(TEMPLATE_CASES)(
+  'fills and saves the "$template" template in the triggering thread',
+  async ({ template, prompt, fields, schedule }) => {
+    setup([existing]);
+    await using screen = await render(<AutomationsTool threadRef={null} />);
+    await userEvent.click(screen.getByRole("button", { name: "New from template" }));
+    await userEvent.click(page.getByRole("menuitem", { name: template }));
+    await expect.element(editor().getByRole("heading", { name: "New task" })).toBeVisible();
+    await expect.element(editor().getByRole("textbox", { name: "Name" })).toHaveValue(template);
+    for (const field of fields) {
+      await expect
+        .element(editor().getByRole("spinbutton", { name: field.name }))
+        .toHaveValue(field.value);
+    }
+    await expect
+      .element(editor().getByRole("combobox", { name: "Destination" }))
+      .toHaveTextContent("The thread that triggered the run");
+    await userEvent.click(editor().getByRole("button", { name: "Create task" }));
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        {
+          environmentId,
+          input: expect.objectContaining({
+            title: template,
+            prompt: expect.stringMatching(prompt),
+            threadId: null,
+            threadMode: "triggering_thread",
+            schedule: expect.objectContaining(schedule),
+          }),
+        },
+        undefined,
+      ),
+    );
+    const saved = state.upsert.mock.calls[0]?.[1].input.schedule;
+    expect(saved).not.toHaveProperty("projectId");
+  },
+);

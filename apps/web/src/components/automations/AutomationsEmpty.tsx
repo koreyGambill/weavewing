@@ -1,4 +1,10 @@
-import { CalendarClockIcon, MessageSquarePlusIcon, RepeatIcon, ZapIcon } from "lucide-react";
+import {
+  CalendarClockIcon,
+  LayoutTemplateIcon,
+  MessageSquarePlusIcon,
+  RepeatIcon,
+  ZapIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { ScheduledTaskDraftPreset } from "../settings/scheduledTasksSettings.logic";
@@ -11,6 +17,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "../ui/empty";
+import { AUTOMATION_TEMPLATES } from "./automationTemplates";
 
 const STARTERS: ReadonlyArray<{
   readonly label: string;
@@ -36,6 +43,7 @@ const STARTERS: ReadonlyArray<{
     icon: <CalendarClockIcon />,
     preset: { scheduleMode: "fixed", timeOfDay: "09:00", weekdays: new Set() },
   },
+  ...AUTOMATION_TEMPLATES.map((template) => ({ ...template, icon: <LayoutTemplateIcon /> })),
 ];
 
 /** No automations anywhere: say what one is and offer a few to start from. */
