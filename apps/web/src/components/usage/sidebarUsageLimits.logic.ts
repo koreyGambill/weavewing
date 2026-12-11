@@ -7,7 +7,7 @@ import { accountInitials } from "./usageProviders";
 /** A sidebar reading goes stale one hour after its window was observed. */
 const READING_FRESH_MS = 60 * 60 * 1_000;
 
-/** The same cut-offs the context window meter uses. */
+/** The one home for usage limit colours: the sidebar rings and the thread details limit rows. */
 const WARNING_USED_PERCENT = 80;
 const CRITICAL_USED_PERCENT = 90;
 

@@ -24,9 +24,16 @@ import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { limitLevel, type SidebarLimitLevel } from "../usage/sidebarUsageLimits.logic";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { threadCostNotes, type ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
+
+const LIMIT_TONE: Record<SidebarLimitLevel, UsageTone> = {
+  ok: null,
+  warning: "warning",
+  critical: "error",
+};
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: "Ahead of pace",
@@ -211,7 +218,7 @@ function LimitRow({
     <UsageRow
       label={window.label}
       fill={left}
-      tone={left <= 10 ? "error" : left <= 20 ? "warning" : null}
+      tone={LIMIT_TONE[limitLevel(100 - left)]}
       value={`${left}%`}
       ariaValue={`${left}% left`}
       tooltip={

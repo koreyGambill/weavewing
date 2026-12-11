@@ -24,37 +24,66 @@ import {
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { useSidebarLimitAccounts, useSidebarUsagePins } from "../usage/sidebarUsagePins";
 
-const LEVEL_FILL: Record<SidebarLimitLevel, string> = {
-  ok: "bg-success",
-  warning: "bg-warning",
-  critical: "bg-destructive",
+const LEVEL_STROKE: Record<SidebarLimitLevel, string> = {
+  ok: "text-success",
+  warning: "text-warning",
+  critical: "text-destructive",
 };
 
-function LimitBar({ account }: { readonly account: LimitAccount }) {
+// A 14px ring with a 36% hole, so the arc is thick enough to read at sidebar size.
+const RING_CENTER = 7;
+const RING_STROKE = 4.5;
+const RING_RADIUS = RING_CENTER - RING_STROKE / 2;
+
+/** Fills clockwise from the top to the tightest limit's used percent. Static: no animation. */
+function LimitRing({ account }: { readonly account: LimitAccount }) {
   const reading = sidebarLimitReading(account.limits);
   const stale = useDeadlinePassed(reading?.staleAt ?? null);
   if (!reading) {
     return (
-      <span
-        data-limit-bar="unknown"
-        className="h-3.5 w-1.75 shrink-0 rounded-xs border border-dashed border-muted-foreground"
-      />
+      <svg data-limit-ring="unknown" viewBox="0 0 14 14" className="size-3.5 shrink-0" aria-hidden>
+        <circle
+          cx={RING_CENTER}
+          cy={RING_CENTER}
+          r={RING_CENTER - 0.5}
+          fill="none"
+          strokeWidth="1"
+          strokeDasharray="2 2"
+          className="stroke-muted-foreground"
+        />
+      </svg>
     );
   }
   return (
-    <span
-      data-limit-bar={reading.level}
+    <svg
+      data-limit-ring={reading.level}
       data-stale={stale || undefined}
-      className={cn(
-        "relative h-3.5 w-1.75 shrink-0 overflow-hidden rounded-xs bg-muted-foreground/25",
-        stale && "opacity-45",
-      )}
+      viewBox="0 0 14 14"
+      className={cn("size-3.5 shrink-0", stale && "opacity-45")}
+      aria-hidden
     >
-      <span
-        className={cn("absolute inset-x-0 bottom-0", LEVEL_FILL[reading.level])}
-        style={{ height: `${reading.usedPercent}%` }}
+      <circle
+        cx={RING_CENTER}
+        cy={RING_CENTER}
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth={RING_STROKE}
+        className="stroke-muted-foreground/25"
       />
-    </span>
+      <circle
+        data-limit-arc=""
+        cx={RING_CENTER}
+        cy={RING_CENTER}
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth={RING_STROKE}
+        stroke="currentColor"
+        pathLength={100}
+        strokeDasharray={`${reading.usedPercent} 100`}
+        transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
+        className={LEVEL_STROKE[reading.level]}
+      />
+    </svg>
   );
 }
 
@@ -128,7 +157,7 @@ function chartLabel(accounts: ReadonlyArray<LimitAccount>): string {
   return `Usage limits: ${parts.filter(Boolean).join(", ")}. Open Usage`;
 }
 
-/** One bar per pinned account, filled to its tightest limit. Opens the Usage panel. */
+/** One ring per pinned account, filled to its tightest limit. Opens the Usage panel. */
 export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void }) {
   const accounts = useSidebarLimitAccounts();
   const [pins] = useSidebarUsagePins();
@@ -155,7 +184,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
         >
           <span aria-hidden className="flex items-center gap-1.5">
             {pinned.map((account) => (
-              // The provider's mark names each bar without a hover.
+              // The provider's mark names each ring without a hover.
               <span key={account.key} className="flex items-center gap-0.5">
                 <ProviderInstanceIcon
                   driverKind={account.driver}
@@ -167,7 +196,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
                   className="size-3"
                   iconClassName="size-3"
                 />
-                <LimitBar account={account} />
+                <LimitRing account={account} />
               </span>
             ))}
           </span>

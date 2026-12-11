@@ -114,11 +114,11 @@ function Fixture() {
   );
 }
 
-function bars(container: HTMLElement) {
-  return [...container.querySelectorAll<HTMLElement>("[data-limit-bar]")];
+function rings(container: HTMLElement) {
+  return [...container.querySelectorAll<SVGSVGElement>("[data-limit-ring]")];
 }
 
-it("draws one bar per account at its tightest limit, unknown readings as outlines", async () => {
+it("draws one ring per account filled to its tightest limit, unknown readings dashed", async () => {
   setup();
   using _timers = fakeTimers();
   vi.setSystemTime(now);
@@ -128,38 +128,41 @@ it("draws one bar per account at its tightest limit, unknown readings as outline
     name: "Usage limits: Cursor Weekly 95% used, 1 unavailable. Open Usage",
   });
   await expect.element(chart).toBeVisible();
-  const [codex, claude, cursor, unknown] = bars(screen.container);
-  expect(bars(screen.container).map((bar) => bar.dataset.limitBar)).toEqual([
+  const [codex, claude, cursor, unknown] = rings(screen.container);
+  expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
     "ok",
     "warning",
     "critical",
     "unknown",
   ]);
-  for (const [bar, fill, height] of [
-    [codex, "bg-success", 0.4],
-    [claude, "bg-warning", 0.85],
-    [cursor, "bg-destructive", 0.95],
+  for (const [ring, stroke, used] of [
+    [codex, "text-success", 40],
+    [claude, "text-warning", 85],
+    [cursor, "text-destructive", 95],
   ] as const) {
-    const level = bar!.firstElementChild as HTMLElement;
-    expect(level.classList).toContain(fill);
-    expect(level.offsetHeight / bar!.clientHeight).toBeCloseTo(height, 1);
+    expect(ring!.getBoundingClientRect().width).toBe(14);
+    const arc = ring!.querySelector("[data-limit-arc]")!;
+    expect(arc.classList).toContain(stroke);
+    // pathLength 100 turned a quarter back: the arc starts at the top and runs clockwise.
+    expect(arc.getAttribute("stroke-dasharray")).toBe(`${used} 100`);
+    expect(arc.getAttribute("transform")).toBe("rotate(-90 7 7)");
+    expect(Number(arc.getAttribute("stroke-width"))).toBeGreaterThanOrEqual(4);
   }
   // A reading older than an hour is dimmed, not dropped.
-  expect(bars(screen.container).map((bar) => bar.dataset.stale === "true")).toEqual([
+  expect(rings(screen.container).map((ring) => ring.dataset.stale === "true")).toEqual([
     false,
     true,
     false,
     false,
   ]);
-  // Each bar carries its provider's mark, so the chart reads without a hover.
-  for (const bar of bars(screen.container)) {
-    const mark = bar.previousElementSibling as HTMLElement | null;
+  // Each ring carries its provider's mark, so the chart reads without a hover.
+  for (const ring of rings(screen.container)) {
+    const mark = ring.previousElementSibling as HTMLElement | null;
     expect(mark?.querySelector("svg") ?? mark?.textContent).toBeTruthy();
   }
-  // An unread account is an outline with nothing inside, not a short bar on a filled track.
-  expect(unknown!.childElementCount).toBe(0);
-  expect(getComputedStyle(unknown!).borderStyle).toBe("dashed");
-  expect(getComputedStyle(unknown!).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  // An unread account is a dashed outline with no arc.
+  expect(unknown!.querySelector("[data-limit-arc]")).toBeNull();
+  expect(getComputedStyle(unknown!.firstElementChild!).strokeDasharray).not.toBe("none");
 
   await userEvent.hover(chart);
   vi.advanceTimersByTime(1_000);
@@ -177,25 +180,25 @@ it("pins and unpins accounts from the Usage panel and keeps the choice", async (
     await expect.element(claude).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(claude);
     await expect.element(claude).toHaveAttribute("aria-pressed", "false");
-    expect(bars(screen.container)).toHaveLength(3);
+    expect(rings(screen.container)).toHaveLength(3);
   }
   {
     await using screen = await render(<Fixture />);
     await expect
       .element(screen.getByRole("button", { name: "Show Claude in sidebar" }))
       .toHaveAttribute("aria-pressed", "false");
-    expect(bars(screen.container).map((bar) => bar.dataset.limitBar)).toEqual([
+    expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual([
       "ok",
       "critical",
       "unknown",
     ]);
     await userEvent.click(screen.getByRole("button", { name: "Show Claude in sidebar" }));
-    await vi.waitFor(() => expect(bars(screen.container)).toHaveLength(4));
+    await vi.waitFor(() => expect(rings(screen.container)).toHaveLength(4));
 
     for (const name of ["Codex", "Claude", "Cursor", "OpenCode"]) {
       await userEvent.click(screen.getByRole("button", { name: `Show ${name} in sidebar` }));
     }
-    await vi.waitFor(() => expect(bars(screen.container)).toHaveLength(0));
+    await vi.waitFor(() => expect(rings(screen.container)).toHaveLength(0));
     expect(screen.container.querySelector("[aria-label^='Usage limits']")).toBeNull();
   }
 });
@@ -251,7 +254,7 @@ it("shows live turn windows alongside the probe failure warning note", async () 
     name: "Usage limits: Claude Weekly 20% used. Open Usage",
   });
   await expect.element(chart).toBeVisible();
-  expect(bars(screen.container).map((bar) => bar.dataset.limitBar)).toEqual(["ok"]);
+  expect(rings(screen.container).map((ring) => ring.dataset.limitRing)).toEqual(["ok"]);
   await userEvent.hover(chart);
   vi.advanceTimersByTime(1_000);
   await expect.element(page.getByText("20% used")).toBeVisible();
