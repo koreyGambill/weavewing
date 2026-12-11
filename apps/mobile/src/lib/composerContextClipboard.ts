@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   COMPOSER_CONTEXT_MAX_RECORDS,
   type EnvironmentId,
+  type PageAnswerContextRecord,
 } from "@weave/contracts";
 import {
   decodeComposerContextClipboardHtml,
@@ -14,9 +15,11 @@ import {
   encodeComposerContextFragment,
 } from "@weave/shared/composerContextClipboard";
 import {
+  replaceComposerContextReferences,
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
 } from "@weave/shared/composerContextReferences";
+import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { executeAtomQuery, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { resolveAssetUrl } from "@weave/client-runtime/state/assets";
 import * as Option from "effect/Option";
@@ -75,11 +78,25 @@ export async function importComposerContextClipboard(
   /** The machines the destination links to, whose threads its agent can read too. */
   linkedEnvironments: ReadonlyMap<EnvironmentId, string> = new Map(),
 ) {
-  const copied =
+  const decoded =
     decodeComposerContextFragment(input.fragment) ?? decodeComposerContextClipboardHtml(input.html);
+  // Mobile never stages page answers or checks their thread, so a pasted one comes in as its text.
+  const pageAnswers = new Map(
+    (decoded?.records ?? [])
+      .filter((record): record is PageAnswerContextRecord => record.kind === "page-answer")
+      .map((record) => [record.contextId, record] as const),
+  );
+  const pastedText = replaceComposerContextReferences(input.text, (occurrence) => {
+    const answer = pageAnswers.get(occurrence.contextId);
+    return answer ? stripHtmlRenderAnswerText(answer.text) : occurrence.source;
+  });
+  const copied = decoded && {
+    ...decoded,
+    records: decoded.records.filter((record) => record.kind !== "page-answer"),
+  };
   // A thread link becomes a chip only where this agent can read its machine; others stay links.
   const threads = threadLinkContextReferences(
-    input.text,
+    pastedText,
     copied?.records ?? [],
     (ref) => appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title,
     (record) =>

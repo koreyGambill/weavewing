@@ -165,6 +165,35 @@ describe("mobile context clipboard imports", () => {
     expect(result?.context.records).toEqual([{ ...terminal, contextId: "import-2" }]);
   });
 
+  it("pastes a page answer as its text, not a chip", async () => {
+    const answer = {
+      version: 1 as const,
+      kind: "page-answer" as const,
+      contextId: ComposerContextId.make("page-answer_source"),
+      label: "Palette",
+      pageAttachmentId: "thread-source-1b9f2c3d-0000-4000-8000-000000000001",
+      title: "Palette",
+      text: "Palette:\u200b Harbor",
+    };
+    const result = await importComposerContextClipboard(
+      {
+        text: `Go with ${formatComposerContextReference(answer)} and ${formatComposerContextReference(terminal)}`,
+        fragment: encodeComposerContextFragment({
+          version: 1,
+          source: { environmentId: EnvironmentId.make("source") },
+          records: [answer, terminal],
+        })!,
+        html: "",
+      },
+      0,
+      new AbortController().signal,
+    );
+    expect(result?.text).toBe(
+      "Go with Palette: Harbor and [Build](weave-context://v1/terminal/import-1)",
+    );
+    expect(result?.context.records).toEqual([{ ...terminal, contextId: "import-1" }]);
+  });
+
   it("releases a newly owned file if the destination closes during its copy", async () => {
     const controller = new AbortController();
     mocks.persist.mockImplementationOnce(async () => {
