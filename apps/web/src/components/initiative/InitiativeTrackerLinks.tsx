@@ -3,6 +3,7 @@ import {
   GroupTrackerLinkInput,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
+  TrackerLinkUrl,
   type Group,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
@@ -23,6 +24,7 @@ import { TrackerLink, TrackerLinks } from "./GoalRows";
 import { useGoalMutation } from "./state";
 
 const isTrackerLink = Schema.is(GroupTrackerLinkInput);
+const isTrackerLinkUrl = Schema.is(TrackerLinkUrl);
 const targets = [
   { value: "ticket", label: "Ticket" },
   { value: "project", label: "Project" },
@@ -95,6 +97,18 @@ export function InitiativeTrackerLinks({
   );
 }
 
+type TrackerLinkField = "tracker" | "key" | "url";
+
+function trackerLinkErrors(link: { tracker: string; key: string; url: string }) {
+  const errors: Partial<Record<TrackerLinkField, string>> = {};
+  if (!link.tracker) errors.tracker = "Enter the tracker's name.";
+  if (!link.key) errors.key = "Enter the record's key.";
+  if (link.url && !isTrackerLinkUrl(link.url)) {
+    errors.url = "Enter an HTTP or HTTPS URL, or leave it empty.";
+  }
+  return errors;
+}
+
 function TrackerLinkEditor({
   environmentId,
   groupId,
@@ -109,8 +123,21 @@ function TrackerLinkEditor({
   const [key, setKey] = useState("");
   const [url, setUrl] = useState("");
   const [target, setTarget] = useState("ticket");
-  const linkTypeId = useId();
-  const [invalid, setInvalid] = useState(false);
+  const id = useId();
+  const [errors, setErrors] = useState<Partial<Record<TrackerLinkField, string>>>({});
+  const field = (name: TrackerLinkField) => ({
+    id: `${id}-${name}`,
+    "aria-invalid": errors[name] ? true : undefined,
+    "aria-describedby": errors[name] ? `${id}-${name}-error` : undefined,
+  });
+  const fieldError = (name: TrackerLinkField) =>
+    errors[name] ? (
+      <p id={`${id}-${name}-error`} className="text-xs text-destructive-foreground">
+        {errors[name]}
+      </p>
+    ) : null;
+  const clearError = (name: TrackerLinkField) =>
+    setErrors((current) => ({ ...current, [name]: undefined }));
   return (
     <Dialog
       open
@@ -120,61 +147,65 @@ function TrackerLinkEditor({
     >
       <DialogPopup>
         <form
+          noValidate
           className="flex min-h-0 flex-col"
           onSubmit={async (event) => {
             event.preventDefault();
+            const fields = { tracker: tracker.trim(), key: key.trim(), url: url.trim() };
+            const found = trackerLinkErrors(fields);
+            setErrors(found);
+            if (Object.keys(found).length > 0) return;
             const link = {
               id: GroupTrackerLinkId.make(randomUUID()),
-              tracker: tracker.trim(),
-              key: key.trim(),
+              tracker: fields.tracker,
+              key: fields.key,
               target,
-              url: url.trim(),
+              ...(fields.url ? { url: new URL(fields.url).href } : {}),
             };
-            if (!isTrackerLink(link)) {
-              setInvalid(true);
-              return;
-            }
-            setInvalid(false);
-            if (
-              await mutation.change({
-                type: "group.add-tracker-link",
-                groupId,
-                link: { ...link, url: new URL(link.url).href },
-              })
-            )
-              onClose();
+            if (!isTrackerLink(link)) return;
+            if (await mutation.change({ type: "group.add-tracker-link", groupId, link })) onClose();
           }}
         >
           <DialogHeader>
             <DialogTitle>Add tracker link</DialogTitle>
           </DialogHeader>
           <DialogPanel>
-            <label className="grid gap-1.5 text-sm">
-              Tracker
-              <Input
-                required
-                maxLength={512}
-                value={tracker}
-                onChange={(event) => setTracker(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1.5 text-sm">
-              Key
-              <Input
-                required
-                maxLength={512}
-                value={key}
-                onChange={(event) => setKey(event.target.value)}
-              />
-            </label>
             <div className="grid gap-1.5 text-sm">
-              <label htmlFor={linkTypeId}>Link type</label>
+              <label htmlFor={`${id}-tracker`}>Tracker</label>
+              <Input
+                {...field("tracker")}
+                maxLength={512}
+                placeholder="bitwing"
+                value={tracker}
+                onChange={(event) => {
+                  setTracker(event.target.value);
+                  clearError("tracker");
+                }}
+              />
+              {fieldError("tracker")}
+            </div>
+            <div className="grid gap-1.5 text-sm">
+              <label htmlFor={`${id}-key`}>Key</label>
+              <Input
+                {...field("key")}
+                maxLength={512}
+                placeholder="BW-123"
+                value={key}
+                onChange={(event) => {
+                  setKey(event.target.value);
+                  clearError("key");
+                }}
+              />
+              {fieldError("key")}
+            </div>
+            <div className="grid gap-1.5 text-sm">
+              <label htmlFor={`${id}-target`}>Link type</label>
               <Select
                 items={targets}
                 value={target}
                 onValueChange={(value) => setTarget(value ?? "ticket")}
               >
-                <SelectTrigger id={linkTypeId}>
+                <SelectTrigger id={`${id}-target`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -186,27 +217,25 @@ function TrackerLinkEditor({
                 </SelectPopup>
               </Select>
             </div>
-            <label className="grid gap-1.5 text-sm">
-              URL
+            <div className="grid gap-1.5 text-sm">
+              <label htmlFor={`${id}-url`}>URL (optional)</label>
               <Input
+                {...field("url")}
                 type="url"
-                required
                 maxLength={512}
+                placeholder="https://linear.app/acme/issue/ENG-42"
                 value={url}
                 onChange={(event) => {
                   setUrl(event.target.value);
-                  setInvalid(false);
+                  clearError("url");
                 }}
               />
-            </label>
-            {invalid && <p role="alert">Enter a tracker, a key, and an HTTP or HTTPS URL.</p>}
+              {fieldError("url")}
+            </div>
             {mutation.error && <p role="alert">{mutation.error}</p>}
           </DialogPanel>
           <DialogFooter>
-            <Button
-              type="submit"
-              disabled={!mutation.allowed || mutation.pending || !tracker.trim() || !key.trim()}
-            >
+            <Button type="submit" disabled={!mutation.allowed || mutation.pending}>
               Add link
             </Button>
           </DialogFooter>
