@@ -2252,6 +2252,92 @@ describe("MessagesTimeline sent references", () => {
       .toBeVisible();
   });
 
+  it("opens each sent chip to what the message sent, with nothing to edit or remove", async () => {
+    // The thread's question has changed since; the chip still shows the sent record.
+    setup({
+      questions: [
+        {
+          id: "Q1",
+          prompt: "Which cache should the nightly build use?",
+          details: "",
+          options: [{ id: "local", label: "Local cache", description: "" }],
+          recommendedOptionIds: [],
+          multiSelect: false,
+          state: "open",
+          createdAt: CREATED_AT,
+          closedAt: null,
+          answer: null,
+          answeredBy: null,
+          replacedBy: null,
+        },
+      ],
+    });
+    const discuss = {
+      version: 1 as const,
+      kind: "waiting-item" as const,
+      contextId: ComposerContextId.make("waiting-item_question-q2"),
+      label: "Q2 · discuss · Rotate the deploy key",
+      itemKind: "question" as const,
+      key: "Q2",
+      ref: "Q2",
+      title: "Rotate the deploy key",
+      note: "Which key does staging use?",
+    };
+    const review = {
+      version: 1 as const,
+      kind: "review-comment" as const,
+      contextId: ComposerContextId.make("review-comment_c1"),
+      label: "cache.ts L12",
+      sectionId: "src/cache.ts",
+      sectionTitle: "cache.ts",
+      filePath: "src/cache.ts",
+      startIndex: 12,
+      endIndex: 12,
+      rangeLabel: "+12",
+      text: "Rename this to warmCache",
+      diff: "@@ -12 +12 @@\n-const cold = true;\n+const warm = true;",
+    };
+    const pageAnswer = {
+      version: 1 as const,
+      kind: "page-answer" as const,
+      contextId: ComposerContextId.make("page-answer_thread-page"),
+      label: "Header palettes",
+      pageAttachmentId: "thread-page",
+      title: "Header palettes",
+      text: "Use the Harbor palette",
+    };
+    const sent = [answer, discuss, review, pageAnswer];
+    await using screen = await renderTimeline([
+      message(`About these ${sent.map(formatComposerContextReference).join(" ")}`, {
+        context: { version: 1, records: sent },
+      }),
+    ]);
+    const openChip = async (name: RegExp, shows: ReadonlyArray<string>) => {
+      await userEvent.click(screen.getByRole("button", { name }));
+      const popup = () => document.querySelector('[data-slot="popover-popup"]');
+      await vi.waitFor(() => {
+        for (const text of shows) expect(popup()?.textContent).toContain(text);
+      });
+      expect(popup()!.querySelector("textarea, input")).toBeNull();
+      expect(popup()!.textContent).not.toContain("Remove from message");
+      expect(popup()!.textContent).not.toContain("Edits here change");
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(popup()).toBeNull());
+    };
+
+    await openChip(/^Q1 · Which cache.*Show what was sent$/, [
+      answer.question,
+      answer.choice,
+      answer.note,
+    ]);
+    await openChip(/^Q2 · discuss · Rotate the deploy key, with a note\. Show what was sent$/, [
+      discuss.title,
+      discuss.note,
+    ]);
+    await openChip(/^Review comment, .*Show details$/, [review.text]);
+    await openChip(/^Page answer from Header palettes/, [pageAnswer.text]);
+  });
+
   it("opens the full question from an answer or a Discuss reference, in place", async () => {
     const asked = {
       details: "Runs take **ten minutes** cold.",

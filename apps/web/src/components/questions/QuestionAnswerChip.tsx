@@ -25,7 +25,7 @@ import { threadQuestionDraft, useThreadQuestionsWorkspace } from "../../state/th
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
-import { NoteImageGlyphs } from "./NoteImageGlyphs";
+import { NoteImageGlyphs, type NoteImage } from "./NoteImageGlyphs";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
@@ -41,13 +41,29 @@ import {
   useQuestionDraftEdits,
 } from "./useQuestionDraftEdits";
 
+/** What a chip in a sent message shows: the record as sent, never the live question. */
+export interface SentChip {
+  readonly copyMarkdown: string;
+  /** The message's images this chip's note marks. */
+  readonly noteImages?: ReadonlyArray<NoteImage> | undefined;
+  readonly onOpenImage?: ((imageId: string) => void) | undefined;
+}
+
 /**
  * A question's answer or discussion in the composer. An answer to this thread's question shows
  * the question's saved draft, not the record's copy, and opens to edit that draft as its card
- * does; anything else shows the record as staged.
+ * does; anything else shows the record as staged. With `sent` it opens to the record as the
+ * message sent it, read-only.
  */
-export function QuestionAnswerChip({ record }: { readonly record: ArtifactAnswerContextRecord }) {
+export function QuestionAnswerChip({
+  record,
+  sent,
+}: {
+  readonly record: ArtifactAnswerContextRecord;
+  readonly sent?: SentChip | undefined;
+}) {
   const { threadRef } = use(ComposerContextActionsContext);
+  if (sent !== undefined) return <SentQuestionAnswerChip record={record} sent={sent} />;
   if (!isThreadQuestionRecord(record) || record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID)
     return <StagedQuestionChip record={record} answer={null} />;
   if (threadRef === undefined) return <StagedQuestionChip record={record} answer={null} />;
@@ -126,6 +142,69 @@ function LiveQuestionAnswerChip(props: {
       answer={answer}
       question={answer.question}
     />
+  );
+}
+
+function SentQuestionAnswerChip(props: {
+  readonly record: ArtifactAnswerContextRecord;
+  readonly sent: SentChip;
+}) {
+  const { record, sent } = props;
+  const label = threadQuestionChipLabel(record, null);
+  if (label === null || !isThreadQuestionRecord(record))
+    return (
+      <ContextChipShell
+        icon={<CircleHelpIcon />}
+        label={record.label}
+        data-markdown-copy={sent.copyMarkdown}
+        tooltip={[record.question, record.choice, record.note].filter(Boolean).join("\n")}
+      />
+    );
+  const discuss = record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID;
+  const kind = discuss ? "neutral" : "question";
+  return (
+    <>
+      <QuestionChipPopover
+        kind={kind}
+        chipState={{}}
+        icon={discuss ? <MessageCircleIcon /> : <CircleHelpIcon />}
+        label={label.text}
+        note={label.note}
+        aria-label={`${label.text}${label.note ? ", with a note" : ""}. Show what was sent`}
+        copyMarkdown={sent.copyMarkdown}
+        question={{ id: record.questionId, prompt: record.question }}
+        subtitle={`${record.questionId} · ${discuss ? "discuss" : "sent answer"}`}
+      >
+        <SentAnswerBody
+          choice={discuss ? "" : record.choice}
+          note={record.note}
+          empty={discuss ? "Sent without a note." : "Sent without a choice or note."}
+        />
+      </QuestionChipPopover>
+      <NoteImageGlyphs
+        images={sent.noteImages ?? []}
+        owner={record.questionId}
+        kind={kind}
+        onOpen={(imageId) => sent.onOpenImage?.(imageId)}
+      />
+    </>
+  );
+}
+
+function SentAnswerBody(props: {
+  readonly choice: string;
+  readonly note: string;
+  readonly empty: string;
+}) {
+  const note = props.note.trim();
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      {props.choice ? <p className="font-medium wrap-break-word">{props.choice}</p> : null}
+      {note ? <p className="whitespace-pre-wrap wrap-break-word">{note}</p> : null}
+      {!props.choice && !note ? (
+        <p className="text-xs text-muted-foreground">{props.empty}</p>
+      ) : null}
+    </div>
   );
 }
 
@@ -263,6 +342,7 @@ function EditableQuestionAnswerChip(props: {
 /**
  * A question's chip that opens to the question and fields editing its draft, with the draft's
  * save state and a way to take the chip out of the message. The answer and Discuss chips share it.
+ * Without `onRemove` it is a sent message's chip and shows only what was sent.
  */
 function QuestionChipPopover(props: {
   readonly kind: "question" | "neutral";
@@ -271,12 +351,13 @@ function QuestionChipPopover(props: {
   readonly label: string;
   readonly note: boolean;
   readonly "aria-label": string;
-  readonly question: ThreadQuestion;
+  readonly copyMarkdown?: string | undefined;
+  readonly question: Pick<ThreadQuestion, "id" | "prompt">;
   readonly subtitle: string;
-  readonly failed: boolean;
-  readonly onRetry: () => void;
-  readonly message: string | null;
-  readonly onRemove: () => void;
+  readonly failed?: boolean | undefined;
+  readonly onRetry?: (() => void) | undefined;
+  readonly message?: string | null | undefined;
+  readonly onRemove?: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const { question } = props;
@@ -289,6 +370,7 @@ function QuestionChipPopover(props: {
             {...props.chipState}
             render={<button type="button" />}
             aria-label={props["aria-label"]}
+            data-markdown-copy={props.copyMarkdown}
           />
         }
       >
@@ -303,18 +385,20 @@ function QuestionChipPopover(props: {
             <p className="text-xs text-muted-foreground">{props.subtitle}</p>
           </div>
           {props.children}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {props.failed ? (
-              <QuestionDraftNotSaved questionId={question.id} onRetry={props.onRetry} />
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {props.message ?? `Edits here change the ${question.id} card too.`}
-              </p>
-            )}
-            <Button size="xs" variant="outline" onClick={props.onRemove}>
-              Remove from message
-            </Button>
-          </div>
+          {props.onRemove ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {props.failed && props.onRetry ? (
+                <QuestionDraftNotSaved questionId={question.id} onRetry={props.onRetry} />
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {props.message ?? `Edits here change the ${question.id} card too.`}
+                </p>
+              )}
+              <Button size="xs" variant="outline" onClick={props.onRemove}>
+                Remove from message
+              </Button>
+            </div>
+          ) : null}
         </div>
       </PopoverPopup>
     </Popover>
@@ -324,13 +408,47 @@ function QuestionChipPopover(props: {
 /**
  * A Discuss reference to one of this thread's questions in the composer. It opens to the
  * question and its note, the same draft note the card edits and the message sends with the
- * reference; anything else shows the reference as staged.
+ * reference; anything else shows the reference as staged. With `sent` it opens to the note the
+ * message sent, read-only.
  */
-export function QuestionDiscussChip({ record }: { readonly record: WaitingItemContextRecord }) {
+export function QuestionDiscussChip({
+  record,
+  sent,
+}: {
+  readonly record: WaitingItemContextRecord;
+  readonly sent?: SentChip | undefined;
+}) {
   const { threadRef } = use(ComposerContextActionsContext);
+  if (sent !== undefined && record.itemKind === "question")
+    return <SentQuestionDiscussChip record={record} sent={sent} />;
+  if (sent !== undefined)
+    return <WaitingItemChip record={record} copyMarkdown={sent.copyMarkdown} />;
   if (record.itemKind !== "question" || threadRef === undefined)
     return <WaitingItemChip record={record} />;
   return <LiveQuestionDiscussChip record={record} threadRef={threadRef} />;
+}
+
+function SentQuestionDiscussChip(props: {
+  readonly record: WaitingItemContextRecord;
+  readonly sent: SentChip;
+}) {
+  const { record } = props;
+  const hasNote = (record.note ?? "").trim() !== "";
+  return (
+    <QuestionChipPopover
+      kind="neutral"
+      chipState={{}}
+      icon={<MessageCircleIcon />}
+      label={record.label}
+      note={hasNote}
+      aria-label={`${record.label}${hasNote ? ", with a note" : ""}. Show what was sent`}
+      copyMarkdown={props.sent.copyMarkdown}
+      question={{ id: record.ref, prompt: record.title }}
+      subtitle={`${record.ref} · discuss`}
+    >
+      <SentAnswerBody choice="" note={record.note ?? ""} empty="Sent without a note." />
+    </QuestionChipPopover>
+  );
 }
 
 function LiveQuestionDiscussChip(props: {

@@ -1,41 +1,24 @@
 import { getClientSettings } from "~/hooks/useSettings";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isSvgAttachment } from "@weave/shared/image";
-import { useRenderedAppearance } from "../../hooks/useTheme";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { useRightPanelStore } from "~/rightPanelStore";
-import {
-  COMPOSER_CONTEXT_KINDS,
-  THREAD_QUESTIONS_ARTIFACT_ID,
-  type ArtifactAnswerContextRecord,
-  type EnvironmentId,
-} from "@weave/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
+import { COMPOSER_CONTEXT_KINDS } from "@weave/contracts";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
 import { use, type ReactNode } from "react";
-import { FileDiff } from "@pierre/diffs/react";
-import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
-import {
-  getRenderablePatch,
-  resolveDiffThemeName,
-  resolveFileDiffPath,
-} from "../../lib/diffRendering";
-import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
-import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
-import { WaitingItemChip } from "../waiting/WaitingItemChip";
+import { QuestionAnswerChip, QuestionDiscussChip } from "../questions/QuestionAnswerChip";
+import { ReviewCommentChip } from "../composerContextPresentation";
 import { PageAnswerChip } from "./PageAnswerChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import { MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@weave/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
@@ -50,7 +33,6 @@ import {
   UnresolvedChip,
 } from "../contextChipParts";
 import {
-  isPullRequestSummaryContext,
   pullRequestContextDisplayState,
   pullRequestContextKindLabel,
   reviewCommentContextLabel,
@@ -64,15 +46,8 @@ import {
   skillInstructionsOpener,
   skillPopoverDescription,
 } from "./SkillInlineText";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import {
-  buildReviewCommentRenderablePatch,
-  formatReviewCommentFence,
-  type ReviewCommentContext,
-} from "../../reviewCommentContext";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
-import { NoteImageGlyphs } from "../questions/NoteImageGlyphs";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -317,8 +292,10 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
     {
       kind: "waiting-item",
       canRender: (record) => record.kind === "waiting-item",
-      render: (record) =>
-        record.kind === "waiting-item" ? <WaitingItemChip record={record} /> : null,
+      render: (record, context) =>
+        record.kind === "waiting-item" ? (
+          <QuestionDiscussChip record={record} sent={{ copyMarkdown: context.copyMarkdown }} />
+        ) : null,
     },
     {
       kind: "page-answer",
@@ -333,25 +310,17 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "artifact-answer",
       render: (record, context) =>
         record.kind === "artifact-answer" ? (
-          <>
-            <Tooltip>
-              <TooltipTrigger render={<span />}>
-                <ArtifactAnswerChipLabel record={record} />
-              </TooltipTrigger>
-              <TooltipPopup>
-                {[record.question, record.choice, record.note].filter(Boolean).join("\n")}
-              </TooltipPopup>
-            </Tooltip>
-            <NoteImageGlyphs
-              images={context.noteImages}
-              owner={record.questionId}
-              kind="neutral"
-              onOpen={(imageId) => {
+          <QuestionAnswerChip
+            record={record}
+            sent={{
+              copyMarkdown: context.copyMarkdown,
+              noteImages: context.noteImages,
+              onOpenImage: (imageId) => {
                 const image = context.noteImages.find((entry) => entry.id === imageId);
                 if (image) context.onExpandImage(image);
-              }}
-            />
-          </>
+              },
+            }}
+          />
         ) : null,
     },
     {
@@ -424,14 +393,24 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           return <UnavailableUserMessageContextChip {...context} />;
         }
         const attachment = context.attachment;
+        const size = formatAttachmentSize(record.sizeBytes);
         return (
-          <ImageChipButton
-            name={record.name}
-            previewUrl={attachment.previewUrl}
-            size={formatAttachmentSize(record.sizeBytes)}
-            data-markdown-copy={context.copyMarkdown}
-            onClick={() => context.onExpandImage(attachment)}
-          />
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <ImageChipButton
+                  name={record.name}
+                  previewUrl={attachment.previewUrl}
+                  size={size}
+                  data-markdown-copy={context.copyMarkdown}
+                  onClick={() => context.onExpandImage(attachment)}
+                />
+              }
+            />
+            <TooltipPopup side="top" className="whitespace-pre-wrap">
+              {`${record.name}\n${size}`}
+            </TooltipPopup>
+          </Tooltip>
         );
       },
     },
@@ -516,15 +495,12 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
     {
       kind: "review-comment",
       canRender: (record) => record.kind === "review-comment",
-      render: (record, context) => {
+      render: (record, context, definition) => {
         if (record.kind !== "review-comment") {
           return <UnavailableUserMessageContextChip {...context} />;
         }
-        const isPullRequest = isPullRequestSummaryContext(record);
-        const label = reviewCommentContextLabel(record);
-        const kindLabel = isPullRequest ? pullRequestContextKindLabel(record) : "Review comment";
-        const pullRequestState = pullRequestContextDisplayState(record) ?? "unknown";
-        if (isPullRequest && record.pullRequest !== undefined) {
+        if (record.pullRequest !== undefined) {
+          const pullRequestState = pullRequestContextDisplayState(record) ?? "unknown";
           return (
             <UserMessagePullRequestContextChip
               record={record}
@@ -534,31 +510,24 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           );
         }
         return (
-          <UserMessageContextPopover
-            copyMarkdown={context.copyMarkdown}
-            accessibleLabel={`${kindLabel}, ${label}${record.pullRequest ? `, ${record.pullRequest.title}` : ""}`}
-            kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
-            icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
-            label={label}
-          >
-            <UserMessageReviewCommentCard
-              comment={{
-                id: record.contextId,
-                sectionId: record.sectionId,
-                sectionTitle: record.sectionTitle,
-                filePath: record.filePath,
-                startIndex: record.startIndex,
-                endIndex: record.endIndex,
-                rangeLabel: record.rangeLabel,
-                text: record.text,
-                diff: record.diff,
-                ...(record.fenceLanguage !== undefined
-                  ? { fenceLanguage: record.fenceLanguage }
-                  : {}),
-                ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
-              }}
-            />
-          </UserMessageContextPopover>
+          <ReviewCommentChip
+            record={{
+              id: record.contextId,
+              sectionId: record.sectionId,
+              sectionTitle: record.sectionTitle,
+              filePath: record.filePath,
+              startIndex: record.startIndex,
+              endIndex: record.endIndex,
+              rangeLabel: record.rangeLabel,
+              text: record.text,
+              diff: record.diff,
+              ...(record.fenceLanguage !== undefined
+                ? { fenceLanguage: record.fenceLanguage }
+                : {}),
+            }}
+            detailsMode={definition.capabilities.details}
+            sent={{ copyMarkdown: context.copyMarkdown }}
+          />
         );
       },
     },
@@ -612,88 +581,4 @@ export function UserMessageContextReferenceChip(props: {
     onOpenFile: props.onOpenFile,
     noteImages: props.noteImages ?? [],
   });
-}
-
-function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
-  const renderedAppearance = useRenderedAppearance();
-  const ctx = use(TimelineRowCtx);
-  const fenceLanguage = comment.fenceLanguage ?? "diff";
-  const renderablePatch = getRenderablePatch(
-    buildReviewCommentRenderablePatch(comment),
-    `review-comment:${comment.id}`,
-  );
-
-  return (
-    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
-      <div className="space-y-1">
-        <div className="text-xs font-medium text-foreground">
-          {comment.filePath.startsWith("artifact:")
-            ? comment.sectionTitle
-            : formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
-        </div>
-        <div className="text-2xs text-muted-foreground">
-          {comment.sectionTitle} · {comment.rangeLabel}
-        </div>
-      </div>
-      {comment.text.length > 0 && (
-        <div className="wrap-break-word text-sm">
-          <ChatMarkdown
-            text={comment.text}
-            cwd={ctx.markdownCwd}
-            threadRef={ctx.threadRef ?? undefined}
-            skills={ctx.skills}
-            parseRawHtml={false}
-            lineBreaks
-          />
-        </div>
-      )}
-      {fenceLanguage !== "diff" && comment.diff.trim().length > 0 && (
-        <ChatMarkdown
-          text={formatReviewCommentFence(fenceLanguage, comment.diff)}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          className="text-foreground"
-        />
-      )}
-      {renderablePatch?.kind === "files" && (
-        <DiffWorkerPoolProvider>
-          {renderablePatch.files.map((fileDiff) => (
-            <FileDiff
-              key={resolveFileDiffPath(fileDiff)}
-              fileDiff={fileDiff}
-              options={{
-                collapsed: false,
-                diffStyle: "unified",
-                theme: resolveDiffThemeName(renderedAppearance),
-                preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              }}
-            />
-          ))}
-        </DiffWorkerPoolProvider>
-      )}
-      {renderablePatch?.kind === "raw" && (
-        <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
-          {renderablePatch.text}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-/** A thread question's answer reads as its id, short title and the answer, not just a label. */
-function ArtifactAnswerChipLabel({ record }: { record: ArtifactAnswerContextRecord }) {
-  const threadRef = use(TimelineRowCtx)?.threadRef ?? null;
-  const enabledIds: ReadonlyArray<EnvironmentId> = useAtomValue(waitingCardsEnvironmentIdsAtom);
-  const questionsEnabled = threadRef !== null && enabledIds.includes(threadRef.environmentId);
-  const answer = record.choice || record.note.trim();
-  if (!questionsEnabled || record.artifactId !== THREAD_QUESTIONS_ARTIFACT_ID || !answer)
-    return record.label;
-  return (
-    <>
-      {record.title}
-      <span className="text-muted-foreground"> · </span>
-      <span className="font-medium">{answer.length > 60 ? `${answer.slice(0, 60)}…` : answer}</span>
-    </>
-  );
 }

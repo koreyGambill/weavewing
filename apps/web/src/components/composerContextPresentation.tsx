@@ -162,6 +162,7 @@ function ContextChip(props: {
   details: ReactNode;
   detailsMode: ContextPresentationCapability["details"];
   kind: ContextChipKind;
+  copyMarkdown?: string | undefined;
 }) {
   if (props.detailsMode === "popover") {
     return (
@@ -170,6 +171,7 @@ function ContextChip(props: {
         icon={props.icon}
         label={props.label}
         accessibleLabel={props.kindLabel + ", " + props.label}
+        copyMarkdown={props.copyMarkdown}
       >
         {props.details}
       </ContextChipPopover>
@@ -183,6 +185,7 @@ function ContextChip(props: {
       aria-label={
         props.detailsMode === "tooltip" ? `${props.kindLabel}, ${props.label}` : undefined
       }
+      data-markdown-copy={props.copyMarkdown}
       tooltip={props.detailsMode === "tooltip" ? props.details : undefined}
     />
   );
@@ -359,16 +362,32 @@ function ComposerReviewCommentDetails(props: {
 
 /**
  * A review comment staged in a composer opens to edit its text in place, the same stored comment
- * the diff or file view shows; anywhere else it only shows the comment.
+ * the diff or file view shows; anywhere else, and with `sent`, it only shows the comment. A pull
+ * request summary without its pull request's details only shows the summary.
  */
-function ReviewCommentChip(props: {
+export function ReviewCommentChip(props: {
   record: ReviewCommentContext;
   detailsMode: ContextPresentationCapability["details"];
+  sent?: { copyMarkdown: string } | undefined;
 }) {
   const { record } = props;
   const { composerTarget } = use(ComposerContextActionsContext);
   const label = reviewCommentContextLabel(record);
-  if (composerTarget === undefined)
+  if (isPullRequestSummaryContext(record)) {
+    const pullRequestState = pullRequestContextDisplayState(record) ?? "unknown";
+    return (
+      <ContextChip
+        icon={<PullRequestGlyph.pullRequest />}
+        label={label}
+        kindLabel={pullRequestContextKindLabel(record)}
+        details={<ComposerReviewCommentDetails comment={record} />}
+        detailsMode={props.detailsMode}
+        kind={PULL_REQUEST_CHIP_KINDS[pullRequestState]}
+        copyMarkdown={props.sent?.copyMarkdown}
+      />
+    );
+  }
+  if (composerTarget === undefined || props.sent !== undefined)
     return (
       <ContextChip
         icon={<MessageCircleIcon />}
@@ -377,6 +396,7 @@ function ReviewCommentChip(props: {
         details={<ComposerReviewCommentDetails comment={record} />}
         detailsMode={props.detailsMode}
         kind="review-comment"
+        copyMarkdown={props.sent?.copyMarkdown}
       />
     );
   const changeText = (text: string) => {
@@ -571,22 +591,8 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
             />
           );
         }
-        if (!isPullRequest)
-          return (
-            <ReviewCommentChip
-              record={entry.record}
-              detailsMode={definition.capabilities.details}
-            />
-          );
         return (
-          <ContextChip
-            icon={<PullRequestGlyph.pullRequest />}
-            label={reviewCommentContextLabel(entry.record)}
-            kindLabel={pullRequestContextKindLabel(entry.record)}
-            details={<ComposerReviewCommentDetails comment={entry.record} />}
-            detailsMode={definition.capabilities.details}
-            kind={PULL_REQUEST_CHIP_KINDS[pullRequestState]}
-          />
+          <ReviewCommentChip record={entry.record} detailsMode={definition.capabilities.details} />
         );
       },
     },
