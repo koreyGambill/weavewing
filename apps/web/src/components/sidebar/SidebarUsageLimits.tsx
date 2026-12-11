@@ -180,16 +180,22 @@ function useMetersFit() {
   return [setSlot, fits] as const;
 }
 
-/** One ring per pinned account, filled to its tightest limit. Opens the Usage panel. */
+/** One ring per pinned account, filled to its tightest limit. Opens and closes the Usage panel. */
 export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void }) {
   const accounts = useSidebarLimitAccounts();
   const [slotRef, fits] = useMetersFit();
   const [pins] = useSidebarUsagePins();
+  const usageOpen = useToolSidebarStore((state) => state.open && state.view === "usage");
   const pinned = orderAccounts(pins, accounts).filter((account) => isPinned(pins, account.key));
   if (pinned.length === 0) return null;
   const icons = showsProviderIcons(pins);
 
-  const openUsage = () => {
+  const toggleUsage = () => {
+    // A second show request would keep the panel open and also cancel the outside-click dismissal.
+    if (usageOpen) {
+      useToolSidebarStore.getState().dispatch({ type: "close" });
+      return;
+    }
     const preferences = readUsagePagePreferences();
     if (preferences.metric !== "limits") {
       saveUsagePagePreferences({ ...preferences, metric: "limits" });
@@ -215,7 +221,8 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
                 variant="ghost"
                 size="xs"
                 aria-label={chartLabel(pinned)}
-                onClick={openUsage}
+                aria-expanded={usageOpen}
+                onClick={toggleUsage}
               />
             }
           >

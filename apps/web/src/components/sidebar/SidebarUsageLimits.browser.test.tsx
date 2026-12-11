@@ -313,16 +313,26 @@ it("hides provider icons beside the meters on request, and the hover still names
   }
 });
 
-it("opens the Usage panel on click and on Enter", async () => {
+it("toggles the Usage panel on click and on Enter", async () => {
   setup();
   await using screen = await render(<Fixture />);
   const chart = screen.getByRole("button", { name: /^Usage limits:/ });
   await userEvent.click(chart);
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "usage" });
+  await expect.element(chart).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(chart);
+  expect(useToolSidebarStore.getState().open).toBe(false);
+  await expect.element(chart).toHaveAttribute("aria-expanded", "false");
 
-  useToolSidebarStore.getState().dispatch({ type: "close" });
   chart.element().focus();
   await userEvent.keyboard("{Enter}");
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "usage" });
+  await userEvent.keyboard("{Enter}");
+  expect(useToolSidebarStore.getState().open).toBe(false);
+
+  // Another view open in the panel switches to Usage instead of closing.
+  useToolSidebarStore.getState().dispatch({ type: "show", view: "shortcut-reference" });
+  await userEvent.click(chart);
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "usage" });
 });
 
