@@ -114,6 +114,9 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../features/threads/ThreadFollowUps", () => ({ MessageFollowUpButton: () => null }));
+vi.mock("../features/threads/questions/ThreadQuestionChatRows", () => ({
+  ThreadQuestionChatRows: () => null,
+}));
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
 }));
