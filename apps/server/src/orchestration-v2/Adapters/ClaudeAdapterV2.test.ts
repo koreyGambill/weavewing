@@ -10732,51 +10732,53 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(rewindLayer)),
     );
 
-    it.effect("records a context_rewind result that ends the turn as the turn's cursor", () =>
-      Effect.gen(function* () {
-        const rewind = yield* makeRewindHarness;
-        yield* rewind.start(rewind.turn(1));
-        yield* rewind.harness.offerAndWait(
-          claudeSdkFrame({
-            type: "assistant",
-            uuid: "00000000-0000-4000-8000-000000038010",
-            session_id: WAKE_NATIVE_SESSION,
-            parent_tool_use_id: null,
-            message: {
-              id: "msg_rewind",
-              type: "message",
-              role: "assistant",
-              model: "claude-sonnet-4-6",
-              content: toolUse("toolu_rewind", "mcp__weave__context_rewind"),
-              stop_reason: "tool_use",
-              stop_sequence: null,
-              usage: { input_tokens: 1, output_tokens: 1 },
-            },
-          }),
-        );
-        yield* rewind.harness.offerAndWait(
-          claudeSdkFrame({
-            type: "user",
-            uuid: "00000000-0000-4000-8000-000000038011",
-            session_id: WAKE_NATIVE_SESSION,
-            parent_tool_use_id: null,
-            message: {
-              role: "user",
-              content: [{ type: "tool_result", tool_use_id: "toolu_rewind", content: "ok" }],
-            },
-          }),
-        );
-        yield* rewind.endTurn("00000000-0000-4000-8000-000000038012");
-        const lastTurn = rewind.harness.events.findLast(
-          (event) => event.type === "provider_turn.updated",
-        );
-        assert.equal(
-          lastTurn?.type === "provider_turn.updated"
-            ? lastTurn.providerTurn.nativeTurnRef?.nativeId
-            : undefined,
-          "00000000-0000-4000-8000-000000038011",
-        );
-      }).pipe(Effect.scoped, Effect.provide(rewindLayer)),
+    it.effect.each(["mcp__weave__context_rewind", "mcp__weave__enable_mcp_server"] as const)(
+      "records an end-turn %s result as the turn's cursor",
+      (toolName) =>
+        Effect.gen(function* () {
+          const rewind = yield* makeRewindHarness;
+          yield* rewind.start(rewind.turn(1));
+          yield* rewind.harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid: "00000000-0000-4000-8000-000000038010",
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: "msg_rewind",
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: toolUse("toolu_rewind", toolName),
+                stop_reason: "tool_use",
+                stop_sequence: null,
+                usage: { input_tokens: 1, output_tokens: 1 },
+              },
+            }),
+          );
+          yield* rewind.harness.offerAndWait(
+            claudeSdkFrame({
+              type: "user",
+              uuid: "00000000-0000-4000-8000-000000038011",
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: "toolu_rewind", content: "ok" }],
+              },
+            }),
+          );
+          yield* rewind.endTurn("00000000-0000-4000-8000-000000038012");
+          const lastTurn = rewind.harness.events.findLast(
+            (event) => event.type === "provider_turn.updated",
+          );
+          assert.equal(
+            lastTurn?.type === "provider_turn.updated"
+              ? lastTurn.providerTurn.nativeTurnRef?.nativeId
+              : undefined,
+            "00000000-0000-4000-8000-000000038011",
+          );
+        }).pipe(Effect.scoped, Effect.provide(rewindLayer)),
     );
   });
 

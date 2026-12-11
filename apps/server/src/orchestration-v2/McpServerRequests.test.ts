@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { withMcpServerEnabled } from "./McpServerRequests.ts";
+import { withMcpServerEnabled, withMcpServersEnabled } from "./McpServerRequests.ts";
 
 const overrides = {
   enabledBuiltinTools: [],
@@ -35,5 +35,21 @@ it("switches the connectors on for one asked-for connector and leaves the others
       connectorNames: ["claude.ai Linear"],
     }),
     { ...overrides, onRequestMcpServers: [] },
+  );
+  // Multiple servers requested in one turn are removed from on-request together.
+  assert.deepEqual(
+    withMcpServersEnabled({
+      overrides,
+      onRequest: ["claude.ai Linear", "datadog", "linear"],
+      servers: ["claude.ai Linear", "datadog"],
+      connectorsOn: false,
+      connectorNames: ["claude.ai Linear", "claude.ai Gmail"],
+    }),
+    {
+      enabledBuiltinTools: [],
+      claudeAiConnectors: "on",
+      omittedMcpServers: ["sentry", "claude.ai Gmail"],
+      onRequestMcpServers: ["linear"],
+    },
   );
 });

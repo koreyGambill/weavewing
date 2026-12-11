@@ -5508,7 +5508,7 @@ interface ActiveClaudeTurnContext {
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
-  /** context_rewind calls end the turn on their result, which then is the turn's last entry. */
+  /** End-turn MCP tool calls end the turn on their result, which then is the turn's last entry. */
   readonly rewindToolUseIds: Set<string>;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerTurnOrdinal: number;
@@ -11491,7 +11491,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor = message.uuid;
               for (const block of message.message.content) {
-                if (block.type === "tool_use" && block.name.endsWith("__context_rewind")) {
+                if (
+                  block.type === "tool_use" &&
+                  (block.name.endsWith("__context_rewind") ||
+                    block.name.endsWith("__enable_mcp_server"))
+                ) {
                   context.rewindToolUseIds.add(block.id);
                 }
               }

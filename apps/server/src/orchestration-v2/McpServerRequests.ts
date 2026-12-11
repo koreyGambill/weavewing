@@ -5,6 +5,9 @@ import {
   MessageId,
   onRequestMcpServerNames,
   type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type RunId,
   type ServerSettings,
   ThreadId,
   type ThreadToolOverrides,
@@ -27,7 +30,7 @@ const MCP_SERVER_ENABLED_ORIGIN = { kind: "system", event: "mcp server enabled" 
 
 /** How long the asking turn may take to end before the request lapses. */
 const ASKING_TURN_WAIT_MS = 10 * 60_000;
-/** Turns that start between the asking turn and the change each delay it once. */
+/** Transient busy retries before giving up; newer turns or user messages cancel immediately. */
 const MAX_APPLY_ATTEMPTS = 4;
 
 export type McpServerEnableOutcome = "enabling" | "already_requested" | "already_on";
@@ -73,24 +76,25 @@ const EMPTY_OVERRIDES: ThreadToolOverrides = {
 };
 
 /**
- * The thread's tools with `server` taken off its on-request list. A claude.ai connector needs the
+ * The thread's tools with `servers` taken off its on-request list. A claude.ai connector needs the
  * connectors group, so when the group is off it is switched on with every other connector left out.
  */
-export function withMcpServerEnabled(input: {
+export function withMcpServersEnabled(input: {
   readonly overrides: ThreadToolOverrides | undefined;
   readonly onRequest: ReadonlyArray<string>;
-  readonly server: string;
+  readonly servers: ReadonlyArray<string>;
   readonly connectorsOn: boolean;
   /** The account's connectors; only read while the group is off. */
   readonly connectorNames: ReadonlyArray<string>;
 }): ThreadToolOverrides {
+  const enabled = new Set(input.servers);
   const base = input.overrides ?? EMPTY_OVERRIDES;
-  const onRequestMcpServers = input.onRequest.filter((name) => name !== input.server);
-  if (input.connectorsOn || !input.connectorNames.includes(input.server)) {
+  const onRequestMcpServers = input.onRequest.filter((name) => !enabled.has(name));
+  if (input.connectorsOn || !input.servers.some((name) => input.connectorNames.includes(name))) {
     return { ...base, onRequestMcpServers };
   }
   const leftOut = input.connectorNames.filter(
-    (name) => name !== input.server && !onRequestMcpServers.includes(name),
+    (name) => !enabled.has(name) && !onRequestMcpServers.includes(name),
   );
   return {
     ...base,
@@ -98,6 +102,17 @@ export function withMcpServerEnabled(input: {
     omittedMcpServers: [...new Set([...base.omittedMcpServers, ...leftOut])],
     onRequestMcpServers,
   };
+}
+
+/** Single-server shorthand for `withMcpServersEnabled`. */
+export function withMcpServerEnabled(input: {
+  readonly overrides: ThreadToolOverrides | undefined;
+  readonly onRequest: ReadonlyArray<string>;
+  readonly server: string;
+  readonly connectorsOn: boolean;
+  readonly connectorNames: ReadonlyArray<string>;
+}): ThreadToolOverrides {
+  return withMcpServersEnabled({ ...input, servers: [input.server] });
 }
 
 /** What the resuming message says, to the agent and in the thread. */
@@ -113,6 +128,40 @@ interface ThreadToolsState {
   readonly managed: Readonly<Record<string, { readonly enabled: boolean }>>;
   readonly connectorsOn: boolean;
 }
+
+interface PendingEnable {
+  readonly token: object;
+  readonly runId: RunId | null;
+  readonly servers: Set<string>;
+}
+
+interface RequestWatermark {
+  readonly askingRunId: RunId | null;
+  readonly settledRunId: RunId | null;
+  readonly settledOrdinal: number;
+  readonly knownUserMessageIds: ReadonlySet<MessageId>;
+}
+
+const isUserMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+  message.createdBy === "user" || message.origin?.kind === "user";
+
+const isSuperseded = (
+  records: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  },
+  watermark: RequestWatermark,
+): boolean =>
+  records.messages.some(
+    (message) => isUserMessage(message) && !watermark.knownUserMessageIds.has(message.id),
+  ) ||
+  records.runs.some(
+    (run) =>
+      run.id !== watermark.askingRunId &&
+      run.id !== watermark.settledRunId &&
+      (run.ordinal > watermark.settledOrdinal ||
+        (run.status === "queued" && run.queueHeld !== true)),
+  );
 
 function threadToolsState(
   settings: ServerSettings,
@@ -144,14 +193,14 @@ const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettingsService;
   const inventory = yield* ThreadMcpServers.ThreadMcpServers;
   const layerScope = yield* Effect.scope;
-  // A second call for the same server while its change waits on the turn adds nothing.
-  const pending = new Set<string>();
+  // One pending batch per thread and asking turn so parallel requests trigger a single restart.
+  const pending = new Map<ThreadId, PendingEnable>();
 
   const readState = Effect.fn("McpServerRequests.readState")(function* (threadId: ThreadId) {
-    const shell = yield* orchestrator.getThreadShell(threadId);
-    if (shell === null || shell.deletedAt !== null) return undefined;
+    const records = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
+    if (records.thread.deletedAt !== null || records.thread.archivedAt !== null) return undefined;
     const settings = yield* settingsService.getSettings;
-    return { shell, state: threadToolsState(settings, shell) };
+    return { records, state: threadToolsState(settings, records.thread) };
   });
 
   const connectorNames = (threadId: ThreadId) =>
@@ -186,51 +235,73 @@ const make = Effect.gen(function* () {
     yield* threads.dispatch(command);
   });
 
-  /** Applies the change once no turn runs, retrying past turns that start in between. */
+  /** Applies the batch once the asking turn is idle; lapses if a new turn or user message arrived. */
   const applyWhenIdle = Effect.fn("McpServerRequests.applyWhenIdle")(function* (
     threadId: ThreadId,
-    server: string,
+    entry: PendingEnable,
+    watermark: RequestWatermark,
   ) {
     for (let attempt = 1; attempt <= MAX_APPLY_ATTEMPTS; attempt++) {
+      if (pending.get(threadId)?.token !== entry.token) return;
       const read = yield* readState(threadId);
       if (read === undefined) return;
-      const { shell, state } = read;
-      if (!state.onRequest.includes(server)) return;
-      const managed = Object.hasOwn(state.managed, server);
-      const toolOverrides = withMcpServerEnabled({
-        overrides: state.overrides,
-        onRequest: state.onRequest,
-        server,
-        connectorsOn: state.connectorsOn,
-        connectorNames: managed || state.connectorsOn ? [] : yield* connectorNames(threadId),
+      const { records, state } = read;
+      if (isSuperseded(records, watermark)) return;
+      let currentState = state;
+      let servers = [...entry.servers].filter((name) => currentState.onRequest.includes(name));
+      if (servers.length === 0) return;
+      const needsConnectors =
+        !currentState.connectorsOn &&
+        servers.some((name) => !Object.hasOwn(currentState.managed, name));
+      const connectors = needsConnectors ? yield* connectorNames(threadId) : [];
+      if (needsConnectors) {
+        // Re-check after the probe so a user message or tool edit during it still cancels cleanly.
+        if (pending.get(threadId)?.token !== entry.token) return;
+        const fresh = yield* readState(threadId);
+        if (fresh === undefined || isSuperseded(fresh.records, watermark)) return;
+        currentState = fresh.state;
+        servers = [...entry.servers].filter((name) => currentState.onRequest.includes(name));
+        if (servers.length === 0) return;
+      }
+      const label = servers.join(", ");
+      const toolOverrides = withMcpServersEnabled({
+        overrides: currentState.overrides,
+        onRequest: currentState.onRequest,
+        servers,
+        connectorsOn: currentState.connectorsOn,
+        connectorNames: connectors,
       });
       const applied = yield* threads
-        .setThreadToolOverrides({ threadId, toolOverrides, agentEnabledMcpServer: server })
+        .setThreadToolOverrides({ threadId, toolOverrides, agentEnabledMcpServer: label })
         .pipe(
           Effect.as("applied" as const),
           Effect.catchTags({
             OrchestrationV2SetThreadToolOverridesError: (error) => Effect.succeed(error.reason),
           }),
         );
-      if (applied === "applied") return yield* resume(threadId, server);
+      if (applied === "applied") return yield* resume(threadId, label);
       if (applied === "background-work") {
         return yield* resume(
           threadId,
-          server,
+          label,
           "a restart now would end background agents or commands this thread is running.",
         );
       }
       if (applied !== "busy") {
-        return yield* resume(threadId, server, "Weave could not change this thread's tools.");
+        return yield* resume(threadId, label, "Weave could not change this thread's tools.");
       }
+      const check = yield* readState(threadId);
+      if (check === undefined || isSuperseded(check.records, watermark)) return;
       // The latest run, which also covers a finished turn whose checkpoint is still being taken.
-      yield* threads.waitForThread({
-        projectId: shell.projectId,
+      const { run, timedOut } = yield* threads.waitForThread({
+        projectId: check.records.thread.projectId,
         threadId,
         timeoutMs: ASKING_TURN_WAIT_MS,
       });
+      if (timedOut || run?.status !== "completed") return;
     }
-    return yield* resume(threadId, server, "the thread stayed busy.");
+    const label = [...entry.servers].join(", ");
+    return yield* resume(threadId, label, "the thread stayed busy.");
   });
 
   const enable = Effect.fn("McpServerRequests.enable")(function* (input: {
@@ -243,11 +314,21 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => refuse("unavailable")),
     );
     if (read === undefined) return yield* refuse("unavailable");
-    const { shell, state } = read;
-    const key = `${input.threadId}\u0000${input.server}`;
-    if (pending.has(key)) return "already_requested" as const;
+    const { records, state } = read;
+    const activeRun = records.runs.findLast(ThreadManagement.isActiveRun);
+    const askingRunId = activeRun?.id ?? null;
+    const existing = pending.get(input.threadId);
+    if (
+      existing !== undefined &&
+      existing.runId === askingRunId &&
+      existing.servers.has(input.server)
+    ) {
+      return "already_requested" as const;
+    }
     if (!state.onRequest.includes(input.server)) {
-      const managed = state.managed[input.server];
+      const managed = Object.hasOwn(state.managed, input.server)
+        ? state.managed[input.server]
+        : undefined;
       if (state.overrides?.omittedMcpServers.includes(input.server) || managed?.enabled === false)
         return yield* refuse("off");
       if (managed?.enabled === true) return "already_on" as const;
@@ -260,21 +341,50 @@ const make = Effect.gen(function* () {
       if (live) return "already_on" as const;
       return yield* refuse("not_on_request");
     }
-    pending.add(key);
+    if (existing !== undefined && existing.runId === askingRunId) {
+      existing.servers.add(input.server);
+      return "enabling" as const;
+    }
+    const askingRunOrdinal =
+      activeRun?.ordinal ?? records.runs.reduce((max, run) => Math.max(max, run.ordinal), 0);
+    const knownUserMessageIds = new Set(
+      records.messages.filter(isUserMessage).map((message) => message.id),
+    );
+    const entry: PendingEnable = {
+      token: {},
+      runId: askingRunId,
+      servers: new Set([input.server]),
+    };
+    pending.set(input.threadId, entry);
     yield* Effect.gen(function* () {
-      if (shell.activeRunId !== null) {
+      let settledRunId = askingRunId;
+      let settledOrdinal = askingRunOrdinal;
+      if (askingRunId !== null) {
         const { run, timedOut } = yield* threads.waitForThread({
-          projectId: shell.projectId,
+          projectId: records.thread.projectId,
           threadId: input.threadId,
-          runId: shell.activeRunId,
+          runId: askingRunId,
           timeoutMs: ASKING_TURN_WAIT_MS,
         });
         // A stopped or failed turn was the user's call, so the request lapses with it.
         if (timedOut || run?.status !== "completed") return;
+        settledRunId = run.id;
+        settledOrdinal = Math.max(settledOrdinal, run.ordinal);
       }
-      yield* applyWhenIdle(input.threadId, input.server);
+      yield* applyWhenIdle(input.threadId, entry, {
+        askingRunId,
+        settledRunId,
+        settledOrdinal,
+        knownUserMessageIds,
+      });
     }).pipe(
-      Effect.ensuring(Effect.sync(() => pending.delete(key))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (pending.get(input.threadId)?.token === entry.token) {
+            pending.delete(input.threadId);
+          }
+        }),
+      ),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(layerScope),
     );

@@ -618,6 +618,11 @@ describe("thread tool overrides", () => {
       ),
     ).toEqual(["linear"]);
     expect(parseMcpServerNameList(" datadog, linear\nlinear ,")).toEqual(["datadog", "linear"]);
+    // Spaces inside a claude.ai connector name stay intact instead of splitting into bogus names.
+    expect(parseMcpServerNameList(" claude.ai Linear, datadog\nclaude.ai Linear ,")).toEqual([
+      "claude.ai Linear",
+      "datadog",
+    ]);
   });
 
   it("refuses a write that names ToolSearch, Skill or an unknown tool", () => {

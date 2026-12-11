@@ -311,9 +311,16 @@ export function agentEnabledMcpServerNotice(server: string): string {
   return `Enabled ${server} for this thread at the agent's request.`;
 }
 
-/** Splits a typed list of server names, separated by commas, spaces or new lines. */
+/** Splits a typed list of server names, separated by commas or new lines. */
 export function parseMcpServerNameList(text: string): ReadonlyArray<string> {
-  return [...new Set(text.split(/[\s,]+/).filter((name) => name.length > 0))];
+  return [
+    ...new Set(
+      text
+        .split(/[,\r\n]+/)
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0),
+    ),
+  ];
 }
 
 /**
