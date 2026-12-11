@@ -36,6 +36,7 @@ import { resolveWorkGroupScrollAnchor } from "@weave/client-runtime/work-log/scr
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useRecordRelocatedRows, useRelocationPulse } from "~/hooks/useRelocationPulse";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_CONTEXT_ARCHIVE_IDS = new Set<ThreadId>();
@@ -942,6 +943,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  useRecordRelocatedRows(rows, rowIsRelocated, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1999,10 +2001,27 @@ function QuestionDismissedRow({ questionId, title }: { questionId: string; title
   ) : null;
 }
 
-function ThreadQuestionsRow({ questionIds }: { questionIds: ReadonlyArray<string> }) {
+function rowIsRelocated(row: MessagesTimelineRow) {
+  return row.kind === "thread-questions" && row.relocated === true;
+}
+
+function ThreadQuestionsRow({
+  rowId,
+  questionIds,
+  relocated,
+}: {
+  rowId: string;
+  questionIds: ReadonlyArray<string>;
+  relocated: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
+  const pulseRef = useRelocationPulse<HTMLDivElement>(rowId, relocated);
   return ctx.threadRef ? (
-    <ThreadQuestionsTimelineRow threadRef={ctx.threadRef} questionIds={questionIds} />
+    <ThreadQuestionsTimelineRow
+      ref={pulseRef}
+      threadRef={ctx.threadRef}
+      questionIds={questionIds}
+    />
   ) : null;
 }
 
@@ -2160,7 +2179,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
       {row.kind === "thread-questions" ? (
-        <ThreadQuestionsRow questionIds={row.questionIds} />
+        <ThreadQuestionsRow
+          rowId={row.id}
+          questionIds={row.questionIds}
+          relocated={row.relocated === true}
+        />
       ) : null}
       {row.kind === "thread-tasks" ? <ThreadTasksRow taskRefs={row.taskRefs} /> : null}
       {row.kind === "thread-answer" ? <ThreadAnswerRow answerRef={row.answerRef} /> : null}

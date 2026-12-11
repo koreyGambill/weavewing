@@ -97,6 +97,7 @@ vi.mock(import("~/state/threadQuestions"), async (original) => ({
   ...(await original()),
   useThreadQuestionsWorkspace: ((_threadRef: unknown, enabled: boolean) => ({
     workspace: enabled ? { revision: 1, questions: storedQuestions.value } : null,
+    sentNotes: [],
     refresh: () => {},
     error: null,
   })) as never,
@@ -3601,4 +3602,89 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Discussed", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Declined", { exact: true })).toBeVisible();
+});
+
+describe("question cards of a turn", () => {
+  const runId = RunId.make("run-asks");
+  const askedQuestion: ThreadQuestion = {
+    id: "Q1",
+    prompt: "Which cache should the nightly build use?",
+    details: "",
+    options: [{ id: "local", label: "Local cache", description: "" }],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: CREATED_AT,
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+  };
+  const entries = (replyText: string): Entry[] => [
+    message("Pick a cache for the nightly build", { runId }, "ask"),
+    {
+      id: "questions-q1",
+      kind: "thread-questions",
+      createdAt: CREATED_AT,
+      runId,
+      questionIds: ["Q1"],
+    },
+    message(replyText, { role: "assistant", runId }, "reply"),
+  ];
+  const rowOrder = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
+      .map((row) => row.dataset.timelineRowId)
+      .filter((id) => id === "questions-q1" || id === "entry-reply");
+  const pulsing = (container: HTMLElement) =>
+    container.querySelector('[data-timeline-row-id="questions-q1"] [data-relocation-pulse]') !==
+    null;
+  const running = {
+    isWorking: true,
+    latestRun: { runId, status: "running", startedAt: CREATED_AT, completedAt: null },
+  } as const;
+  const ended = {
+    isWorking: false,
+    latestRun: { runId, status: "completed", startedAt: CREATED_AT, completedAt: CREATED_AT },
+  } as const;
+
+  it("moves below the reply once the turn ends, pulsing once and keeping the reader at the end", async () => {
+    setup({ questions: [askedQuestion] });
+    const props = baseProps();
+    const reply = `The nightly build runs cold.\n\n${"More context.\n\n".repeat(60)}`;
+    const timeline = (run: typeof running | typeof ended) => (
+      <MessagesTimeline {...props} {...run} timelineEntries={entries(reply)} />
+    );
+    await using screen = await renderElement(timeline(running));
+    await vi.waitFor(() =>
+      expect(rowOrder(screen.container)).toEqual(["questions-q1", "entry-reply"]),
+    );
+    await act(() => {
+      void props.listRef.current!.scrollToEnd({ animated: false });
+    });
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+    expect(pulsing(screen.container)).toBe(false);
+
+    await screen.rerender(timeline(ended));
+    await vi.waitFor(() =>
+      expect(rowOrder(screen.container)).toEqual(["entry-reply", "questions-q1"]),
+    );
+    expect(pulsing(screen.container)).toBe(true);
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+  });
+
+  it("opens an ended turn with its cards below the reply and no pulse", async () => {
+    setup({ questions: [askedQuestion] });
+    await using screen = await renderTimeline(entries("The nightly build runs cold."), ended);
+    await vi.waitFor(() =>
+      expect(rowOrder(screen.container)).toEqual(["entry-reply", "questions-q1"]),
+    );
+    await expect
+      .element(screen.getByText("Which cache should the nightly build use?"))
+      .toBeVisible();
+    expect(pulsing(screen.container)).toBe(false);
+  });
 });

@@ -1,5 +1,6 @@
 import { threadQuestionReplaced } from "@weave/client-runtime/state/thread-questions";
 import type { ScopedThreadRef } from "@weave/contracts";
+import type { Ref } from "react";
 
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { DesignGroupCard } from "./DesignGroupCard";
@@ -13,9 +14,11 @@ import { useDockedToolClearanceRef } from "../dockedToolClearance";
  * asked them; a design group's choices share one card.
  */
 export function ThreadQuestionsTimelineRow({
+  ref,
   threadRef,
   questionIds,
 }: {
+  readonly ref?: Ref<HTMLDivElement>;
   readonly threadRef: ScopedThreadRef;
   readonly questionIds: ReadonlyArray<string>;
 }) {
@@ -23,7 +26,7 @@ export function ThreadQuestionsTimelineRow({
   const dockedToolClearanceRef = useDockedToolClearanceRef();
   return (
     <div ref={dockedToolClearanceRef} className="docked-tool-clearance">
-      <div className="flex min-w-0 flex-col gap-2 px-1 py-0.5">
+      <div ref={ref} className="flex min-w-0 flex-col gap-2 rounded-lg px-1 py-0.5">
         {questionRowUnits(questionIds, workspace ?? null).map((unit) =>
           unit.kind === "design" && workspace != null ? (
             <DesignGroupCard

@@ -3317,6 +3317,26 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   }
 }
 
+/* One highlight on a row the app moved, such as a question card drawn below its turn's reply. */
+[data-relocation-pulse] {
+  animation: relocation-pulse 800ms ease-out 1;
+}
+@keyframes relocation-pulse {
+  from {
+    background-color: color-mix(in oklab, var(--color-primary) 10%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-primary) 55%, transparent);
+  }
+  to {
+    background-color: transparent;
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-relocation-pulse] {
+    animation: none;
+  }
+}
+
 .thread-pane-attention {
   animation: thread-pane-attention 750ms ease-out both;
 }
