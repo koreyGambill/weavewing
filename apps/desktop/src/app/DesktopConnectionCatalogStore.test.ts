@@ -6,6 +6,7 @@ import { EnvironmentId, type PersistedSavedEnvironmentRecord } from "@weave/cont
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -280,33 +281,76 @@ describe("DesktopConnectionCatalogStore", () => {
     return kept;
   });
 
-  it.effect("sets aside a catalog that can no longer be decrypted and reads as empty", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "weave-desktop-connection-catalog-test-",
-      });
-      const failDecrypt = yield* Ref.make(false);
-      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
-        Effect.provide(layerFor(baseDir, true, failDecrypt)),
-      );
-      const stateDir = path.join(baseDir, "userdata");
-      const catalogPath = path.join(stateDir, "connection-catalog.json");
-      assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
-      const original = yield* fileSystem.readFileString(catalogPath);
+  it.effect(
+    "reads an undecryptable catalog as empty without moving it, warns once, and recovers when decrypt works again",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "weave-desktop-connection-catalog-test-",
+        });
+        const failDecrypt = yield* Ref.make(false);
+        const warnings: Array<unknown> = [];
+        const logger = Logger.make(({ message }) => {
+          warnings.push(message);
+        });
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(layerFor(baseDir, true, failDecrypt)),
+        );
+        const stateDir = path.join(baseDir, "userdata");
+        const catalogPath = path.join(stateDir, "connection-catalog.json");
+        assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
+        const original = yield* fileSystem.readFileString(catalogPath);
 
-      yield* Ref.set(failDecrypt, true);
-      assert.deepStrictEqual(yield* store.get, Option.none());
-      assert.deepStrictEqual(yield* store.get, Option.none());
+        yield* Ref.set(failDecrypt, true);
+        yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* store.get, Option.none());
+          assert.deepStrictEqual(yield* store.get, Option.none());
+        }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
 
-      assert.isFalse(yield* fileSystem.exists(catalogPath));
-      const kept = yield* savedFilesHolding(stateDir, original);
-      assert.lengthOf(kept, 1);
-      assert.match(kept[0]!, /^connection-catalog\.json\.unreadable-\d+$/);
-      assert.isTrue(yield* store.set(emptyCatalog));
-      assert.deepStrictEqual(yield* savedFilesHolding(stateDir, original), kept);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+        assert.lengthOf(warnings, 1);
+        assert.equal(yield* fileSystem.readFileString(catalogPath), original);
+        assert.deepStrictEqual(yield* savedFilesHolding(stateDir, original), [
+          "connection-catalog.json",
+        ]);
+
+        yield* Ref.set(failDecrypt, false);
+        assert.deepStrictEqual(yield* store.get, Option.some('{"schemaVersion":1,"targets":[]}'));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "keeps the original catalog on save when an earlier read skipped it even if decrypt heals first",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "weave-desktop-connection-catalog-test-",
+        });
+        const failDecrypt = yield* Ref.make(false);
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(layerFor(baseDir, true, failDecrypt)),
+        );
+        const stateDir = path.join(baseDir, "userdata");
+        const catalogPath = path.join(stateDir, "connection-catalog.json");
+        assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
+        const original = yield* fileSystem.readFileString(catalogPath);
+
+        yield* Ref.set(failDecrypt, true);
+        assert.deepStrictEqual(yield* store.get, Option.none());
+
+        yield* Ref.set(failDecrypt, false);
+        assert.isTrue(yield* store.set(emptyCatalog));
+        const kept = yield* savedFilesHolding(stateDir, original);
+        assert.lengthOf(kept, 1);
+        assert.match(kept[0]!, /^connection-catalog\.json\.unreadable-\d+-[0-9a-f]{8}$/);
+
+        assert.isTrue(yield* store.set(emptyCatalog));
+        assert.deepStrictEqual(yield* savedFilesHolding(stateDir, original), kept);
+        assert.deepStrictEqual(yield* store.get, Option.some(emptyCatalog));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("keeps a catalog this build cannot decode when the next save replaces it", () =>
@@ -350,9 +394,15 @@ describe("DesktopConnectionCatalogStore", () => {
       );
 
       yield* Ref.set(failDecrypt, true);
+      assert.deepStrictEqual(yield* store.get, Option.none());
       assert.isTrue(yield* store.set(emptyCatalog));
 
-      assert.isNotEmpty(yield* savedFilesHolding(stateDir, original));
+      const kept = yield* savedFilesHolding(stateDir, original);
+      assert.lengthOf(kept, 1);
+      assert.match(kept[0]!, /^connection-catalog\.json\.unreadable-\d+-[0-9a-f]{8}$/);
+      // A second save in the same millisecond still preserves the earlier backup.
+      assert.isTrue(yield* store.set(emptyCatalog));
+      assert.deepStrictEqual(yield* savedFilesHolding(stateDir, original), kept);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

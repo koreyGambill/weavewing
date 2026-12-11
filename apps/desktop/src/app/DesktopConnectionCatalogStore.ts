@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -404,18 +405,26 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // A catalog this build cannot decrypt or decode may still hold another build's saved
-  // environments and credentials, so a save copies it aside instead of destroying it.
+  // Tracks when `get` returned empty for an existing catalog, so a later save still copies that
+  // file aside even if decryption works again before the caller reloads.
+  const skippedExistingCatalogOnRead = yield* Ref.make(false);
+  const warnedUndecryptableCatalog = yield* Ref.make(false);
+
+  // A catalog this build cannot decrypt or decode, or skipped on an earlier read, may still hold
+  // saved environments and credentials, so a save copies it aside instead of destroying it.
   const keepUnreadableCatalog = Effect.gen(function* () {
+    const skippedOnRead = yield* Ref.get(skippedExistingCatalogOnRead);
     const readable = yield* readDocument(fileSystem, catalogPath).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeed(true),
           onSome: (document) =>
-            decryptDocument(document).pipe(
-              Effect.flatMap(decodeRuntimeConnectionCatalogDocumentJson),
-              Effect.as(true),
-            ),
+            skippedOnRead
+              ? Effect.succeed(false)
+              : decryptDocument(document).pipe(
+                  Effect.flatMap(decodeRuntimeConnectionCatalogDocumentJson),
+                  Effect.as(true),
+                ),
         }),
       ),
       Effect.orElseSucceed(() => false),
@@ -423,7 +432,8 @@ export const make = Effect.gen(function* () {
     if (readable) {
       return;
     }
-    const keptPath = `${catalogPath}.unreadable-${yield* Clock.currentTimeMillis}`;
+    const suffix = (yield* random.uuidV4()).slice(0, 8);
+    const keptPath = `${catalogPath}.unreadable-${yield* Clock.currentTimeMillis}-${suffix}`;
     yield* fileSystem.copyFile(catalogPath, keptPath).pipe(
       Effect.mapError(
         (cause) =>
@@ -439,24 +449,18 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  // A catalog written under another safeStorage key, such as the app's pre-rename name, never
-  // decrypts again. Moving it aside lets the app start empty while keeping it for recovery.
-  const setAsideUndecryptableCatalog = Effect.fn(
-    "desktop.connectionCatalogStore.setAsideUndecryptableCatalog",
+  // A decrypt failure can be transient (locked or denied keychain) or permanent (another app key).
+  // Leave the file intact so transient failures heal on retry; the next save keeps a copy.
+  const readUndecryptableCatalogAsEmpty = Effect.fn(
+    "desktop.connectionCatalogStore.readUndecryptableCatalogAsEmpty",
   )(function* (error: DesktopConnectionCatalogStoreProtectionError) {
-    const keptPath = `${catalogPath}.unreadable-${yield* Clock.currentTimeMillis}`;
-    yield* fileSystem.rename(catalogPath, keptPath).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not set aside an undecryptable connection catalog.", {
-          keptPath,
-          cause,
-        }).pipe(Effect.andThen(Effect.fail(error))),
-      ),
-    );
-    yield* Effect.logWarning(
-      "Set aside a connection catalog this app cannot decrypt; saved connections start empty.",
-      { keptPath, error: error.message },
-    );
+    yield* Ref.set(skippedExistingCatalogOnRead, true);
+    if (!(yield* Ref.getAndSet(warnedUndecryptableCatalog, true))) {
+      yield* Effect.logWarning(
+        "Could not decrypt the connection catalog; saved connections start empty.",
+        { error: error.message },
+      );
+    }
     return Option.none<string>();
   });
 
@@ -530,15 +534,24 @@ export const make = Effect.gen(function* () {
     get: Effect.gen(function* () {
       const document = yield* readDocument(fileSystem, catalogPath);
       if (Option.isNone(document)) {
+        yield* Ref.set(skippedExistingCatalogOnRead, false);
+        yield* Ref.set(warnedUndecryptableCatalog, false);
         return yield* migrateLegacyCatalog;
       }
       if (!(yield* encryptionAvailable)) {
+        yield* Ref.set(skippedExistingCatalogOnRead, true);
         return Option.none<string>();
       }
       return yield* decryptDocument(document.value).pipe(
+        Effect.tap(() =>
+          Effect.all([
+            Ref.set(skippedExistingCatalogOnRead, false),
+            Ref.set(warnedUndecryptableCatalog, false),
+          ]),
+        ),
         Effect.asSome,
         Effect.catchTags({
-          DesktopConnectionCatalogStoreProtectionError: setAsideUndecryptableCatalog,
+          DesktopConnectionCatalogStoreProtectionError: readUndecryptableCatalogAsEmpty,
         }),
       );
     }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
@@ -548,6 +561,8 @@ export const make = Effect.gen(function* () {
       }
       yield* keepUnreadableCatalog;
       yield* writeCatalog(catalog);
+      yield* Ref.set(skippedExistingCatalogOnRead, false);
+      yield* Ref.set(warnedUndecryptableCatalog, false);
       return true;
     }),
   });
