@@ -188,6 +188,24 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
+/**
+ * The client address that keys per-address limits. `local` is a loopback peer that sent no
+ * forwarded header, so the request came from this machine rather than through a local proxy.
+ */
+export function resolveAuthClientAddress(request: HttpServerRequest.HttpServerRequest): {
+  readonly address: string | undefined;
+  readonly local: boolean;
+} {
+  const peer = readRemoteAddressFromSource(request.source);
+  return {
+    address: resolveClientIpAddress(request),
+    local:
+      peer !== undefined &&
+      isLoopbackIpAddress(peer) &&
+      request.headers["x-forwarded-for"] === undefined,
+  };
+}
+
 export function deriveAuthClientMetadata(input: {
   readonly request: HttpServerRequest.HttpServerRequest;
   readonly presented?: AuthClientPresentationMetadata;

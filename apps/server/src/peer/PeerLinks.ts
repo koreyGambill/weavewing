@@ -575,9 +575,11 @@ const make = Effect.gen(function* () {
     },
     (effect, origin) =>
       effect.pipe(
-        // Endpoint errors are mapped above; what is left is the transport or an
-        // answer this version cannot decode.
+        // Endpoint errors are mapped above; what is left is the peer's sign-in backoff,
+        // the transport, or an answer this version cannot decode.
         Effect.catchTags({
+          EnvironmentTooManyAttemptsError: (error) =>
+            Effect.fail(new PeerLinkError({ reason: "pairing_rejected", message: error.message })),
           SchemaError: (cause) =>
             Effect.fail(
               new PeerLinkError({

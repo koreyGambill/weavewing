@@ -17,6 +17,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -70,6 +71,8 @@ const makeBearerRequest = (
     headers: {
       authorization: `Bearer ${token}`,
     },
+    // From this machine, so the sign-in backoff never answers in place of the session check.
+    source: { remoteAddress: "127.0.0.1" },
   }) as unknown as Parameters<
     EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
   >[0];
@@ -817,7 +820,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const reason = <A, R>(
           effect: Effect.Effect<
             A,
-            EnvironmentAuth.ServerAuthCredentialError | EnvironmentAuth.ServerAuthInternalError,
+            | EnvironmentAuth.ServerAuthCredentialError
+            | AuthAttemptBackoff.AuthAttemptBackoffError
+            | EnvironmentAuth.ServerAuthInternalError,
             R
           >,
         ) =>
@@ -836,6 +841,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               {
                 url: input.ticket === undefined ? "/ws" : `/ws?wsTicket=${input.ticket}`,
                 cookies: {},
+                source: { remoteAddress: "127.0.0.1" },
                 headers: {
                   host: "127.0.0.1:3773",
                   ...(input.bearer === undefined
@@ -860,6 +866,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               serverAuth.authenticateHttpRequest({
                 cookies: { [sessions.cookieName]: cookie.token },
                 headers: { host: "127.0.0.1:3773", origin: "https://elsewhere.example" },
+                source: { remoteAddress: "127.0.0.1" },
               } as never),
             ),
           },

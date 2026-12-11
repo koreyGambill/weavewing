@@ -189,6 +189,31 @@ export class EnvironmentAuthInvalidError extends Schema.TaggedError<EnvironmentA
   }
 }
 
+/**
+ * Too many failed sign-in attempts came from this client's address. The response also carries
+ * `Retry-After`; a client must not present a credential again before `retryAfterSeconds` pass.
+ */
+export class EnvironmentTooManyAttemptsError extends Schema.TaggedError<EnvironmentTooManyAttemptsError>()(
+  "EnvironmentTooManyAttemptsError",
+  {
+    code: Schema.Literal("too_many_attempts"),
+    retryAfterSeconds: Schema.Number,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 429 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(EnvironmentTooManyAttemptsError)(this, {
+      status: 429,
+      headers: { "retry-after": String(this.retryAfterSeconds) },
+    });
+  }
+
+  override get message(): string {
+    return `Too many failed attempts from this device or network. Try again in ${this.retryAfterSeconds} seconds.`;
+  }
+}
+
 export class EnvironmentScopeRequiredError extends Schema.TaggedError<EnvironmentScopeRequiredError>()(
   "EnvironmentScopeRequiredError",
   {
@@ -268,6 +293,7 @@ export class EnvironmentResourceNotFoundError extends Schema.TaggedError<Environ
 export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentRequestInvalidError,
   EnvironmentAuthInvalidError,
+  EnvironmentTooManyAttemptsError,
   EnvironmentScopeRequiredError,
   EnvironmentOperationForbiddenError,
   EnvironmentResourceNotFoundError,
@@ -277,6 +303,7 @@ export type EnvironmentHttpCommonError = typeof EnvironmentHttpCommonError.Type;
 
 const EnvironmentAuthenticationErrors = [
   EnvironmentAuthInvalidError,
+  EnvironmentTooManyAttemptsError,
   EnvironmentInternalError,
 ] as const;
 
@@ -342,11 +369,13 @@ export class EnvironmentHttpConflictError extends Schema.TaggedError<Environment
 
 const EnvironmentSessionCreationErrors = [
   EnvironmentAuthInvalidError,
+  EnvironmentTooManyAttemptsError,
   EnvironmentInternalError,
 ] as const;
 const EnvironmentTokenExchangeErrors = [
   EnvironmentRequestInvalidError,
   EnvironmentAuthInvalidError,
+  EnvironmentTooManyAttemptsError,
   EnvironmentInternalError,
 ] as const;
 const EnvironmentScopedOperationErrors = [
@@ -544,14 +573,14 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
       headers: OptionalBearerHeaders,
       payload: AuthMcpApprovalDecisionRequest,
       success: AuthMcpApprovalRedirect,
-      error: AuthMcpApprovalError,
+      error: [AuthMcpApprovalError, EnvironmentTooManyAttemptsError],
     }),
   )
   .add(
     HttpApiEndpoint.post("token", "/oauth/mcp/token", {
       payload: AuthMcpTokenRequest,
       success: AuthMcpTokenResult,
-      error: AuthMcpTokenError,
+      error: [AuthMcpTokenError, EnvironmentTooManyAttemptsError],
     }),
   ) {}
 

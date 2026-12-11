@@ -103,7 +103,14 @@ export const speechStreamRouteLayer = Layer.unwrap(
         const session = yield* auth
           .authenticateWebSocketUpgrade(request, "media")
           .pipe(Effect.result);
-        if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
+        if (session._tag === "Failure") {
+          return session.failure._tag === "AuthAttemptBackoffError"
+            ? HttpServerResponse.empty({
+                status: 429,
+                headers: { "retry-after": String(session.failure.retryAfterSeconds) },
+              })
+            : HttpServerResponse.empty({ status: 401 });
+        }
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope)) {
           yield* attemptLog.record(request, {
             outcome: "insufficient_scope",

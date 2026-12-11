@@ -26,6 +26,7 @@ import {
 } from "@weave/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
+import type { AuthAttemptBackoffError } from "../auth/AuthAttemptBackoff.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -154,9 +155,13 @@ const unauthorized = (input: {
 export class McpClientAuthenticator extends Context.Service<
   McpClientAuthenticator,
   {
+    /** Fails only when the sign-in backoff holds off the address of a rejected credential. */
     readonly authenticate: (
       request: HttpServerRequest.HttpServerRequest,
-    ) => Effect.Effect<McpInvocationContext.McpInvocationScope | undefined>;
+    ) => Effect.Effect<
+      McpInvocationContext.McpInvocationScope | undefined,
+      AuthAttemptBackoffError
+    >;
   }
 >()("weave/mcp/McpHttpServer/McpClientAuthenticator") {}
 
@@ -269,11 +274,24 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   ) {
     const authorization = request.headers.authorization;
     const token = parseBearerToken(request) ?? "";
-    const invocation =
+    const authenticated =
       (yield* registry.resolve(token)) ??
       (Option.isSome(clients) && token.length > 0
-        ? yield* clients.value.authenticate(request)
+        ? yield* clients.value.authenticate(request).pipe(Effect.catch(Effect.succeed))
         : undefined);
+    if (authenticated !== undefined && "retryAfterSeconds" in authenticated) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "too_many_attempts", message: authenticated.message },
+        {
+          status: 429,
+          headers: {
+            "cache-control": "no-store",
+            "retry-after": String(authenticated.retryAfterSeconds),
+          },
+        },
+      );
+    }
+    const invocation = authenticated;
     if (!invocation) {
       yield* Effect.logWarning("rejected MCP request with an unusable credential", {
         reason:

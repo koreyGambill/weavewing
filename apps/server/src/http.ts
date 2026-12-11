@@ -47,6 +47,7 @@ import {
   failEnvironmentScopeRequired,
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
+  failEnvironmentTooManyAttempts,
   recordScopeRefusal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -318,6 +319,7 @@ const authenticateRawRouteWithScope =
           EnvironmentAuth.serverAuthDpopFailureReason(error),
         ),
       ),
+      Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
       Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
         failEnvironmentInternal("internal_error", error),
       ),

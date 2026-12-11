@@ -40,6 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
@@ -230,7 +231,12 @@ export class McpOAuth extends Context.Service<
       readonly request: HttpServerRequest.HttpServerRequest;
       readonly authorization: AuthorizationRequest;
       readonly decision: ApprovalDecision;
-    }) => Effect.Effect<string, EnvironmentAuth.ServerAuthMcpApprovalCodeError | McpOAuthPageError>;
+    }) => Effect.Effect<
+      string,
+      | EnvironmentAuth.ServerAuthMcpApprovalCodeError
+      | McpOAuthPageError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
+    >;
     readonly deny: (authorization: AuthorizationRequest) => string;
     /** A managed policy's runtime-mode ceiling, shown on the approval page. */
     readonly runtimeModeCeiling:
@@ -240,7 +246,10 @@ export class McpOAuth extends Context.Service<
       readonly request: HttpServerRequest.HttpServerRequest;
       readonly urls: McpOAuthUrls;
       readonly token: AuthMcpTokenRequest;
-    }) => Effect.Effect<AuthMcpTokenResult, AuthMcpTokenError>;
+    }) => Effect.Effect<
+      AuthMcpTokenResult,
+      AuthMcpTokenError | AuthAttemptBackoff.AuthAttemptBackoffError
+    >;
   }
 >()("weave/auth/McpOAuth") {}
 
@@ -267,6 +276,7 @@ export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =
 
 const make = Effect.gen(function* () {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
@@ -504,7 +514,14 @@ const make = Effect.gen(function* () {
           description: "Linking needs a plain pairing code, not an app approval code.",
         });
       }
+      yield* backoff.check(input.request);
       access = yield* environmentAuth.consumeMcpApprovalCode(decision.code, decision.access).pipe(
+        Effect.tapError((error) =>
+          error._tag === "ServerAuthMcpApprovalCodeError" && error.reason === "unknown_or_used"
+            ? backoff.recordFailure(input.request)
+            : Effect.void,
+        ),
+        Effect.tap(() => backoff.recordSuccess(input.request)),
         Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
           Effect.logError("MCP approval code check failed.", { cause }).pipe(
             Effect.andThen(
@@ -568,6 +585,7 @@ const make = Effect.gen(function* () {
       if ((yield* parseClientId(clientId)) === undefined) {
         return yield* fail("invalid_client", "The client is unknown.");
       }
+      yield* backoff.check(request);
       // A presented code is spent even when a later check fails (RFC 6749 §4.1.2).
       const pending = yield* Ref.modify(codes, (current) => {
         const found = current.get(code);
@@ -586,8 +604,10 @@ const make = Effect.gen(function* () {
         !sameResource(urls, token.resource) ||
         !(yield* pkceVerifies(verifier, pending.codeChallenge))
       ) {
+        yield* backoff.recordFailure(request);
         return yield* fail("invalid_grant", "The authorization code is invalid or expired.");
       }
+      yield* backoff.recordSuccess(request);
       const fingerprint = yield* digester.digest(Digest.sha256, new TextEncoder().encode(clientId));
       const issued = yield* environmentAuth
         .issueMcpClientSession({
@@ -679,11 +699,13 @@ export const layerMcpClientAuthenticator = Layer.effect(
                 })),
               ),
             ),
-            Effect.catch((error) =>
-              (EnvironmentAuth.isServerAuthCredentialError(error)
-                ? Effect.void
-                : Effect.logWarning("MCP client authentication failed.", { cause: error })
-              ).pipe(Effect.as(undefined)),
+            Effect.catchIf(
+              (error) => error._tag !== "AuthAttemptBackoffError",
+              (error) =>
+                (EnvironmentAuth.isServerAuthCredentialError(error)
+                  ? Effect.void
+                  : Effect.logWarning("MCP client authentication failed.", { cause: error })
+                ).pipe(Effect.as(undefined)),
             ),
           );
         },

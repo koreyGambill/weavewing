@@ -15,6 +15,7 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
+import { failEnvironmentTooManyAttempts } from "./http.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
 
@@ -170,7 +171,12 @@ export const layer = HttpApiBuilder.group(
                 : Effect.void,
             ),
             Effect.map((redirectTo) => ({ redirectTo })),
-            Effect.mapError((error) => new AuthMcpApprovalError({ message: error.message })),
+            Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
+            Effect.mapError((error) =>
+              error._tag === "EnvironmentTooManyAttemptsError"
+                ? error
+                : new AuthMcpApprovalError({ message: error.message }),
+            ),
           );
         }),
       )
@@ -181,8 +187,11 @@ export const layer = HttpApiBuilder.group(
             .exchangeCode({ request, urls: yield* requestUrls, token: payload })
             .pipe(
               Effect.tapError((error) =>
-                attemptLog.record(request, { outcome: `mcp_${error.error}`, status: 400 }),
+                "error" in error
+                  ? attemptLog.record(request, { outcome: `mcp_${error.error}`, status: 400 })
+                  : Effect.void,
               ),
+              Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
             );
         }),
       );

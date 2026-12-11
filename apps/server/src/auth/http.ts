@@ -16,6 +16,7 @@ import {
   EnvironmentResourceNotFoundError,
   type EnvironmentResourceNotFoundReason,
   EnvironmentScopeRequiredError,
+  EnvironmentTooManyAttemptsError,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   mcpClientScopes,
@@ -39,6 +40,7 @@ import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { rejectedCredentialOutcome } from "./connectionAttempts.ts";
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { clientAuthInvalidReason, readClientWireCapabilities } from "../clientWireCompat.ts";
 
@@ -133,6 +135,27 @@ export function failEnvironmentAuthInvalid(
   );
 }
 
+/** Answers 429 with `Retry-After` for an address the sign-in backoff is holding off. */
+export function failEnvironmentTooManyAttempts(error: AuthAttemptBackoff.AuthAttemptBackoffError) {
+  const retryAfter = String(error.retryAfterSeconds);
+  return Effect.all([
+    currentEnvironmentTraceId,
+    HttpEffect.appendPreResponseHandler((_request, response) =>
+      Effect.succeed(HttpServerResponse.setHeader(response, "retry-after", retryAfter)),
+    ),
+  ]).pipe(
+    Effect.flatMap(([traceId]) =>
+      Effect.fail(
+        new EnvironmentTooManyAttemptsError({
+          code: "too_many_attempts",
+          retryAfterSeconds: error.retryAfterSeconds,
+          traceId,
+        }),
+      ),
+    ),
+  );
+}
+
 export function failEnvironmentInvalidRequest(reason: EnvironmentRequestInvalidReason) {
   return currentEnvironmentTraceId.pipe(
     Effect.flatMap((traceId) =>
@@ -170,14 +193,29 @@ export const recordScopeRefusal = Effect.fn("ConnectionAttemptLog.recordScopeRef
   });
 });
 
-// Records an exchange or sign-in refused before any session exists; never reads the credential.
+// Records an exchange or sign-in refused before any session exists, and counts a rejected
+// credential toward the address's backoff; never reads the credential.
 const recordRejectedExchange =
-  (attemptLog: ConnectionAttemptLog.ConnectionAttemptLog["Service"]) => (error: unknown) =>
+  (
+    attemptLog: ConnectionAttemptLog.ConnectionAttemptLog["Service"],
+    backoff: AuthAttemptBackoff.AuthAttemptBackoff["Service"],
+  ) =>
+  (error: unknown) =>
     EnvironmentAuth.isServerAuthCredentialError(error) ||
     EnvironmentAuth.isServerAuthInvalidRequestError(error) ||
     EnvironmentAuth.isServerAuthInternalError(error)
       ? HttpServerRequest.HttpServerRequest.pipe(
-          Effect.flatMap((request) => attemptLog.record(request, rejectedCredentialOutcome(error))),
+          Effect.flatMap((request) =>
+            attemptLog
+              .record(request, rejectedCredentialOutcome(error))
+              .pipe(
+                Effect.andThen(
+                  error._tag === "ServerAuthInvalidCredentialError"
+                    ? backoff.recordFailure(request)
+                    : Effect.void,
+                ),
+              ),
+          ),
         )
       : Effect.void;
 
@@ -221,6 +259,9 @@ export const authenticateMediaRequest =
               EnvironmentAuth.serverAuthCredentialReason(error),
               EnvironmentAuth.serverAuthDpopFailureReason(error),
             );
+          }
+          if (error._tag === "AuthAttemptBackoffError") {
+            return yield* failEnvironmentTooManyAttempts(error);
           }
           return yield* failEnvironmentInternal("internal_error", error);
         }),
@@ -300,6 +341,7 @@ export const layerAuthenticatedAuth = Layer.effect(
               EnvironmentAuth.serverAuthDpopFailureReason(error),
             ),
           ),
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
           ),
@@ -330,7 +372,11 @@ export const layer = HttpApiBuilder.group(
   "auth",
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const recordRejected = recordRejectedExchange(yield* ConnectionAttemptLog.ConnectionAttemptLog);
+    const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
+    const recordRejected = recordRejectedExchange(
+      yield* ConnectionAttemptLog.ConnectionAttemptLog,
+      backoff,
+    );
     const sessions = yield* SessionStore.SessionStore;
 
     return handlers
@@ -373,6 +419,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* backoff.check(request);
             const previousCredential = EnvironmentAuth.selectRequestCredential(
               request,
               sessions.cookieName,
@@ -407,9 +454,11 @@ export const layer = HttpApiBuilder.group(
               Effect.succeed(HttpServerResponse.mergeCookies(response, sessionCookies)),
             );
             yield* appendCredentialResponseHeaders;
+            yield* backoff.recordSuccess(request);
             return result.response;
           },
           Effect.tapError(recordRejected),
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),
@@ -427,6 +476,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* backoff.check(request);
             const requestedScopes =
               args.payload.scope === undefined
                 ? undefined
@@ -472,8 +522,12 @@ export const layer = HttpApiBuilder.group(
                 }),
                 proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
               )
-              .pipe(Effect.tapError(recordRejected));
+              .pipe(
+                Effect.tapError(recordRejected),
+                Effect.tap(() => backoff.recordSuccess(request)),
+              );
           },
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),

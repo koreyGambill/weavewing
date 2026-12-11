@@ -10,6 +10,7 @@ import {
   EnvironmentHttpApi,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -26,6 +27,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -495,5 +497,86 @@ it.live("records refused exchanges and scopes from the real routes without stori
       const rows = yield* sql.unsafe(`SELECT * FROM "${name}"`);
       expect(JSON.stringify(rows)).not.toContain(unknownCode);
     }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("holds off repeated failed sign-ins with 429 while a valid session still passes", () =>
+  Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
+    const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
+      get: () => Effect.succeedNone,
+      set: () => Effect.void,
+      create: () => Effect.void,
+      getOrCreateRandom: () => Effect.die("Not used by these routes."),
+      remove: () => Effect.void,
+    });
+    // The routes read the test's frozen clock, so the backoff cannot lapse mid-test.
+    const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+      Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
+      Context.add(Clock.Clock, yield* Clock.Clock),
+    );
+    const auth = yield* Layer.build(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ServerEnvironment.layerIdentity),
+        Layer.provide(layerConfig),
+      ),
+    );
+    const serverAuth = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+    const reader = yield* serverAuth.issueSession({ scopes: ["orchestration:read"] });
+    const pairing = yield* serverAuth.issuePairingCredential({ scopes: ["orchestration:read"] });
+    const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+      Layer.provide(AuthHttp.layer),
+      Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      Layer.provide(Layer.succeedContext(auth)),
+      Layer.provideMerge(
+        HttpPlatform.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(Etag.layerWeak),
+        ),
+      ),
+    );
+    const wrongCode = () => postJson("/api/auth/browser-session", { credential: "wrong-code" });
+    const ticket = (token: string) =>
+      postJson("/api/auth/websocket-ticket", {}, { authorization: `Bearer ${token}` });
+
+    const environment = yield* Effect.acquireRelease(
+      Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+      (handler) => Effect.promise(() => handler.dispose()),
+    );
+    const send = (request: Request) =>
+      Effect.promise(() => environment.handler(request, requestContext));
+    const validCode = () =>
+      postJson("/api/auth/browser-session", { credential: pairing.credential });
+
+    const failures: Array<number> = [];
+    for (let i = 0; i < 5; i++) failures.push((yield* send(wrongCode())).status);
+    expect(failures).toEqual([401, 401, 401, 401, 401]);
+
+    const refused = yield* send(wrongCode());
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("1");
+    expect(yield* Effect.promise(() => refused.json())).toMatchObject({
+      _tag: "EnvironmentTooManyAttemptsError",
+      code: "too_many_attempts",
+      retryAfterSeconds: 1,
+    });
+    expect((yield* send(validCode())).status).toBe(429);
+    expect((yield* send(ticket(reader.token))).status).toBe(200);
+    expect((yield* send(ticket("not-a-session"))).status).toBe(429);
+
+    // The refused code was never checked, so it still pairs once the wait is over.
+    yield* TestClock.adjust(Duration.seconds(1));
+    expect((yield* send(validCode())).status).toBe(200);
+
+    const { attempts } = yield* Context.get(
+      auth,
+      ConnectionAttemptLog.ConnectionAttemptLog,
+    ).listRecent({});
+    expect(
+      attempts.filter((attempt) => attempt.outcome === "backoff").map((attempt) => attempt.status),
+    ).toEqual([429, 429, 429]);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

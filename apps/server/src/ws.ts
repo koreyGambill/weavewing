@@ -296,7 +296,11 @@ import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
-import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
+import {
+  failEnvironmentAuthInvalid,
+  failEnvironmentInternal,
+  failEnvironmentTooManyAttempts,
+} from "./auth/http.ts";
 import * as SourceControlRateLimit from "@weave/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@weave/shared/path";
 import {
@@ -3879,6 +3883,7 @@ export const layer = Layer.unwrap(
               EnvironmentAuth.serverAuthDpopFailureReason(error),
             ),
           ),
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
           ),

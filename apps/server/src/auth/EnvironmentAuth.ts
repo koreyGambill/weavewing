@@ -47,6 +47,7 @@ import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
 import { rejectedCredentialOutcome } from "./connectionAttempts.ts";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -316,6 +317,7 @@ export const ServerAuthCredentialError = Schema.Union([
 ]);
 export type ServerAuthCredentialError = typeof ServerAuthCredentialError.Type;
 export const isServerAuthCredentialError = Schema.is(ServerAuthCredentialError);
+const isServerAuthInvalidCredentialError = Schema.is(ServerAuthInvalidCredentialError);
 export const serverAuthCredentialReason = (
   error: ServerAuthCredentialError,
 ): "missing_credential" | "invalid_credential" | "expired_credential" =>
@@ -461,13 +463,24 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeOtherClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<number, ServerAuthInternalError>;
+    /** Fails with `AuthAttemptBackoffError` only after the credential fails verification. */
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
-    ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    ) => Effect.Effect<
+      AuthenticatedSession,
+      | ServerAuthCredentialError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
+      | ServerAuthInternalError
+    >;
     readonly authenticateWebSocketUpgrade: (
       request: HttpServerRequest.HttpServerRequest,
       use: AuthWebSocketTicketUse,
-    ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    ) => Effect.Effect<
+      AuthenticatedSession,
+      | ServerAuthCredentialError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
+      | ServerAuthInternalError
+    >;
     readonly issueWebSocketTicket: (
       session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
       input?: { readonly use?: AuthWebSocketTicketUse },
@@ -477,7 +490,12 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<string, ServerAuthInternalError>;
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
-    ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    ) => Effect.Effect<
+      McpClientSession,
+      | ServerAuthCredentialError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
+      | ServerAuthInternalError
+    >;
     readonly issueMcpClientSession: (input: {
       readonly postingIdentity?: string;
       readonly label: string;
@@ -692,11 +710,37 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+  const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
   const devAuth = resolveReusableDevAuth(config);
+  // The backoff records its own refusals.
   const recordRejection =
     (request: HttpServerRequest.HttpServerRequest) =>
-    (error: ServerAuthCredentialError | ServerAuthInternalError) =>
-      attemptLog.record(request, rejectedCredentialOutcome(error));
+    (
+      error:
+        | ServerAuthCredentialError
+        | AuthAttemptBackoff.AuthAttemptBackoffError
+        | ServerAuthInternalError,
+    ) =>
+      error._tag === "AuthAttemptBackoffError"
+        ? Effect.void
+        : attemptLog.record(request, rejectedCredentialOutcome(error));
+  // Runs only once a credential has failed verification, so a valid session is never delayed.
+  // A request with no credential is neither counted nor refused.
+  const backOffRejectedCredential =
+    (request: HttpServerRequest.HttpServerRequest) =>
+    <A, E, R>(effect: Effect.Effect<A, E | ServerAuthInvalidCredentialError, R>) =>
+      Effect.catchIf(
+        effect,
+        (error): error is ServerAuthInvalidCredentialError =>
+          isServerAuthInvalidCredentialError(error),
+        (error) =>
+          backoff
+            .check(request)
+            .pipe(
+              Effect.andThen(backoff.recordFailure(request)),
+              Effect.andThen(Effect.fail(error)),
+            ),
+      );
 
   const authenticateToken = (
     token: string,
@@ -1245,7 +1289,8 @@ export const make = Effect.gen(function* () {
     function* (request) {
       return yield* authenticateRequest(request);
     },
-    (effect, request) => Effect.tapError(effect, recordRejection(request)),
+    (effect, request) =>
+      effect.pipe(backOffRejectedCredential(request), Effect.tapError(recordRejection(request))),
   );
 
   const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
@@ -1305,11 +1350,13 @@ export const make = Effect.gen(function* () {
 
         return yield* authenticateRequest(request);
       },
-      (effect, request) => Effect.tapError(effect, recordRejection(request)),
+      (effect, request) =>
+        effect.pipe(backOffRejectedCredential(request), Effect.tapError(recordRejection(request))),
     );
 
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) =>
     authenticateMcpClientCredential(request).pipe(
+      backOffRejectedCredential(request),
       Effect.tapError(recordRejection(request)),
       Effect.withSpan("EnvironmentAuth.authenticateMcpClient"),
     );
@@ -1494,7 +1541,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 });
 
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
-  Layer.provideMerge(ConnectionAttemptLog.layer),
+  Layer.provideMerge(AuthAttemptBackoff.layer),
   Layer.provideMerge(PairingGrantStore.layer),
   Layer.provideMerge(SessionStore.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),

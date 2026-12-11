@@ -1,0 +1,157 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
+import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
+
+const layer = AuthAttemptBackoff.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+const requestFrom = (remoteAddress: string, headers: Record<string, string> = {}) =>
+  ({
+    method: "POST",
+    url: "/oauth/token",
+    headers,
+    source: { remoteAddress },
+  }) as unknown as HttpServerRequest.HttpServerRequest;
+
+const failTimes = (request: HttpServerRequest.HttpServerRequest, times: number) =>
+  Effect.gen(function* () {
+    const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
+    for (let i = 0; i < times; i++) yield* backoff.recordFailure(request);
+  });
+
+/** Seconds the address must still wait, or 0 when it may try now. */
+const retryAfter = (request: HttpServerRequest.HttpServerRequest) =>
+  Effect.gen(function* () {
+    const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
+    return yield* backoff.check(request).pipe(
+      Effect.as(0),
+      Effect.catchTags({
+        AuthAttemptBackoffError: (error) => Effect.succeed(error.retryAfterSeconds),
+      }),
+    );
+  });
+
+const waitOut = (seconds: number) => TestClock.adjust(Duration.seconds(seconds));
+
+it.effect("lets an address fail below the threshold, then holds it off for a second", () =>
+  Effect.gen(function* () {
+    const client = requestFrom("192.0.2.10");
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF - 1);
+    assert.strictEqual(yield* retryAfter(client), 0);
+
+    yield* failTimes(client, 1);
+    assert.strictEqual(yield* retryAfter(client), 1);
+
+    yield* waitOut(1);
+    assert.strictEqual(yield* retryAfter(client), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("counts only failures inside the window toward the threshold", () =>
+  Effect.gen(function* () {
+    const client = requestFrom("192.0.2.11");
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF - 1);
+    yield* TestClock.adjust(Duration.millis(AuthAttemptBackoff.FAILURE_WINDOW_MS));
+    yield* failTimes(client, 1);
+    assert.strictEqual(yield* retryAfter(client), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("doubles the wait on each further failure up to five minutes", () =>
+  Effect.gen(function* () {
+    const client = requestFrom("192.0.2.12");
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    const waits: Array<number> = [];
+    for (let i = 0; i < 11; i++) {
+      const wait = yield* retryAfter(client);
+      waits.push(wait);
+      yield* waitOut(wait);
+      yield* failTimes(client, 1);
+    }
+    assert.deepStrictEqual(waits, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
+    assert.strictEqual(AuthAttemptBackoff.MAX_BACKOFF_MS, 300_000);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("forgets an address after ten minutes without a failure", () =>
+  Effect.gen(function* () {
+    const client = requestFrom("192.0.2.13");
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF + 3);
+    assert.strictEqual(yield* retryAfter(client), 8);
+
+    yield* TestClock.adjust(Duration.millis(AuthAttemptBackoff.BACKOFF_RESET_MS));
+    assert.strictEqual(yield* retryAfter(client), 0);
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF - 1);
+    assert.strictEqual(yield* retryAfter(client), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("starts an address over after it signs in", () =>
+  Effect.gen(function* () {
+    const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
+    const client = requestFrom("192.0.2.14");
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF + 2);
+    yield* waitOut(yield* retryAfter(client));
+
+    yield* backoff.recordSuccess(client);
+    yield* failTimes(client, 1);
+    assert.strictEqual(yield* retryAfter(client), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("holds off only the failing address", () =>
+  Effect.gen(function* () {
+    yield* failTimes(requestFrom("192.0.2.15"), AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    assert.strictEqual(yield* retryAfter(requestFrom("192.0.2.15")), 1);
+    assert.strictEqual(yield* retryAfter(requestFrom("192.0.2.16")), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keys a proxied request by its forwarded client, and exempts this machine", () =>
+  Effect.gen(function* () {
+    const local = requestFrom("127.0.0.1");
+    yield* failTimes(local, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF * 3);
+    assert.strictEqual(yield* retryAfter(local), 0);
+
+    const proxied = requestFrom("127.0.0.1", { "x-forwarded-for": "198.51.100.7" });
+    yield* failTimes(proxied, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    assert.strictEqual(yield* retryAfter(proxied), 1);
+    assert.strictEqual(yield* retryAfter(requestFrom("198.51.100.7")), 1);
+    assert.strictEqual(
+      yield* retryAfter(requestFrom("127.0.0.1", { "x-forwarded-for": "198.51.100.8" })),
+      0,
+    );
+    assert.strictEqual(yield* retryAfter(local), 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("records each refusal as a backoff attempt with the wait", () =>
+  Effect.gen(function* () {
+    const client = requestFrom("192.0.2.17", { authorization: "Bearer not-a-real-token" });
+    yield* failTimes(client, AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    yield* retryAfter(client);
+
+    const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+    const { attempts } = yield* attemptLog.listRecent({});
+    assert.deepStrictEqual(
+      attempts.map(({ outcome, status, detail, clientAddress }) => ({
+        outcome,
+        status,
+        detail,
+        clientAddress,
+      })),
+      [{ outcome: "backoff", status: 429, detail: "1s", clientAddress: "192.0.2.17" }],
+    );
+    assert.notInclude(JSON.stringify(attempts), "not-a-real-token");
+  }).pipe(Effect.provide(layer)),
+);
