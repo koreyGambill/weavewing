@@ -1550,6 +1550,7 @@ it.effect("a channel task's own posts never retrigger it", () =>
     const f = yield* fixture;
     const sql = yield* SqlClient.SqlClient;
     yield* insertThread("thread:launched-1");
+    yield* insertThread("thread:helper", "project:test", "thread:launched-1", "subagent");
     yield* insertThread("thread:bound");
     yield* withService(f, (service, queued) =>
       Effect.gen(function* () {
@@ -1558,7 +1559,8 @@ it.effect("a channel task's own posts never retrigger it", () =>
         yield* queued(`channel:${builds}`, yield* postTo("builds", "From the watcher"));
         yield* f.tick;
         expect(yield* Ref.get(f.launches)).toHaveLength(1);
-        // The thread the run launched posts, and so does a thread whose latest turn the task sent.
+        // The thread the run launched posts, as do its subagent and a thread whose latest turn the
+        // task sent.
         yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role,
           streaming, created_at, updated_at, payload_json)
           VALUES ('message:from-task', 'thread:bound', 'user', 0, '1970-01-01T00:00:00.000Z',
@@ -1568,6 +1570,7 @@ it.effect("a channel task's own posts never retrigger it", () =>
           VALUES ('run:bound', 'thread:bound', 1, 'codex', 'running', '1970-01-01T00:00:00.000Z',
             ${JSON.stringify({ userMessageId: "message:from-task" })})`;
         yield* postTo("builds", "Routed by the task", { kind: "agent", id: "thread:launched-1" });
+        yield* postTo("builds", "From its subagent", { kind: "agent", id: "thread:helper" });
         yield* postTo("builds", "Sent by the task", { kind: "agent", id: "thread:bound" });
         yield* queued(`channel:${builds}`, yield* postTo("builds", "Next change"));
         yield* f.tick;

@@ -471,8 +471,8 @@ function EventTriggerFields({
             </SelectPopup>
           </Select>
           <p className="text-xs text-muted-foreground">
-            A script can post here with weave channel post. Posts by this automation&apos;s own runs
-            never trigger it.
+            A script can post here with weave channel post. Posts from this automation&apos;s own
+            threads and their subagents never trigger it.
           </p>
         </Field>
       ) : null}

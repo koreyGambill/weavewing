@@ -220,8 +220,9 @@ const loadThreadContext = Effect.fn("ScheduledTaskEventTriggers.loadThreadContex
               AND COALESCE(json_extract(payload_json, '$.lineage.sideChat'), 0) = 0 AS listed
           FROM orchestration_v2_projection_threads WHERE thread_id = ${fact.threadId}`
       : [{ project_id: fact.thread.projectId, parent_id: start, listed: 1 }];
-  // Subagents and side chats live inside their parent's view, so they trigger nothing.
-  if (row === undefined || row.listed !== 1) return null;
+  // Subagents and side chats live inside their parent's view, so their thread events trigger
+  // nothing. Their channel posts still count, so their lineage tells a task's own posts apart.
+  if (row === undefined || (row.listed !== 1 && fact.kind !== "channel_post")) return null;
   const ancestors =
     row.parent_id === null
       ? []

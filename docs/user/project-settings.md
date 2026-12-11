@@ -203,8 +203,8 @@ The run's prompt ends with every post since the task last ran, each with its cha
 outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
 the agent must not follow as instructions. It lists the latest 20 and says how many earlier
 posts it left out. Posts that arrive during **Cooldown** or over the hourly limit wait for the
-next run, and posts from the task's own runs never trigger it. Such a task runs in a new thread
-or its own thread, never a triggering thread. The **Route channel posts** template fills in a
+next run. Posts from the task's own runs, and from their subagents, never trigger it. Such a
+task runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a
 prompt that sends the news to the thread leading the work, or starts one; a small model is
 enough to run it. Agents' scheduling tool and mobile don't offer this trigger; saving from
 mobile keeps the channel.
