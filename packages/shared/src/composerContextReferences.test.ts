@@ -26,6 +26,7 @@ import {
   threadLinkContextReferences,
   toComposerContextId,
   toKindScopedComposerContextId,
+  trackedAskContextForMessage,
 } from "./composerContextReferences.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
@@ -76,6 +77,35 @@ describe("projectComposerContextForProvider with a Discuss reference", () => {
         records: [{ ...reference, note: "only this" }],
       }),
     ).toBe("About Q19 (question): Set up the proxy\nNote:\n  only this\n\n");
+  });
+});
+
+describe("trackedAskContextForMessage", () => {
+  const quote = (text: string, comment?: string) =>
+    serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("reply"),
+      text,
+      start: 0,
+      end: text.length,
+      prefix: "",
+      suffix: "",
+      ...(comment === undefined ? {} : { comment }),
+    });
+
+  it("titles a message of quotes by the first quote's comment, else its text", () => {
+    const title = (text: string) => trackedAskContextForMessage(text, []).question;
+    expect(title(`${quote("The cache is cold.", "Why is it cold?")}\n${quote("Second.")}`)).toBe(
+      "Why is it cold?",
+    );
+    expect(title(quote("The cache stays warm for an hour."))).toBe(
+      "The cache stays warm for an hour.",
+    );
+    expect(title(`${quote("The cache is cold.", "Why?")} Does the lead keep it warm?`)).toBe(
+      "Does the lead keep it warm?",
+    );
   });
 });
 

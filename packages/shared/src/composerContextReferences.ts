@@ -16,7 +16,10 @@ import {
   THREAD_QUESTIONS_ARTIFACT_ID,
 } from "@weave/contracts";
 
-import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import {
+  collectAssistantCitations,
+  expandAssistantCitationsForProvider,
+} from "./assistantCitations.ts";
 import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "weave-context:";
@@ -58,11 +61,19 @@ export function trackedAskContextForMessage(
             : [],
         )[0]
       : undefined;
-  const plain = stripAttachmentOnlyBootstrapPrompt(
-    replaceComposerContextReferences(text, () => ""),
-  ).trim();
+  const withoutReferences = replaceComposerContextReferences(text, () => "");
+  const quotes = collectAssistantCitations(withoutReferences);
+  let plain = "";
+  let cursor = 0;
+  for (const quote of quotes) {
+    plain += `${withoutReferences.slice(cursor, quote.start)}\n`;
+    cursor = quote.end;
+  }
+  plain = stripAttachmentOnlyBootstrapPrompt(plain + withoutReferences.slice(cursor)).trim();
+  const firstQuote = quotes[0]?.citation;
+  const quoted = firstQuote ? firstQuote.comment?.trim() || firstQuote.text : "";
   return {
-    question: trackedQuestionLabel(plain || note || "", about),
+    question: trackedQuestionLabel(plain || note || quoted, about),
     ...(about === undefined ? {} : { about }),
   };
 }
