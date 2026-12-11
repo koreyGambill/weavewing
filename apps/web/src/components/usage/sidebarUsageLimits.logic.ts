@@ -64,12 +64,18 @@ export function limitAccountLabel(account: LimitAccount): string {
 
 /**
  * The sidebar meter choices. `null`, or no `pinned` list, means the user never chose which accounts
- * show, so every account does. No `order` keeps the accounts' own order.
+ * show, so every account does. No `order` keeps the accounts' own order, and provider icons show
+ * unless `showIcons` is false.
  */
 export type SidebarUsagePins = {
   readonly pinned?: ReadonlyArray<string> | undefined;
   readonly order?: ReadonlyArray<string> | undefined;
+  readonly showIcons?: boolean | undefined;
 } | null;
+
+export function showsProviderIcons(pins: SidebarUsagePins): boolean {
+  return pins?.showIcons !== false;
+}
 
 export function isPinned(pins: SidebarUsagePins, key: string): boolean {
   return pins?.pinned === undefined || pins.pinned.includes(key);

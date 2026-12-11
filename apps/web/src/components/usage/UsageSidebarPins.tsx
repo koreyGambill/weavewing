@@ -27,17 +27,19 @@ import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { Toggle } from "../ui/toggle";
 import {
   isPinned,
   limitAccountLabel,
   moveAccount,
   orderAccounts,
+  showsProviderIcons,
   togglePin,
 } from "./sidebarUsageLimits.logic";
 import { useSidebarLimitAccounts, useSidebarUsagePins } from "./sidebarUsagePins";
 
-/** Chooses which accounts the sidebar's limits chart shows, and in what order. */
+/** Chooses which accounts the sidebar's limits chart shows, their order, and whether icons mark them. */
 export function UsageSidebarPins() {
   const accounts = useSidebarLimitAccounts();
   const [pins, setPins] = useSidebarUsagePins();
@@ -82,6 +84,15 @@ export function UsageSidebarPins() {
           </ul>
         </SortableContext>
       </DndContext>
+      <label className="flex items-center justify-between gap-2 pt-1">
+        <span className="text-muted-foreground">Provider icons beside sidebar meters</span>
+        <Switch
+          checked={showsProviderIcons(pins)}
+          onCheckedChange={(checked) =>
+            setPins((current) => ({ ...current, showIcons: Boolean(checked) }))
+          }
+        />
+      </label>
     </section>
   );
 }

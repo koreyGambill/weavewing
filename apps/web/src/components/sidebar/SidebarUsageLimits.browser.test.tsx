@@ -275,6 +275,44 @@ it("reorders accounts from the Usage panel and the sidebar follows the saved ord
   }
 });
 
+it("hides provider icons beside the meters on request, and the hover still names accounts", async () => {
+  setup();
+  using _timers = fakeTimers();
+  vi.setSystemTime(now);
+  {
+    await using screen = await render(<Fixture />);
+    const icons = screen.getByRole("switch", { name: "Provider icons beside sidebar meters" });
+    await expect.element(icons).toBeChecked();
+    await userEvent.click(icons);
+    await expect.element(icons).not.toBeChecked();
+    await vi.waitFor(() =>
+      expect(rings(screen.container).map((ring) => ring.previousElementSibling)).toEqual([
+        null,
+        null,
+        null,
+        null,
+      ]),
+    );
+  }
+  await using screen = await render(
+    <RegistryProvider
+      initialValues={[[environmentPresentations.presentationsWithProvidersAtom, presentations]]}
+    >
+      <TooltipProvider>
+        <SidebarUsageLimits />
+      </TooltipProvider>
+    </RegistryProvider>,
+  );
+  expect(rings(screen.container)).toHaveLength(4);
+  for (const ring of rings(screen.container)) expect(ring.previousElementSibling).toBeNull();
+
+  await userEvent.hover(screen.getByRole("button", { name: /^Usage limits:/ }));
+  vi.advanceTimersByTime(1_000);
+  for (const name of ["Codex", "Claude", "Cursor", "OpenCode"]) {
+    await expect.element(page.getByText(name, { exact: true })).toBeVisible();
+  }
+});
+
 it("opens the Usage panel on click and on Enter", async () => {
   setup();
   await using screen = await render(<Fixture />);

@@ -22,6 +22,7 @@ import {
   isPinned,
   limitAccountLabel,
   orderAccounts,
+  showsProviderIcons,
   sidebarLimitReading,
   type SidebarLimitLevel,
 } from "../usage/sidebarUsageLimits.logic";
@@ -186,6 +187,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
   const [pins] = useSidebarUsagePins();
   const pinned = orderAccounts(pins, accounts).filter((account) => isPinned(pins, account.key));
   if (pinned.length === 0) return null;
+  const icons = showsProviderIcons(pins);
 
   const openUsage = () => {
     const preferences = readUsagePagePreferences();
@@ -219,18 +221,20 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
           >
             <span aria-hidden className="flex items-center gap-1.5">
               {pinned.map((account) => (
-                // The provider's mark names each ring without a hover.
+                // The provider's mark names each ring without a hover; without it the summary does.
                 <span key={account.key} className="flex items-center gap-0.5">
-                  <ProviderInstanceIcon
-                    driverKind={account.driver}
-                    displayName={
-                      account.displayName ??
-                      providerClients.get(account.driver)?.label ??
-                      String(account.driver)
-                    }
-                    className="size-3"
-                    iconClassName="size-3"
-                  />
+                  {icons ? (
+                    <ProviderInstanceIcon
+                      driverKind={account.driver}
+                      displayName={
+                        account.displayName ??
+                        providerClients.get(account.driver)?.label ??
+                        String(account.driver)
+                      }
+                      className="size-3"
+                      iconClassName="size-3"
+                    />
+                  ) : null}
                   <LimitRing account={account} />
                 </span>
               ))}
