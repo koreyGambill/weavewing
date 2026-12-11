@@ -39,6 +39,7 @@ vi.mock(import("../chat/HtmlRenderFrame"), () => ({
     <div
       data-testid="mock-frame"
       data-attachment={props.htmlRender.attachmentId}
+      data-fullscreen-button={String(props.showFullscreenButton ?? true)}
       className="h-24"
     />
   ),
@@ -98,6 +99,9 @@ it("shows a visual question's options as tiles that a click anywhere picks, with
   await expect
     .element(screen.getByTestId("mock-frame").first())
     .toHaveAttribute("data-attachment", "thread-1-tightest-html");
+  await expect
+    .element(screen.getByTestId("mock-frame").first())
+    .toHaveAttribute("data-fullscreen-button", "false");
 
   // The picture is click-through, so a click on it picks the tile.
   const rows = tiles.getByRole("radio", { name: "Rows" });

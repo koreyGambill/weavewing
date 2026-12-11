@@ -38,4 +38,20 @@ describe("HtmlRenderFrame", () => {
     await screen.unmount();
     expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
   });
+
+  it("omits its full screen button when showFullscreenButton is false", async () => {
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId: "attachment", title: "Report", height: 200 }}
+        threadRef={undefined}
+        showFullscreenButton={false}
+      />,
+    );
+
+    await expect.element(screen.getByTitle("Report")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Open full screen" }))
+      .not.toBeInTheDocument();
+  });
 });

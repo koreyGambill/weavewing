@@ -111,9 +111,11 @@ export function VisualQuestionOptions({
 function OptionMock({
   option,
   threadRef,
+  showFullscreenButton = true,
 }: {
   readonly option: DesignOptionView;
   readonly threadRef: ScopedThreadRef;
+  readonly showFullscreenButton?: boolean;
 }) {
   return option.mockAttachmentId === null ? (
     <p className="flex size-full min-h-24 items-center justify-center text-xs text-muted-foreground">
@@ -124,6 +126,7 @@ function OptionMock({
       key={option.mockAttachmentId}
       environmentId={threadRef.environmentId}
       threadRef={threadRef}
+      showFullscreenButton={showFullscreenButton}
       htmlRender={{
         attachmentId: option.mockAttachmentId,
         title: `Mock: ${option.title}`,
@@ -188,7 +191,7 @@ function VisualOptionTile({
           aria-hidden
           className="pointer-events-none block h-36 shrink-0 overflow-hidden border-b border-border bg-muted/40"
         >
-          <OptionMock option={option} threadRef={threadRef} />
+          <OptionMock option={option} threadRef={threadRef} showFullscreenButton={false} />
         </span>
         <span className="block min-w-0 space-y-0.5 px-2.5 pt-2 pb-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">

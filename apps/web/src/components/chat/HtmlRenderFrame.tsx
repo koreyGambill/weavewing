@@ -26,8 +26,11 @@ export function HtmlRenderFrame(props: {
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** False when the parent supplies its own expand control, such as a clickable option tile. */
+  readonly showFullscreenButton?: boolean;
 }) {
   const { attachmentId, title } = props.htmlRender;
+  const showFullscreenButton = props.showFullscreenButton ?? true;
   const stageAnswer = useStagePageAnswer(props.threadRef, props.htmlRender);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const observeBox = (box: HTMLDivElement) => {
@@ -81,45 +84,49 @@ export function HtmlRenderFrame(props: {
             onFullscreenChange={onFullscreenChange}
             onAnswer={stageAnswer}
           />
-          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label="Open full screen"
-                    size="icon-xs"
-                    variant="glass"
-                    onClick={async () => {
-                      const url =
-                        loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                          ? src
-                          : await refresh().catch(() => null);
-                      if (url !== null) setExpandedSrc(url);
-                      else
-                        toastManager.add({
-                          type: "error",
-                          title: "Page unavailable",
-                          description: "Reconnect to the environment and try again.",
-                        });
-                    }}
+          {showFullscreenButton ? (
+            <>
+              <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        aria-label="Open full screen"
+                        size="icon-xs"
+                        variant="glass"
+                        onClick={async () => {
+                          const url =
+                            loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                              ? src
+                              : await refresh().catch(() => null);
+                          if (url !== null) setExpandedSrc(url);
+                          else
+                            toastManager.add({
+                              type: "error",
+                              title: "Page unavailable",
+                              description: "Reconnect to the environment and try again.",
+                            });
+                        }}
+                      />
+                    }
+                  >
+                    <Maximize2Icon className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="left">Open full screen</TooltipPopup>
+                </Tooltip>
+              </div>
+              {expandedSrc !== null ? (
+                // The full-screen page covers the composer, so its answers still raise a toast.
+                <PageAnswerComposerInView value={false}>
+                  <HtmlRenderDialog
+                    src={expandedSrc}
+                    htmlRender={props.htmlRender}
+                    threadRef={props.threadRef}
+                    onClose={() => setExpandedSrc(null)}
                   />
-                }
-              >
-                <Maximize2Icon className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipPopup side="left">Open full screen</TooltipPopup>
-            </Tooltip>
-          </div>
-          {expandedSrc !== null ? (
-            // The full-screen page covers the composer, so its answers still raise a toast.
-            <PageAnswerComposerInView value={false}>
-              <HtmlRenderDialog
-                src={expandedSrc}
-                htmlRender={props.htmlRender}
-                threadRef={props.threadRef}
-                onClose={() => setExpandedSrc(null)}
-              />
-            </PageAnswerComposerInView>
+                </PageAnswerComposerInView>
+              ) : null}
+            </>
           ) : null}
         </>
       ) : failed ? (
