@@ -244,27 +244,32 @@ const icons: ThreadQuestion = {
 it("pages a grid question's small tiles at a fixed height, keeping picks across pages", async () => {
   writes.sent.length = 0;
   await page.viewport(800, 900);
+  // A pick saved earlier, on the first page, stays part of the answer on the last.
+  const drafted: ThreadQuestion = {
+    ...icons,
+    answer: { chosenOptionIds: ["icon0"], notes: "", submittedAt: null },
+  };
   // router: false because the card never navigates.
-  await using screen = await render(<ThreadQuestionCard question={icons} threadRef={threadRef} />, {
-    router: false,
-  });
+  await using screen = await render(
+    <ThreadQuestionCard question={drafted} threadRef={threadRef} />,
+    {
+      router: false,
+    },
+  );
   const grid = screen.getByRole("group", { name: icons.prompt });
-  const pageLabel = screen.getByText(/^Page 1 of \d+$/);
-  await expect.element(pageLabel).toBeVisible();
+  await expect.element(screen.getByText(/^Page 1 of \d+$/)).toBeVisible();
+  await expect.element(grid.getByRole("checkbox", { name: "Icon 0" })).toBeChecked();
   const perPage = grid.getByRole("checkbox").elements().length;
   expect(perPage).toBeLessThan(30);
   expect(perPage % 3).toBe(0);
   const height = grid.element().getBoundingClientRect().height;
 
-  await userEvent.click(grid.getByRole("checkbox", { name: "Icon 0" }));
-  await vi.waitFor(() =>
-    expect(writes.sent.at(-1)).toMatchObject({ answers: { Q93: { chosenOptionIds: ["icon0"] } } }),
-  );
   const pages = Math.ceil(30 / perPage);
   for (let flip = 1; flip < pages; flip += 1)
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
   await expect.element(screen.getByText(`Page ${pages} of ${pages}`)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await expect.element(screen.getByText("1 picked")).toBeVisible();
   expect(grid.element().getBoundingClientRect().height).toBe(height);
   await userEvent.click(grid.getByRole("checkbox", { name: "Icon 29" }));
   await vi.waitFor(() =>
