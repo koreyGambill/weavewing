@@ -172,3 +172,27 @@ it.effect("fails open for new addresses once the table is full, until stale ones
     assert.strictEqual(yield* retryAfter(requestFrom("203.0.113.3")), 1);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("keys IPv6 by its /64, except inside the tailnet range", () =>
+  Effect.gen(function* () {
+    yield* failTimes(requestFrom("2001:db8:1:2::1"), AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    assert.strictEqual(yield* retryAfter(requestFrom("2001:db8:1:2:abcd:0:0:9")), 1);
+    assert.strictEqual(yield* retryAfter(requestFrom("2001:db8:1:3::1")), 0);
+
+    yield* failTimes(
+      requestFrom("fd7a:115c:a1e0:ab12:4843:cd96:6258:b240"),
+      AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF,
+    );
+    assert.strictEqual(
+      yield* retryAfter(requestFrom("fd7a:115c:a1e0:ab12:4843:cd96:6258:b241")),
+      0,
+    );
+
+    yield* failTimes(
+      requestFrom("::ffff:198.51.100.9"),
+      AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF,
+    );
+    assert.strictEqual(yield* retryAfter(requestFrom("198.51.100.9")), 1);
+    assert.strictEqual(yield* retryAfter(requestFrom("198.51.100.10")), 0);
+  }).pipe(Effect.provide(layer)),
+);

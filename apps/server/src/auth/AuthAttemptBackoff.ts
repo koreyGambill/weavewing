@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure address check, no I/O.
+import * as NodeNet from "node:net";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -57,6 +59,37 @@ export class AuthAttemptBackoff extends Context.Service<
   }
 >()("weave/auth/AuthAttemptBackoff") {}
 
+// Tailscale gives each device its own address inside this /48, so a /64 there can span devices.
+const TAILNET_IPV6_PREFIX = ["fd7a", "115c", "a1e0"];
+
+/** The first four hextets of an IPv6 address, expanding `::`. */
+const ipv6Prefix64 = (address: string) => {
+  const [head = "", tail] = address.split("::");
+  const groups = head === "" ? [] : head.split(":");
+  if (tail !== undefined && groups.length < 4) {
+    const tailGroups = tail === "" ? [] : tail.split(":");
+    const tailHextets = tailGroups.reduce((n, group) => n + (group.includes(".") ? 2 : 1), 0);
+    groups.push(
+      ...Array.from({ length: 8 - groups.length - tailHextets }, () => "0"),
+      ...tailGroups,
+    );
+  }
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, ""));
+};
+
+/**
+ * One client usually holds a whole IPv6 /64, so the limit keys on it; inside the tailnet range
+ * each address is its own device. IPv4 addresses key as they are.
+ */
+const limiterKey = (address: string) => {
+  const lower = address.toLowerCase();
+  if (!NodeNet.isIPv6(lower)) return lower;
+  const prefix = ipv6Prefix64(lower);
+  return TAILNET_IPV6_PREFIX.every((hextet, index) => prefix[index] === hextet)
+    ? lower
+    : `${prefix.join(":")}::/64`;
+};
+
 const isExpired = (state: AddressState, now: number) =>
   now - state.lastFailureAt >= BACKOFF_RESET_MS;
 
@@ -67,7 +100,11 @@ export const make = Effect.gen(function* () {
 
   const addressOf = (request: HttpServerRequest.HttpServerRequest) => {
     const resolved = resolveAuthClientAddress(request);
-    return resolved.local ? undefined : (resolved.address ?? "unknown");
+    return resolved.local
+      ? undefined
+      : resolved.address === undefined
+        ? "unknown"
+        : limiterKey(resolved.address);
   };
 
   const current = (address: string, now: number) => {
