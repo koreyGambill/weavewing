@@ -17,6 +17,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
@@ -85,6 +86,8 @@ async function renderThread(
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     ...settingsOverrides,
   });
+  // Browser test files share localStorage, so the side area can start as another file left it.
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
   );
