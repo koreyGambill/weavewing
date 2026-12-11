@@ -30,7 +30,7 @@ import {
 } from "../../composerDraftStore";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { toastManager } from "../ui/toast";
-import { useStagePageAnswer } from "./pageAnswerComposer";
+import { PageAnswerComposerInView, useStagePageAnswer } from "./pageAnswerComposer";
 
 function setup(input: { readonly canSend: boolean }) {
   session.canSend = input.canSend;
@@ -124,6 +124,7 @@ it("stages each clicked choice in the thread's composer as a chip of its own", a
   using reports = pageStatuses();
   await using screen = await render(<Page src={picker.url} thread={thread} />);
   using now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+  using toast = vi.spyOn(toastManager, "add");
   const frame = page.frameLocator(screen.getByTitle("Palette"));
 
   await frame.getByRole("button", { name: "Harbor" }).click();
@@ -150,6 +151,34 @@ it("stages each clicked choice in the thread's composer as a chip of its own", a
   expect(answers[1]?.contextId).not.toBe(contextId);
   for (const record of answers)
     expect(thread.draft()?.prompt).toContain(`weave-context://v1/page-answer/${record.contextId}`);
+
+  // Away from the composer each answer replaces the one toast rather than stacking another.
+  expect(toast).toHaveBeenCalledTimes(2);
+  const [first, second] = toast.mock.calls.map(([options]) => options);
+  expect(first).toEqual(expect.objectContaining({ type: "success", id: expect.any(String) }));
+  expect(second?.id).toBe(first?.id);
+});
+
+it("raises no toast for an answer whose composer is on screen, as its chip shows it", async () => {
+  setup({ canSend: true });
+  using thread = threadFixture("thread-page-composer-in-view");
+  using picker = pageUrl(PICKER);
+  using reports = pageStatuses();
+  await using screen = await render(
+    <PageAnswerComposerInView value>
+      <Page src={picker.url} thread={thread} />
+    </PageAnswerComposerInView>,
+  );
+  using _now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+  using toast = vi.spyOn(toastManager, "add");
+  const frame = page.frameLocator(screen.getByTitle("Palette"));
+
+  await frame.getByRole("button", { name: "Harbor" }).click();
+  await vi.waitFor(() => expect(reports.statuses.at(-1)).toBe("added"));
+  expect(thread.draft()?.pageAnswers.map((record) => record.text)).toEqual([
+    "Palette: Harbor\nNote: warmer greys",
+  ]);
+  expect(toast).not.toHaveBeenCalled();
 });
 
 it("refuses a second answer from the same page within a second", async () => {

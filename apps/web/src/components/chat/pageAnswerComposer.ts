@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 
 import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+import { createContext, use } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { pageAnswerContextRecord } from "../../lib/composerContextRecords";
@@ -14,6 +15,12 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
 import { useQueuedRunEditTarget } from "./useQueuedRunEdit";
+
+/**
+ * True where pages render beside their thread's composer, so the answer's chip appearing there is
+ * the feedback and no toast is raised.
+ */
+export const PageAnswerComposerInView = createContext(false);
 
 /** A page's `weave.answer` call after the host read it: its text, or why it has none. */
 export type PageAnswerRequest =
@@ -68,6 +75,7 @@ export function useStagePageAnswer(
   const shell = useQuietThreadShell(threadRef ?? null);
   // While a queued message is being edited, the composer shows that edit's draft.
   const queuedEditTarget = useQueuedRunEditTarget(threadRef ?? null);
+  const composerInView = use(PageAnswerComposerInView);
   if (threadRef === undefined) return undefined;
   return (request) => {
     const notAdded = "Not added to the composer";
@@ -91,7 +99,10 @@ export function useStagePageAnswer(
       return refuse(notAdded, "This thread is a provider subagent and has no composer.");
     if (!addPageAnswerToComposer(queuedEditTarget ?? threadRef, page, request.text))
       return refuse(notAdded, "This thread's composer could not take it. Try again.");
+    if (composerInView) return null;
+    // One toast per thread, replaced by each answer, so several picks never stack.
     toastManager.add({
+      id: `page-answer:${threadRef.environmentId}:${threadRef.threadId}`,
       type: "success",
       title: "Page answer in the composer",
       description: "It goes with your next message.",

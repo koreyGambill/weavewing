@@ -16,7 +16,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
-import { useStagePageAnswer } from "./pageAnswerComposer";
+import { PageAnswerComposerInView, useStagePageAnswer } from "./pageAnswerComposer";
 import { observeResize } from "~/lib/observeResize";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
@@ -111,12 +111,15 @@ export function HtmlRenderFrame(props: {
             </Tooltip>
           </div>
           {expandedSrc !== null ? (
-            <HtmlRenderDialog
-              src={expandedSrc}
-              htmlRender={props.htmlRender}
-              threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
-            />
+            // The full-screen page covers the composer, so its answers still raise a toast.
+            <PageAnswerComposerInView value={false}>
+              <HtmlRenderDialog
+                src={expandedSrc}
+                htmlRender={props.htmlRender}
+                threadRef={props.threadRef}
+                onClose={() => setExpandedSrc(null)}
+              />
+            </PageAnswerComposerInView>
           ) : null}
         </>
       ) : failed ? (

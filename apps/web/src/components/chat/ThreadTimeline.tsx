@@ -16,6 +16,7 @@ import { withUnplacedQuestionCards } from "../questions/questionPlacement.logic"
 import { useMountedTrackedAnswerTimeline, useThreadTrackedAsks } from "../../state/threads";
 import { withUnplacedAnswerCards } from "../answers/answerPlacement.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { PageAnswerComposerInView } from "./pageAnswerComposer";
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -99,5 +100,10 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: cacheKey, entries });
   }, [cacheKey, detailLoading, entries]);
-  return <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />;
+  // The chat view shows this timeline above its composer.
+  return (
+    <PageAnswerComposerInView value>
+      <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
+    </PageAnswerComposerInView>
+  );
 }
