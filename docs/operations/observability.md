@@ -178,6 +178,31 @@ sqlite3 -readonly statev2.sqlite \
    FROM connection_attempts ORDER BY attempt_id DESC LIMIT 50"
 ```
 
+### Sign-In Backoff
+
+The server slows repeated failed sign-in attempts from one client address, keyed the same way the
+attempt log is. After 5 failed credential attempts within 60 seconds, it answers that address's
+next credential attempts with HTTP 429, a `Retry-After` header and an
+`EnvironmentTooManyAttemptsError` body that carries `retryAfterSeconds`. The first wait is 1
+second, and each further failure doubles it up to 5 minutes. An address forgets its failures after
+10 minutes without one, or as soon as it completes a pairing, token or MCP OAuth exchange. The
+constants live in `apps/server/src/auth/AuthAttemptBackoff.ts`.
+
+- A wrong or spent pairing code, a rejected session, ticket or DPoP proof, a wrong MCP approval
+  code and a failed MCP code exchange count. A request with no credential, a refused scope and the
+  signed-out session probe at `GET /api/auth/session` do not.
+- The pairing and token exchanges (`POST /api/auth/browser-session`, `POST /oauth/token`), the MCP
+  approval code (`POST /oauth/mcp/decision`) and code exchange (`POST /oauth/mcp/token`) are refused
+  before the credential is checked, so a refused pairing code is not spent.
+- Sessions are checked first. A valid session always passes, even from an address in backoff; only
+  a credential that has failed verification is answered with 429 instead of 401. This covers the
+  authenticated API, `/ws` (refused before the upgrade), media and speech sockets, and `/mcp`.
+- A loopback peer with no `X-Forwarded-For` header is this machine, such as the desktop app or the
+  CLI, and is never counted. A remote client reaching the server through a local proxy that sends
+  no forwarded header is exempt the same way.
+- Each refusal is recorded as a `backoff` attempt with status 429 and the wait, such as `4s`, in its
+  detail. The server tracks at most 10,000 addresses; beyond that, new addresses share one state.
+
 ### Related Artifacts
 
 Provider event NDJSON files still exist for provider runtime streams. Those are separate from the main server trace file.
