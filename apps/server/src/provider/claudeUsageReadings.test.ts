@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -52,7 +53,7 @@ const probeAnswering = (asks: Ref.Ref<number>, usage: ClaudeUsage) =>
 const readingsAt = (stateDir: string) =>
   ClaudeUsageReadings.layer.pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), stateDir)),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
 const withTempStateDir = <A, E, R>(use: (stateDir: string) => Effect.Effect<A, E, R>) =>

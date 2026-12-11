@@ -3,12 +3,13 @@
  * login directory serves every instance on this server, at most every few minutes and with backoff
  * after failures, and the last good reading survives failures and restarts.
  */
-import * as NodeCrypto from "node:crypto";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -80,15 +81,6 @@ export class ClaudeUsageReadings extends Context.Reference<{
 const isComplete = (usage: ClaudeUsage | undefined): usage is ClaudeUsage =>
   usage !== undefined && !isIncompleteClaudeUsageResponse(usage);
 
-const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
-
-const storageKeyOf = (key: string) => sha256(`claude-config-dir\0${key}`);
-
-const accountOf = (capabilities: ClaudeCapabilitiesProbe) => {
-  const email = capabilities.email?.trim().toLowerCase();
-  return email ? sha256(`claude-account\0${email}`) : undefined;
-};
-
 /** Equal jitter keeps every retry at least half the ceiling away. */
 function backoffMs(failures: number, random: number): number {
   const ceiling = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** failures);
@@ -98,8 +90,19 @@ function backoffMs(failures: number, random: number): number {
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const filePath = path.join(stateDir, READINGS_FILE);
+
+  const sha256 = (text: string) =>
+    digest
+      .digest(Digest.sha256, new TextEncoder().encode(text))
+      .pipe(Effect.map(Hex.encode), Effect.orDie);
+  const storageKeyOf = (key: string) => sha256(`claude-config-dir\0${key}`);
+  const accountOf = (capabilities: ClaudeCapabilitiesProbe) => {
+    const email = capabilities.email?.trim().toLowerCase();
+    return email ? sha256(`claude-account\0${email}`) : Effect.undefined;
+  };
 
   // A missing or unreadable file starts empty; the next read rewrites it.
   const stored = yield* fileSystem.readFileString(filePath).pipe(
@@ -147,7 +150,7 @@ const make = Effect.gen(function* () {
     if (isComplete(capabilities.usage)) {
       const checkedAt = capabilities.usageCheckedAt ?? DateTime.formatIso(DateTime.makeUnsafe(now));
       const checkedAtMs = Date.parse(checkedAt);
-      const account = accountOf(capabilities);
+      const account = yield* accountOf(capabilities);
       next = {
         reading: { checkedAt, usage: capabilities.usage, ...(account ? { account } : {}) },
         failures: 0,
@@ -192,7 +195,7 @@ const make = Effect.gen(function* () {
         : {};
     const reading = entry.reading;
     // A different login in the same directory must not inherit the previous account's limits.
-    if (reading === undefined || reading.account !== accountOf(capabilities)) {
+    if (reading === undefined || reading.account !== (yield* accountOf(capabilities))) {
       return { ...capabilities, ...failure };
     }
     const { usageError: _usageError, ...rest } = capabilities;
@@ -205,13 +208,13 @@ const make = Effect.gen(function* () {
   });
 
   const fill = (key: string, capabilities: ClaudeCapabilitiesProbe) =>
-    fillByStorageKey(storageKeyOf(key), capabilities);
+    Effect.flatMap(storageKeyOf(key), (storageKey) => fillByStorageKey(storageKey, capabilities));
 
   const probe = Effect.fn("ClaudeUsageReadings.probe")(function* <E, R>(
     key: string,
     run: (askUsage: boolean) => Effect.Effect<ClaudeCapabilitiesProbe, E, R>,
   ) {
-    const storageKey = storageKeyOf(key);
+    const storageKey = yield* storageKeyOf(key);
     const capabilities = yield* Effect.uninterruptibleMask((restore) =>
       claim(storageKey).pipe(
         Effect.flatMap((askUsage) =>
