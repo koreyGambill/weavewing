@@ -49,9 +49,9 @@ vi.mock("./ThreadQuestionCard", () => ({
     questionId: string;
     onAddedToComposer: () => void;
     onSetAside: () => void;
-    frame: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
+    renderFrame: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
   }) =>
-    props.frame(<p data-card={props.questionId}>Card {props.questionId}</p>, {
+    props.renderFrame(<p data-card={props.questionId}>Card {props.questionId}</p>, {
       answer: async () => {
         harness.inComposer.set(props.questionId, "answer");
         props.onAddedToComposer();

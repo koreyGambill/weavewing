@@ -254,7 +254,7 @@ it.each([
   let actions: QuestionCardActions | undefined;
   await using card = await renderCard(false, {
     onSetAside,
-    frame: (body, next) => {
+    renderFrame: (body, next) => {
       actions = next;
       return <section>{body}</section>;
     },

@@ -13,7 +13,11 @@ import {
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
 import { useQuestionsInComposer } from "./questionComposer";
-import { nextQueuedQuestion, questionQueueOrder, questionWaitsInQueue } from "./questionQueue.logic";
+import {
+  nextQueuedQuestion,
+  questionQueueOrder,
+  questionWaitsInQueue,
+} from "./questionQueue.logic";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Past this many, dots stop telling positions apart; the "2 of 5" count still does.
@@ -163,7 +167,7 @@ export function ThreadQuestionQueue(props: {
         composerActionsDisabled={props.composerActionsDisabled}
         onAddedToComposer={() => next(current.id)}
         onSetAside={() => next(current.id)}
-        frame={(body, actions) =>
+        renderFrame={(body, actions) =>
           frame(
             <View className="gap-3">{body}</View>,
             <>
@@ -229,7 +233,10 @@ export function ThreadQuestionQueue(props: {
     >
       {backLink}
       <View className="flex-row items-center gap-2">
-        <Text accessibilityRole="header" className="flex-1 px-1 font-weave-bold text-base text-foreground">
+        <Text
+          accessibilityRole="header"
+          className="flex-1 px-1 font-weave-bold text-base text-foreground"
+        >
           {answers.length === 0 ? "Nothing to send yet" : "Ready to send"}
         </Text>
         {othersRow}
@@ -289,7 +296,9 @@ function AnswerSummary({ question }: { readonly question: ThreadQuestion }) {
         </Text>
         {question.prompt}
       </Text>
-      {chosen ? <Text className="font-sans text-sm text-foreground-secondary">{chosen}</Text> : null}
+      {chosen ? (
+        <Text className="font-sans text-sm text-foreground-secondary">{chosen}</Text>
+      ) : null}
       {note ? <Text className="font-sans text-sm text-foreground-muted">{note}</Text> : null}
     </View>
   );
