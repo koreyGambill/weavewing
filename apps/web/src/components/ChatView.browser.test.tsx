@@ -46,7 +46,8 @@ import { environmentContextRecord, pageAnswerContextRecord } from "~/lib/compose
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
+import { getTileGroups } from "~/threadTileLayout";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -223,6 +224,58 @@ it("renders a related thread with saved panels as a single workspace tab", async
   expect(pane.querySelector("[data-thread-tiling]")).toBeNull();
   expect(document.querySelectorAll("[data-thread-tiling]")).toHaveLength(1);
 });
+
+it.each([
+  ["tile-2", 2, 1],
+  ["focused", 1, 0],
+] as const)(
+  "a thread link in a message opens its subagent where the %s link setting says, keeping the chat",
+  async (linkTileDestination, groupCount, targetGroup) => {
+    const lead = threadWithHistory("link-lead", 1);
+    const child = { ...threadWithHistory("link-child", 1), subagentOf: lead.id };
+    const runId = RunId.make("link-lead-run-0");
+    const linked = {
+      ...lead,
+      items: [
+        ...lead.items,
+        assistantItem(
+          lead.id,
+          runId,
+          "link-lead-delegated",
+          2,
+          `Delegated [the child](weave-thread://v2/${ENVIRONMENT_ID}/${child.id}).`,
+        ),
+      ],
+    };
+    using _environment = installFakeEnvironment([linked, child]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      linkTileDestination,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const leadRef = scopeThreadRef(ENVIRONMENT_ID, lead.id);
+    using _panels = { [Symbol.dispose]: () => useRightPanelStore.getState().removeThread(leadRef) };
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+
+    await page.getByRole("link", { name: `Thread, ${child.title}` }).click();
+
+    const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
+    await vi.waitFor(() => {
+      const panels = useRightPanelStore.getState().byThreadKey;
+      const groups = getTileGroups(selectThreadTileLayout(panels, leadRef));
+      expect(groups).toHaveLength(groupCount);
+      expect(groups[targetGroup]?.tabs).toContain(tabId);
+    });
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+    await expect
+      .element(page.getByText("Answer 0 for link-child.", { exact: false }))
+      .toBeVisible();
+  },
+);
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
   const other = threadWithHistory("thread-stash-restore", 1);

@@ -254,6 +254,7 @@ import {
   RelatedThreadWorkspaceContext,
   resolveThreadOpenRoute,
   revealWorkspaceThread,
+  ThreadOpenerContext,
   type InlineSideChatExpansion,
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
@@ -4644,7 +4645,7 @@ export default function ChatView(props: ChatViewProps) {
       cwd={activeWorkspaceRoot}
       checkpoints={serverProjection?.checkpoints}
     >
-      {content}
+      <ThreadOpenerContext value={onOpenRelatedThreadStable}>{content}</ThreadOpenerContext>
     </FileMetadataThreadProvider>
   );
 }

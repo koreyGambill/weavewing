@@ -3,8 +3,10 @@ import { messageThreadParent } from "@weave/client-runtime/user-message";
 import type { ThreadContextRecord, ProjectId, EnvironmentId, ThreadId } from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
+import { use } from "react";
 
 import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
+import { ThreadOpenerContext } from "~/lib/sideChatPane";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
@@ -60,6 +62,8 @@ export function ThreadContextChip(props: {
   const projectRef = projectId ? scopeProjectRef(environmentId, projectId) : null;
   const project = useProject(projectRef);
   const projectPresentation = useProjectPresentation(projectRef);
+  const chatOpener = use(ThreadOpenerContext);
+  const onOpenThread = props.onOpenThread ?? chatOpener;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -74,7 +78,7 @@ export function ThreadContextChip(props: {
                 draggable={false}
                 onClick={(event) => {
                   if (
-                    props.onOpenThread &&
+                    onOpenThread &&
                     !event.defaultPrevented &&
                     event.button === 0 &&
                     !event.metaKey &&
@@ -83,7 +87,7 @@ export function ThreadContextChip(props: {
                     !event.altKey
                   ) {
                     event.preventDefault();
-                    props.onOpenThread(threadId, environmentId);
+                    onOpenThread(threadId, environmentId);
                   }
                 }}
               />

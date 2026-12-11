@@ -239,6 +239,8 @@ export interface FakeThread {
   >;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
+  /** Makes this a delegated subagent child of that thread. */
+  readonly subagentOf?: ThreadId;
   readonly contextArchive?: OrchestrationV2ThreadShell["lineage"]["contextArchive"];
   readonly inheritedItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   /** Marks the thread settled before the fixture shell’s cutoff. */
@@ -338,9 +340,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     lineage: {
-      rootThreadId: thread.sideChatOf ?? thread.id,
-      parentThreadId: thread.sideChatOf ?? null,
-      relationshipToParent: null,
+      rootThreadId: thread.sideChatOf ?? thread.subagentOf ?? thread.id,
+      parentThreadId: thread.sideChatOf ?? thread.subagentOf ?? null,
+      relationshipToParent: thread.subagentOf ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
       ...(thread.contextArchive ? { contextArchive: thread.contextArchive } : {}),
     },
@@ -574,7 +576,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     );
   },
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
-    const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.id;
+    const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.subagentOf ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);
     return Effect.succeed({
       snapshotSequence: sequence,

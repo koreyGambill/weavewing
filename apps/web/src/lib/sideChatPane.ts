@@ -1,5 +1,10 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import type { OrchestrationV2ThreadShell, ScopedThreadRef, ThreadId } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@weave/contracts";
 import { createContext } from "react";
 
 import { threadContextRecord } from "@weave/shared/composerContextReferences";
@@ -36,6 +41,14 @@ export interface InlineSideChatExpansion {
 }
 
 export const RelatedThreadWorkspaceContext = createContext<ScopedThreadRef | null>(null);
+
+/**
+ * The chat's own thread opener, so a thread chip in its messages opens where its timeline rows do,
+ * in the tile the link setting names. Outside a chat, chips navigate.
+ */
+export const ThreadOpenerContext = createContext<
+  ((threadId: ThreadId, environmentId: EnvironmentId) => void) | null
+>(null);
 
 /**
  * Opens a tab-based side chat on its parent route. Other threads have their own routes.
