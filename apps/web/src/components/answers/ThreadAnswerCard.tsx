@@ -26,6 +26,9 @@ import {
   ThreadCardHeading,
 } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatFullTimestamp, formatRelativeTimeLabel } from "../../timestampFormat";
 import { AskedMessagePreview, type AskedMessage } from "./AskedMessagePreview";
 import { useUpdateTrackedAsk } from "./trackedAnswers-web-state";
 
@@ -135,6 +138,7 @@ export function ThreadAnswerCard({
   const [busy, setBusy] = useState(false);
   const focusNext = useRef<"line" | "card" | null>(null);
   const { canUpdate, submit } = useUpdateTrackedAsk(threadRef);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const latest = ask.answers.at(-1)?.n === answer.n;
   const waiting = latest && ask.state === "answered";
   const discussing = latest && ask.state === "owed";
@@ -244,7 +248,13 @@ export function ThreadAnswerCard({
         >
           <div className="flex flex-col gap-2">
             <p className="text-xs text-muted-foreground">
-              {ask.id} · asked {new Date(ask.createdAt).toLocaleString()}
+              {ask.id} · asked{" "}
+              <Tooltip>
+                <TooltipTrigger render={<time dateTime={ask.createdAt} />}>
+                  {formatRelativeTimeLabel(ask.createdAt)}
+                </TooltipTrigger>
+                <TooltipPopup>{formatFullTimestamp(ask.createdAt, timestampFormat)}</TooltipPopup>
+              </Tooltip>
             </p>
             {askedMessage ? (
               <AskedMessagePreview

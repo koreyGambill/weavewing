@@ -1,6 +1,5 @@
-import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatFullTimestamp } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export type CardIdKind = "question" | "design" | "decision" | "answer";
@@ -58,14 +57,13 @@ export function CardIdLabel({
   readonly facts: CardIdFacts;
   readonly className?: string;
 }) {
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const help = CARD_ID_HELP[facts.kind];
   const details = [
     facts.questionIds && facts.questionIds.length > 0
       ? `Questions ${facts.questionIds.join(", ")}`
       : null,
     facts.state ? `State: ${facts.state}` : null,
-    facts.askedAt ? `${help.asked} ${formatFullTimestamp(facts.askedAt, timestampFormat)}` : null,
+    facts.askedAt ? `${help.asked} ${formatRelativeTimeLabel(facts.askedAt)}` : null,
   ].filter((line) => line !== null);
   return (
     <Tooltip>

@@ -56,3 +56,23 @@ it("focusing a settled card's id explains it without expanding the card", async 
   await expect.element(page.getByText(CARD_ID_HELP.question.what)).toBeVisible();
   expect(onExpand).not.toHaveBeenCalled();
 });
+
+it("says how long ago a card was recorded, as the rest of the app does, not its full date", async () => {
+  // Three hours after the card was recorded.
+  vi.setSystemTime("2026-12-09T11:00:00.000Z");
+  using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+  const recordedAt = ASKED_AT;
+  await using screen = await render(
+    <ThreadCardHeading
+      refLabel="D-67"
+      idFacts={{ kind: "decision", state: "Awaiting", askedAt: recordedAt }}
+      title="A decision"
+      editable
+    />,
+  );
+  await userEvent.hover(screen.getByText("D-67", { exact: true }));
+  const facts = page.getByText(/^State: Awaiting · Recorded /);
+  await expect.element(facts).toBeVisible();
+  expect(facts.element().textContent).toMatch(/Recorded \S+ ago$/);
+  expect(facts.element().textContent).not.toContain("2026");
+});

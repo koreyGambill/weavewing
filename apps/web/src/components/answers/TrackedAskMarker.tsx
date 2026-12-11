@@ -6,6 +6,7 @@ import { MessageSquareReplyIcon } from "lucide-react";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { revealAnswerInChat } from "../questions/questionReveal";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { TrackedAskActions } from "./TrackedAskActions";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -32,7 +33,9 @@ export function TrackedAskMarker({
   const hasAnswer = ask.state === "answered" || ask.state === "closed";
   const latest = ask.answers.at(-1);
   const question = markdownPlainText(ask.question) || "Tracked question";
-  const hint = latest ? `${question} · ${new Date(latest.answeredAt).toLocaleString()}` : question;
+  const hint = latest
+    ? `${question} · answered ${formatRelativeTimeLabel(latest.answeredAt)}`
+    : question;
   const showAnswer = () => {
     if (latest) revealAnswerInChat(scopedThreadKey(threadRef), ask.id, latest.n);
   };
