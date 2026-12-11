@@ -345,7 +345,8 @@ function chipText(text: string): string {
   if (title.length <= CHIP_TITLE_MAX) return title;
   const cut = title.slice(0, CHIP_TITLE_MAX);
   const space = cut.lastIndexOf(" ");
-  return `${(space > CHIP_TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+  const kept = space > CHIP_TITLE_MAX / 2 ? cut.slice(0, space) : cut;
+  return `${kept.replace(/[\s,;:·]+$/u, "")}…`;
 }
 
 /**

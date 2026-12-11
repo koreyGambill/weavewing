@@ -530,6 +530,15 @@ describe("thread questions", () => {
     expect(
       threadQuestionChipLabel({ ...record, choice: "Retry three times with backoff" }, null),
     ).toEqual({ text: "Q2 · Retry policy? · Retry three times with…", note: true });
+    for (const choice of [
+      "Lint, Unit tests, Typechecking",
+      "Lint; Unit tests; Typechecking",
+      "Lint: Unit tests: Typechecking",
+      "Lint · Unit tests · Typechecking",
+    ])
+      expect(threadQuestionChipLabel({ ...record, choice }, null)?.text).toMatch(
+        /^Q2 · Retry policy\? · Lint[,;:]? (· )?Unit tests…$/u,
+      );
     expect(threadQuestionChipLabel({ ...record, choice: "" }, { status: "unknown" })).toEqual({
       text: "Q2 · Retry policy? · note only",
       note: false,
