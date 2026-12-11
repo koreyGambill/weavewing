@@ -966,7 +966,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     }
                   : needsDecision
                     ? {
-                        label: "Needs Decision",
+                        // The short form keeps the status whole beside the project name.
+                        label: "Decision",
+                        hint: "Needs Decision",
                         icon: "input" as const,
                         className: "text-indigo-600 dark:text-indigo-300",
                       }
@@ -1889,7 +1891,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span className="flex-1" />
               )}
-              {metadataItems.length > 0 ? clippedIndicators(metadataItems) : null}
+              {metadataItems.length > 0 ? (
+                // Wrapping drops an icon that does not fit onto a hidden second line, so each
+                // shows whole or not at all; a branch's zero basis keeps it on the first line.
+                // The empty, full-height lead item lets even the first icon wrap away; its negative margin
+                // cancels the gap after it.
+                <span className="-m-0.5 flex h-5 min-w-0 shrink flex-wrap items-center gap-x-1.5 gap-y-2 overflow-hidden p-0.5">
+                  <span aria-hidden className="-me-1.5 h-4" />
+                  {metadataItems}
+                </span>
+              ) : null}
               {metadataIds.includes("automation") ? automationMarker : null}
               {metadataIds.includes("machine") ? computerLocalityIcon : null}
               {showsDropVerb ? (
@@ -1897,7 +1908,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span
                   className={cn(
-                    "relative ml-auto flex h-5 min-w-8 items-stretch justify-end overflow-hidden text-xs",
+                    "relative ml-auto flex h-5 min-w-8 shrink-0 items-stretch justify-end overflow-hidden text-xs",
                     props.sweepAction !== null && "hidden",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
@@ -1927,33 +1938,45 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <TooltipPopup side="top">Dismiss Woke notification</TooltipPopup>
                         </Tooltip>
                       ) : (
-                        <span
-                          className={cn(
-                            "inline-flex min-w-0 items-center gap-1 font-medium",
-                            topStatus.className,
-                          )}
-                        >
-                          <TopStatusIcon icon={topStatus.icon} className="size-4 shrink-0" />
-                          {/* Not a live region: a collapsed sidebar is inert, so
-                            BackgroundThreadAnnouncer and the open thread's
-                            timeline speak status changes instead. */}
-                          <span className="min-w-0 truncate">{topStatus.label}</span>
-                          {status === "preparing" || status === "working" ? (
-                            <span aria-hidden>
-                              <WorkingDuration
-                                environmentId={thread.environmentId}
-                                startedAt={resolveWorkingStartedAt(thread)}
-                              />
-                            </span>
-                          ) : status === "waiting" ? (
-                            <span aria-hidden>
-                              <WorkingDuration
-                                environmentId={thread.environmentId}
-                                startedAt={thread.latestRun?.completedAt ?? null}
-                              />
-                            </span>
-                          ) : null}
-                        </span>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <span
+                                className={cn(
+                                  "inline-flex min-w-0 items-center gap-1 font-medium",
+                                  topStatus.className,
+                                )}
+                              >
+                                <TopStatusIcon icon={topStatus.icon} className="size-4 shrink-0" />
+                                {/* Not a live region: a collapsed sidebar is inert, so
+                                  BackgroundThreadAnnouncer and the open thread's
+                                  timeline speak status changes instead. */}
+                                {/* A narrow list keeps the icon; the label stays for screen readers and in the tooltip. */}
+                                <span className="max-w-28 truncate @max-[14rem]/thread-list:sr-only">
+                                  {topStatus.label}
+                                </span>
+                                {status === "preparing" || status === "working" ? (
+                                  <span aria-hidden>
+                                    <WorkingDuration
+                                      environmentId={thread.environmentId}
+                                      startedAt={resolveWorkingStartedAt(thread)}
+                                    />
+                                  </span>
+                                ) : status === "waiting" ? (
+                                  <span aria-hidden>
+                                    <WorkingDuration
+                                      environmentId={thread.environmentId}
+                                      startedAt={thread.latestRun?.completedAt ?? null}
+                                    />
+                                  </span>
+                                ) : null}
+                              </span>
+                            }
+                          />
+                          <TooltipPopup side="top">
+                            {"hint" in topStatus ? topStatus.hint : topStatus.label}
+                          </TooltipPopup>
+                        </Tooltip>
                       )
                     ) : rowVisibility.activityTime !== "hidden" ? (
                       <RelativeTimeLabel timestamp={activityTimestamp} />

@@ -728,7 +728,7 @@ it("keeps the project label readable beside a draft and Needs Decision", async (
     <AppAtomRegistryProvider>
       <style>{appCss}</style>
       <SidebarProvider
-        style={{ height: 700, minHeight: 700, "--sidebar-width": "230px" } as React.CSSProperties}
+        style={{ height: 700, minHeight: 700, "--sidebar-width": "256px" } as React.CSSProperties}
       >
         <SidebarFrame collapsible="none">
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -736,9 +736,39 @@ it("keeps the project label readable beside a draft and Needs Decision", async (
       </SidebarProvider>
     </AppAtomRegistryProvider>,
   );
-  await expect.element(screen.getByText("Needs Decision", { exact: true })).toBeInTheDocument();
+  const status = screen.getByText("Decision", { exact: true });
+  await expect.element(status).toBeVisible();
   await expect.element(screen.getByLabelText("Unsent draft")).toBeInTheDocument();
+  // The status reads whole, in its short form.
+  expect(status.element().scrollWidth).toBeLessThanOrEqual(status.element().clientWidth);
   const row = screen.getByTestId("sidebar-row-card").element();
+  // Every icon shows whole or not at all, never cut to a sliver by a clipping parent.
+  for (const icon of row.querySelectorAll<SVGElement>("svg")) {
+    const box = icon.getBoundingClientRect();
+    if (box.width === 0) continue;
+    let clip = icon.parentElement;
+    while (clip && clip !== row && getComputedStyle(clip).overflow === "visible") {
+      clip = clip.parentElement;
+    }
+    if (!clip || clip === row) continue;
+    const bounds = clip.getBoundingClientRect();
+    const inside =
+      box.left >= bounds.left - 0.5 &&
+      box.right <= bounds.right + 0.5 &&
+      box.top >= bounds.top - 0.5 &&
+      box.bottom <= bounds.bottom + 0.5;
+    const outside =
+      box.right <= bounds.left + 0.5 ||
+      box.left >= bounds.right - 0.5 ||
+      box.bottom <= bounds.top + 0.5 ||
+      box.top >= bounds.bottom - 0.5;
+    expect
+      .soft(
+        inside || outside,
+        `${icon.getAttribute("class")} in ${clip.className}: ${JSON.stringify([box, bounds])}`,
+      )
+      .toBe(true);
+  }
   const label = Array.from(row.querySelectorAll<HTMLElement>("span")).find(
     (element) => element.textContent === activeProject.title,
   )!;
