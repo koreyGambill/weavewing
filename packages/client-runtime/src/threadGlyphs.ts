@@ -334,7 +334,12 @@ export function resolveThreadGlyph(threadId: string, seed?: number) {
 }
 
 /** Advances the saved UInt32 seed, changing both outline and color across the whole list. */
-export function nextThreadGlyphSeed(_threadId: string, seed?: number) {
+export function nextThreadGlyphSeed(threadId: string, seed?: number) {
   const { reroll } = decodeSeed(seed);
-  return (FULL_LIST_SEED_FLAG + ((reroll + 1) % FULL_LIST_SEED_FLAG)) >>> 0;
+  const encode = (next: number) => (FULL_LIST_SEED_FLAG + (next % FULL_LIST_SEED_FLAG)) >>> 0;
+  const candidate = encode(reroll + 1);
+  // Leaving the original list changes the modulus, so the next index can repeat the shape.
+  return resolveThreadGlyph(threadId, candidate).name === resolveThreadGlyph(threadId, seed).name
+    ? encode(reroll + 2)
+    : candidate;
 }
