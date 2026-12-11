@@ -7,9 +7,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { spawnAndCollect } from "@weave/provider-core/server/snapshotProbe";
 import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
@@ -78,11 +82,36 @@ const Models = Schema.Struct({
   ),
 });
 
+// `agy usage --json` reports the quota summary with snake_case field names.
+const CliBucket = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  window: Schema.optional(Schema.String),
+  remaining_fraction: Schema.optional(Schema.Number),
+  reset_time: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.Boolean),
+});
+const CliUsage = Schema.Struct({
+  command: Schema.Struct({
+    data: Schema.Struct({
+      groups: Schema.Array(
+        Schema.Struct({
+          name: Schema.optional(Schema.String),
+          buckets: Schema.optional(Schema.Array(CliBucket)),
+        }),
+      ),
+    }),
+  }),
+});
+const CLI_USAGE_TIMEOUT = "15 seconds";
+
 const decodeTokenFile = Schema.decodeEffect(Schema.fromJsonString(TokenFile));
 const decodeTokenResponse = Schema.decodeUnknownEffect(TokenResponse);
 const decodeUserInfo = Schema.decodeUnknownEffect(UserInfo);
 const decodeSummary = Schema.decodeUnknownEffect(Summary);
 const decodeModels = Schema.decodeUnknownEffect(Models);
+const decodeCliUsage = Schema.decodeEffect(Schema.fromJsonString(CliUsage));
 
 function iso(value: string | undefined): string | undefined {
   const parsed = value ? DateTime.make(value) : Option.none();
@@ -175,6 +204,30 @@ function summaryWindows(summary: typeof Summary.Type, requestedAt: number) {
   return [...windows.values()];
 }
 
+/** Windows from `agy usage --json` output read at `requestedAt`. */
+const cliUsageWindows = (output: string, requestedAt: number) =>
+  decodeCliUsage(output).pipe(
+    Effect.map((usage) =>
+      summaryWindows(
+        {
+          groups: usage.command.data.groups.map((group) => ({
+            displayName: group.name,
+            buckets: group.buckets?.map((bucket) => ({
+              bucketId: bucket.id,
+              displayName: bucket.name,
+              description: bucket.description,
+              window: bucket.window,
+              remainingFraction: bucket.remaining_fraction,
+              resetTime: bucket.reset_time,
+              disabled: bucket.disabled,
+            })),
+          })),
+        },
+        requestedAt,
+      ),
+    ),
+  );
+
 /** Older accounts expose model quotas without a window length. Do not invent a reset cadence. */
 function modelWindows(models: typeof Models.Type) {
   const windows = new Map<string, ServerProviderUsageWindow>();
@@ -213,8 +266,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly appDataDirectory: Effect.Effect<Option.Option<string>>;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly usageAccess: Effect.Effect<boolean>;
+  /** The `agy` CLI signed in to this instance's account; none for a harness or private profile. */
+  readonly cli: Effect.Effect<
+    Option.Option<{ readonly executablePath: string; readonly environment: NodeJS.ProcessEnv }>
+  >;
 }) {
   const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const crypto = yield* Digest.Digest;
@@ -232,6 +290,35 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.flatMap((response) => response.json),
       Effect.timeout("10 seconds"),
     );
+  /**
+   * "unavailable" when this CLI cannot report quota, such as a missing, older or signed-out `agy`;
+   * "unreadable" when it hangs or prints no usable quota.
+   */
+  const readCli = Effect.fn("AntigravityUsageProbe.readCli")(function* (cli: {
+    readonly executablePath: string;
+    readonly environment: NodeJS.ProcessEnv;
+  }) {
+    const requestedAt = yield* Clock.currentTimeMillis;
+    const result = yield* spawnAndCollect(
+      cli.executablePath,
+      ChildProcess.make(cli.executablePath, ["usage", "--json"], {
+        env: cli.environment,
+        extendEnv: true,
+        stdin: "ignore",
+      }),
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.timeoutOption(CLI_USAGE_TIMEOUT),
+      Effect.result,
+    );
+    if (Result.isFailure(result)) return "unavailable" as const;
+    if (Option.isNone(result.success)) return "unreadable" as const;
+    if (result.success.value.code !== 0) return "unavailable" as const;
+    const windows = yield* cliUsageWindows(result.success.value.stdout, requestedAt).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    return windows.length ? windows : ("unreadable" as const);
+  });
   const read = Effect.gen(function* () {
     const startedGeneration = generation;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -242,16 +329,26 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       cached = undefined;
       return yield* needsUsageAccessLimits;
     }
+    const cli = yield* input.cli;
+    const fromCli = Option.isSome(cli) ? yield* readCli(cli.value) : "unavailable";
+    if (typeof fromCli !== "string") return makeUsageLimits({ checkedAt, windows: fromCli });
+    // Older runtimes keep a refreshable sign-in that the quota API accepts directly.
     const tokenPath = Option.map(yield* input.appDataDirectory, (directory) =>
       path.join(directory, "acp_token.json"),
     );
     if (Option.isNone(tokenPath) || !(yield* fs.exists(tokenPath.value))) {
       cached = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: "Sign in with Google to see Antigravity limits.",
-      });
+      return fromCli === "unreadable"
+        ? makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "probeFailed",
+            message: "Could not read Antigravity limits. Refresh provider status to retry.",
+          })
+        : makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: "Sign in with Google to see Antigravity limits.",
+          });
     }
     const token = yield* fs.readFileString(tokenPath.value).pipe(Effect.flatMap(decodeTokenFile));
     const fingerprint = yield* sha256(

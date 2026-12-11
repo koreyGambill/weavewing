@@ -13,6 +13,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -468,8 +469,21 @@ export const AntigravityDriver: ProviderDriver<
       ),
       usageAccess,
       authMethod: auth.authMethod,
+      // `agy usage` reads only the shared CLI sign-in, so a private profile keeps the token file.
+      cli: installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.map((executable) =>
+          executable.harnessPath === null && !profiles.cli.isPrivate
+            ? Option.some({
+                executablePath: executable.executablePath,
+                environment: processEnvironment,
+              })
+            : Option.none(),
+        ),
+        Effect.orElseSucceed(() => Option.none()),
+      ),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Path.Path, path),
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(HttpClient.HttpClient, httpClient),

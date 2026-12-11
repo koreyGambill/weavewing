@@ -5,11 +5,18 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
@@ -52,6 +59,114 @@ const summary = {
   ],
 };
 
+// `agy usage --json` from agy 1.5.28, read at 2026-12-11T07:07:00Z.
+const cliUsage = {
+  conversation_id: "",
+  status: "SUCCESS",
+  response:
+    "Gemini Models\tWeekly Limit Remaining\t17%\t2026-12-13T05:01:27Z\nGemini Models\tFive Hour Limit Remaining\t99%\t2026-12-11T11:58:57Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n",
+  duration_seconds: 0,
+  num_turns: 0,
+  usage: {
+    input_tokens: 0,
+    output_tokens: 0,
+    thinking_tokens: 0,
+    cache_read_tokens: 0,
+    total_tokens: 0,
+  },
+  command: {
+    name: "usage",
+    data: {
+      description:
+        "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens.",
+      groups: [
+        {
+          name: "Gemini Models",
+          description: "Models within this group: Gemini 4 Neon, Gemini 4 Carbon",
+          buckets: [
+            {
+              id: "gemini-weekly",
+              name: "Weekly Limit Remaining",
+              description:
+                "You have used some of your weekly limit, it will fully refresh in 1 day, 21 hours.",
+              window: "weekly",
+              remaining_fraction: 0.17232130467891693,
+              reset_time: "2026-12-13T05:01:27Z",
+            },
+            {
+              id: "gemini-5h",
+              name: "Five Hour Limit Remaining",
+              description:
+                "You have used some of your 5-hour limit, it will fully refresh in 4 hours, 51 minutes.",
+              window: "5h",
+              remaining_fraction: 0.9873490929603577,
+              reset_time: "2026-12-11T11:58:57Z",
+            },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+          buckets: [
+            {
+              id: "3p-weekly",
+              name: "Weekly Limit Remaining",
+              window: "weekly",
+              remaining_fraction: 1,
+            },
+            { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1 },
+          ],
+        },
+      ],
+    },
+  },
+};
+
+/** A stand-in for `agy usage --json`; `exitCode: "never"` leaves the process running. */
+interface FakeCli {
+  readonly exitCode?: number | "never";
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly missing?: boolean;
+}
+
+const fakeSpawner = (cli: FakeCli, spawned: Array<string>) =>
+  ChildProcessSpawner.make((command) => {
+    spawned.push(ChildProcess.isStandardCommand(command) ? command.args.join(" ") : "");
+    if (cli.missing) {
+      return Effect.fail(
+        PlatformError.systemError({
+          _tag: "NotFound",
+          module: "ChildProcess",
+          method: "spawn",
+          description: "agy is not installed.",
+        }),
+      );
+    }
+    const exitCode =
+      cli.exitCode === "never"
+        ? Effect.never
+        : Effect.succeed(ChildProcessSpawner.ExitCode(cli.exitCode ?? 0));
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(900_000_301),
+        exitCode,
+        isRunning: Effect.succeed(cli.exitCode === "never"),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout:
+          cli.exitCode === "never"
+            ? Stream.never
+            : Stream.encodeText(Stream.make(cli.stdout ?? "")),
+        stderr: Stream.encodeText(Stream.make(cli.stderr ?? "")),
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    );
+  });
+
 const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   options: {
     summary?: unknown;
@@ -68,6 +183,8 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     missingToken?: boolean;
     usageAccess?: Effect.Effect<boolean>;
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
+    /** Runs this stand-in for the `agy` CLI; without it the runtime has no CLI. */
+    cli?: FakeCli;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -132,14 +249,24 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     ),
   );
   const profileReads = yield* Ref.make(0);
+  const spawned: Array<string> = [];
   const usage = yield* makeAntigravityUsageProbe({
     appDataDirectory: Ref.update(profileReads, (count) => count + 1).pipe(
       Effect.andThen(Effect.succeedSome(path.join(profileDirectory, "antigravity-acp"))),
     ),
     usageAccess: options.usageAccess ?? Effect.succeed(true),
     authMethod: options.authMethod ?? "oauth-personal",
-  }).pipe(Effect.provideService(HttpClient.HttpClient, http));
-  return { ...usage, profileReads, requests, writeToken, tokenPath };
+    cli: Effect.succeed(
+      options.cli ? Option.some({ executablePath: "agy", environment: {} }) : Option.none(),
+    ),
+  }).pipe(
+    Effect.provideService(HttpClient.HttpClient, http),
+    Effect.provideService(
+      ChildProcessSpawner.ChildProcessSpawner,
+      fakeSpawner(options.cli ?? {}, spawned),
+    ),
+  );
+  return { ...usage, profileReads, requests, spawned, writeToken, tokenPath };
 });
 
 describe("Antigravity subscription limits", () => {
@@ -673,6 +800,103 @@ describe("Antigravity subscription limits", () => {
         expect((yield* probe).unavailable?.reason).toBe("unsupported");
         expect(requests).toEqual([]);
       }
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("reads Gemini and shared Claude/GPT windows from `agy usage --json`", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-11T07:07:00Z")));
+      const { probe, requests, spawned } = yield* fixture({
+        missingToken: true,
+        cli: { stdout: JSON.stringify(cliUsage) },
+      });
+      const limits = yield* probe;
+      expect(limits.unavailable).toBeUndefined();
+      expect(limits.windows).toEqual([
+        {
+          id: "3p-5h",
+          label: "Claude & GPT (shared) · 5-hour",
+          kind: "session",
+          usedPercent: 0,
+          windowDurationMins: 300,
+        },
+        {
+          id: "gemini-5h",
+          label: "Gemini · 5-hour",
+          kind: "session",
+          usedPercent: (1 - 0.9873490929603577) * 100,
+          resetsAt: "2026-12-11T11:58:57.000Z",
+          windowDurationMins: 300,
+        },
+        {
+          id: "3p-weekly",
+          label: "Claude & GPT (shared) · Weekly",
+          kind: "weekly",
+          usedPercent: 0,
+          windowDurationMins: 10080,
+        },
+        {
+          id: "gemini-weekly",
+          label: "Gemini · Weekly",
+          kind: "weekly",
+          usedPercent: (1 - 0.17232130467891693) * 100,
+          resetsAt: "2026-12-13T05:01:27.000Z",
+          windowDurationMins: 10080,
+        },
+      ]);
+      expect(spawned).toEqual(["usage --json"]);
+      expect(requests).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect.each([
+    { label: "is not installed", cli: { missing: true } },
+    {
+      label: "is signed out",
+      cli: { exitCode: 1, stderr: "Error: Please sign in to view account usage." },
+    },
+    { label: "predates the usage subcommand", cli: { exitCode: 2, stderr: "unknown command" } },
+  ])("falls back to the sign-in file when `agy` $label", ({ cli }) =>
+    Effect.gen(function* () {
+      const fallback = yield* fixture({ cli });
+      expect((yield* fallback.probe).windows.map((window) => window.id).toSorted()).toEqual([
+        "3p-5h",
+        "3p-weekly",
+        "gemini-5h",
+        "gemini-weekly",
+      ]);
+      expect(fallback.spawned).toEqual(["usage --json"]);
+
+      const signedOut = yield* fixture({ cli, missingToken: true });
+      expect((yield* signedOut.probe).unavailable).toEqual({
+        reason: "unsupported",
+        message: "Sign in with Google to see Antigravity limits.",
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect.each([
+    { label: "prints malformed output", cli: { stdout: "Gemini Models\t17%" } },
+    {
+      label: "reports no buckets",
+      cli: { stdout: JSON.stringify({ command: { data: { groups: [] } } }) },
+    },
+  ])("reports a failed read without a sign-in file when `agy` $label", ({ cli }) =>
+    Effect.gen(function* () {
+      const { probe } = yield* fixture({ cli, missingToken: true });
+      const limits = yield* probe;
+      expect(limits.windows).toEqual([]);
+      expect(limits.unavailable?.reason).toBe("probeFailed");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("gives `agy usage` 15 seconds before reporting a failed read", () =>
+    Effect.gen(function* () {
+      const { probe } = yield* fixture({ cli: { exitCode: "never" }, missingToken: true });
+      const fiber = yield* Effect.forkChild(probe);
+      yield* TestClock.adjust("15 seconds");
+      const limits = yield* Fiber.join(fiber);
+      expect(limits.unavailable?.reason).toBe("probeFailed");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
