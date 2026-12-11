@@ -53,11 +53,14 @@ import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
-import { useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
+import { useWaitingToolHost, useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
 import {
+  ALL_THREADS_SCOPE,
   filterWaitingLists,
+  THIS_THREAD_SCOPE,
   WAITING_TABS,
   waitingFilterThreads,
+  waitingScopeThreadKey,
   type WaitingTab,
   type WaitingToolRow,
 } from "./waitingTool.logic";
@@ -83,6 +86,10 @@ const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
   },
 };
 
+// Menu values that cannot collide with a thread key, which always holds a colon.
+const THIS_VALUE = "this";
+const ALL_VALUE = "all";
+
 const toggleRow = (key: string) =>
   useWaitingToolStore.setState((state) => ({
     openKey: state.openKey === key ? null : key,
@@ -93,10 +100,9 @@ const toggleRow = (key: string) =>
 type DetailKeys = (key: string) => boolean;
 
 /**
- * What waits on you across every thread and project, in three tabs: questions to decide, tracked
- * answers to read and tasks only you can do. A row opens under itself, and a question is answered
- * there the way its card works in the chat: the answer goes into its thread's composer.
- * `threadRef` is the thread on screen, which the answer footer acts on when no thread is chosen.
+ * What waits on you, in three tabs: questions to decide, tracked answers to read and tasks only you
+ * can do. It opens on `threadRef`, the thread on screen, or every thread when none is. A row opens
+ * under itself, and a question's answer goes into its thread's composer, as from its chat card.
  */
 export function WaitingTool({
   threadRef,
@@ -122,7 +128,10 @@ export function WaitingTool({
   const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
   const lists = useAtomValue(waitingToolListsAtom);
   const tab = useWaitingToolStore((state) => state.tab);
-  const threadKey = useWaitingToolStore((state) => state.threadKey);
+  const scope = useWaitingToolStore((state) => state.scope);
+  const currentKey = threadRef === null ? null : scopedThreadKey(threadRef);
+  const threadKey = waitingScopeThreadKey(scope, currentKey);
+  const showsThisThread = threadKey !== null && threadKey === currentKey;
   const storedOpenKey = useWaitingToolStore((state) => state.openKey);
   const focusThreadKey = useWaitingToolStore((state) => state.focusThreadKey);
   const shown = filterWaitingLists(lists, threadKey);
@@ -135,11 +144,12 @@ export function WaitingTool({
   const threads = waitingFilterThreads(lists);
   const onScreenKey = useRouteThreadKey();
   const footerThread =
-    threadKey === null
+    threadKey === null || showsThisThread
       ? threadRef
       : (threads.find((entry) => entry.key === threadKey)?.ref ?? null);
   const places = usePlaces();
   const [deferredOpen, setDeferredOpen] = useState(false);
+  useWaitingToolHost();
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -171,7 +181,9 @@ export function WaitingTool({
     label: TAB_LABELS[value],
     count: shown[value].length,
   }));
-  const chosenTitle = threads.find((entry) => entry.key === threadKey)?.title ?? "Chosen thread";
+  const chosenTitle = showsThisThread
+    ? "This thread"
+    : (threads.find((entry) => entry.key === threadKey)?.title ?? "Chosen thread");
   // A chosen thread that is not on screen: the footer's actions land in its composer, so they open it.
   const footerKey = footerThread === null ? null : scopedThreadKey(footerThread);
   const elsewhereTitle =
@@ -230,30 +242,39 @@ export function WaitingTool({
                 </MenuTrigger>
                 <MenuPopup align="end" className="max-w-80">
                   <MenuRadioGroup
-                    value={threadKey ?? ""}
+                    value={
+                      threadKey === null ? ALL_VALUE : showsThisThread ? THIS_VALUE : threadKey
+                    }
                     onValueChange={(value) =>
                       useWaitingToolStore.setState({
-                        threadKey: value === "" ? null : String(value),
+                        scope:
+                          value === ALL_VALUE
+                            ? ALL_THREADS_SCOPE
+                            : value === THIS_VALUE
+                              ? THIS_THREAD_SCOPE
+                              : { kind: "thread", threadKey: String(value), chosenOn: currentKey },
                         openKey: null,
                         focusThreadKey: null,
                       })
                     }
                   >
-                    <MenuRadioItem value="" closeOnClick>
+                    {currentKey === null ? null : (
+                      <MenuRadioItem value={THIS_VALUE} closeOnClick>
+                        <CheckedLabel>This thread</CheckedLabel>
+                      </MenuRadioItem>
+                    )}
+                    <MenuRadioItem value={ALL_VALUE} closeOnClick>
                       <CheckedLabel>All threads</CheckedLabel>
                     </MenuRadioItem>
-                    {threads.map((entry) => (
-                      <MenuRadioItem key={entry.key} value={entry.key} closeOnClick>
-                        <CheckedLabel>
-                          <span className="min-w-0 truncate">
-                            {entry.title}
-                            {entry.key === onScreenKey ? (
-                              <span className="text-muted-foreground"> · this thread</span>
-                            ) : null}
-                          </span>
-                        </CheckedLabel>
-                      </MenuRadioItem>
-                    ))}
+                    {threads
+                      .filter((entry) => entry.key !== currentKey)
+                      .map((entry) => (
+                        <MenuRadioItem key={entry.key} value={entry.key} closeOnClick>
+                          <CheckedLabel>
+                            <span className="min-w-0 truncate">{entry.title}</span>
+                          </CheckedLabel>
+                        </MenuRadioItem>
+                      ))}
                   </MenuRadioGroup>
                 </MenuPopup>
               </Menu>
@@ -283,7 +304,7 @@ export function WaitingTool({
                   <Button
                     size="xs"
                     variant="link"
-                    onClick={() => useWaitingToolStore.setState({ threadKey: null })}
+                    onClick={() => useWaitingToolStore.setState({ scope: ALL_THREADS_SCOPE })}
                   >
                     Show all threads
                   </Button>
@@ -307,7 +328,9 @@ export function WaitingTool({
             <AnswerFooter
               threadRef={footerThread}
               elsewhereTitle={elsewhereTitle}
-              threadTitle={threadKey === null ? "the thread on screen" : `${chosenTitle}`}
+              threadTitle={
+                threadKey === null || showsThisThread ? "the thread on screen" : chosenTitle
+              }
             />
           ) : null}
         </Tabs.Root>
