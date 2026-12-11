@@ -347,8 +347,8 @@ function chipText(text: string): string {
 }
 
 /**
- * A question chip's label: id, short title and what it carries, such as `Q1 · Merge checks ·
- * picked 1, 3`. Options are named by their number, so the label stays short; `note` says to show
+ * A question chip's label: id, short title and the chosen options' text, such as `Q1 · Merge
+ * checks · Lint, Unit tests`, the same in the composer and in a sent message. `note` says to show
  * the note glyph beside it, where the text does not already say there is only a note. Without
  * the question, such as in a sent message, the options are named by the text the record carries.
  */
@@ -373,11 +373,12 @@ export function threadQuestionChipLabel(
     answer.status === "sent"
       ? [sentAnswerChosenOptionIds(question, record), record.note]
       : [question.answer?.chosenOptionIds ?? [], question.answer?.notes ?? ""];
-  const picks = question.options.flatMap((option, index) =>
-    chosen.includes(option.id) ? [index + 1] : [],
-  );
+  const picks = question.options.filter((option) => chosen.includes(option.id));
   if (picks.length > 0)
-    return { text: `${head} · picked ${picks.join(", ")}`, note: hasNote(notes) };
+    return {
+      text: `${head} · ${chipText(picks.map((option) => option.label).join(", "))}`,
+      note: hasNote(notes),
+    };
   return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };
 }
 

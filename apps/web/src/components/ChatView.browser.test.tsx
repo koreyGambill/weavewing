@@ -1037,11 +1037,11 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
   });
   const card = page.getByRole("region", { name: /^Q1: Which checks/ });
   const { chip } = answering;
-  await expect.element(chip).toHaveAccessibleName(/picked 1\. Show/);
+  await expect.element(chip).toHaveAccessibleName(/Lint\. Show/);
 
   // A pick on the card shows in the chip.
   await userEvent.click(card.getByText("Unit tests"));
-  await expect.element(chip).toHaveAccessibleName(/picked 1, 3\. Show/);
+  await expect.element(chip).toHaveAccessibleName(/Lint, Unit tests\. Show/);
 
   // A note written in the chip's popover is still saving when Send is pressed.
   let releaseSaves = () => {};
@@ -1055,7 +1055,7 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
       .getByRole("textbox", { name: "Note for Q1" }),
     "Keep e2e advisory",
   );
-  await expect.element(chip).toHaveAccessibleName(/picked 1, 3, with a note\. Show/);
+  await expect.element(chip).toHaveAccessibleName(/Lint, Unit tests, with a note\. Show/);
   // The card says the composer changed it only once that change saved.
   expect(card.getByText("Updated from the composer").query()).toBeNull();
   await userEvent.keyboard("{Escape}");
@@ -1232,7 +1232,7 @@ it("a refused draft save shows on the card and its answer chip, stops Send, and 
   scene.refuse = true;
   await userEvent.click(card.getByText("Unit tests"));
   await expect.element(card.getByText(/^Q1's edit is not saved/)).toBeVisible();
-  await expect.element(chip).toHaveAccessibleName(/picked 1, 3, not saved\. Show/);
+  await expect.element(chip).toHaveAccessibleName(/Lint, Unit tests, not saved\. Show/);
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Enter}");
@@ -1245,7 +1245,7 @@ it("a refused draft save shows on the card and its answer chip, stops Send, and 
   await userEvent.click(chip);
   const popover = page.getByRole("dialog", { name: "Which checks should block a merge?" });
   await userEvent.click(popover.getByRole("button", { name: "Retry" }));
-  await expect.element(chip).toHaveAccessibleName(/picked 1, 3\. Show/);
+  await expect.element(chip).toHaveAccessibleName(/Lint, Unit tests\. Show/);
   await expect.element(card.getByText(/^Q1's edit is not saved/)).not.toBeInTheDocument();
   expect(scene.workspace.questions[0]!.answer?.chosenOptionIds).toEqual(["check-1", "check-3"]);
 });
@@ -1372,7 +1372,7 @@ it("picking an option on a card the composer discusses turns its chip into the a
 
   await userEvent.click(card.getByText("Unit tests"));
 
-  await expect.element(chip).toHaveAccessibleName(/picked 3\. Show/);
+  await expect.element(chip).toHaveAccessibleName(/Unit tests\. Show/);
   await expect.element(discussChip).not.toBeInTheDocument();
   await expect.element(card.getByRole("button", { name: "Remove from message" })).toBeVisible();
   const draft = useComposerDraftStore.getState().getComposerDraft(scene.threadRef);
@@ -1426,7 +1426,7 @@ it("stashing a message takes its answer chip along, and restoring brings it back
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(answering.chip).toHaveAccessibleName(/picked 1\. Show/);
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
@@ -1441,7 +1441,7 @@ it("stashing a message takes its answer chip along, and restoring brings it back
 
   await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
   await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
-  await expect.element(answering.chip).toHaveAccessibleName(/picked 1\. Show/);
+  await expect.element(answering.chip).toHaveAccessibleName(/Lint\. Show/);
   expect(usePromptStashStore.getState().entries).toEqual([]);
 });
 

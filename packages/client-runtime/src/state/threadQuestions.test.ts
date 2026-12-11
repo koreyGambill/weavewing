@@ -457,7 +457,7 @@ describe("thread questions", () => {
     expect(threadQuestionStatus(after, "discuss")).toBe("comment-in-composer");
   });
 
-  it("labels an answer chip with its question's live picks by number and a note glyph", () => {
+  it("labels an answer chip with its question's live picks by their text and a note glyph", () => {
     const options = ["Lint", "Type check", "Unit tests", "Migration dry run"].map((label, i) => ({
       id: `o${i}`,
       label,
@@ -470,11 +470,11 @@ describe("thread questions", () => {
     const label = (live: ThreadQuestion) =>
       threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, [live]));
     expect(label(asked(draft(["o3", "o0", "o2"], "Keep e2e advisory", 3)))).toEqual({
-      text: "Q1 · Which checks should block a… · picked 1, 3, 4",
+      text: "Q1 · Which checks should block a… · Lint, Unit tests, Migration…",
       note: true,
     });
     expect(label(asked(draft(["o1"], " ", 3)))).toEqual({
-      text: "Q1 · Which checks should block a… · picked 2",
+      text: "Q1 · Which checks should block a… · Type check",
       note: false,
     });
     expect(label(asked(draft([], "Only a note", 3)))).toEqual({
@@ -500,7 +500,7 @@ describe("thread questions", () => {
       ...threadQuestionAnswerRecord("t1", { ...sent, sentInMessageId: undefined })!,
     };
     expect(threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, [sent]))).toEqual({
-      text: "Q2 · Retry policy? · picked 2",
+      text: "Q2 · Retry policy? · Beta",
       note: true,
     });
     const discuss = threadQuestionDiscussRecord(
