@@ -25,6 +25,7 @@ import {
   SideToolUtcToggle,
   useSideToolPreferences,
 } from "../SideToolFrame";
+import { ThreadTitle } from "../ThreadTitle";
 import { CheckedLabel, ToolFilterMenuTrigger } from "../ToolFilterMenuTrigger";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -230,9 +231,9 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         {scopeRef !== null ? (
           <div className="flex min-w-0 px-2 pt-2">
             <Badge variant="outline" size="control" className="min-w-0">
-              <span className="min-w-0 truncate">
+              <ThreadTitle thread={scopeRef}>
                 This thread{scopeTitle ? `: ${scopeTitle}` : ""}
-              </span>
+              </ThreadTitle>
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -481,7 +482,15 @@ function PendingWakesNote({ entries }: { entries: ReadonlyArray<AutomationEntry>
       <TooltipTrigger render={<p className="px-2.5 py-2 text-muted-foreground" />}>
         {label}
       </TooltipTrigger>
-      <TooltipPopup>{names.join(", ")}</TooltipPopup>
+      <TooltipPopup>
+        <span className="flex flex-col gap-0.5">
+          {threads.map((thread, index) => (
+            <ThreadTitle key={scopedThreadKey(thread)} thread={thread}>
+              {names[index]}
+            </ThreadTitle>
+          ))}
+        </span>
+      </TooltipPopup>
     </Tooltip>
   );
 }

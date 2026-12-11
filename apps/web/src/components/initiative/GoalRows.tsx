@@ -20,13 +20,19 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { ThreadSymbol } from "../ThreadTitle";
 import { goalCheckedAt, goalStale, type InitiativeGoalRow } from "./goals";
 import { useGoalMutation } from "./state";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
-    <Link className="break-words hover:underline" to="/$environmentId/$threadId" params={thread}>
-      {title}
+    <Link
+      className="inline-flex min-w-0 max-w-full items-center gap-1 break-words align-bottom hover:underline"
+      to="/$environmentId/$threadId"
+      params={thread}
+    >
+      <ThreadSymbol thread={thread} />
+      <span className="min-w-0">{title}</span>
     </Link>
   );
 }

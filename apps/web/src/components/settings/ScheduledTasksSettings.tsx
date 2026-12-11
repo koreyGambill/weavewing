@@ -178,6 +178,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { ThreadSymbol, ThreadTitle } from "../ThreadTitle";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { searchableSetting } from "./settingsSearch";
@@ -265,6 +266,7 @@ function EventThreadChip({
     `Thread ${threadId}`;
   return (
     <Badge variant="outline" size="control">
+      <ThreadSymbol thread={ref} />
       <Tooltip>
         <TooltipTrigger render={<span className="max-w-56 truncate" />}>{title}</TooltipTrigger>
         <TooltipPopup>{title}</TooltipPopup>
@@ -368,9 +370,9 @@ function EventThreadPicker({
           <ComboboxList className="max-h-72">
             {items.map((value, index) => (
               <ComboboxItem key={value} index={index} value={value}>
-                <span className="block truncate">
+                <ThreadTitle thread={scopeThreadRef(environmentId, value as ThreadId)}>
                   {threads.find((row) => row.id === value)?.title || "Untitled thread"}
-                </span>
+                </ThreadTitle>
               </ComboboxItem>
             ))}
           </ComboboxList>
@@ -1418,9 +1420,9 @@ function ScheduledTaskThreadLink({
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
-      className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
+      className="inline-flex max-w-64 min-w-0 items-center gap-1 underline underline-offset-2 hover:text-foreground"
     >
-      {title || "Open thread"}
+      <ThreadTitle thread={ref}>{title || "Open thread"}</ThreadTitle>
     </Link>
   );
 }
@@ -1865,7 +1867,11 @@ function ScheduledTaskDestination({
             render={<Button variant="outline" size="sm" />}
             className="w-full justify-between"
           >
-            <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <ThreadSymbol
+              thread={ref}
+              className="size-3.5"
+              fallback={<MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+            />
             <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
             <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </ComboboxTrigger>
@@ -1880,13 +1886,15 @@ function ScheduledTaskDestination({
             <ComboboxList className="max-h-72">
               {items.map((value, index) => (
                 <ComboboxItem key={value} index={index} value={value}>
-                  <span className="block truncate">
-                    {value === NEW_THREAD_DESTINATION
-                      ? "New thread each run"
-                      : value === threadId
+                  {value === NEW_THREAD_DESTINATION ? (
+                    <span className="block truncate">New thread each run</span>
+                  ) : (
+                    <ThreadTitle thread={scopeThreadRef(environmentId, value as ThreadId)}>
+                      {value === threadId
                         ? currentLabel
                         : threads.find((row) => row.id === value)?.title || "Untitled thread"}
-                  </span>
+                    </ThreadTitle>
+                  )}
                 </ComboboxItem>
               ))}
             </ComboboxList>

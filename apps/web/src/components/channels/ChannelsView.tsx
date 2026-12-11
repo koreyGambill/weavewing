@@ -68,6 +68,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { ThreadTitle } from "../ThreadTitle";
 import { toastManager } from "../ui/toast";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
@@ -481,7 +482,11 @@ function ChannelFeed({
                   }}
                 >
                   Only this thread
-                  {besideThread ? <MenuItemDetail>{besideTitle}</MenuItemDetail> : null}
+                  {besideThread ? (
+                    <MenuItemDetail>
+                      <ThreadTitle thread={besideThread}>{besideTitle}</ThreadTitle>
+                    </MenuItemDetail>
+                  ) : null}
                 </MenuCheckboxItem>
               </MenuPopup>
             </Menu>
@@ -551,7 +556,7 @@ function ChannelFeed({
                 setThisThread(false);
               }}
             >
-              <span className="min-w-0 truncate">This thread: {besideTitle}</span>
+              <ThreadTitle thread={besideThread}>This thread: {besideTitle}</ThreadTitle>
               <XIcon aria-hidden />
             </Badge>
           </div>

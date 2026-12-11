@@ -9,12 +9,15 @@ export function ThreadGlyph({
   className,
   working = false,
   attention = false,
+  decorative = false,
 }: {
   threadId: string;
   seed?: number | undefined;
   className?: string | undefined;
   working?: boolean | undefined;
   attention?: boolean | undefined;
+  /** Beside the thread's title: hidden from assistive technology and left out of the text. */
+  decorative?: boolean | undefined;
 }) {
   const glyph = resolveThreadGlyph(threadId, seed);
   const colors: CSSProperties & {
@@ -33,7 +36,7 @@ export function ThreadGlyph({
   return (
     <svg
       ref={working ? observeVisibleAnimation : undefined}
-      role="img"
+      {...(decorative ? { "aria-hidden": true } : { role: "img" })}
       aria-label={label}
       viewBox="0 0 24 24"
       fill="none"
@@ -44,7 +47,7 @@ export function ThreadGlyph({
       className={`shrink-0 overflow-visible ${working ? "thread-glyph-working" : ""} ${className ?? ""}`}
       style={colors}
     >
-      <title>{label}</title>
+      {decorative ? null : <title>{label}</title>}
       {glyph.paths.map((path) => (
         <path key={path} d={path} />
       ))}

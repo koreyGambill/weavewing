@@ -1,9 +1,9 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
-import { MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useThreadSearch } from "~/state/queries";
+import { ThreadGlyph } from "./ThreadGlyph";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 
 export function ThreadPicker({
@@ -59,7 +59,12 @@ export function ThreadPicker({
                 disabled={pending || reason !== undefined}
                 onClick={() => onSelect(thread.id)}
               >
-                <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+                <ThreadGlyph
+                  threadId={thread.id}
+                  seed={thread.glyphSeed}
+                  className="size-4"
+                  decorative
+                />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{thread.title || "Untitled thread"}</span>
                   <span className="truncate text-xs text-muted-foreground">

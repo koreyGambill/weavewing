@@ -11,6 +11,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
+
 import { render } from "../../../test/render";
 import {
   ALL_THREADS_SCOPE,
@@ -121,6 +123,16 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
     }),
   };
 });
+vi.mock(import("../../state/entities"), async (original) => {
+  const actual = await original();
+  // Only the other thread is loaded here, so only it has a symbol to show.
+  const useQuietThreadShell: typeof actual.useQuietThreadShell = (ref) =>
+    ref?.threadId === elsewhere.threadId
+      ? ({ id: elsewhere.threadId, glyphSeed: 7 } as never)
+      : actual.useQuietThreadShell(ref);
+  return { ...actual, useQuietThreadShell };
+});
+
 vi.mock(import("./waitingToolState"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -401,6 +413,33 @@ it("opens on the attached thread and widens to every thread from its filter", as
   await filter.click();
   await page.getByRole("menuitemradio", { name: "All threads" }).click();
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+it("leads each thread in its filter and rows with the thread's symbol when it is loaded", async () => {
+  setup();
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  const glyph = resolveThreadGlyph(elsewhere.threadId, 7);
+  const symbol = `svg[aria-label="${glyph.colorName} ${glyph.name}"]`;
+  await screen.getByRole("button", { name: "Show threads: This thread" }).click();
+  const picked = page.getByRole("menuitemradio", { name: "Webhook backoff" });
+  await expect.element(picked).toBeVisible();
+  expect(picked.element().querySelector(symbol)).not.toBeNull();
+  expect(
+    page
+      .getByRole("menuitemradio", { name: "Settings page" })
+      .element()
+      .querySelector("svg[aria-label]"),
+  ).toBeNull();
+  await picked.click();
+  const row = screen.getByRole("button", { name: /^Q3 Back off/ });
+  await expect.element(row).toBeVisible();
+  expect(row.element().querySelector(symbol)).not.toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^Show threads:/ })
+      .element()
+      .querySelector(symbol),
+  ).not.toBeNull();
 });
 
 it("follows the attached thread, and keeps a picked thread or All threads", async () => {

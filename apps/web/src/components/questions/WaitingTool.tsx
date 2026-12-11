@@ -43,6 +43,7 @@ import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
 import { ThreadTaskCard } from "../tasks/ThreadTaskCard";
+import { ThreadTitle } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -237,9 +238,12 @@ export function WaitingTool({
                 >
                   {/* Narrow hosts keep only the icon, so the tab selector keeps its room. */}
                   <ListFilterIcon className="@min-[400px]/side-tool:hidden" />
-                  <span className="hidden truncate @min-[400px]/side-tool:inline">
+                  <ThreadTitle
+                    thread={scopedRef}
+                    className="hidden @min-[400px]/side-tool:inline-flex"
+                  >
                     {threadKey === null ? "All threads" : chosenTitle}
-                  </span>
+                  </ThreadTitle>
                   <ChevronDownIcon className="hidden @min-[400px]/side-tool:block" />
                 </MenuTrigger>
                 <MenuPopup align="end" className="max-w-80">
@@ -260,7 +264,9 @@ export function WaitingTool({
                   >
                     {currentKey === null ? null : (
                       <MenuRadioItem value={THIS_VALUE} closeOnClick>
-                        <CheckedLabel>This thread</CheckedLabel>
+                        <CheckedLabel>
+                          <ThreadTitle thread={threadRef}>This thread</ThreadTitle>
+                        </CheckedLabel>
                       </MenuRadioItem>
                     )}
                     <MenuRadioItem value={ALL_VALUE} closeOnClick>
@@ -271,7 +277,7 @@ export function WaitingTool({
                       .map((entry) => (
                         <MenuRadioItem key={entry.key} value={entry.key} closeOnClick>
                           <CheckedLabel>
-                            <span className="min-w-0 truncate">{entry.title}</span>
+                            <ThreadTitle thread={entry.ref}>{entry.title}</ThreadTitle>
                           </CheckedLabel>
                         </MenuRadioItem>
                       ))}
@@ -447,7 +453,9 @@ const WaitingRowLine = memo(function WaitingRowLine({
         ) : null}
       </span>
       <span className="flex min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
-        <span className="min-w-0 truncate">{row.threadTitle}</span>
+        <ThreadTitle thread={row.thread} className="self-center">
+          {row.threadTitle}
+        </ThreadTitle>
         {place ? <span className="shrink-0 truncate">· {place}</span> : null}
       </span>
     </button>
