@@ -834,7 +834,15 @@ function UserTimelineRow({
     </div>
   );
   return (
-    <SentContextExpansionProvider messageId={row.message.id} blocks={sentBlocks}>
+    <SentContextExpansionProvider
+      messageId={row.message.id}
+      blocks={sentBlocks}
+      images={userImages}
+      onOpenImage={(image) => {
+        const preview = buildExpandedImagePreview(userImages, image.id);
+        if (preview) onImageExpand(preview);
+      }}
+    >
       <div
         className={cn(
           "group @container flex flex-col gap-1",

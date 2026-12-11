@@ -37,10 +37,15 @@ import { questionReferenceElementId } from "./questionReferences";
 import { useQuestionReferenceMark } from "./questionReferenceReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { openWaitingTile } from "../questions/openThreadQuestions";
+import { sentChipNoteImages } from "../questions/sentChipNoteImages";
+import type { ChatImageAttachment } from "../../types";
 
 interface SentContextExpansion {
   readonly messageId: string;
   readonly blocks: readonly SentContextBlock[];
+  /** The message's images, which an opened answer shows where its note marks them. */
+  readonly images: ReadonlyArray<ChatImageAttachment>;
+  readonly onOpenImage: (image: ChatImageAttachment) => void;
   readonly expanded: ReadonlySet<string>;
   readonly panelIdPrefix: string;
   readonly setExpanded: (contextIds: ReadonlyArray<string>, open: boolean) => void;
@@ -72,6 +77,8 @@ const canExpand = (block: SentContextBlock) =>
 export function SentContextExpansionProvider(props: {
   messageId: string;
   blocks: readonly SentContextBlock[];
+  images: ReadonlyArray<ChatImageAttachment>;
+  onOpenImage: (image: ChatImageAttachment) => void;
   children: ReactNode;
 }) {
   const panelIdPrefix = useId();
@@ -83,6 +90,8 @@ export function SentContextExpansionProvider(props: {
   const value: SentContextExpansion = {
     messageId: props.messageId,
     blocks: props.blocks,
+    images: props.images,
+    onOpenImage: props.onOpenImage,
     expanded: open,
     panelIdPrefix,
     setExpanded: (contextIds, next) =>
@@ -257,6 +266,7 @@ function OpenBlock({ block }: { block: SentContextBlock }) {
 function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: boolean }) {
   const { block, messageId } = props;
   const ctx = use(TimelineRowCtx);
+  const expansion = use(SentContextExpansionCtx);
   const record = block.record.kind === "artifact-answer" ? block.record : null;
   const mode = threadQuestionReferenceMode(block.record);
   const questionId = record && mode !== null ? record.questionId : null;
@@ -267,6 +277,7 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
   const [prompt, ...rest] = block.sections;
   const promptSection = prompt?.label === null ? prompt : null;
   const details = promptSection ? rest : block.sections;
+  const noteImages = open && expansion ? sentChipNoteImages(record, expansion.images) : [];
   return (
     <div
       id={questionId === null ? undefined : questionReferenceElementId(messageId, questionId)}
@@ -325,6 +336,34 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
             )}
           </div>
         ))}
+        {noteImages.length > 0 ? (
+          <ul
+            data-thread-find-ignore
+            aria-label={`Images for ${questionId}`}
+            className="flex flex-wrap gap-1.5"
+          >
+            {noteImages.map((image) => (
+              <li key={image.id}>
+                <button
+                  type="button"
+                  aria-label={`Open ${image.name}`}
+                  className="block cursor-zoom-in overflow-hidden rounded-md border border-border bg-muted"
+                  onClick={() => expansion?.onOpenImage(image)}
+                >
+                  {image.previewUrl ? (
+                    <img
+                      src={image.previewUrl}
+                      alt=""
+                      className="h-16 w-auto max-w-32 object-contain"
+                    />
+                  ) : (
+                    <span className="block size-16" />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     </div>
   );

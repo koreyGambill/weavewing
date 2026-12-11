@@ -2196,7 +2196,7 @@ describe("MessagesTimeline sent references", () => {
     expect(screen.text()).not.toContain("#save");
   });
 
-  it("shows a sent answer's note images as glyphs on its chip, not as markers in its note", async () => {
+  it("shows a sent answer's note images as glyphs on its chip and with its opened note, not as markers", async () => {
     setup();
     const withImage = { ...answer, note: "Like this [Q1 image 1]" };
     const image = (name: string) => ({
@@ -2234,6 +2234,14 @@ describe("MessagesTimeline sent references", () => {
         (node) => node.childElementCount === 0 && node.textContent === "Q1-image-1.png",
       ),
     ).toHaveLength(0);
+    // Opening the answer shows the note's images with the note.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Show the full question Q1" }));
+    const thumbnails = screen.getByRole("list", { name: "Images for Q1" });
+    await expect
+      .element(thumbnails.getByRole("button", { name: "Open Q1-image-1.png" }))
+      .toBeVisible();
+    expect(thumbnails.getByRole("button").all()).toHaveLength(1);
   });
 
   it("shows a page answer's full text under the message", async () => {
