@@ -1,6 +1,11 @@
 import * as DateTime from "effect/DateTime";
 
-import type { ConnectionAttemptError, ConnectionHop, SupervisorConnectionState } from "./model.ts";
+import type {
+  ConnectionAttemptError,
+  ConnectionHop,
+  ConnectionTarget,
+  SupervisorConnectionState,
+} from "./model.ts";
 import { PRODUCT_NAME } from "../productName.ts";
 
 export type ConnectionHopResult = "ok" | "failed" | "unchecked";
@@ -24,6 +29,7 @@ export interface ConnectionDiagnosisInput {
   readonly state: SupervisorConnectionState;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
+  readonly target?: ConnectionTarget | undefined;
 }
 
 interface Located {
@@ -98,7 +104,25 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
   }
 }
 
-function steps(host: string, located: Located, failure: ConnectionAttemptError | null): string[] {
+// A direct link that gets no answer cannot tell an app that is not running from one listening
+// only on its own computer, so both are named. An SSH route reaches that computer's loopback.
+function unansweredDirectLink(
+  target: ConnectionTarget | undefined,
+  failure: ConnectionAttemptError | null,
+): boolean {
+  return (
+    target?._tag === "BearerConnectionTarget" &&
+    failure?._tag === "ConnectionTransientError" &&
+    (failure.reason === "network" || failure.reason === "timeout")
+  );
+}
+
+function steps(
+  host: string,
+  located: Located,
+  failure: ConnectionAttemptError | null,
+  target: ConnectionTarget | undefined,
+): string[] {
   const waitSeconds = retryAfterSeconds(failure);
   if (located.cause === null && waitSeconds !== null) {
     return [
@@ -139,6 +163,11 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
       }
       return [
         `Make sure ${PRODUCT_NAME} is running on ${host}.`,
+        ...(unansweredDirectLink(target, failure)
+          ? [
+              `If it is, ${PRODUCT_NAME} there may be listening only on ${host} itself. Turn on Allow remote devices in its Settings, then retry.`,
+            ]
+          : []),
         "Retry. If it keeps failing, copy the diagnostics.",
       ];
   }
@@ -199,7 +228,7 @@ export function presentConnectionDiagnosis(
   return {
     headline: headline(host, located, failure),
     hops,
-    steps: steps(host, located, failure),
+    steps: steps(host, located, failure, input.target),
     facts,
   };
 }

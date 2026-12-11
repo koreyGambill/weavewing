@@ -37,6 +37,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
           state,
           clientVersion: APP_VERSION,
           serverVersion: environment.serverConfig?.environment.serverVersion,
+          target: environment.entry.target,
         })
       : null;
   return { diagnosis, state };

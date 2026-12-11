@@ -1,12 +1,19 @@
-import { EnvironmentClientOutOfDateError, EnvironmentTooManyAttemptsError } from "@weave/contracts";
+import {
+  EnvironmentClientOutOfDateError,
+  EnvironmentId,
+  EnvironmentTooManyAttemptsError,
+} from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { connectionDiagnosisText, presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapRemoteEnvironmentError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
   ConnectionBlockedError,
   type ConnectionAttemptError,
+  type ConnectionTarget,
+  SshConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import { RemoteEnvironmentAuthFetchError } from "../rpc/http.ts";
@@ -40,6 +47,16 @@ describe("presentConnectionDiagnosis", () => {
     expect(results(backoff(failure))).toEqual(["device:ok", "server:failed"]);
     expect(diagnose(backoff(failure))?.steps[0]).toBe(
       "Make sure Weavewing is running on Mac mini.",
+    );
+
+    const over = (target: ConnectionTarget) =>
+      presentConnectionDiagnosis({ hostLabel: "Mac mini", state: backoff(failure), target })?.steps;
+    const target = { environmentId: EnvironmentId.make("env-1"), label: "Mac mini" };
+    expect(over(new BearerConnectionTarget({ ...target, connectionId: "c-1" }))).toContain(
+      "If it is, Weavewing there may be listening only on Mac mini itself. Turn on Allow remote devices in its Settings, then retry.",
+    );
+    expect(over(new SshConnectionTarget({ ...target, connectionId: "c-1" }))).not.toContainEqual(
+      expect.stringContaining("listening only"),
     );
   });
 

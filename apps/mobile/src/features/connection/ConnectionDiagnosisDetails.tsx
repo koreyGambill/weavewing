@@ -37,6 +37,7 @@ export function useConnectionDiagnosis(
     state,
     clientVersion: Constants.expoConfig?.version,
     serverVersion: presentation.serverConfig?.environment.serverVersion,
+    target: presentation.entry.target,
   });
   return { diagnosis, state };
 }
