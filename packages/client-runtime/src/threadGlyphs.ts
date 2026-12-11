@@ -296,16 +296,30 @@ const THREAD_GLYPHS = [
     ],
   },
   { name: "potion", paths: ["M9 2H15V8L20 19C21 21 20 22 18 22H6C4 22 3 21 4 19L9 8Z"] },
+  { name: "feather", paths: ["M20 3C10 3 5 9 5 16L3 21L8 19C15 19 21 13 20 3Z", "M5 19L15 9"] },
+  {
+    name: "acorn",
+    paths: ["M5 10C5 4 19 4 19 10Z", "M6 10C6 17 10 21 12 22C14 21 18 17 18 10", "M12 5V2"],
+  },
 ] as const satisfies ReadonlyArray<{ name: string; paths: readonly string[] }>;
 
-function normalizeSeed(seed: number | undefined) {
-  return (seed ?? 0) >>> 0;
+// Seeds without FULL_LIST_SEED_FLAG pick from the first ORIGINAL_GLYPH_COUNT symbols, so a
+// thread's saved symbol never moves when the list grows. Rerolls set the flag and use the
+// whole list; append new symbols at the end.
+const ORIGINAL_GLYPH_COUNT = 78;
+const FULL_LIST_SEED_FLAG = 0x8000_0000;
+
+function decodeSeed(seed: number | undefined) {
+  const value = (seed ?? 0) >>> 0;
+  return value >= FULL_LIST_SEED_FLAG
+    ? { reroll: value - FULL_LIST_SEED_FLAG, glyphCount: THREAD_GLYPHS.length }
+    : { reroll: value, glyphCount: ORIGINAL_GLYPH_COUNT };
 }
 
-/** Resolves a thread's stable outline and color, with an optional saved reroll count. */
+/** Resolves a thread's stable outline and color, with an optional saved reroll seed. */
 export function resolveThreadGlyph(threadId: string, seed?: number) {
-  const reroll = normalizeSeed(seed);
-  const glyph = THREAD_GLYPHS[(hashAccentKey(threadId) + reroll) % THREAD_GLYPHS.length]!;
+  const { reroll, glyphCount } = decodeSeed(seed);
+  const glyph = THREAD_GLYPHS[(hashAccentKey(threadId) + reroll) % glyphCount]!;
   const paletteIndex = (hashAccentKey(`color:${threadId}`) + reroll) % ACCENT_COLORS.length;
   const palette = ACCENT_COLORS[paletteIndex]!;
   const tracePalette = ACCENT_COLORS[paletteIndex ^ 1]!;
@@ -319,7 +333,8 @@ export function resolveThreadGlyph(threadId: string, seed?: number) {
   };
 }
 
-/** Advances the saved UInt32 seed, changing both outline and color. */
+/** Advances the saved UInt32 seed, changing both outline and color across the whole list. */
 export function nextThreadGlyphSeed(_threadId: string, seed?: number) {
-  return (normalizeSeed(seed) + 1) >>> 0;
+  const { reroll } = decodeSeed(seed);
+  return (FULL_LIST_SEED_FLAG + ((reroll + 1) % FULL_LIST_SEED_FLAG)) >>> 0;
 }
