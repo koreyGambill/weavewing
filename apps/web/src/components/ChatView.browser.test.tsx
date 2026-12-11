@@ -20,6 +20,7 @@ import {
   ThreadId,
   WS_METHODS,
   WorktreeMcpFailure,
+  ThreadWorkspaceError,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
@@ -795,6 +796,8 @@ async function answerChipScene(name: string, state: ThreadQuestion["state"] = "o
       updatedAt: null,
     } as ThreadWorkspace,
     saving: Promise.resolve(),
+    // While set, every draft save is refused as the server refuses one it cannot store.
+    refuse: false,
   };
   const environment = installFakeEnvironment([thread], { acceptCommands: true });
   setFakeServerSettings({ waitingCardsEnabled: true });
@@ -803,6 +806,11 @@ async function answerChipScene(name: string, state: ThreadQuestion["state"] = "o
     WS_METHODS.threadQuestionDraft,
     (input: { readonly answers: Record<string, { chosenOptionIds: string[]; notes: string }> }) =>
       Effect.promise(() => scene.saving).pipe(
+        Effect.flatMap(() =>
+          scene.refuse
+            ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Disk full." }))
+            : Effect.void,
+        ),
         Effect.map(() => {
           const revision = scene.workspace.revision + 1;
           scene.workspace = {
@@ -902,6 +910,35 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
   await expect
     .element(card.getByRole("textbox", { name: "Note for Q1" }))
     .toHaveValue("Keep e2e advisory");
+});
+
+it("a refused draft save shows on the card and its answer chip, stops Send, and Retry saves it", async () => {
+  using answering = await answerChipScene("thread-answer-chip-refused");
+  const { scene, chip } = answering;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const card = page.getByRole("region", { name: /^Q1: Which checks/ });
+  scene.refuse = true;
+  await userEvent.click(card.getByText("Unit tests"));
+  await expect.element(card.getByText(/^Q1's edit is not saved/)).toBeVisible();
+  await expect.element(chip).toHaveAccessibleName(/picked 1, 3, not saved\. Show/);
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByText("Q1 is not saved, so your message did not send"))
+    .toBeVisible();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+
+  scene.refuse = false;
+  await userEvent.click(chip);
+  const popover = page.getByRole("dialog", { name: "Which checks should block a merge?" });
+  await userEvent.click(popover.getByRole("button", { name: "Retry" }));
+  await expect.element(chip).toHaveAccessibleName(/picked 1, 3\. Show/);
+  await expect.element(card.getByText(/^Q1's edit is not saved/)).not.toBeInTheDocument();
+  expect(scene.workspace.questions[0]!.answer?.chosenOptionIds).toEqual(["check-1", "check-3"]);
 });
 
 it("an answer chip whose question no longer waits stops Send and says why", async () => {
