@@ -119,6 +119,8 @@ it("shows a visual question's options as tiles that a click anywhere picks, with
 
 it("expands a tile's mock and steps through the options, picking one with Select this", async () => {
   writes.sent.length = 0;
+  // A desktop window, wide enough for the dialog to show the mock larger than its tile.
+  await page.viewport(1280, 900);
   await using screen = await render(
     <ThreadQuestionCard question={visual} threadRef={threadRef} />,
     { router: false },
@@ -131,6 +133,12 @@ it("expands a tile's mock and steps through the options, picking one with Select
     .element(dialog.getByTestId("mock-frame"))
     .toHaveAttribute("data-attachment", "thread-1-pair-html");
   await expect.element(dialog.getByText(/Q92 · Option 2 of 3/)).toBeVisible();
+  // A small mock shows larger than its tile picture, and no taller than most of the screen.
+  await vi.waitFor(() => {
+    const height = dialog.getByTestId("expanded-mock").element().getBoundingClientRect().height;
+    expect(height).toBeGreaterThan(2 * 96);
+    expect(height).toBeLessThanOrEqual(window.innerHeight * 0.65 + 2);
+  });
 
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(dialog.getByRole("heading", { name: /Rows/ })).toBeVisible();
@@ -139,6 +147,8 @@ it("expands a tile's mock and steps through the options, picking one with Select
   await userEvent.keyboard("{ArrowLeft}");
   await expect.element(dialog.getByRole("heading", { name: /Tightest limit/ })).toBeVisible();
   await expect.element(dialog.getByText("Recommended")).toBeVisible();
+  await expect.element(dialog.getByText("Hides the weekly limit.")).toBeVisible();
+  await expect.element(dialog.getByText("Reads at a glance.")).toBeVisible();
 
   await userEvent.click(dialog.getByRole("button", { name: "Select this" }));
   await vi.waitFor(() => expect(chosen().at(-1)).toEqual(["tightest"]));

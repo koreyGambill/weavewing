@@ -7,6 +7,7 @@ import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2Icon } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { Badge } from "../ui/badge";
@@ -26,6 +27,10 @@ import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
 
 // A mock reports its own height once loaded; this is what it takes until then.
 const MOCK_INITIAL_HEIGHT = 360;
+// Expanded, a mock lays out at about a tile's width and scales to fill the dialog, so it reads as
+// its tile does, only larger, instead of reflowing into a thin strip; a tall one shrinks to fit.
+const EXPANDED_MOCK_LAYOUT_WIDTH = 360;
+const EXPANDED_MOCK_MAX_VIEWPORT_SHARE = 0.65;
 
 /**
  * A visual question's options as picture tiles: each option's mock with its title and one line
@@ -243,6 +248,55 @@ function VisualOptionTile({
   );
 }
 
+/** An option's mock scaled up to the dialog's width, no taller than most of the screen. */
+function ExpandedOptionMock({
+  option,
+  threadRef,
+}: {
+  readonly option: DesignOptionView;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const [available, setAvailable] = useState(0);
+  const [natural, setNatural] = useState(0);
+  const observeAvailable = (box: HTMLDivElement) => {
+    setAvailable(box.clientWidth);
+    return observeResize(box, ([entry]) => {
+      if (entry) setAvailable(entry.contentRect.width);
+    });
+  };
+  const observeNatural = (box: HTMLDivElement) => {
+    setNatural(box.offsetHeight);
+    return observeResize(box, ([entry]) => {
+      if (entry) setNatural(entry.contentRect.height);
+    });
+  };
+  const maxHeight = window.innerHeight * EXPANDED_MOCK_MAX_VIEWPORT_SHARE;
+  const scale =
+    available > 0 && natural > 0
+      ? Math.min(available / EXPANDED_MOCK_LAYOUT_WIDTH, maxHeight / natural)
+      : 1;
+  return (
+    <div
+      ref={observeAvailable}
+      data-testid="expanded-mock"
+      className="overflow-hidden rounded-md border border-border"
+      style={natural > 0 ? { height: natural * scale } : undefined}
+    >
+      <div
+        ref={observeNatural}
+        className="origin-top-left"
+        style={{
+          width: EXPANDED_MOCK_LAYOUT_WIDTH,
+          transform: `scale(${scale})`,
+          marginInlineStart: Math.max(0, (available - EXPANDED_MOCK_LAYOUT_WIDTH * scale) / 2),
+        }}
+      >
+        <OptionMock option={option} threadRef={threadRef} showFullscreenButton={false} />
+      </div>
+    </div>
+  );
+}
+
 /** One option's mock large, stepping through the question's options with buttons or arrow keys. */
 function VisualOptionDialog({
   question,
@@ -291,9 +345,23 @@ function VisualOptionDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="overflow-hidden rounded-md border border-border">
-            <OptionMock option={option} threadRef={threadRef} />
-          </div>
+          <ExpandedOptionMock option={option} threadRef={threadRef} />
+          {option.cost !== null || option.why !== null ? (
+            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+              {option.cost !== null ? (
+                <>
+                  <dt className="text-muted-foreground">Cost</dt>
+                  <dd className="min-w-0 wrap-break-word">{option.cost}</dd>
+                </>
+              ) : null}
+              {option.why !== null ? (
+                <>
+                  <dt className="text-muted-foreground">Why</dt>
+                  <dd className="min-w-0 wrap-break-word">{option.why}</dd>
+                </>
+              ) : null}
+            </dl>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
           <div className="flex gap-2 sm:me-auto">
