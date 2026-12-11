@@ -337,9 +337,9 @@ export function composerQuestionAnswer(
 
 const CHIP_TITLE_MAX = 28;
 
-/** A question's title cut to fit a chip, at a word where one is near. */
-function chipTitle(prompt: string): string {
-  const title = prompt.replace(/\s+/g, " ").trim();
+/** A question's title or chosen options cut to fit a chip, at a word where one is near. */
+function chipText(text: string): string {
+  const title = text.replace(/\s+/g, " ").trim();
   if (title.length <= CHIP_TITLE_MAX) return title;
   const cut = title.slice(0, CHIP_TITLE_MAX);
   const space = cut.lastIndexOf(" ");
@@ -349,18 +349,24 @@ function chipTitle(prompt: string): string {
 /**
  * A question chip's label: id, short title and what it carries, such as `Q1 · Merge checks ·
  * picked 1, 3`. Options are named by their number, so the label stays short; `note` says to show
- * the note glyph beside it, where the text does not already say there is only a note.
+ * the note glyph beside it, where the text does not already say there is only a note. Without
+ * the question, such as in a sent message, the options are named by the text the record carries.
  */
 export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
 ): { readonly text: string; readonly note: boolean } | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${record.questionId} · ${chipTitle(record.question)}`;
+  const head = `${record.questionId} · ${chipText(record.question)}`;
   const hasNote = (notes: string) => notes.trim() !== "";
   if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
-  if (answer === null || answer.status === "unknown")
-    return { text: head, note: hasNote(record.note) };
+  if (answer === null || answer.status === "unknown") {
+    if (record.choice.trim() !== "")
+      return { text: `${head} · ${chipText(record.choice)}`, note: hasNote(record.note) };
+    return hasNote(record.note)
+      ? { text: `${head} · note only`, note: false }
+      : { text: head, note: false };
+  }
   if (answer.status === "closed") return { text: `${head} · no longer waiting`, note: false };
   const { question } = answer;
   const [chosen, notes] =

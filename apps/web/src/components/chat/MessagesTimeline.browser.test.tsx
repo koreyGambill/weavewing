@@ -2325,11 +2325,10 @@ describe("MessagesTimeline sent references", () => {
       await vi.waitFor(() => expect(popup()).toBeNull());
     };
 
-    await openChip(/^Q1 · Which cache.*Show what was sent$/, [
-      answer.question,
-      answer.choice,
-      answer.note,
-    ]);
+    await openChip(
+      /^Q1 · Which cache should the… · Shared cache, with a note\. Show what was sent$/,
+      [answer.question, answer.choice, answer.note],
+    );
     await openChip(/^Q2 · discuss · Rotate the deploy key, with a note\. Show what was sent$/, [
       discuss.title,
       discuss.note,

@@ -516,6 +516,28 @@ describe("thread questions", () => {
     expect(threadQuestionChipLabel({ ...record, artifactId: "artifact-1" }, null)).toBeNull();
   });
 
+  it("names a sent answer's options by its text when the question is not known", () => {
+    const record = threadQuestionAnswerRecord(
+      "t1",
+      question("Q2", "open", { prompt: "Retry policy?", answer: draft(["a", "b"], "why", 2) }),
+    )!;
+    expect(threadQuestionChipLabel(record, null)).toEqual({
+      text: "Q2 · Retry policy? · Alpha, Beta",
+      note: true,
+    });
+    expect(
+      threadQuestionChipLabel({ ...record, choice: "Retry three times with backoff" }, null),
+    ).toEqual({ text: "Q2 · Retry policy? · Retry three times with…", note: true });
+    expect(threadQuestionChipLabel({ ...record, choice: "" }, { status: "unknown" })).toEqual({
+      text: "Q2 · Retry policy? · note only",
+      note: false,
+    });
+    expect(threadQuestionChipLabel({ ...record, choice: "", note: " " }, null)).toEqual({
+      text: "Q2 · Retry policy?",
+      note: false,
+    });
+  });
+
   it("knows a chip's question only in its own thread once the questions are loaded", () => {
     const drafted = question("Q1", "open", { answer: draft(["a"]) });
     const record = threadQuestionAnswerRecord("t1", drafted)!;
