@@ -6,6 +6,10 @@ import {
   type WaitingItemKind,
   type WaitingItemSummary,
 } from "@weave/contracts";
+import {
+  collapseWaitingGroups,
+  type WaitingDisplayItem,
+} from "@weave/client-runtime/design-groups";
 
 const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
 
@@ -83,16 +87,19 @@ export function withQuestionRows(
   return [...questionRows, ...(rows ?? []).filter((row) => row.kind !== "question")];
 }
 
-/** The still-waiting rows by kind, in the strip's order; empty kinds are left out. */
+/**
+ * The still-waiting rows by kind, in the strip's order, each design group as one row; empty kinds
+ * are left out.
+ */
 export function groupWaitingRows(
   rows: ReadonlyArray<WaitingItemSummary> | undefined,
 ): ReadonlyArray<{
   readonly kind: WaitingItemKind;
-  readonly items: ReadonlyArray<WaitingItemSummary>;
+  readonly items: ReadonlyArray<WaitingDisplayItem>;
 }> {
   const live = (rows ?? []).filter((row) => isWaitingItemState(row.state));
   return WAITING_KINDS.flatMap((kind) => {
-    const items = live.filter((item) => item.kind === kind);
+    const items = collapseWaitingGroups(live.filter((item) => item.kind === kind));
     return items.length === 0 ? [] : [{ kind, items }];
   });
 }

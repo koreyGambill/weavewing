@@ -5,6 +5,10 @@ import {
   type WaitingItemKind,
   type WaitingItemSummary,
 } from "@weave/contracts";
+import {
+  collapseWaitingGroups,
+  type WaitingDisplayItem,
+} from "@weave/client-runtime/design-groups";
 
 const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
 
@@ -75,37 +79,6 @@ export const hasLiveQuestions = (
   counts?.liveQuestions === undefined
     ? (rows ?? []).some((row) => row.kind === "question" && isWaitingItemState(row.state))
     : counts.liveQuestions > 0;
-
-/**
- * A waiting item as lists show it. A design group's choices show as one item, named and titled by
- * the group, that keeps its choices in `members` and stands where the first of them stood.
- */
-export interface WaitingDisplayItem extends WaitingItemSummary {
-  readonly members?: ReadonlyArray<WaitingItemSummary>;
-}
-
-/**
- * `items` with each design group's choices folded into one item. Its key is the choice to open
- * first, the first waiting on the user, and its state is that choice's.
- */
-export function collapseWaitingGroups(
-  items: ReadonlyArray<WaitingItemSummary>,
-): ReadonlyArray<WaitingDisplayItem> {
-  const members = new Map<string, WaitingItemSummary[]>();
-  for (const item of items)
-    if (item.group !== undefined)
-      members.set(item.group, [...(members.get(item.group) ?? []), item]);
-  const shown = new Set<string>();
-  return items.flatMap((item): ReadonlyArray<WaitingDisplayItem> => {
-    if (item.group === undefined) return [item];
-    if (shown.has(item.group)) return [];
-    shown.add(item.group);
-    const choices = members.get(item.group) ?? [item];
-    const lead =
-      choices.find((choice) => choice.state === "open" && choice.sent !== true) ?? choices[0]!;
-    return [{ ...lead, ref: item.group, title: item.groupTitle ?? lead.title, members: choices }];
-  });
-}
 
 /**
  * The thread's still-waiting items by kind, in the strip's order, each design group as one item;

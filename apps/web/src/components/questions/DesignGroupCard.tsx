@@ -36,7 +36,7 @@ import {
   designStartIndex,
   designStep,
   designToggledPick,
-} from "./designGroup.logic";
+} from "@weave/client-runtime/design-groups";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { CardAge, HelpButton, ThreadCard, ThreadCardHeading } from "./ThreadCardShell";

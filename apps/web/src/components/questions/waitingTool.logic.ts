@@ -6,7 +6,7 @@ import type {
   WaitingItemSummary,
 } from "@weave/contracts";
 
-import { collapseWaitingGroups } from "../waiting/waitingStrip.logic";
+import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 
 export const WAITING_TABS = ["questions", "answers", "tasks"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];

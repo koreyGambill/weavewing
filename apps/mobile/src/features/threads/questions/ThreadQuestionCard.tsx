@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { designOptions, type DesignOptionView } from "@weave/client-runtime/design-groups";
 import {
   closedQuestionShownAnswer,
   questionNoteDiscussBlock,
@@ -22,7 +23,7 @@ import {
   type ThreadQuestionSentNote,
 } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -134,7 +135,10 @@ export function StatusBadge({ status }: { readonly status: ThreadQuestionStatus 
   );
 }
 
-/** One option of a question, with its description and recommendation; `onPress` chooses it. */
+/**
+ * One option of a question, with its description and recommendation; `onPress` chooses it.
+ * `children` show below the description, such as a design option's cost.
+ */
 export function OptionRow(props: {
   readonly label: string;
   readonly description: string;
@@ -143,6 +147,7 @@ export function OptionRow(props: {
   readonly multiSelect: boolean;
   readonly disabled: boolean;
   readonly onPress?: () => void;
+  readonly children?: ReactNode;
 }) {
   return (
     <Pressable
@@ -196,8 +201,43 @@ export function OptionRow(props: {
             {props.description}
           </Text>
         ) : null}
+        {props.children}
       </View>
     </Pressable>
+  );
+}
+
+/** What a design option adds to its row: marks, cost and why, and whether it has a mock. */
+function DesignOptionDetails({ option }: { readonly option: DesignOptionView }) {
+  return (
+    <View className="gap-0.5 pt-1">
+      {option.marks.length > 0 ? (
+        <View className="flex-row flex-wrap gap-1">
+          {option.marks.map((mark) => (
+            <View key={mark} className="rounded-full bg-subtle px-2 py-0.5">
+              <Text className="font-weave-bold text-2xs text-foreground-secondary">{mark}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {option.cost ? (
+        <Text className="font-sans text-sm leading-5 text-foreground-secondary">
+          <Text className="font-weave-medium text-foreground-muted">Cost: </Text>
+          {option.cost}
+        </Text>
+      ) : null}
+      {option.why ? (
+        <Text className="font-sans text-sm leading-5 text-foreground-secondary">
+          <Text className="font-weave-medium text-foreground-muted">Why: </Text>
+          {option.why}
+        </Text>
+      ) : null}
+      {option.mockAttachmentId === null ? null : (
+        <Text className="font-sans text-xs text-foreground-muted">
+          Mock available on desktop and web
+        </Text>
+      )}
+    </View>
   );
 }
 
@@ -258,6 +298,7 @@ function QuestionCard(props: {
     pendingNotes ?? unsaved?.notes ?? null,
   );
   const carriedNote = replacedQuestionNote(question, notes, props.replaces);
+  const designs = question.design === undefined ? null : designOptions(question);
   const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
 
   const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
@@ -424,22 +465,27 @@ function QuestionCard(props: {
           {question.multiSelect ? (
             <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
           ) : null}
-          {question.options.map((option) => (
-            <OptionRow
-              key={option.id}
-              label={option.label}
-              description={option.description}
-              recommended={question.recommendedOptionIds.includes(option.id)}
-              selected={chosenOptionIds.includes(option.id)}
-              multiSelect={question.multiSelect}
-              disabled={!usable}
-              onPress={() => {
-                const next = toggleQuestionOption(question, chosenOptionIds, option.id);
-                setPendingChoice(next);
-                edit({ chosenOptionIds: next });
-              }}
-            />
-          ))}
+          {question.options.map((option) => {
+            const design = designs?.find((entry) => entry.id === option.id);
+            return (
+              <OptionRow
+                key={option.id}
+                label={option.label}
+                description={option.description}
+                recommended={question.recommendedOptionIds.includes(option.id)}
+                selected={chosenOptionIds.includes(option.id)}
+                multiSelect={question.multiSelect}
+                disabled={!usable}
+                onPress={() => {
+                  const next = toggleQuestionOption(question, chosenOptionIds, option.id);
+                  setPendingChoice(next);
+                  edit({ chosenOptionIds: next });
+                }}
+              >
+                {design === undefined ? null : <DesignOptionDetails option={design} />}
+              </OptionRow>
+            );
+          })}
         </View>
       ) : null}
       {agentWithdrew ? (

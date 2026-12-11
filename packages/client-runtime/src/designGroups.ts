@@ -4,6 +4,7 @@ import {
   type ThreadDesignGroup,
   type ThreadQuestion,
   type ThreadWorkspace,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 
 /** What a timeline row shows for its question ids, in order. */
@@ -119,4 +120,35 @@ export function designToggledPick(
 ): ReadonlyArray<string> {
   if (chosen.includes(optionId)) return chosen.filter((id) => id !== optionId);
   return multiSelect ? [...chosen, optionId] : [optionId];
+}
+
+/**
+ * A waiting item as lists show it. A design group's choices show as one item, named and titled by
+ * the group, that keeps its choices in `members` and stands where the first of them stood.
+ */
+export interface WaitingDisplayItem extends WaitingItemSummary {
+  readonly members?: ReadonlyArray<WaitingItemSummary>;
+}
+
+/**
+ * `items` with each design group's choices folded into one item. Its key is the choice to open
+ * first, the first waiting on the user, and its state is that choice's.
+ */
+export function collapseWaitingGroups(
+  items: ReadonlyArray<WaitingItemSummary>,
+): ReadonlyArray<WaitingDisplayItem> {
+  const members = new Map<string, WaitingItemSummary[]>();
+  for (const item of items)
+    if (item.group !== undefined)
+      members.set(item.group, [...(members.get(item.group) ?? []), item]);
+  const shown = new Set<string>();
+  return items.flatMap((item): ReadonlyArray<WaitingDisplayItem> => {
+    if (item.group === undefined) return [item];
+    if (shown.has(item.group)) return [];
+    shown.add(item.group);
+    const choices = members.get(item.group) ?? [item];
+    const lead =
+      choices.find((choice) => choice.state === "open" && choice.sent !== true) ?? choices[0]!;
+    return [{ ...lead, ref: item.group, title: item.groupTitle ?? lead.title, members: choices }];
+  });
 }

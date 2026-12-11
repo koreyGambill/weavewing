@@ -44,6 +44,16 @@ export function addQuestionRecordToComposer(
   setQuestionRecords(threadRef, (records) => withComposerQuestionAnswer(records, record));
 }
 
+/** Puts each answer in the composer, replacing whatever it held for the same question. */
+export function addQuestionRecordsToComposer(
+  threadRef: QuestionThreadRef,
+  records: ReadonlyArray<ArtifactAnswerContextRecord>,
+) {
+  setQuestionRecords(threadRef, (current) =>
+    records.reduce<ReadonlyArray<ArtifactAnswerContextRecord>>(withComposerQuestionAnswer, current),
+  );
+}
+
 /** Takes a question's answer or discussion out of the composer; its draft stays on the question. */
 export function removeQuestionRecordFromComposer(threadRef: QuestionThreadRef, questionId: string) {
   setQuestionRecords(threadRef, (records) => withoutComposerQuestionAnswer(records, questionId));

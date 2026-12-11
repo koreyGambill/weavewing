@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { DesignGroupCard } from "./DesignGroupCard";
-import { questionRowUnits } from "./designGroup.logic";
+import { questionRowUnits } from "@weave/client-runtime/design-groups";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { threadQuestionElementId } from "./questionReveal";
 

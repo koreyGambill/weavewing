@@ -102,6 +102,18 @@ describe("groupWaitingRows", () => {
       ["task", ["T1"]],
     ]);
   });
+
+  it("lists a design group as one row titled by the group, opening its first choice waiting on the user", () => {
+    const [questions] = groupWaitingRows([
+      row({ kind: "question", ref: "Q1", group: "G1", groupTitle: "Settings layout", sent: true }),
+      row({ kind: "question", ref: "Q2" }),
+      row({ kind: "question", ref: "Q3", group: "G1", groupTitle: "Settings layout" }),
+    ]);
+    expect(questions!.items.map((item) => [item.ref, item.key, item.title])).toEqual([
+      ["G1", "Q3", "Settings layout"],
+      ["Q2", "Q2", "Title Q2"],
+    ]);
+  });
 });
 
 it("phrases counts per kind and speaks nothing for a row with none waiting", () => {

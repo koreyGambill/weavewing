@@ -10,6 +10,7 @@ import {
   closedQuestionOutcome,
   createQuestionDraftSaver,
   createQuestionDraftSavers,
+  designGroupAnswerRecords,
   questionAfterSave,
   questionRefreshKey,
   workspaceQuestionRows,
@@ -146,26 +147,94 @@ describe("questionRefreshKey", () => {
 });
 
 describe("workspaceQuestionRows", () => {
+  const since = "2026-01-01T00:00:00.000Z";
   it("lists open and deferred questions as the server does, and leaves closed ones out", () => {
     expect(
-      workspaceQuestionRows([
-        question({ id: "Q1", prompt: "Pick one" }),
-        question({ id: "Q2", state: "deferred", sentInMessageId: "m1" as never }),
-        question({ id: "Q3", state: "deferred", discussedInMessageId: "m2" as never }),
-        question({ id: "Q4", state: "answered" }),
-      ]),
+      workspaceQuestionRows({
+        questions: [
+          question({ id: "Q1", prompt: "Pick one" }),
+          question({ id: "Q2", state: "deferred", sentInMessageId: "m1" as never }),
+          question({ id: "Q3", state: "deferred", discussedInMessageId: "m2" as never }),
+          question({ id: "Q4", state: "answered" }),
+          question({ id: "Q5", state: "withdrawn", userChangedAt: since }),
+        ],
+      }),
     ).toEqual([
-      { kind: "question", ref: "Q1", key: "Q1", title: "Pick one", state: "open" },
-      { kind: "question", ref: "Q2", key: "Q2", title: "Pick one", state: "deferred", sent: true },
+      { kind: "question", ref: "Q1", key: "Q1", title: "Pick one", since, state: "open" },
+      {
+        kind: "question",
+        ref: "Q2",
+        key: "Q2",
+        title: "Pick one",
+        since,
+        state: "deferred",
+        sent: true,
+      },
       {
         kind: "question",
         ref: "Q3",
         key: "Q3",
         title: "Pick one",
+        since,
         state: "discussing",
         deferred: true,
       },
     ]);
+  });
+
+  it("names a design choice's group and the group's title", () => {
+    const [row] = workspaceQuestionRows({
+      questions: [question({ id: "Q1", design: { groupId: "G1", options: [] } })],
+      designGroups: [{ id: "G1", title: "Settings layout", summary: "", createdAt: since }],
+    });
+    expect(row).toMatchObject({ key: "Q1", group: "G1", groupTitle: "Settings layout" });
+  });
+});
+
+describe("designGroupAnswerRecords", () => {
+  const picked = (id: string, choice: string, revision = 1) =>
+    question({
+      id,
+      answer: { chosenOptionIds: [choice], notes: "", submittedAt: null, draftRevision: revision },
+    });
+  const shown = workspace(3, [picked("Q1", "a"), question({ id: "Q2" }), picked("Q3", "c")]);
+  const answer = (input: Partial<Parameters<typeof designGroupAnswerRecords>[0]> = {}) =>
+    designGroupAnswerRecords({
+      threadId: "thread",
+      workspace: shown,
+      questionIds: ["Q1", "Q2", "Q3"],
+      flushed: [{ saved: null }, { saved: null }, { saved: null }],
+      discussing: new Set(),
+      ...input,
+    });
+
+  it("gives each picked choice's answer once and leaves unpicked ones out", () => {
+    expect(answer()?.map((record) => [record.questionId, record.choice])).toEqual([
+      ["Q1", "Alpha"],
+      ["Q3", "Gamma"],
+    ]);
+  });
+
+  it("reads picks from the newest saved workspace when one is newer than the one shown", () => {
+    const saved = workspace(5, [picked("Q1", "a"), picked("Q2", "b", 2), picked("Q3", "c")]);
+    const older = workspace(4, [picked("Q1", "a")]);
+    expect(
+      answer({ flushed: [{ saved: older }, { saved: saved }, { saved: null }] })?.map(
+        (record) => record.questionId,
+      ),
+    ).toEqual(["Q1", "Q2", "Q3"]);
+  });
+
+  it("only answers the group's choices and skips ones the composer is discussing", () => {
+    expect(
+      answer({ questionIds: ["Q1", "Q3"], discussing: new Set(["Q3"]) })?.map(
+        (record) => record.questionId,
+      ),
+    ).toEqual(["Q1"]);
+  });
+
+  it("is null when any choice's save failed, so nothing goes in the composer", () => {
+    expect(answer({ flushed: [{ saved: null }, null, { saved: null }] })).toBeNull();
   });
 });
 

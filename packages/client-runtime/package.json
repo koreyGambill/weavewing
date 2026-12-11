@@ -119,6 +119,10 @@
       "types": "./src/decisions.ts",
       "default": "./src/decisions.ts"
     },
+    "./design-groups": {
+      "types": "./src/designGroups.ts",
+      "default": "./src/designGroups.ts"
+    },
     "./automations": {
       "types": "./src/automations.ts",
       "default": "./src/automations.ts"

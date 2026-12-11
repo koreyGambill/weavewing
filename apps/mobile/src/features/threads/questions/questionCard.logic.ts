@@ -1,7 +1,9 @@
+import { draftedAnswersForComposer } from "@weave/client-runtime/state/thread-question-composer";
 import type { ThreadQuestionStatus } from "@weave/client-runtime/state/thread-questions";
 import {
+  isWaitingItemState,
+  questionWaitingItems,
   threadQuestionAnswerable,
-  threadQuestionTitle,
   type ThreadQuestion,
   type ThreadWorkspace,
   type WaitingCounts,
@@ -258,26 +260,37 @@ export function questionRefreshKey(
 
 /**
  * The thread's open and deferred questions as waiting rows, from its workspace, so a sheet lists
- * every one rather than only those the thread's capped rows hold. Mirrors the server's rows.
+ * every one rather than only those the thread's capped rows hold. They are the server's rows.
  */
 export function workspaceQuestionRows(
-  questions: ReadonlyArray<ThreadQuestion>,
+  workspace: Pick<ThreadWorkspace, "questions" | "designGroups">,
 ): ReadonlyArray<WaitingItemSummary> {
-  return questions.flatMap((question): ReadonlyArray<WaitingItemSummary> => {
-    if (question.state !== "open" && question.state !== "deferred") return [];
-    return [
-      {
-        kind: "question",
-        ref: question.id,
-        key: question.id,
-        title: threadQuestionTitle(question.prompt),
-        state: question.discussedInMessageId ? "discussing" : question.state,
-        ...(question.sentInMessageId ? { sent: true as const } : {}),
-        ...(question.discussedInMessageId && question.state === "deferred"
-          ? { deferred: true as const }
-          : {}),
-        ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
-      },
-    ];
-  });
+  return questionWaitingItems(workspace).filter((row) => isWaitingItemState(row.state));
+}
+
+/**
+ * The answers Answer all puts in the composer for a design group's choices once every draft
+ * write settled: each drafted choice once, from the newest workspace, leaving out choices the
+ * composer holds as a discussion. Null when a save failed, so nothing unsaved is queued.
+ */
+export function designGroupAnswerRecords(input: {
+  readonly threadId: string;
+  readonly workspace: ThreadWorkspace;
+  readonly questionIds: ReadonlyArray<string>;
+  readonly flushed: ReadonlyArray<{ readonly saved: ThreadWorkspace | null } | null>;
+  readonly discussing: ReadonlySet<string>;
+}) {
+  let newest: ThreadWorkspace | null = null;
+  for (const flush of input.flushed) {
+    if (flush === null) return null;
+    if (flush.saved !== null && (newest === null || flush.saved.revision > newest.revision))
+      newest = flush.saved;
+  }
+  const records = draftedAnswersForComposer(
+    input.threadId,
+    input.workspace,
+    { saved: newest },
+    new Set(input.questionIds),
+  );
+  return records?.filter((record) => !input.discussing.has(record.questionId)) ?? null;
 }

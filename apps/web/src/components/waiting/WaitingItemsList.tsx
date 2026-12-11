@@ -35,7 +35,8 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { removeWaitingItemDiscuss, useWaitingItemsInComposer } from "./waitingItemComposer";
 import { WAITING_KIND_ICON } from "./waitingKindIcon";
-import { WAITING_KIND_HEADING, type WaitingDisplayItem } from "./waitingStrip.logic";
+import type { WaitingDisplayItem } from "@weave/client-runtime/design-groups";
+import { WAITING_KIND_HEADING } from "./waitingStrip.logic";
 import { openWaitingTile } from "../questions/openThreadQuestions";
 
 /**

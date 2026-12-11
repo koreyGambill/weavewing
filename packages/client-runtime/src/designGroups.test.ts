@@ -8,7 +8,7 @@ import {
   designStep,
   designToggledPick,
   questionRowUnits,
-} from "./designGroup.logic";
+} from "./designGroups.ts";
 
 const group: ThreadDesignGroup = {
   id: "G1",

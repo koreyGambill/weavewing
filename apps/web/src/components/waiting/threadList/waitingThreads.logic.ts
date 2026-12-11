@@ -6,7 +6,8 @@ import type {
   WaitingItemSummary,
 } from "@weave/contracts";
 
-import { collapseWaitingGroups, waitingStripSummary } from "../waitingStrip.logic";
+import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
+import { waitingStripSummary } from "../waitingStrip.logic";
 
 /** The few shell fields the list reads, so streaming fields never reach it. */
 export interface WaitingThreadSource {

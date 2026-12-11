@@ -59,6 +59,7 @@ const reactTests = [
   "src/features/threads/lineage/ThreadLineageSheet.test.tsx",
   "src/features/threads/timeline/ThreadTimelineSheet.test.tsx",
   "src/features/threads/inspect/ThreadInspectSheet.test.tsx",
+  "src/features/threads/questions/DesignGroupCard.test.tsx",
   "src/features/threads/questions/ThreadQuestionCard.test.tsx",
   "src/features/threads/questions/ThreadQuestionsSheet.test.tsx",
   "src/features/threads/RemoteMediaGate.test.tsx",

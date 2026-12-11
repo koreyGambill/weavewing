@@ -14,5 +14,5 @@ export function useWorkspaceQuestionRows(
   threadRef: QuestionThreadRef,
 ): ReadonlyArray<WaitingItemSummary> | undefined {
   const { workspace } = useThreadQuestionsWorkspace(threadRef);
-  return workspace == null ? undefined : workspaceQuestionRows(workspace.questions);
+  return workspace == null ? undefined : workspaceQuestionRows(workspace);
 }

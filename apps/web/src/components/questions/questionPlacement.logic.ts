@@ -1,7 +1,7 @@
 import { isWaitingItemState, type WaitingItemSummary } from "@weave/contracts";
 
 import type { TimelineEntry } from "../../session-logic";
-import { collapseWaitingGroups } from "../waiting/waitingStrip.logic";
+import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 
 const HANDOFF_ITEM_PREFIX = "thread-handoff:";
 

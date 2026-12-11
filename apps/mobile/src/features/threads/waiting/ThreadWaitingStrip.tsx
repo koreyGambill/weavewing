@@ -47,8 +47,8 @@ interface WaitingSheetProps {
   /** Every open and deferred question the client has loaded, listed in place of the capped rows'. */
   readonly questionRows?: ReadonlyArray<WaitingItemSummary>;
   /**
-   * A question's card, shown in the sheet in place of the list; `onDone` closes the sheet. Without
-   * it a question row only shows its full title.
+   * A question's card, or its design group's for a choice of one, shown in the sheet in place of
+   * the list; `onDone` closes the sheet. Without it a question row only shows its full title.
    */
   readonly renderQuestion?: (questionId: string, onDone: () => void) => ReactNode;
   /** The thread's answered questions, listed first under History. */
@@ -186,14 +186,17 @@ function WaitingSheet(
       onOpenArtifact={setArtifactId}
     />
   );
-  // The question whose card the sheet shows in place of the list, opened from its row.
-  const [question, setQuestion] = useState<string | null>(null);
+  // The question whose card the sheet shows in place of the list, opened from its row; a design
+  // group's row opens its first choice waiting on the user and titles the sheet with the group.
+  const [question, setQuestion] = useState<{ readonly key: string; readonly ref: string } | null>(
+    null,
+  );
   const groups = groupWaitingRows(props.rows);
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
 
   if (question !== null && props.renderQuestion !== undefined) {
     return (
-      <Sheet title={question} onClose={props.onClose}>
+      <Sheet title={question.ref} onClose={props.onClose}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustKeyboardInsets
@@ -206,7 +209,7 @@ function WaitingSheet(
           }}
         >
           <BackToList onPress={() => setQuestion(null)} />
-          {props.renderQuestion(question, props.onClose)}
+          {props.renderQuestion(question.key, props.onClose)}
         </ScrollView>
       </Sheet>
     );
@@ -259,7 +262,7 @@ function WaitingSheet(
                   expanded={isOpen}
                   onPress={() => {
                     if (row.kind === "question" && props.renderQuestion !== undefined)
-                      setQuestion(row.key);
+                      setQuestion({ key: row.key, ref: row.ref });
                     else toggle(id);
                   }}
                 />
