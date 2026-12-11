@@ -20,6 +20,7 @@ import {
   threadQuestionImagesWithoutMarkers,
   threadQuestionMarkersDroppedByChip,
   threadQuestionsInComposer,
+  threadQuestionNoteWithoutImageMarkers,
   withoutThreadQuestionImageMarkers,
   threadQuestionReplaced,
   threadQuestionStatus,
@@ -620,6 +621,16 @@ describe("thread questions", () => {
     expect(
       withoutThreadQuestionImageMarkers("Q1", "[Q1 image 1] [Q1 image 2]", new Set([1, 2])),
     ).toBe("");
+  });
+
+  it("shows a note without any of its question's image markers", () => {
+    expect(
+      threadQuestionNoteWithoutImageMarkers(
+        "Q1",
+        "Skip docs. [Q1 image 1]\n[Q1 image 2] see [Q12 image 1]",
+      ),
+    ).toBe("Skip docs.\nsee [Q12 image 1]");
+    expect(threadQuestionNoteWithoutImageMarkers("Q1", "no images")).toBe("no images");
   });
 
   it("drops from the note only markers the chip lost whose image is gone", () => {

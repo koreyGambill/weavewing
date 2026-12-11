@@ -5,7 +5,9 @@ import {
   isThreadQuestionRecord,
   sentAnswerChosenOptionIds,
   threadQuestionChipLabel,
+  threadQuestionImageMarkerNumbers,
   threadQuestionImageNumber,
+  threadQuestionNoteWithoutImageMarkers,
   withoutThreadQuestionImageMarkers,
   type ComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
@@ -93,7 +95,11 @@ function StagedQuestionChip(props: {
       label={label.text}
       trailing={label.note ? <NotebookTextIcon aria-hidden="true" /> : undefined}
       aria-label={`${label.text}${label.note ? ", with a note" : ""}`}
-      tooltip={[`${record.questionId}: ${record.question}`, record.choice, record.note]
+      tooltip={[
+        `${record.questionId}: ${record.question}`,
+        record.choice,
+        threadQuestionNoteWithoutImageMarkers(record.questionId, record.note),
+      ]
         .filter(Boolean)
         .join("\n")}
     />
@@ -177,7 +183,7 @@ function SentQuestionAnswerChip(props: {
       >
         <SentAnswerBody
           choice={discuss ? "" : record.choice}
-          note={record.note}
+          note={threadQuestionNoteWithoutImageMarkers(record.questionId, record.note)}
           empty={discuss ? "Sent without a note." : "Sent without a choice or note."}
         />
       </QuestionChipPopover>
@@ -446,7 +452,11 @@ function SentQuestionDiscussChip(props: {
       question={{ id: record.ref, prompt: record.title }}
       subtitle={`${record.ref} · discuss`}
     >
-      <SentAnswerBody choice="" note={record.note ?? ""} empty="Sent without a note." />
+      <SentAnswerBody
+        choice=""
+        note={threadQuestionNoteWithoutImageMarkers(record.key, record.note ?? "")}
+        empty="Sent without a note."
+      />
     </QuestionChipPopover>
   );
 }
@@ -478,6 +488,8 @@ function EditableQuestionDiscussChip(props: {
   );
   const waiting = threadQuestionAnswerable(question) && question.sentInMessageId === undefined;
   const hasNote = draft.notes.trim() !== "";
+  // A Discuss sends the note without its image markers and no images, which stay on the card.
+  const keepsImages = threadQuestionImageMarkerNumbers(question.id, draft.notes).size > 0;
   const typeNote = (event: ChangeEvent<HTMLTextAreaElement>) =>
     void draft
       .changeNotes(event.target.value, NOTE_SAVE_DELAY_MS)
@@ -494,7 +506,13 @@ function EditableQuestionDiscussChip(props: {
       subtitle={`${question.id} · discuss`}
       failed={draft.failed}
       onRetry={draft.retry}
-      message={waiting ? null : statusLine.closed}
+      message={
+        !waiting
+          ? statusLine.closed
+          : keepsImages
+            ? `Edits here change the ${question.id} card too. Its images stay on the card.`
+            : null
+      }
       onRemove={() => removeWaitingItemDiscuss(composerTarget, "question", question.id)}
     >
       <QuestionNoteField

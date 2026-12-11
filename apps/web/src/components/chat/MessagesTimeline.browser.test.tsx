@@ -2195,7 +2195,7 @@ describe("MessagesTimeline sent references", () => {
     expect(screen.text()).not.toContain("#save");
   });
 
-  it("shows a sent answer's note images as glyphs on its chip, not with the message's images", async () => {
+  it("shows a sent answer's note images as glyphs on its chip, not as markers in its note", async () => {
     setup();
     const withImage = { ...answer, note: "Like this [Q1 image 1]" };
     const image = (name: string) => ({
@@ -2219,6 +2219,11 @@ describe("MessagesTimeline sent references", () => {
     expect(
       screen.container.querySelectorAll('[data-slot="note-image-glyphs"] button'),
     ).toHaveLength(1);
+    await expect.element(screen.getByText("Like this", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /^Q1 · .*Show what was sent$/ }));
+    await expect.element(page.getByText("Q1 · sent answer", { exact: true })).toBeVisible();
+    expect(document.body.textContent).not.toContain("[Q1 image 1]");
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(glyph);
     await expect.element(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
     expect(page.getByRole("button", { name: "Remove image" }).query()).toBeNull();

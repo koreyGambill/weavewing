@@ -488,6 +488,18 @@ export function withoutThreadQuestionImageMarkers(
 }
 
 /**
+ * `note` as read-only views show it: without any of `questionId`'s image markers, which the
+ * views show as image glyphs or not at all. What a message sends keeps them.
+ */
+export function threadQuestionNoteWithoutImageMarkers(questionId: string, note: string): string {
+  return withoutThreadQuestionImageMarkers(
+    questionId,
+    note,
+    threadQuestionImageMarkerNumbers(questionId, note),
+  );
+}
+
+/**
  * The number for `questionId`'s next image: one past the highest held image or marker, so a
  * pasted image never takes the number of one the note still mentions.
  */

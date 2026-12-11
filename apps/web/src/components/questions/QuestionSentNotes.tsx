@@ -1,3 +1,4 @@
+import { threadQuestionNoteWithoutImageMarkers } from "@weave/client-runtime/state/thread-questions";
 import type { ScopedThreadRef, ThreadQuestionSentNote } from "@weave/contracts";
 import { useState } from "react";
 
@@ -36,6 +37,7 @@ export function QuestionSentNotes({
         {notes.map((entry) => (
           <SentNote
             key={entry.messageId}
+            note={threadQuestionNoteWithoutImageMarkers(questionId, entry.note)}
             entry={entry}
             // A message that never went out is not in the timeline, so there is nothing to show.
             onShow={
@@ -55,15 +57,17 @@ export function QuestionSentNotes({
 }
 
 function SentNote({
+  note,
   entry,
   onShow,
 }: {
+  readonly note: string;
   readonly entry: ThreadQuestionSentNote;
   readonly onShow: (() => void) | null;
 }) {
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [expanded, setExpanded] = useState(false);
-  const long = entry.note.length > LONG_NOTE_CHARS || entry.note.includes("\n");
+  const long = note.length > LONG_NOTE_CHARS || note.includes("\n");
   return (
     <li className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
       <p
@@ -72,7 +76,7 @@ function SentNote({
           long && !expanded && "line-clamp-2",
         )}
       >
-        {entry.note}
+        {note}
       </p>
       <span className="flex shrink-0 items-baseline gap-2 text-muted-foreground">
         {long ? (

@@ -15,10 +15,7 @@ import {
   toKindScopedComposerContextId,
 } from "@weave/shared/composerContextReferences";
 
-import {
-  threadQuestionImageMarkerNumbers,
-  withoutThreadQuestionImageMarkers,
-} from "./threadQuestions.ts";
+import { threadQuestionNoteWithoutImageMarkers } from "./threadQuestions.ts";
 
 /** The waiting item a card shows, as its references name it. */
 export type ReferencedItem =
@@ -212,11 +209,7 @@ export function withDiscussNotes<R extends ComposerContextRecord>(
       card.pendingNote(record.key) ??
       card.questions.find((question) => question.id === record.key)?.answer?.notes ??
       "";
-    const note = withoutThreadQuestionImageMarkers(
-      record.key,
-      draft,
-      threadQuestionImageMarkerNumbers(record.key, draft),
-    );
+    const note = threadQuestionNoteWithoutImageMarkers(record.key, draft);
     return note.trim() === "" ? reference : { ...reference, note };
   });
 }

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { sentAnswerChosenOptionIds } from "@weave/client-runtime/state/thread-questions";
+import {
+  sentAnswerChosenOptionIds,
+  threadQuestionNoteWithoutImageMarkers,
+} from "@weave/client-runtime/state/thread-questions";
 import {
   sentReferenceQuestionId,
   threadQuestionReferenceMode,
@@ -149,6 +152,13 @@ function SectionBody({ section }: { section: SentContextSection }) {
   ) : (
     <div className="whitespace-pre-wrap wrap-break-word">{section.text}</div>
   );
+}
+
+/** A question reference's note as shown, without the image markers its chip shows as glyphs. */
+function shownNoteSection(section: SentContextSection, questionId: string | null) {
+  return questionId === null || section.label !== "Note"
+    ? section
+    : { ...section, text: threadQuestionNoteWithoutImageMarkers(questionId, section.text) };
 }
 
 function SectionLabel({ children }: { children: ReactNode }) {
@@ -310,7 +320,7 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
             ) : (
               <>
                 {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
-                <SectionBody section={section} />
+                <SectionBody section={shownNoteSection(section, questionId)} />
               </>
             )}
           </div>
@@ -381,7 +391,7 @@ function ReferencePanel(props: {
         {noteSection ? (
           <div className="space-y-0.5">
             <SectionLabel>Note</SectionLabel>
-            <SectionBody section={noteSection} />
+            <SectionBody section={shownNoteSection(noteSection, questionId)} />
           </div>
         ) : null}
       </div>

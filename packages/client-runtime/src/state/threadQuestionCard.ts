@@ -5,10 +5,7 @@ import {
   type ThreadQuestionSnoozeWake,
 } from "@weave/contracts";
 
-import {
-  threadQuestionImageMarkerNumbers,
-  withoutThreadQuestionImageMarkers,
-} from "./threadQuestions.ts";
+import { threadQuestionNoteWithoutImageMarkers } from "./threadQuestions.ts";
 
 /** The longest note a question card takes, so a discussion reference can carry all of it. */
 export const THREAD_QUESTION_NOTE_MAX_CHARS = COMPOSER_CONTEXT_WAITING_ITEM_NOTE_MAX_CHARS;
@@ -24,14 +21,14 @@ export function questionNoteDiscussBlock(notes: string): string | null {
 }
 
 /** The answer a question carries as one line: chosen labels, then the note. Empty for none. */
-function questionAnswerLine(question: Pick<ThreadQuestion, "options" | "answer">): string {
+function questionAnswerLine(question: Pick<ThreadQuestion, "id" | "options" | "answer">): string {
   const answer = question.answer;
   if (answer === null) return "";
   const choice = question.options
     .filter((option) => answer.chosenOptionIds.includes(option.id))
     .map((option) => option.label)
     .join(", ");
-  const note = answer.notes.trim();
+  const note = threadQuestionNoteWithoutImageMarkers(question.id, answer.notes).trim();
   return [choice, note ? `“${note}”` : ""].filter(Boolean).join(" · ");
 }
 
@@ -40,7 +37,7 @@ function questionAnswerLine(question: Pick<ThreadQuestion, "options" | "answer">
  * open or deferred and keeps its full card. Empty when the status badge already says it.
  */
 export function closedQuestionOutcome(
-  question: Pick<ThreadQuestion, "state" | "options" | "answer" | "userChangedAt">,
+  question: Pick<ThreadQuestion, "id" | "state" | "options" | "answer" | "userChangedAt">,
 ): string | null {
   // A question the agent withdrew keeps its full card, so it can still be answered.
   if (threadQuestionAnswerable(question)) return null;
@@ -58,12 +55,13 @@ export function closedQuestionOutcome(
 }
 
 /**
- * The choice and note an expanded closed card shows. An answer shows both. A dismissed or
- * replaced question shows only an unsent note, since its draft choice would read as if it had
- * been answered: what this device typed and could not save, else the draft's note.
+ * The choice and note an expanded closed card shows, the note without its image markers. An
+ * answer shows both. A dismissed or replaced question shows only an unsent note, since its draft
+ * choice would read as if it had been answered: what this device typed and could not save, else
+ * the draft's note.
  */
 export function closedQuestionShownAnswer(
-  question: Pick<ThreadQuestion, "state" | "answer">,
+  question: Pick<ThreadQuestion, "id" | "state" | "answer">,
   /** What this device typed that never saved, such as a note refused once the question closed. */
   localNote: string | null = null,
 ): {
@@ -73,14 +71,15 @@ export function closedQuestionShownAnswer(
   /** A note that was never sent, shown apart from any answer; empty for none. */
   readonly unsentNote: string;
 } {
-  const local = localNote?.trim() ?? "";
+  const shown = (note: string) => threadQuestionNoteWithoutImageMarkers(question.id, note).trim();
+  const local = shown(localNote ?? "");
   if (question.state !== "answered")
     return {
       chosenOptionIds: [],
       notes: "",
-      unsentNote: local || (question.answer?.notes.trim() ?? ""),
+      unsentNote: local || shown(question.answer?.notes ?? ""),
     };
-  const notes = question.answer?.notes.trim() ?? "";
+  const notes = shown(question.answer?.notes ?? "");
   return {
     chosenOptionIds: question.answer?.chosenOptionIds ?? [],
     notes,
@@ -101,11 +100,7 @@ export function replacedQuestionNote(
   if (replaced === null || (question.state !== "open" && question.state !== "deferred"))
     return null;
   const draft = replaced.answer?.notes ?? "";
-  const note = withoutThreadQuestionImageMarkers(
-    replaced.id,
-    draft,
-    threadQuestionImageMarkerNumbers(replaced.id, draft),
-  ).trim();
+  const note = threadQuestionNoteWithoutImageMarkers(replaced.id, draft).trim();
   if (note === "" || currentNote.includes(note)) return null;
   return withCarriedNote(currentNote, note).length > THREAD_QUESTION_NOTE_MAX_CHARS ? null : note;
 }

@@ -9,6 +9,7 @@ import {
 } from "./threadQuestionCard.ts";
 
 const question = (state: ThreadQuestion["state"], extra: Partial<ThreadQuestion> = {}) => ({
+  id: "Q1",
   state,
   options: [
     { id: "a", label: "Exclude skills", description: "" },
@@ -35,6 +36,11 @@ describe("closedQuestionOutcome", () => {
       "Exclude skills, Keep them · “check X”",
     ],
     ["a note alone", question("answered", { answer: answer([], "later") }), "“later”"],
+    [
+      "a note without its image markers",
+      question("answered", { answer: answer(["a"], "check X [Q1 image 1]") }),
+      "Exclude skills · “check X”",
+    ],
     ["an answer with nothing recorded", question("answered"), "Answered"],
     // The badge says Dismissed, so the line does not repeat it.
     [
@@ -56,6 +62,12 @@ describe("closedQuestionShownAnswer", () => {
     [
       "an answer's choice and trimmed note",
       question("answered", { answer: answer(["b"], " check X ") }),
+      null,
+      { chosenOptionIds: ["b"], notes: "check X", unsentNote: "" },
+    ],
+    [
+      "an answer's note without its image markers",
+      question("answered", { answer: answer(["b"], "check X [Q1 image 1]") }),
       null,
       { chosenOptionIds: ["b"], notes: "check X", unsentNote: "" },
     ],
