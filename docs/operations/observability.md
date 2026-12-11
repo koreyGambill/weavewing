@@ -180,28 +180,41 @@ sqlite3 -readonly statev2.sqlite \
 
 ### Sign-In Backoff
 
-The server slows repeated failed sign-in attempts from one client address, keyed the same way the
-attempt log is. After 5 failed credential attempts within 60 seconds, it answers that address's
-next credential attempts with HTTP 429, a `Retry-After` header and an
-`EnvironmentTooManyAttemptsError` body that carries `retryAfterSeconds`. The first wait is 1
-second, and each further failure doubles it up to 5 minutes. An address forgets its failures after
-10 minutes without one, or as soon as it completes a pairing, token or MCP OAuth exchange. The
-constants live in `apps/server/src/auth/AuthAttemptBackoff.ts`.
+The server slows repeated failed sign-in attempts from one client. After 5 failed credential
+attempts within 60 seconds, it answers that client's next credential attempts with HTTP 429, a
+`Retry-After` header and an `EnvironmentTooManyAttemptsError` body that carries
+`retryAfterSeconds`. The first wait is 1 second, and each further failure doubles it up to 5
+minutes. The 5 minutes is the wait after each failure, not a lockout that ends: a client that keeps
+failing stays held off, at one attempt per 5 minutes. A client forgets its failures after 10 minutes
+without one, or as soon as it completes a pairing, token or MCP OAuth exchange. The constants live
+in `apps/server/src/auth/AuthAttemptBackoff.ts`.
 
-- A wrong or spent pairing code, a rejected session, ticket or DPoP proof, a wrong MCP approval
-  code and a failed MCP code exchange count. A request with no credential, a refused scope and the
-  signed-out session probe at `GET /api/auth/session` do not.
+- A wrong or spent pairing code, a revoked, forged or wrong-origin session, a rejected ticket or
+  DPoP proof, a wrong MCP approval code and a failed MCP code exchange count. A request with no
+  credential, an authentic session that has expired, a refused scope and the signed-out session
+  probe at `GET /api/auth/session` do not.
 - The pairing and token exchanges (`POST /api/auth/browser-session`, `POST /oauth/token`), the MCP
   approval code (`POST /oauth/mcp/decision`) and code exchange (`POST /oauth/mcp/token`) are refused
-  before the credential is checked, so a refused pairing code is not spent.
-- Sessions are checked first. A valid session always passes, even from an address in backoff; only
-  a credential that has failed verification is answered with 429 instead of 401. This covers the
-  authenticated API, `/ws` (refused before the upgrade), media and speech sockets, and `/mcp`.
-- A loopback peer with no `X-Forwarded-For` header is this machine, such as the desktop app or the
-  CLI, and is never counted. A remote client reaching the server through a local proxy that sends
-  no forwarded header is exempt the same way.
+  before the credential is checked, so a refused pairing code is not spent. An exchange still in
+  progress counts toward the threshold, so a burst of parallel guesses cannot get past it.
+- By design, a session is verified before the backoff is consulted. A valid session always passes,
+  even from a client in backoff; only a credential that has failed verification is answered with
+  429 instead of 401. This covers the authenticated API, `/ws` (refused before the upgrade), media
+  and speech sockets, and `/mcp`.
+- A loopback peer with no `X-Forwarded-For` header is treated as this machine, such as the desktop
+  app or the CLI, and is never counted. A remote client that reaches the server through a local
+  proxy sending no forwarded header, such as an SSH tunnel, is exempt the same way.
+- The client is its address, read the same way the attempt log reads it, except that an IPv6
+  address is grouped by its /64, because one client usually holds a whole /64. Inside the tailnet
+  range `fd7a:115c:a1e0::/48` each address is its own client. The attempt log keeps the full
+  address.
+- The server tracks at most 10,000 clients. Once that many are tracked, a new client is neither
+  counted nor refused until stale entries age out, so a spray of addresses cannot hold off everyone
+  else.
 - Each refusal is recorded as a `backoff` attempt with status 429 and the wait, such as `4s`, in its
-  detail. The server tracks at most 10,000 addresses; beyond that, new addresses share one state.
+  detail. Clients wait at most 10 minutes of a `Retry-After` before retrying on their own; a retry
+  the user asks for, or a network change, tries at once, and the server refuses it without
+  extending the wait if it is too soon.
 
 ### Related Artifacts
 
