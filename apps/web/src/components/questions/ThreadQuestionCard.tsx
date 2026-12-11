@@ -37,6 +37,7 @@ import { useThreadQuestionSnoozeTurnsLeft } from "../../state/entities";
 import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionSentNotes } from "./QuestionSentNotes";
+import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { QuestionSnoozeMenu } from "./QuestionSnoozeMenu";
 import { QuestionStatusBadge, questionStatusLabel } from "./QuestionStatusBadge";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
@@ -55,7 +56,6 @@ import {
   questionNoteDiscussBlock,
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
-  threadQuestionSnoozeLabel,
   withCarriedNote,
 } from "@weave/client-runtime/state/thread-question-card";
 import { questionResponseKind } from "@weave/client-runtime/state/thread-question-composer";
@@ -553,7 +553,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
               {agentWithdrew ? null : question.state === "deferred" ? (
                 <>
                   <span className="text-xs text-muted-foreground">
-                    {threadQuestionSnoozeLabel(snooze?.wake, snoozeTurnsLeft)}
+                    <QuestionSnoozeLabel wake={snooze?.wake} turnsLeft={snoozeTurnsLeft} />
                   </span>
                   <HelpButton
                     help={editable ? HELP.reopen : HELP.sent}

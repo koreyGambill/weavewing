@@ -1,4 +1,3 @@
-import { threadQuestionSnoozeLabel } from "@weave/client-runtime/state/thread-question-card";
 import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -56,6 +55,7 @@ import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon
 import { keepWaitingOpenOn } from "./openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
+import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { revealAnswerInChat, revealQuestionInChat, revealTaskInChat } from "./questionReveal";
 import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
@@ -474,7 +474,9 @@ const WaitingRowLine = memo(function WaitingRowLine({
         </ThreadTitle>
         {place ? <span className="shrink-0 truncate">· {place}</span> : null}
         {setAside ? (
-          <span className="shrink-0 truncate">· {threadQuestionSnoozeLabel(row.snooze)}</span>
+          <span className="shrink-0 truncate">
+            · <QuestionSnoozeLabel wake={row.snooze} />
+          </span>
         ) : null}
       </span>
     </button>

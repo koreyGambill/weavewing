@@ -110,21 +110,32 @@ export function withCarriedNote(currentNote: string, carried: string): string {
   return currentNote.trim() === "" ? carried : `${currentNote.trimEnd()}\n\n${carried}`;
 }
 
+/** How far ahead a timed wake can be and still be named by its weekday alone. */
+const SNOOZE_WEEKDAY_ONLY_MS = 6 * 24 * 60 * 60 * 1000;
+
 /**
  * How a snoozed question comes back, for its card and the Waiting list: "Snoozed for 5 turns",
  * with "· 3 left" when `turnsLeft` is known. A deferred question with no snooze waits for the
- * user, as one snoozed until reopened does.
+ * user, as one snoozed until reopened does. A timed wake more than six days from `now` adds its
+ * date, since a bare weekday would read as this week.
  */
 export function threadQuestionSnoozeLabel(
   wake: ThreadQuestionSnoozeWake | undefined,
   turnsLeft: number | null = null,
-  formatTime: (epochMs: number) => string = (epochMs) =>
-    new Intl.DateTimeFormat(undefined, {
+  // Callers that re-render on a clock pass `now`; the rest read the time they format in.
+  // @effect-diagnostics-next-line globalDate:off
+  now = Date.now(),
+): string {
+  const formatTime = (epochMs: number) => {
+    const ahead = epochMs - now;
+    const weekdayOnly = ahead >= 0 && ahead <= SNOOZE_WEEKDAY_ONLY_MS;
+    return new Intl.DateTimeFormat(undefined, {
       weekday: "short",
+      ...(weekdayOnly ? {} : { month: "short", day: "numeric" }),
       hour: "numeric",
       minute: "2-digit",
-    }).format(epochMs),
-): string {
+    }).format(epochMs);
+  };
   switch (wake?.until) {
     case "turns":
       return `Snoozed for ${wake.turns} ${wake.turns === 1 ? "turn" : "turns"}${

@@ -1,6 +1,6 @@
 import { threadQuestionSnoozeTurnsLeft, type ThreadQuestion } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   closedQuestionOutcome,
@@ -146,6 +146,18 @@ describe("replacedQuestionNote", () => {
 });
 
 describe("threadQuestionSnoozeLabel", () => {
+  it("names the date of a timed wake that is not within the next six days", () => {
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-11T12:00:00.000Z"));
+    const month = new Intl.DateTimeFormat(undefined, { month: "short" }).format(
+      Date.parse("2026-12-15T12:00:00.000Z"),
+    );
+    const label = (at: string) => threadQuestionSnoozeLabel({ until: "time", at });
+    expect(label("2026-12-15T12:00:00.000Z")).not.toContain(month);
+    expect(label("2026-12-17T11:00:00.000Z")).not.toContain(month);
+    expect(label("2026-12-22T12:00:00.000Z")).toContain(month);
+    expect(label("2026-12-10T12:00:00.000Z")).toContain(month);
+  });
+
   it("counts down a turns snooze by the turns completed since it was set", () => {
     const snooze = {
       wake: { until: "turns" as const, turns: 5 },
