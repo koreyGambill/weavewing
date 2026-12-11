@@ -31,7 +31,13 @@ vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQueryRefresh: () => ({ refresh: () => {}, isPending: () => false }),
 }));
-// The frame loads its page from the environment; the test reads which page it was given.
+// The frame loads its page from the environment; the test reads which page it was given. The
+// "tightest" page draws at a fixed 350 px, wider than a tile, and reports that width as a page does.
+const MOCK_FRAME_HEIGHTS: Readonly<Record<string, number>> = {
+  "thread-1-rows-html": 120,
+  "thread-1-tall-html": 1200,
+};
+const WIDE_MOCK = "thread-1-tightest-html";
 vi.mock(import("../chat/HtmlRenderFrame"), () => ({
   HtmlRenderFrame: (
     props: Parameters<typeof import("../chat/HtmlRenderFrame").HtmlRenderFrame>[0],
@@ -40,8 +46,16 @@ vi.mock(import("../chat/HtmlRenderFrame"), () => ({
       data-testid="mock-frame"
       data-attachment={props.htmlRender.attachmentId}
       data-fullscreen-button={String(props.showFullscreenButton ?? true)}
-      className="h-24"
-    />
+      style={{ height: MOCK_FRAME_HEIGHTS[props.htmlRender.attachmentId] ?? 96 }}
+    >
+      {props.htmlRender.attachmentId === WIDE_MOCK ? (
+        <div
+          data-testid="wide-content"
+          ref={() => props.onContentWidth?.(350)}
+          style={{ width: 350, height: 8 }}
+        />
+      ) : null}
+    </div>
   ),
 }));
 
@@ -139,6 +153,8 @@ it("expands a tile's mock and steps through the options, picking one with Select
     expect(height).toBeGreaterThan(2 * 96);
     expect(height).toBeLessThanOrEqual(window.innerHeight * 0.65 + 2);
   });
+  // Larger than true size, it says by how much.
+  await expect.element(dialog.getByText(/^Shown at \d+%$/)).toBeVisible();
 
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(dialog.getByRole("heading", { name: /Rows/ })).toBeVisible();
@@ -152,4 +168,54 @@ it("expands a tile's mock and steps through the options, picking one with Select
 
   await userEvent.click(dialog.getByRole("button", { name: "Select this" }));
   await vi.waitFor(() => expect(chosen().at(-1)).toEqual(["tightest"]));
+});
+
+it("shows a mock at true size when it fits its tile, and shrinks only one that would be clipped", async () => {
+  await page.viewport(1280, 900);
+  await using screen = await render(
+    <ThreadQuestionCard question={visual} threadRef={threadRef} />,
+    { router: false },
+  );
+  const pictures = screen.getByTestId("tile-picture");
+  const frames = screen.getByTestId("mock-frame");
+  await vi.waitFor(() => {
+    const boxes = pictures.elements().map((picture) => picture.getBoundingClientRect());
+    expect(boxes).toHaveLength(3);
+    // The wide mock shows its right edge, shrunk to the tile, and says so.
+    expect(boxes[0]!.width).toBeLessThan(350);
+    const wide = screen.getByTestId("wide-content").element().getBoundingClientRect();
+    expect(wide.right).toBeLessThanOrEqual(boxes[0]!.right + 0.5);
+    expect(wide.width).toBeCloseTo(boxes[0]!.width, 0);
+    // A mock that fits is drawn 1:1: as wide and as tall as it lays out.
+    const pair = frames.elements()[1]!;
+    expect(pair.getBoundingClientRect().width).toBeCloseTo(boxes[1]!.width, 0);
+    expect(pair.getBoundingClientRect().height).toBe(96);
+    // Every picture is as tall as the tallest mock shown, here the 120 px one, with no band under it.
+    for (const box of boxes) expect(box.height).toBeCloseTo(120, 0);
+  });
+  const percent = Math.round((pictures.elements()[0]!.getBoundingClientRect().width / 350) * 100);
+  await expect.element(pictures.nth(0).getByText(`Shown at ${percent}%`)).toBeInTheDocument();
+  await expect.element(pictures.nth(1).getByText(/Shown at/)).not.toBeInTheDocument();
+  await expect.element(pictures.nth(2).getByText(/Shown at/)).not.toBeInTheDocument();
+});
+
+it("centres a mock in the Expand dialog when it shrinks to fit the screen's height, and says its scale", async () => {
+  await page.viewport(1280, 900);
+  const tall: ThreadQuestion = {
+    ...visual,
+    visual: { options: [{ optionId: "rows", mockAttachmentId: "thread-1-tall-html" }] },
+  };
+  await using screen = await render(<ThreadQuestionCard question={tall} threadRef={threadRef} />, {
+    router: false,
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Expand Rows" }));
+  const dialog = page.getByRole("dialog");
+  await vi.waitFor(() => {
+    const box = dialog.getByTestId("expanded-mock").element().getBoundingClientRect();
+    const mock = dialog.getByTestId("mock-frame").element().getBoundingClientRect();
+    expect(mock.width).toBeLessThan(box.width - 100);
+    expect(mock.left - box.left).toBeCloseTo(box.right - mock.right, 0);
+    const percent = Math.round((mock.width / 360) * 100);
+    expect(dialog.getByText(`Shown at ${percent}%`).query()).not.toBeNull();
+  });
 });

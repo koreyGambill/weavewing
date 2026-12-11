@@ -15,6 +15,7 @@ import {
   htmlRenderResult,
   readHtmlRenderAnswerRequest,
   readHtmlRenderContentHeight,
+  readHtmlRenderContentWidth,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
@@ -199,6 +200,7 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
+  readonly onContentWidth?: (width: number) => void;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   /** Takes the page's `weave.answer` text; only a frame that knows its thread passes it. */
@@ -313,6 +315,8 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      const width = readHtmlRenderContentWidth(event.data);
+      if (width !== undefined) props.onContentWidth?.(width);
       return;
     }
     const answer = readHtmlRenderAnswerRequest(event.data);

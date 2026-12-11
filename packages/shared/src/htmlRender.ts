@@ -249,14 +249,23 @@ const OPEN_IMAGE_METHOD = "weave/notifications/open-image";
 const ANSWER_METHOD = "weave/answer";
 
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
+  return readHtmlRenderSize(data, "height");
+}
+
+/** The page's scroll width, which exceeds its frame when it draws wider than the frame. */
+export function readHtmlRenderContentWidth(data: unknown): number | undefined {
+  return readHtmlRenderSize(data, "width");
+}
+
+function readHtmlRenderSize(data: unknown, side: "height" | "width"): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SIZE_CHANGED_METHOD) return undefined;
-  const height =
+  const size =
     typeof params === "object" && params !== null
-      ? (params as { height?: unknown }).height
+      ? (params as Record<string, unknown>)[side]
       : undefined;
-  return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
+  return typeof size === "number" && Number.isFinite(size) && size > 0 ? size : undefined;
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):

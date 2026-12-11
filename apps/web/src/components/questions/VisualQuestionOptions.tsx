@@ -27,9 +27,31 @@ import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
 
 // A mock reports its own height once loaded; this is what it takes until then.
 const MOCK_INITIAL_HEIGHT = 360;
-// Expanded, a mock lays out at about a tile's width and scales to fill the dialog, so it reads as
-// its tile does, only larger, instead of reflowing into a thin strip; a tall one shrinks to fit.
+// Expanded, a mock lays out at least this wide and scales to fill the dialog, so it reads as its
+// tile does, only larger, instead of reflowing into a thin strip; a tall one shrinks to fit.
 const EXPANDED_MOCK_LAYOUT_WIDTH = 360;
+const TILE_MOCK_MAX_HEIGHT = 144;
+
+/** A mock's height laid out, and the width its page reports drawing at. */
+interface MockSize {
+  readonly height?: number;
+  readonly width?: number;
+}
+
+/**
+ * A mock that fits its tile shows at true size, so the reader can judge what it draws; one drawn
+ * wider than the tile lays out at its own width and shrinks to fit, never clipping a side.
+ */
+function tileMockLayout(tileWidth: number, size: MockSize | undefined) {
+  const width = Math.max(tileWidth, size?.width ?? 0);
+  return { width, scale: tileWidth > 0 ? tileWidth / width : 1 };
+}
+
+/** The quiet note on a picture that is not at true size, or null when it is. */
+function mockScaleNote(scale: number) {
+  const percent = Math.round(scale * 100);
+  return percent === 100 ? null : `Shown at ${percent}%`;
+}
 const EXPANDED_MOCK_MAX_VIEWPORT_SHARE = 0.65;
 
 /**
@@ -49,6 +71,28 @@ export function VisualQuestionOptions({
 }) {
   const options = designOptions(question);
   const [expanded, setExpanded] = useState<number | null>(null);
+  // Tiles share one column width; every tile's picture is as tall as the tallest mock shown.
+  const [tileWidth, setTileWidth] = useState(0);
+  const [mockSizes, setMockSizes] = useState<Readonly<Record<string, MockSize>>>({});
+  const reportMockSize = (optionId: string, size: MockSize) =>
+    setMockSizes((sizes) => {
+      const previous = sizes[optionId];
+      const next = { ...previous, ...size };
+      return previous?.height === next.height && previous?.width === next.width
+        ? sizes
+        : { ...sizes, [optionId]: next };
+    });
+  const tallestMock = Math.max(
+    0,
+    ...options.map((option) => {
+      const size = mockSizes[option.id];
+      return (size?.height ?? 0) * tileMockLayout(tileWidth, size).scale;
+    }),
+  );
+  const pictureHeight =
+    tileWidth > 0 && tallestMock > 0
+      ? Math.min(TILE_MOCK_MAX_HEIGHT, tallestMock)
+      : TILE_MOCK_MAX_HEIGHT;
   const pick = (optionId: string) =>
     onChoose(designToggledPick(chosenOptionIds, optionId, question.multiSelect));
   const reasoned = options.filter((option) => option.cost !== null || option.why !== null);
@@ -69,6 +113,10 @@ export function VisualQuestionOptions({
             disabled={disabled}
             onPick={() => pick(option.id)}
             onExpand={() => setExpanded(index)}
+            layout={tileMockLayout(tileWidth, mockSizes[option.id])}
+            pictureHeight={pictureHeight}
+            onPictureWidth={setTileWidth}
+            onMockSize={(size) => reportMockSize(option.id, size)}
           />
         ))}
       </div>
@@ -117,10 +165,12 @@ function OptionMock({
   option,
   threadRef,
   showFullscreenButton = true,
+  onContentWidth,
 }: {
   readonly option: DesignOptionView;
   readonly threadRef: ScopedThreadRef;
   readonly showFullscreenButton?: boolean;
+  readonly onContentWidth?: (width: number) => void;
 }) {
   return option.mockAttachmentId === null ? (
     <p className="flex size-full min-h-24 items-center justify-center text-xs text-muted-foreground">
@@ -132,6 +182,7 @@ function OptionMock({
       environmentId={threadRef.environmentId}
       threadRef={threadRef}
       showFullscreenButton={showFullscreenButton}
+      onContentWidth={onContentWidth}
       htmlRender={{
         attachmentId: option.mockAttachmentId,
         title: `Mock: ${option.title}`,
@@ -167,6 +218,10 @@ function VisualOptionTile({
   disabled,
   onPick,
   onExpand,
+  layout,
+  pictureHeight,
+  onPictureWidth,
+  onMockSize,
 }: {
   readonly option: DesignOptionView;
   readonly threadRef: ScopedThreadRef;
@@ -175,7 +230,24 @@ function VisualOptionTile({
   readonly disabled: boolean;
   readonly onPick: () => void;
   readonly onExpand: () => void;
+  readonly layout: { readonly width: number; readonly scale: number };
+  readonly pictureHeight: number;
+  readonly onPictureWidth: (width: number) => void;
+  readonly onMockSize: (size: MockSize) => void;
 }) {
+  const observePicture = (box: HTMLSpanElement) => {
+    onPictureWidth(box.clientWidth);
+    return observeResize(box, ([entry]) => {
+      if (entry) onPictureWidth(entry.contentRect.width);
+    });
+  };
+  const observeMock = (box: HTMLSpanElement) => {
+    onMockSize({ height: box.offsetHeight });
+    return observeResize(box, ([entry]) => {
+      if (entry) onMockSize({ height: entry.contentRect.height });
+    });
+  };
+  const scaleNote = mockScaleNote(layout.scale);
   return (
     <div className="group/tile relative min-w-0">
       <button
@@ -192,11 +264,38 @@ function VisualOptionTile({
       >
         {/* Inert and click-through, so a click on the picture picks the tile. */}
         <span
+          ref={observePicture}
           inert
           aria-hidden
-          className="pointer-events-none block h-36 shrink-0 overflow-hidden border-b border-border bg-muted/40"
+          data-testid="tile-picture"
+          className="pointer-events-none relative block shrink-0 overflow-hidden border-b border-border bg-muted/40"
+          style={{ height: pictureHeight }}
         >
-          <OptionMock option={option} threadRef={threadRef} showFullscreenButton={false} />
+          {option.mockAttachmentId === null ? (
+            <OptionMock option={option} threadRef={threadRef} />
+          ) : (
+            <span
+              ref={observeMock}
+              className="block origin-top-left"
+              style={
+                layout.scale === 1
+                  ? undefined
+                  : { width: layout.width, transform: `scale(${layout.scale})` }
+              }
+            >
+              <OptionMock
+                option={option}
+                threadRef={threadRef}
+                showFullscreenButton={false}
+                onContentWidth={(width) => onMockSize({ width })}
+              />
+            </span>
+          )}
+          {scaleNote !== null ? (
+            <span className="absolute end-1 bottom-1 rounded-sm bg-background/80 px-1 text-3xs text-muted-foreground">
+              {scaleNote}
+            </span>
+          ) : null}
         </span>
         <span className="block min-w-0 space-y-0.5 px-2.5 pt-2 pb-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
@@ -258,6 +357,8 @@ function ExpandedOptionMock({
 }) {
   const [available, setAvailable] = useState(0);
   const [natural, setNatural] = useState(0);
+  const [contentWidth, setContentWidth] = useState(0);
+  const layoutWidth = Math.max(EXPANDED_MOCK_LAYOUT_WIDTH, contentWidth);
   const observeAvailable = (box: HTMLDivElement) => {
     setAvailable(box.clientWidth);
     return observeResize(box, ([entry]) => {
@@ -272,27 +373,36 @@ function ExpandedOptionMock({
   };
   const maxHeight = window.innerHeight * EXPANDED_MOCK_MAX_VIEWPORT_SHARE;
   const scale =
-    available > 0 && natural > 0
-      ? Math.min(available / EXPANDED_MOCK_LAYOUT_WIDTH, maxHeight / natural)
-      : 1;
+    available > 0 && natural > 0 ? Math.min(available / layoutWidth, maxHeight / natural) : 1;
+  const scaleNote = available > 0 && natural > 0 ? mockScaleNote(scale) : null;
   return (
-    <div
-      ref={observeAvailable}
-      data-testid="expanded-mock"
-      className="overflow-hidden rounded-md border border-border"
-      style={natural > 0 ? { height: natural * scale } : undefined}
-    >
+    <div>
       <div
-        ref={observeNatural}
-        className="origin-top-left"
-        style={{
-          width: EXPANDED_MOCK_LAYOUT_WIDTH,
-          transform: `scale(${scale})`,
-          marginInlineStart: Math.max(0, (available - EXPANDED_MOCK_LAYOUT_WIDTH * scale) / 2),
-        }}
+        ref={observeAvailable}
+        data-testid="expanded-mock"
+        className="overflow-hidden rounded-md border border-border"
+        style={natural > 0 ? { height: natural * scale } : undefined}
       >
-        <OptionMock option={option} threadRef={threadRef} showFullscreenButton={false} />
+        <div
+          ref={observeNatural}
+          className="origin-top-left"
+          style={{
+            width: layoutWidth,
+            transform: `scale(${scale})`,
+            marginInlineStart: Math.max(0, (available - layoutWidth * scale) / 2),
+          }}
+        >
+          <OptionMock
+            option={option}
+            threadRef={threadRef}
+            showFullscreenButton={false}
+            onContentWidth={setContentWidth}
+          />
+        </div>
       </div>
+      {scaleNote !== null ? (
+        <p className="mt-1 text-end text-xs text-muted-foreground">{scaleNote}</p>
+      ) : null}
     </div>
   );
 }
@@ -345,7 +455,7 @@ function VisualOptionDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <ExpandedOptionMock option={option} threadRef={threadRef} />
+          <ExpandedOptionMock key={option.id} option={option} threadRef={threadRef} />
           {option.cost !== null || option.why !== null ? (
             <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
               {option.cost !== null ? (

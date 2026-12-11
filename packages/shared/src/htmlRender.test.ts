@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   injectHtmlRenderBootstrap,
   readHtmlRenderAnswerRequest,
+  readHtmlRenderContentHeight,
+  readHtmlRenderContentWidth,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
 } from "./htmlRender.ts";
@@ -79,6 +81,20 @@ describe("injectHtmlRenderBootstrap", () => {
       injected.indexOf("<html><head>"),
     );
     expect(injected).toContain('<meta name="viewport" content="width=device-width');
+  });
+});
+
+describe("readHtmlRenderContentWidth", () => {
+  it("reads a size message's width beside its height, and nothing from a message without one", () => {
+    const sized = (params: object) => ({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params,
+    });
+    expect(readHtmlRenderContentWidth(sized({ height: 120, width: 412 }))).toBe(412);
+    expect(readHtmlRenderContentHeight(sized({ height: 120, width: 412 }))).toBe(120);
+    expect(readHtmlRenderContentWidth(sized({ height: 120 }))).toBeUndefined();
+    expect(readHtmlRenderContentWidth(sized({ height: 120, width: "412" }))).toBeUndefined();
   });
 });
 
