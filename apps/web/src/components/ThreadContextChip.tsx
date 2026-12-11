@@ -92,7 +92,7 @@ export function ThreadContextChip(props: {
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >
-            {props.icon === "thread" ? (
+            {props.icon === "thread" || shell ? (
               <ThreadGlyph
                 threadId={threadId}
                 seed={shell?.glyphSeed}
