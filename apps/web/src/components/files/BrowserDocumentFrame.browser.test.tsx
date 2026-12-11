@@ -50,6 +50,32 @@ describe("HtmlRenderDocument", () => {
     expect(onContentHeight).toHaveBeenCalledTimes(1);
   });
 
+  it("reports how wide a page draws, so a frame can tell one drawn past its edge", async () => {
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body><div style="width:500px;height:20px"></div></body></html>`,
+    );
+    using pageUrl = (() => {
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    })();
+    const onContentWidth = vi.fn();
+    await using _screen = await render(
+      <div style={{ width: 240 }}>
+        <HtmlRenderDocument
+          src={pageUrl.url}
+          title="Wide"
+          className="block w-full"
+          onContentWidth={onContentWidth}
+        />
+      </div>,
+    );
+    await vi.waitFor(() =>
+      expect(
+        Math.max(0, ...onContentWidth.mock.calls.map(([width]) => width)),
+      ).toBeGreaterThanOrEqual(500),
+    );
+  });
+
   it("opens a clicked image with the other images of its block in the viewer", async () => {
     const swatch = (color: string) =>
       `data:image/svg+xml,${encodeURIComponent(
