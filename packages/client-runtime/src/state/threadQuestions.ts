@@ -116,7 +116,9 @@ export function threadQuestionStatus(
       if (inComposer === "discuss") return "comment-in-composer";
       if (inComposer === "answer" && threadQuestionHasDraft(question)) return "in-composer";
       if (question.discussedInMessageId !== undefined) return "discussing";
-      return threadQuestionHasDraft(question) ? "drafted" : question.state;
+      // A snoozed question reads as snoozed; its draft waits with it.
+      if (question.state === "deferred") return "deferred";
+      return threadQuestionHasDraft(question) ? "drafted" : "open";
   }
 }
 

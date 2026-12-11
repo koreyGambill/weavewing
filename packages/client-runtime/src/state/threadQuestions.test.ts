@@ -102,7 +102,8 @@ describe("thread questions", () => {
       [question("Q1", "deferred"), undefined, "deferred"],
       [question("Q1", "open", { answer: draft([], " ") }), "answer", "open"],
       [question("Q1", "open", { answer: draft(["a"]) }), undefined, "drafted"],
-      [question("Q1", "deferred", { answer: draft([], "later") }), undefined, "drafted"],
+      // A snoozed question keeps its draft but reads as snoozed.
+      [question("Q1", "deferred", { answer: draft([], "later") }), undefined, "deferred"],
       [question("Q1", "open", { answer: draft(["a"]) }), "answer", "in-composer"],
       [question("Q1", "open", { answer: draft(["a"], "why") }), "discuss", "comment-in-composer"],
       [question("Q1", "open", { answer: draft(["a"]), sentInMessageId: sentIn }), "answer", "sent"],
@@ -453,7 +454,7 @@ describe("thread questions", () => {
         questions: [question("Q1", "deferred", { answer: draft([], " ", 4) })],
       }),
     ).toEqual([]);
-    expect(threadQuestionStatus(after, undefined)).toBe("drafted");
+    expect(threadQuestionStatus(after, undefined)).toBe("deferred");
     expect(threadQuestionStatus(after, "discuss")).toBe("comment-in-composer");
   });
 
