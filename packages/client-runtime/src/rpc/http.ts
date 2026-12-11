@@ -7,6 +7,7 @@ import {
   type EnvironmentRequestInvalidError,
   type EnvironmentResourceNotFoundError,
   type EnvironmentScopeRequiredError,
+  type EnvironmentTooManyAttemptsError,
 } from "@weave/contracts";
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as Duration from "effect/Duration";
@@ -64,6 +65,7 @@ const isRemoteEnvironmentAuthTimeoutError = Schema.is(RemoteEnvironmentAuthTimeo
 export type RemoteEnvironmentRequestError =
   | EnvironmentRequestInvalidError
   | EnvironmentAuthInvalidError
+  | EnvironmentTooManyAttemptsError
   | EnvironmentScopeRequiredError
   | EnvironmentOperationForbiddenError
   | EnvironmentResourceNotFoundError

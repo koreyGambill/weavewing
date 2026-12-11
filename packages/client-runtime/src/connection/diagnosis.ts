@@ -57,7 +57,18 @@ function rejected(located: Located, failure: ConnectionAttemptError | null) {
     : null;
 }
 
+function retryAfterSeconds(failure: ConnectionAttemptError | null): number | null {
+  return failure?._tag === "ConnectionTransientError" &&
+    failure.reason === "too-many-attempts" &&
+    failure.retryAfterMs !== undefined
+    ? Math.ceil(failure.retryAfterMs / 1_000)
+    : null;
+}
+
 function headline(host: string, located: Located, failure: ConnectionAttemptError | null): string {
+  if (located.cause === null && retryAfterSeconds(failure) !== null) {
+    return "Too many failed attempts from this device or network";
+  }
   switch (located.cause) {
     case "offline":
       return "This device is offline";
@@ -83,6 +94,12 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
 }
 
 function steps(host: string, located: Located, failure: ConnectionAttemptError | null): string[] {
+  const waitSeconds = retryAfterSeconds(failure);
+  if (located.cause === null && waitSeconds !== null) {
+    return [
+      `Try again in ${waitSeconds} seconds. ${PRODUCT_NAME} waits until then before it retries.`,
+    ];
+  }
   switch (located.cause) {
     case "offline":
       return [`Connect this device to the internet. ${PRODUCT_NAME} reconnects on its own.`];

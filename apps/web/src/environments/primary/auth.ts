@@ -202,6 +202,8 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
       return 400;
     case "EnvironmentAuthInvalidError":
       return 401;
+    case "EnvironmentTooManyAttemptsError":
+      return 429;
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return 403;
@@ -221,6 +223,10 @@ async function exchangeBootstrapCredential(credential: string): Promise<AuthBrow
         ),
       );
     } catch (error) {
+      // Its message tells the user how long to wait.
+      if (isEnvironmentHttpCommonError(error) && error._tag === "EnvironmentTooManyAttemptsError") {
+        throw error;
+      }
       if (
         isEnvironmentHttpCommonError(error) &&
         error._tag === "EnvironmentAuthInvalidError" &&

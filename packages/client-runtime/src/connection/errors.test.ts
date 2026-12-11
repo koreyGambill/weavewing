@@ -1,4 +1,4 @@
-import { EnvironmentAuthInvalidError } from "@weave/contracts";
+import { EnvironmentAuthInvalidError, EnvironmentTooManyAttemptsError } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { mapRemoteEnvironmentError } from "./errors.ts";
@@ -33,6 +33,24 @@ describe("mapRemoteEnvironmentError", () => {
         new EnvironmentAuthInvalidError({ code: "auth_invalid", reason, traceId: "trace-1" }),
       ),
     ).toMatchObject({ _tag: "ConnectionBlockedError", reason: blocked, hop: "server" });
+  });
+
+  it("retries a too-many-attempts refusal no sooner than the host asked", () => {
+    expect(
+      mapRemoteEnvironmentError(
+        new EnvironmentTooManyAttemptsError({
+          code: "too_many_attempts",
+          retryAfterSeconds: 30,
+          traceId: "trace-1",
+        }),
+      ),
+    ).toMatchObject({
+      _tag: "ConnectionTransientError",
+      reason: "too-many-attempts",
+      retryAfterMs: 30_000,
+      httpStatus: 429,
+      detail: "Too many failed attempts from this device or network. Try again in 30 seconds.",
+    });
   });
 
   it("shows an expired session as its own state, apart from failed and unsupported", () => {

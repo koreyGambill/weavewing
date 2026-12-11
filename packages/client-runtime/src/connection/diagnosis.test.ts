@@ -1,3 +1,4 @@
+import { EnvironmentTooManyAttemptsError } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { connectionDiagnosisText, presentConnectionDiagnosis } from "./diagnosis.ts";
@@ -118,6 +119,21 @@ describe("presentConnectionDiagnosis", () => {
       "Pair this device with Mac mini again, using a new pairing link or code that grants the access you need.",
       "If pairing again does not help, copy the diagnostics.",
     ]);
+  });
+
+  it("tells the user how long to wait when the host is holding off sign-in attempts", () => {
+    const failure = mapRemoteEnvironmentError(
+      new EnvironmentTooManyAttemptsError({
+        code: "too_many_attempts",
+        retryAfterSeconds: 42,
+        traceId: "trace-1",
+      }),
+    );
+    expect(diagnose(backoff(failure))).toMatchObject({
+      headline: "Too many failed attempts from this device or network",
+      steps: ["Try again in 42 seconds. Weavewing waits until then before it retries."],
+    });
+    expect(results(backoff(failure))).toEqual(["device:ok", "server:failed"]);
   });
 
   it("renders a plain-text report for bug reports", () => {

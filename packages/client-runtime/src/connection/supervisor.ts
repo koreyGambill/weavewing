@@ -1127,7 +1127,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return outcome;
   }, Effect.ensuring(keepOrClearLease));
 
-  const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
+  // Before `notBeforeMs` only a disconnect ends the wait: the host asked for no sooner retry.
+  const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number, notBeforeMs = 0) {
     yield* dropReplacement;
     // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - the sleep is the retry delay (false), not a timeout around the signal loop
     return yield* Effect.raceFirst(
@@ -1135,6 +1136,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.gen(function* () {
         for (;;) {
           const next = yield* Queue.take(signals);
+          if (
+            next._tag !== "DisconnectRequested" &&
+            (yield* Clock.currentTimeMillis) < notBeforeMs
+          ) {
+            continue;
+          }
           switch (next._tag) {
             case "Wakeup":
               return ConnectionWakeups.resetsRetryBackoff(next.reason);
@@ -1274,11 +1281,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const firstLoss = outcome.established && failureCount === 0;
       failureCount += 1;
       backoffFailures += 1;
-      const delayMs = firstLoss
-        ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-        : error.reason === "release-unpublished"
-          ? retryDelayMs(backoffFailures - 1, yield* Random.next, UNPUBLISHED_RELEASE_MAX_DELAY_MS)
-          : retryDelayMs(backoffFailures - 1, yield* Random.next);
+      const retryAfterMs =
+        error._tag === "ConnectionTransientError" ? error.retryAfterMs : undefined;
+      const delayMs = Math.max(
+        retryAfterMs ?? 0,
+        firstLoss
+          ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+          : error.reason === "release-unpublished"
+            ? retryDelayMs(
+                backoffFailures - 1,
+                yield* Random.next,
+                UNPUBLISHED_RELEASE_MAX_DELAY_MS,
+              )
+            : retryDelayMs(backoffFailures - 1, yield* Random.next),
+      );
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1296,7 +1312,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         lastFailure: latestFailure,
         retryAt: (yield* Clock.currentTimeMillis) + delayMs,
       });
-      const applicationActivated = yield* waitForRetrySignal(delayMs);
+      const applicationActivated = yield* waitForRetrySignal(
+        delayMs,
+        (yield* Clock.currentTimeMillis) + (retryAfterMs ?? 0),
+      );
       if (applicationActivated) {
         resetRetryLadder();
       }

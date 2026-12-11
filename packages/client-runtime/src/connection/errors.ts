@@ -50,6 +50,15 @@ export function mapRemoteEnvironmentError(
             traceId: error.traceId,
             hop: "server",
           });
+    case "EnvironmentTooManyAttemptsError":
+      return new ConnectionTransientError({
+        reason: "too-many-attempts",
+        detail: error.message,
+        retryAfterMs: error.retryAfterSeconds * 1_000,
+        traceId: error.traceId,
+        hop: "server",
+        httpStatus: 429,
+      });
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":
       return new ConnectionBlockedError({

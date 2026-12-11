@@ -54,6 +54,8 @@ export const ConnectionTransientReason = Schema.Literals([
   "remote-unavailable",
   // The host has no server for this build and none is published to install.
   "release-unpublished",
+  // The host is holding off sign-in attempts from this address after repeated failures.
+  "too-many-attempts",
 ]);
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 
@@ -88,6 +90,8 @@ export class ConnectionTransientError extends Schema.TaggedError<ConnectionTrans
     reason: ConnectionTransientReason,
     detail: Schema.String,
     traceId: Schema.optionalKey(Schema.String),
+    /** The host asked for no retry sooner than this. */
+    retryAfterMs: Schema.optionalKey(Schema.Number),
     ...ConnectionFailureFields,
   },
 ) {
