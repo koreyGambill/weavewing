@@ -26,7 +26,7 @@ export class AuthAttemptBackoffError extends Schema.TaggedError<AuthAttemptBacko
   { retryAfterSeconds: Schema.Number },
 ) {
   override get message(): string {
-    return `Too many failed attempts from this address; retry in ${this.retryAfterSeconds} seconds.`;
+    return `Too many failed attempts from this address; retry in ${this.retryAfterSeconds} ${this.retryAfterSeconds === 1 ? "second" : "seconds"}.`;
   }
 }
 

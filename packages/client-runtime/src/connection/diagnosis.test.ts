@@ -134,6 +134,14 @@ describe("presentConnectionDiagnosis", () => {
       steps: ["Try again in 42 seconds. Weavewing waits until then before it retries."],
     });
     expect(results(backoff(failure))).toEqual(["device:ok", "server:failed"]);
+    const oneSecond = mapRemoteEnvironmentError(
+      new EnvironmentTooManyAttemptsError({
+        code: "too_many_attempts",
+        retryAfterSeconds: 1,
+        traceId: "trace-1",
+      }),
+    );
+    expect(diagnose(backoff(oneSecond))?.steps[0]).toMatch(/^Try again in 1 second\. /);
   });
 
   it("renders a plain-text report for bug reports", () => {

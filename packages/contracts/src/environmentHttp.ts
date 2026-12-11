@@ -210,7 +210,7 @@ export class EnvironmentTooManyAttemptsError extends Schema.TaggedError<Environm
   }
 
   override get message(): string {
-    return `Too many failed attempts from this device or network. Try again in ${this.retryAfterSeconds} seconds.`;
+    return `Too many failed attempts from this device or network. Try again in ${this.retryAfterSeconds} ${this.retryAfterSeconds === 1 ? "second" : "seconds"}.`;
   }
 }
 

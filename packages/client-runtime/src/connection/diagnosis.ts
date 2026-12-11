@@ -97,7 +97,7 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
   const waitSeconds = retryAfterSeconds(failure);
   if (located.cause === null && waitSeconds !== null) {
     return [
-      `Try again in ${waitSeconds} seconds. ${PRODUCT_NAME} waits until then before it retries.`,
+      `Try again in ${waitSeconds} ${waitSeconds === 1 ? "second" : "seconds"}. ${PRODUCT_NAME} waits until then before it retries.`,
     ];
   }
   switch (located.cause) {

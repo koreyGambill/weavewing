@@ -35,6 +35,18 @@ describe("mapRemoteEnvironmentError", () => {
     ).toMatchObject({ _tag: "ConnectionBlockedError", reason: blocked, hop: "server" });
   });
 
+  it("says one second, not one seconds, in a too-many-attempts refusal", () => {
+    expect(
+      mapRemoteEnvironmentError(
+        new EnvironmentTooManyAttemptsError({
+          code: "too_many_attempts",
+          retryAfterSeconds: 1,
+          traceId: "trace-1",
+        }),
+      ).detail,
+    ).toBe("Too many failed attempts from this device or network. Try again in 1 second.");
+  });
+
   it("retries a too-many-attempts refusal no sooner than the host asked", () => {
     expect(
       mapRemoteEnvironmentError(
