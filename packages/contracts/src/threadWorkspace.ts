@@ -253,6 +253,11 @@ export const ThreadQuestion = Schema.Struct({
    * for the user to reopen it; a client that does not know it shows a deferred question.
    */
   snooze: Schema.optional(ThreadQuestionSnooze),
+  /**
+   * When it last came back from a snooze, on its own or by the user's reopen, so clients can
+   * show it where the reader is. Cleared by any other change of state.
+   */
+  wokenAt: Schema.optional(IsoDateTime),
 });
 export type ThreadQuestion = typeof ThreadQuestion.Type;
 /** A note the user sent about a question with a message, from its Discuss reference or comment. */

@@ -63,12 +63,12 @@ export const dueSnoozedQuestionIds = (
 };
 
 /** A woken question waits on the user again; it was the snooze, not the user, that reopened it. */
-export const wokenQuestion = (question: ThreadQuestion): ThreadQuestion => {
+export const wokenQuestion = (question: ThreadQuestion, now: string): ThreadQuestion => {
   const {
     snooze: _snooze,
     userChangedAt: _changed,
     discussedInMessageId: _discussed,
     ...rest
   } = question;
-  return { ...rest, state: "open" };
+  return { ...rest, state: "open", wokenAt: now };
 };

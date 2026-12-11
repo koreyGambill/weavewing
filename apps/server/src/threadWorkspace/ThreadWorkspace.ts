@@ -1963,8 +1963,14 @@ const make = Effect.gen(function* () {
       const {
         userChangedAt: _reported,
         discussedInMessageId: previous,
-        ...changed
+        wokenAt: _woken,
+        ...stateChanged
       } = input.state === "deferred" ? next : withoutSnooze(next);
+      // Reopening a snoozed question wakes it; every other change of state ends a wake.
+      const changed =
+        input.state === "open" && question.state === "deferred"
+          ? { ...stateChanged, wokenAt: now }
+          : stateChanged;
       // The agent reopening the user's answer is answering back, so the answer's message starts
       // a discussion; any other reopening, and every change of the user's own, ends one.
       // A defer keeps a discussion; an answer or withdrawal closes the question and ends it.
@@ -2014,7 +2020,8 @@ const make = Effect.gen(function* () {
     }, lock.withPermit),
     wakeSnoozedQuestions: Effect.fn("ThreadWorkspace.wakeSnoozedQuestions")(function* (threadId) {
       const current = yield* read(threadId);
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
       const runs = hasTurnSnooze(current.questions)
         ? (yield* orchestrator.getThreadRecords(threadId, ["runs"]).pipe(Effect.mapError(storage)))
             .runs
@@ -2024,7 +2031,7 @@ const make = Effect.gen(function* () {
       yield* commitQuestions(
         current,
         current.questions.map((question) =>
-          due.has(question.id) ? wokenQuestion(question) : question,
+          due.has(question.id) ? wokenQuestion(question, DateTime.formatIso(now)) : question,
         ),
       );
       return [...due];

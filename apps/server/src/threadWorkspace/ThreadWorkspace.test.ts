@@ -3196,6 +3196,34 @@ it.effect("stores a user's snooze with its note and clears it once the question 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("records when a snoozed question wakes, and drops it once it changes state again", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "A?" }] });
+    yield* TestClock.setTime(DateTime.toEpochMillis(at));
+    const reopen = (by: "user" | "agent") =>
+      h.writes
+        .questionUpdate({ threadId, id: "Q1", state: "open" }, by)
+        .pipe(Effect.map((workspace) => workspace.questions[0]!));
+    // The user's own reopen of a snoozed question is a wake, as the agent's is.
+    yield* snooze(h.writes, { until: "reopened" });
+    expect((yield* reopen("user")).wokenAt).toBe(DateTime.formatIso(at));
+    yield* snooze(h.writes, { until: "needed" });
+    expect((yield* h.service.get({ threadId })).questions[0]?.wokenAt).toBeUndefined();
+    yield* TestClock.adjust("1 minute");
+    expect((yield* reopen("agent")).wokenAt).toBe(
+      DateTime.formatIso(DateTime.add(at, { minutes: 1 })),
+    );
+    const answered = yield* h.writes.questionUpdate(
+      { threadId, id: "Q1", state: "answered", answer: { notes: "Yes" } },
+      "agent",
+    );
+    expect(answered.questions[0]?.wokenAt).toBeUndefined();
+    // Reopening an answer is not a wake.
+    expect((yield* reopen("agent")).wokenAt).toBeUndefined();
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "wakes a question snoozed for turns once that many turns completed after the snooze",
   () =>
@@ -3224,6 +3252,7 @@ it.effect(
       expect(woken?.state).toBe("open");
       expect(woken?.snooze).toBeUndefined();
       expect(woken?.userChangedAt).toBeUndefined();
+      expect(woken?.wokenAt).toBe(DateTime.formatIso(at));
       expect((yield* h.mirrored())[0]).toMatchObject({ state: "open" });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
@@ -3246,9 +3275,16 @@ it.effect("wakes a timed snooze that fell due while the server was down, and no 
     );
     yield* startWaker(h, restarted);
     expect(yield* Queue.take(changed)).toBe(threadId);
+    // The workspace was stored before either woke, so neither carries a wake time on disk.
     expect(
-      (yield* restarted.get({ threadId })).questions.map((question) => question.state),
-    ).toEqual(["open", "deferred"]);
+      (yield* restarted.get({ threadId })).questions.map(({ state, wokenAt }) => ({
+        state,
+        wokenAt,
+      })),
+    ).toEqual([
+      { state: "open", wokenAt: "1970-01-01T02:00:00.000Z" },
+      { state: "deferred", wokenAt: undefined },
+    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
