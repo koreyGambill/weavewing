@@ -12,6 +12,7 @@ import {
   SecretRef,
   ThreadId,
   TrimmedNonEmptyString,
+  TrimmedString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ScheduledTaskReviewAgent } from "./monitoring.ts";
@@ -261,10 +262,12 @@ const SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS = {
 
 export const MAX_EVENT_EVERY_TURNS = 1000;
 export const MAX_EVENT_CONTEXT_PERCENT = 99;
+export const MAX_EVENT_TOOL_NAME_LENGTH = 128;
 
 /**
- * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns` and `contextPercent`,
- * so that tool's schema stays as it was; a save without them keeps the stored settings.
+ * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns`, `contextPercent`
+ * and `unlessToolUsed`, so that tool's schema stays as it was; a save without them keeps the
+ * stored settings.
  */
 const ScheduledTaskAgentEventSchedule = Schema.Struct(ScheduledTaskEventScheduleFields).annotate(
   SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS,
@@ -283,6 +286,12 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
   ).annotate({
     description:
       "run_ended only: run when a turn ends with the thread's context usage at or above this percent, once until usage drops below it again. Omitted on save: keep the stored setting. 0: off.",
+  }),
+  unlessToolUsed: Schema.optional(
+    TrimmedString.check(Schema.isMaxLength(MAX_EVENT_TOOL_NAME_LENGTH)),
+  ).annotate({
+    description:
+      "run_ended only: skip a run when the triggering thread called this tool since the rule last fired or skipped there. Matches the bare tool name, so question_ask matches mcp__weave__question_ask. Omitted on save: keep the stored setting. Empty: off.",
   }),
 }).annotate(SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS);
 export type ScheduledTaskEventSchedule = typeof ScheduledTaskEventSchedule.Type;

@@ -184,6 +184,8 @@ export interface DraftState {
   readonly eventEveryTurns: string;
   /** Run when a turn ends with context usage crossing this percent; blank turns it off. */
   readonly eventContextPercent: string;
+  /** Skip a run when the thread called this tool since the rule last fired; blank turns it off. */
+  readonly eventUnlessToolUsed: string;
   /** Set when the automation reviews threads instead of running a turn. */
   readonly review: ReviewDraft | null;
   readonly maxRunsPerHour: string;
@@ -211,6 +213,7 @@ export const EVENT_DRAFT_DEFAULTS = {
   eventCoalesceSeconds: "",
   eventEveryTurns: "",
   eventContextPercent: "",
+  eventUnlessToolUsed: "",
 } as const;
 
 function parseWhole(value: string, minimum: number, maximum: number): number | null | undefined {
@@ -427,6 +430,7 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
             everyTurns: parseWhole(draft.eventEveryTurns, 1, MAX_EVENT_EVERY_TURNS) ?? 1,
             contextPercent:
               parseWhole(draft.eventContextPercent, 1, MAX_EVENT_CONTEXT_PERCENT) ?? 0,
+            unlessToolUsed: draft.eventUnlessToolUsed.trim(),
           }
         : {}),
     };
@@ -521,6 +525,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
           eventEveryTurns: schedule.everyTurns === undefined ? "" : String(schedule.everyTurns),
           eventContextPercent:
             schedule.contextPercent === undefined ? "" : String(schedule.contextPercent),
+          eventUnlessToolUsed: schedule.unlessToolUsed ?? "",
         }
       : EVENT_DRAFT_DEFAULTS),
     review: task.agent?.type === "review" ? reviewDraftFromAgent(task.agent) : null,

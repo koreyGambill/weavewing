@@ -115,4 +115,12 @@ describe("ScheduledTaskAgentUpsertSchedule", () => {
     expect(decodeUpsertSchedule(threshold)).toMatchObject({ contextPercent: 80 });
     expect(() => decodeUpsertSchedule({ ...threshold, contextPercent: 100 })).toThrow();
   });
+
+  it("offers agents no tool-use condition, unlike the full upsert schedule", () => {
+    const jsonSchema = (schema: Schema.Top) => JSON.stringify(Schema.toJsonSchemaDocument(schema));
+    expect(jsonSchema(ScheduledTaskAgentUpsertSchedule)).not.toContain("unlessToolUsed");
+    const reminder = { type: "event", event: "run_ended", unlessToolUsed: " question_ask " };
+    expect(decodeAgentSchedule(reminder)).not.toHaveProperty("unlessToolUsed");
+    expect(decodeUpsertSchedule(reminder)).toMatchObject({ unlessToolUsed: "question_ask" });
+  });
 });

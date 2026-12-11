@@ -280,3 +280,27 @@ it("saves an event automation that runs in the thread that triggered it", async 
     ),
   );
 });
+
+it("saves a turn-ended automation that skips runs after a tool call", async () => {
+  setup([{ ...existing, schedule: { type: "event", event: "run_ended", everyTurns: 20 } }]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+  await userEvent.fill(
+    editor().getByRole("textbox", { name: "Skip if this tool was used" }),
+    " question_ask ",
+  );
+  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await vi.waitFor(() =>
+    expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        environmentId,
+        input: expect.objectContaining({
+          schedule: expect.objectContaining({ everyTurns: 20, unlessToolUsed: "question_ask" }),
+        }),
+      },
+      undefined,
+    ),
+  );
+});

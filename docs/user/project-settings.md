@@ -169,6 +169,17 @@ with the goal, state and next step before compaction." It can't be combined with
 **Every**, and agents' scheduling tool does not offer it. Saving from mobile keeps the
 percent.
 
+To remind an agent that a tool exists without pushing it to use one, fill in **Skip if this
+tool was used** on a turn-ended task. A run is then skipped when the thread called that tool
+since the task last ran or skipped there; the tool's bare name matches any server prefix, so
+`question_ask` matches `mcp__weave__question_ask`. A skip still uses up an **Every** count
+and starts a new window, so one old call never silences the task. For example, every 20
+turns, unless `question_ask` was used, send to the thread that triggered the run: "Reminder
+only: question_ask exists for decisions that are the user's. Use it only if you have one."
+Word such prompts as a reminder, not an instruction, so the agent doesn't use the tool just
+because it was mentioned. Agents' scheduling tool and mobile don't offer this setting; saving
+from mobile keeps it.
+
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. Open an existing event task there to
 edit its filters, cooldown, and coalesce time; use web or desktop to change which

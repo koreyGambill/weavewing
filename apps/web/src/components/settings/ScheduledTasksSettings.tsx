@@ -88,6 +88,7 @@ import {
   MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
+  MAX_EVENT_TOOL_NAME_LENGTH,
   MAX_GRANT_SUBAGENTS,
   isEventDrivenWake,
   managedCapabilityDenial,
@@ -469,6 +470,22 @@ function EventTriggerFields({
           <p className="text-xs text-muted-foreground">
             Runs when a turn ends with the thread's context window at least this full, once until
             usage drops below it again. Providers that don't report a window size never trigger it.
+          </p>
+        </Field>
+      ) : null}
+      {draft.eventKind === "run_ended" ? (
+        <Field label="Skip if this tool was used" htmlFor="scheduled-task-event-unless-tool">
+          <Input
+            id="scheduled-task-event-unless-tool"
+            nativeInput
+            maxLength={MAX_EVENT_TOOL_NAME_LENGTH}
+            placeholder="question_ask"
+            value={draft.eventUnlessToolUsed}
+            onChange={(event) => update({ eventUnlessToolUsed: event.target.value })}
+          />
+          <p className="text-xs text-muted-foreground">
+            Skips a run when the thread called this tool since the rule last fired or skipped there.
+            The bare name matches any server prefix, such as mcp__weave__question_ask.
           </p>
         </Field>
       ) : null}

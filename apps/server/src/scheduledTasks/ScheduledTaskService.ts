@@ -277,21 +277,29 @@ interface WebhookDeliveryRow {
 }
 
 /**
- * A save that omits `everyTurns` or `contextPercent` keeps the stored setting, so clients that
- * predate them don't clear it; 1 turn and 0 percent mean off, which is stored as no setting at all.
+ * A save that omits `everyTurns`, `contextPercent` or `unlessToolUsed` keeps the stored setting, so
+ * clients that predate them don't clear it; 1 turn, 0 percent and an empty tool name mean off,
+ * which is stored as no setting at all.
  */
 function eventScheduleWithTurns(
   schedule: ScheduledTaskEventSchedule,
   existing: ScheduledTask["schedule"] | undefined,
 ): ScheduledTaskEventSchedule {
-  const { everyTurns: requestedTurns, contextPercent: requestedPercent, ...rest } = schedule;
+  const {
+    everyTurns: requestedTurns,
+    contextPercent: requestedPercent,
+    unlessToolUsed: requestedTool,
+    ...rest
+  } = schedule;
   const stored = existing?.type === "event" && existing.event === schedule.event ? existing : null;
   const everyTurns = requestedTurns ?? stored?.everyTurns;
   const contextPercent = requestedPercent ?? stored?.contextPercent;
+  const unlessToolUsed = requestedTool ?? stored?.unlessToolUsed;
   return {
     ...rest,
     ...(everyTurns === undefined || everyTurns <= 1 ? {} : { everyTurns }),
     ...(contextPercent === undefined || contextPercent <= 0 ? {} : { contextPercent }),
+    ...(unlessToolUsed === undefined || unlessToolUsed === "" ? {} : { unlessToolUsed }),
   };
 }
 
@@ -2573,6 +2581,15 @@ export const layer = Layer.effect(
             taskId: id,
           });
         }
+      }
+      if (
+        schedule.type === "event" &&
+        schedule.unlessToolUsed !== undefined &&
+        schedule.event !== "run_ended"
+      ) {
+        return yield* taskError("Only a turn-ended trigger can skip runs after a tool call.", {
+          taskId: id,
+        });
       }
       if (schedule.type === "interval" && schedule.wakeWhen !== undefined) {
         if (

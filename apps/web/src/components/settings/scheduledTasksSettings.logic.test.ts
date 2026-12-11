@@ -287,7 +287,12 @@ describe("event scheduled tasks", () => {
     } as const;
     const draft = taskToDraft({ ...legacyTask, schedule });
     expect(draft.scheduleMode).toBe("event");
-    expect(scheduleFromDraft(draft)).toEqual({ ...schedule, everyTurns: 1, contextPercent: 0 });
+    expect(scheduleFromDraft(draft)).toEqual({
+      ...schedule,
+      everyTurns: 1,
+      contextPercent: 0,
+      unlessToolUsed: "",
+    });
     expect(
       scheduleFromDraft({
         ...draft,
@@ -301,6 +306,7 @@ describe("event scheduled tasks", () => {
       cooldownSeconds: 600,
       everyTurns: 1,
       contextPercent: 0,
+      unlessToolUsed: "",
     });
     const projectIds = [ProjectId.make("project:other"), legacyTask.projectId];
     expect(scheduleFromDraft({ ...draft, eventProjectIds: [] })).toBeNull();
@@ -309,6 +315,7 @@ describe("event scheduled tasks", () => {
       ...selected,
       everyTurns: 1,
       contextPercent: 0,
+      unlessToolUsed: "",
     });
     expect(scheduleFromDraft({ ...draft, eventCoalesceSeconds: "3601" })).toBeNull();
   });

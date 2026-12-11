@@ -8,6 +8,7 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@weave/contracts";
+import { resolveWeaveMcpToolId } from "@weave/shared/weaveMcpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -193,6 +194,34 @@ const loadContextUsage = Effect.fn("ScheduledTaskEventTriggers.loadContextUsage"
   return { current: usagePercent(current), previous: usagePercent(previous) };
 });
 
+const bareToolName = (name: string) => (name.split(/__|[./:]/).at(-1) ?? name).toLowerCase();
+
+/**
+ * Whether a recorded tool name is the configured one. Providers prefix MCP tools differently
+ * (`mcp__weave__question_ask`, `weave.question_ask`), so the bare name after the last server
+ * separator counts, and Weave's own tools also match through their known aliases.
+ */
+function toolNameMatches(recorded: string, configured: string): boolean {
+  if (bareToolName(recorded) === bareToolName(configured)) return true;
+  const weaveTool = resolveWeaveMcpToolId(recorded);
+  return weaveTool !== null && weaveTool === resolveWeaveMcpToolId(configured);
+}
+
+/** Whether the thread called the tool after `since`, or ever when `since` is null. */
+const toolUsedSince = Effect.fn("ScheduledTaskEventTriggers.toolUsedSince")(function* (
+  threadId: ThreadId,
+  since: string | null,
+  toolName: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ name: string | null }>`
+    SELECT DISTINCT json_extract(payload_json, '$.toolName') AS name
+    FROM orchestration_v2_projection_turn_items
+    WHERE thread_id = ${threadId} AND type = 'dynamic_tool'
+      AND (${since} IS NULL OR updated_at > ${since})`;
+  return rows.some((row) => row.name !== null && toolNameMatches(row.name, toolName));
+});
+
 /**
  * Drops a task's idle subject rows once both their last fire and last counted turn are older than
  * the retention window. The later of the two counts, so a recent turn's dedupe survives an old fire.
@@ -309,6 +338,22 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
             yield* pruneSubjects(task, nowIso);
             return true;
           }
+        }
+        const toolName = task.schedule.unlessToolUsed;
+        if (
+          toolName !== undefined &&
+          fact.threadId !== null &&
+          (yield* toolUsedSince(fact.threadId, row?.last_fired_at ?? null, toolName))
+        ) {
+          // A skip restarts the window as a fire would, so one old call can't silence the rule.
+          yield* sql`INSERT INTO scheduled_task_event_subjects
+              (task_id, subject, last_event_key, last_event_at, last_fired_at)
+            VALUES (${task.id}, ${fact.subject}, ${fact.key}, ${nowIso}, ${nowIso})
+            ON CONFLICT (task_id, subject) DO UPDATE SET
+              last_event_key = excluded.last_event_key, last_event_at = excluded.last_event_at,
+              last_fired_at = excluded.last_fired_at`;
+          yield* pruneSubjects(task, nowIso);
+          return true;
         }
         const coalesceDue = isoAfter(nowIso, (task.schedule.coalesceSeconds ?? 0) * 1_000);
         const cooldownDue =

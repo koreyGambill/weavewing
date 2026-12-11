@@ -1391,3 +1391,117 @@ it.effect("only an event trigger can run in the triggering thread", () =>
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+const recordToolCall = (threadId: string, toolName: string, at = "1970-01-01T00:00:00.000Z") =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal,
+      type, status, updated_at, payload_json)
+      VALUES (${`item:${threadId}:${toolName}:${at}`}, ${threadId}, 1, 'dynamic_tool', 'completed',
+        ${at}, ${JSON.stringify({ toolName })})`;
+  });
+
+const remindersFor = (f: Fixture) =>
+  Ref.get(f.launches).pipe(
+    Effect.map((prompts) => prompts.filter((prompt) => prompt.includes("on thread thread:a."))),
+  );
+
+it.effect("a tool reminder fires when the thread did not call the tool", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* recordToolCall("thread:a", "mcp__weave__thread_record_add");
+    yield* withService(f, (service, queued, counted) =>
+      Effect.gen(function* () {
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            schedule: { ...everyTurns(2), threadIds: ["thread:a"], unlessToolUsed: "question_ask" },
+          }),
+        );
+        yield* endRunWithUsage(f, "thread:a", 1, null);
+        yield* counted(1);
+        yield* endRunWithUsage(f, "thread:a", 2, null);
+        yield* queued("thread:a", "run:run:thread:a:2");
+        yield* f.tick;
+        expect(yield* remindersFor(f)).toHaveLength(1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a tool reminder skips a window where the tool was called, then checks the next one",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* insertThread("thread:a");
+      yield* insertThread("thread:marker");
+      yield* withService(f, (service, queued, counted) =>
+        Effect.gen(function* () {
+          yield* service.upsert(
+            yield* decode({
+              ...input,
+              schedule: {
+                ...everyTurns(2),
+                threadIds: ["thread:a"],
+                unlessToolUsed: "question_ask",
+              },
+            }),
+          );
+          yield* service.upsert(yield* markerTask);
+          let markers = 0;
+          // Turn ends are handled in order, so a queued marker turn means earlier ones were handled.
+          const settleTurns = Effect.gen(function* () {
+            markers += 1;
+            yield* endRunWithUsage(f, "thread:marker", markers, null);
+            yield* queued("thread:marker", `run:run:thread:marker:${markers}`);
+            yield* f.tick;
+          });
+          // The provider records the call under its MCP server prefix.
+          yield* recordToolCall("thread:a", "mcp__weave__question_ask");
+          yield* endRunWithUsage(f, "thread:a", 1, null);
+          yield* counted(1);
+          yield* endRunWithUsage(f, "thread:a", 2, null);
+          yield* counted(0);
+          yield* settleTurns;
+          expect(yield* remindersFor(f)).toHaveLength(0);
+          // The skip consumed the count and restarted the window; the next two turns have no call.
+          yield* TestClock.adjust("1 minute");
+          yield* endRunWithUsage(f, "thread:a", 3, null);
+          yield* counted(1);
+          yield* endRunWithUsage(f, "thread:a", 4, null);
+          yield* queued("thread:a", "run:run:thread:a:4");
+          yield* f.tick;
+          expect(yield* remindersFor(f)).toHaveLength(1);
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a tool reminder keeps its tool when an older client saves it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const schedule = { type: "event", event: "run_ended", unlessToolUsed: "question_ask" };
+        const { task } = yield* service.upsert(yield* decode({ ...input, schedule }));
+        const resave = (next: object) =>
+          decode({ ...input, id: task.id, schedule: next }).pipe(
+            Effect.flatMap(service.upsert),
+            Effect.map((saved) => saved.task.schedule),
+          );
+        expect(yield* resave({ type: "event", event: "run_ended" })).toMatchObject({
+          unlessToolUsed: "question_ask",
+        });
+        expect(yield* resave({ ...schedule, unlessToolUsed: " " })).not.toHaveProperty(
+          "unlessToolUsed",
+        );
+        const error = yield* service
+          .upsert(yield* decode({ ...input, schedule: { ...schedule, event: "thread_created" } }))
+          .pipe(Effect.flip);
+        expect(error.message).toBe("Only a turn-ended trigger can skip runs after a tool call.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
