@@ -181,23 +181,63 @@ describe("DesktopServerExposure", () => {
     );
   });
 
-  it.effect("falls back to local-only without losing the requested network preference", () =>
+  it.effect(
+    "binds every interface when network access starts offline and advertises the network once it appears",
+    () => {
+      const networkInterfaces: Record<
+        string,
+        readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
+      > = {};
+
+      return withHarness(
+        networkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
+          yield* settings.setServerExposureMode("network-accessible");
+
+          const state = yield* serverExposure.configureFromSettings({ port: 4173 });
+          assert.equal(state.mode, "network-accessible");
+          assert.equal(state.endpointUrl, null);
+          const backendConfig = yield* serverExposure.backendConfig;
+          assert.equal(backendConfig.bindHost, "0.0.0.0");
+          assert.equal(backendConfig.httpBaseUrl.href, "http://127.0.0.1:4173/");
+
+          networkInterfaces.en0 = [{ address: "192.168.1.20", family: "IPv4", internal: false }];
+
+          assert.equal((yield* serverExposure.getState).endpointUrl, "http://192.168.1.20:4173");
+          assert.deepEqual(
+            (yield* serverExposure.getAdvertisedEndpoints).map((endpoint) => endpoint.httpBaseUrl),
+            ["http://127.0.0.1:4173/", "http://192.168.1.20:4173/"],
+          );
+          assert.equal((yield* serverExposure.backendConfig).bindHost, "0.0.0.0");
+        }),
+      );
+    },
+  );
+
+  it.effect("keeps the loopback binding when network access was never enabled", () =>
+    withHarness(
+      lanNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const state = yield* serverExposure.configureFromSettings({ port: 4173 });
+        assert.equal(state.mode, "local-only");
+        assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
+      }),
+    ),
+  );
+
+  it.effect("refuses to turn on network access while this computer has no network address", () =>
     withHarness(
       emptyNetworkInterfaces,
       Effect.gen(function* () {
         const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-
-        yield* settings.setServerExposureMode("network-accessible");
-
-        const state = yield* serverExposure.configureFromSettings({ port: 4173 });
-        assert.equal(state.mode, "local-only");
-        assert.equal(state.endpointUrl, null);
-        assert.equal((yield* settings.get).serverExposureMode, "network-accessible");
-
-        const backendConfig = yield* serverExposure.backendConfig;
-        assert.equal(backendConfig.bindHost, "127.0.0.1");
-        assert.equal(backendConfig.httpBaseUrl.href, "http://127.0.0.1:4173/");
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+        const error = yield* Effect.flip(serverExposure.setMode("network-accessible"));
+        assert.equal(error._tag, "DesktopServerExposureNoNetworkAddressError");
+        assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
       }),
     ),
   );

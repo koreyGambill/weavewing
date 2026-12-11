@@ -291,7 +291,6 @@ export class DesktopServerExposure extends Context.Service<
 >()("@weave/desktop/backend/DesktopServerExposure") {}
 
 interface RuntimeState {
-  readonly requestedMode: DesktopServerExposureMode;
   readonly mode: DesktopServerExposureMode;
   readonly port: number;
   readonly bindHost: string;
@@ -306,12 +305,11 @@ interface RuntimeState {
 
 interface ResolvedRuntimeState {
   readonly state: RuntimeState;
-  readonly unavailable: boolean;
+  readonly noNetworkAddress: boolean;
 }
 
 const initialRuntimeState = (): RuntimeState =>
   runtimeStateFromResolvedExposure({
-    requestedMode: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.serverExposureMode,
     settings: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
     exposure: resolveDesktopServerExposure({
       mode: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.serverExposureMode,
@@ -347,13 +345,11 @@ const toResolvedExposure = (state: RuntimeState): ResolvedDesktopServerExposure 
 });
 
 function runtimeStateFromResolvedExposure(input: {
-  readonly requestedMode: DesktopServerExposureMode;
   readonly settings: DesktopAppSettings.DesktopSettings;
   readonly exposure: ResolvedDesktopServerExposure;
   readonly port: number;
 }): RuntimeState {
   return {
-    requestedMode: input.requestedMode,
     mode: input.exposure.mode,
     port: input.port,
     bindHost: input.exposure.bindHost,
@@ -367,6 +363,9 @@ function runtimeStateFromResolvedExposure(input: {
   };
 }
 
+// Network access binds every interface even before any address is worth advertising, so a
+// network that appears after launch is reachable without a restart. `noNetworkAddress` only
+// lets an explicit change report that nothing can reach this computer yet.
 function resolveRuntimeState(input: {
   readonly requestedMode: DesktopServerExposureMode;
   readonly settings: DesktopAppSettings.DesktopSettings;
@@ -375,38 +374,29 @@ function resolveRuntimeState(input: {
   readonly advertisedHostOverride: Option.Option<string>;
 }): ResolvedRuntimeState {
   const advertisedHostOverride = Option.getOrUndefined(input.advertisedHostOverride);
-  const requestedExposure = resolveDesktopServerExposure({
+  const exposure = resolveDesktopServerExposure({
     mode: input.requestedMode,
     port: input.port,
     networkInterfaces: input.networkInterfaces,
     ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
   });
-  const unavailable =
+  const noNetworkAddress =
     input.requestedMode === "network-accessible" &&
-    requestedExposure.endpointUrl === null &&
+    exposure.endpointUrl === null &&
     !Object.values(input.networkInterfaces).some((addresses) =>
       addresses?.some(
         (address) =>
           !address.internal && address.family === "IPv4" && isTailscaleIpv4Address(address.address),
       ),
     );
-  const exposure = unavailable
-    ? resolveDesktopServerExposure({
-        mode: "local-only",
-        port: input.port,
-        networkInterfaces: input.networkInterfaces,
-        ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
-      })
-    : requestedExposure;
 
   return {
     state: runtimeStateFromResolvedExposure({
-      requestedMode: input.requestedMode,
       settings: input.settings,
       exposure,
       port: input.port,
     }),
-    unavailable,
+    noNetworkAddress,
   };
 }
 
@@ -547,7 +537,7 @@ export const make = Effect.gen(function* () {
       advertisedHostOverride: config.desktopLanHostOverride,
     });
 
-    if (resolved.unavailable) {
+    if (resolved.noNetworkAddress) {
       return yield* new DesktopServerExposureNoNetworkAddressError({ port: previous.port });
     }
 
