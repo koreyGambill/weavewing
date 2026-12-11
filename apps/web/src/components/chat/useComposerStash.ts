@@ -14,6 +14,7 @@ import {
   composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
+  composerQuestionNoteImageIds,
   composerTargetKey,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
@@ -147,6 +148,9 @@ export function useComposerStash(input: {
     (store) => store.clearComposerPromptAndImages,
   );
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
+  const setComposerDraftArtifactAnswers = useComposerDraftStore(
+    (store) => store.setArtifactAnswers,
+  );
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
@@ -235,6 +239,10 @@ export function useComposerStash(input: {
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
+    // Setting the chips again brings back the images their question notes mark.
+    const restoredAnswers = getComposerDraft(composerDraftTarget)?.artifactAnswers ?? [];
+    if (entry.records?.some((record) => record.kind === "artifact-answer"))
+      setComposerDraftArtifactAnswers(composerDraftTarget, restoredAnswers);
     // A reply only makes sense in the thread that holds the response, and one already pending wins.
     const stashedReply = entry.records?.find(isResponseContextRecord);
     if (
@@ -497,13 +505,17 @@ export function useComposerStash(input: {
       promptRef.current.trimEnd().length;
     const prompt = endsWithChip ? `${trimmedPrompt} ` : trimmedPrompt;
     const attachmentDraft = readAttachmentDraft();
-    const images = [...attachmentDraft.images];
+    // A question chip's note images stay with its question and come back with the chip.
+    const questionNoteImageIds = composerQuestionNoteImageIds(composerDraftTarget);
+    const images = attachmentDraft.images.filter((image) => !questionNoteImageIds.has(image.id));
+    const artifactAnswers = getComposerDraft(composerDraftTarget)?.artifactAnswers ?? [];
     const files = [...attachmentDraft.files];
     const stashedRecords: ComposerContextRecord[] = [
       ...(replyTo ? [replyTo] : []),
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
       ...(getComposerDraft(composerDraftTarget)?.pageAnswers ?? []),
+      ...artifactAnswers,
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -614,6 +626,7 @@ export function useComposerStash(input: {
       }
 
       promptRef.current = "";
+      if (artifactAnswers.length > 0) setComposerDraftArtifactAnswers(stashTarget, []);
       clearComposerDraftPromptAndImages(stashTarget);
       clearComposerDraftTerminalContexts(stashTarget);
       setComposerDraftThreadContexts(stashTarget, []);

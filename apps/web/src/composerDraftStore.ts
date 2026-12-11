@@ -1924,6 +1924,22 @@ function planQuestionNoteImages(
   return { leaving, arriving };
 }
 
+/** The composer's images its question chips bring from their notes; their questions hold them. */
+export function composerQuestionNoteImageIds(target: ComposerThreadTarget): ReadonlySet<string> {
+  const state = composerDraftStore.getState();
+  const threadKey = resolveComposerDraftKey(state, target);
+  if (!threadKey) return new Set();
+  const draft = state.draftsByThreadKey[threadKey];
+  const threadRef = scopedThreadRefOfDraft(state, target, threadKey);
+  if (!draft || threadRef === null) return new Set();
+  return new Set(
+    draft.artifactAnswers
+      .filter(isThreadQuestionRecord)
+      .flatMap((record) => heldQuestionNoteImages(state, threadRef, record.questionId))
+      .map((image) => image.id),
+  );
+}
+
 /**
  * The thread composer's attachment count once its question chips become `records`, counting the
  * images those chips bring and take away.
