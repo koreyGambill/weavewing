@@ -20,7 +20,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { TrackerLink, TrackerLinks } from "./GoalRows";
+import { TrackerLink } from "./GoalRows";
 import { InitiativeBlock } from "./InitiativeBlock";
 import { useGoalMutation } from "./state";
 
@@ -61,13 +61,14 @@ export function InitiativeTrackerLinks({
         )
       }
     >
-      {mutation.allowed ? (
-        <ul className="space-y-1">
-          {trackerLinks.map((link) => (
-            <li key={link.id} className="flex items-center gap-2">
-              <span className="text-xs">
-                <TrackerLink link={link} />
-              </span>
+      <ul className="space-y-1">
+        {trackerLinks.map((link) => (
+          <li key={link.id} className="flex min-h-6 items-center gap-2">
+            <span className="flex min-w-0 items-baseline gap-1.5 text-xs">
+              <span className="truncate text-muted-foreground">{link.tracker}</span>
+              <TrackerLink link={link} />
+            </span>
+            {mutation.allowed ? (
               <Button
                 size="xs"
                 variant="ghost-muted"
@@ -83,12 +84,10 @@ export function InitiativeTrackerLinks({
               >
                 Remove
               </Button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <TrackerLinks links={trackerLinks} />
-      )}
+            ) : null}
+          </li>
+        ))}
+      </ul>
       {mutation.error && <p role="alert">{mutation.error}</p>}
       {adding && mutation.allowed && (
         <TrackerLinkEditor

@@ -47,7 +47,7 @@ export function TrackerLink({ link }: { link: GroupTrackerLink }) {
   );
 }
 
-export function TrackerLinks({ links }: { links: readonly GroupTrackerLink[] }) {
+function TrackerLinks({ links }: { links: readonly GroupTrackerLink[] }) {
   return (
     links.length > 0 && (
       <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
