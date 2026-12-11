@@ -856,11 +856,20 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
           "weave__thread_send",
         ],
       },
+      onRequestMcpServers: ["fixture-docs"],
+      mcpServers: { weave: { type: "http", url: "http://127.0.0.1/mcp" } },
     });
     assert.deepEqual(options.disallowedTools, [
       "mcp__fixture-notes",
       "mcp__claude_ai_Fixture_Board",
+      "mcp__fixture-docs",
     ]);
+    // Servers on request are left out like omitted ones, and the agent is told it can ask.
+    const { systemPrompt } = options;
+    assert.include(
+      typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "",
+      ClaudeAdapterV2.onRequestMcpServerInstructions(["fixture-docs"]),
+    );
   });
 
   it.each([

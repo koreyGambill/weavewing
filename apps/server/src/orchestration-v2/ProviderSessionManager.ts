@@ -2,8 +2,10 @@ import { AgentScope } from "@weave/shared/AgentScope";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
+  claudeOnRequestMcpServerDefaults,
   isOrchestrationV2WorkActive,
   ModelSelection,
+  onRequestMcpServerNames,
   type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
@@ -517,14 +519,30 @@ export const layerWithOptions = (
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
-                  tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                  tools: resolveAgentTools(
+                    settings,
+                    thread.projectId,
+                    thread.toolOverrides,
+                    onRequestMcpServerNames(
+                      claudeOnRequestMcpServerDefaults(settings, thread.providerInstanceId),
+                      thread.toolOverrides,
+                    ),
+                  ),
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
-              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              tools: resolveAgentTools(
+                settings,
+                thread.projectId,
+                thread.toolOverrides,
+                onRequestMcpServerNames(
+                  claudeOnRequestMcpServerDefaults(settings, thread.providerInstanceId),
+                  thread.toolOverrides,
+                ),
+              ),
             };
           }).pipe(
             Effect.catch((cause) => {
@@ -668,6 +686,8 @@ export const layerWithOptions = (
                 );
                 if (contextRewind === "tool_calls") capabilities.add("context-rewind");
                 if (contextRewind === "turn") capabilities.add("context-rewind-turn");
+                const onRequestServers = (tools.onRequestMcpServers?.length ?? 0) > 0;
+                if (onRequestServers) capabilities.add("mcp-on-request");
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -694,6 +714,7 @@ export const layerWithOptions = (
                       (contextRewind === "tool_calls") &&
                     resolved.capabilities.has("context-rewind-turn") ===
                       (contextRewind === "turn") &&
+                    resolved.capabilities.has("mcp-on-request") === onRequestServers &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {

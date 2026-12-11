@@ -28,6 +28,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ThreadMcpServers from "./ThreadMcpServers.ts";
+import * as McpServerRequests from "./McpServerRequests.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -480,9 +481,20 @@ const layerThreadMcpServersProvided = ThreadMcpServers.layer.pipe(
   ),
 );
 
+const layerMcpServerRequestsProvided = McpServerRequests.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerOrchestratorProvided,
+      layerThreadManagementProvided,
+      layerThreadMcpServersProvided,
+    ),
+  ),
+);
+
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
   layerThreadMcpServersProvided,
+  layerMcpServerRequestsProvided,
   layerAutomationLimitsProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,

@@ -113,6 +113,19 @@ The popover also lists the MCP servers the thread's session can load, read when 
 marks the ones the current session has not loaded. Switching a server off keeps its tools out of
 the model's context; the server may still connect. Weavewing's own server always stays in.
 
+**On request**, beside each server, also keeps its tools out, but tells the agent the server's
+name and lets it ask for the server when a task needs it. When it asks, Weavewing switches the
+server on for this thread once the agent's turn ends, restarts the session with it, and resumes
+the agent in a new turn. The timeline notes "Enabled datadog for this thread at the agent's
+request", and the Tools control then shows the server on. The agent cannot switch on a server you
+switched off. **MCP servers on request** in the Claude provider settings names servers and
+connectors that new threads start with on request; a thread's own choices replace that list.
+The agent sees only names, so a connector it should ask for needs its exact name there, such as
+`claude.ai Linear`. On request needs Weavewing's MCP server in the session; a thread without it
+just leaves those servers out. Asking for a connector while the connectors are off turns them on
+for that connector alone. The mobile app shows which servers are on request and can switch them
+on or off, but sets nothing on request.
+
 The claude.ai connectors form a group with one switch. Its description says what is on, such
 as "All 4 connectors on" or "2 of 4 connectors on", and whether that follows the provider setting
 or is set for this thread. Switching the group to match the provider setting goes back to following

@@ -126,6 +126,7 @@ const claude = ProviderInstanceId.make("claudeAgent");
 const provider = {
   omittedBuiltinTools: ["Task", "ScheduleWakeup"],
   claudeAiConnectors: "off",
+  onRequestMcpServers: "",
 } as const;
 
 function thread(id: string, overrides: Partial<ThreadToolsThread> = {}): ThreadToolsThread {

@@ -77,6 +77,7 @@ const provider = {
     "ReportFindings",
   ],
   claudeAiConnectors: "off",
+  onRequestMcpServers: "",
 } as const;
 const idleThread: ComposerToolsThread = {
   id: ThreadId.make("thread-test"),
@@ -169,6 +170,7 @@ it("saves and closes, with no pending state, and reads all on when nothing is le
   await using screen = await renderControl(idleThread, {
     omittedBuiltinTools: [],
     claudeAiConnectors: "on",
+    onRequestMcpServers: "",
   });
   using toast = vi.spyOn(toastManager, "add");
   await userEvent.click(screen.getByRole("button", { name: /Tools all on/ }));

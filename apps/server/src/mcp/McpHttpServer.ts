@@ -97,6 +97,8 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as ContextRewindHandlers from "./toolkits/contextRewind/handlers.ts";
+import * as McpServerRequestHandlers from "./toolkits/mcpServers/handlers.ts";
+import { McpServerRequestToolkit } from "./toolkits/mcpServers/tools.ts";
 import { ContextRewindToolkit, ContextRewindTurnToolkit } from "./toolkits/contextRewind/tools.ts";
 import * as QuestionHandlers from "./toolkits/questions/handlers.ts";
 import { QuestionToolkit } from "./toolkits/questions/tools.ts";
@@ -1427,6 +1429,20 @@ export const layerContextRewindToolkit = toolkitLayer(
 ).pipe(Layer.provide(contextRewindVisible.layer));
 
 // Untraced: it runs on every list request.
+const mcpOnRequestVisible = McpServer.visibility(
+  Effect.fnUntraced(function* () {
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    return Option.isSome(scope) && scope.value.capabilities.has("mcp-on-request");
+  }),
+);
+
+const layerMcpServerRequestToolkit = toolkitLayer(
+  McpServerRequestToolkit,
+  McpServerRequestHandlers.layer,
+  withEndTurnResults(McpServer.registerToolkit(decodeAsAdvertised(McpServerRequestToolkit))),
+).pipe(Layer.provide(mcpOnRequestVisible.layer));
+
+// Untraced: it runs on every list request.
 const contextRewindTurnVisible = McpServer.visibility(
   Effect.fnUntraced(function* () {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -1548,6 +1564,7 @@ export const layerTools = Layer.mergeAll(
   layerAnswerToolkit,
   layerGuideToolkit,
   layerContextRewindToolkit,
+  layerMcpServerRequestToolkit,
   layerContextRewindTurnToolkit,
   layerMessageToolkit,
   legacyToolAliasesUnlisted,

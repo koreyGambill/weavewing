@@ -117,6 +117,8 @@ import {
   ClaudeSettings,
   type ThreadToolOverrides,
   WEAVE_MCP_SERVER_NAME,
+  onRequestMcpServerNames,
+  parseMcpServerNameList,
   CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
@@ -2369,6 +2371,13 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
 
+/** Names the servers left out of the session and how to ask for one. */
+export function onRequestMcpServerInstructions(servers: ReadonlyArray<string>): string {
+  return `### MCP servers on request
+
+These MCP servers are left out of this session to save context: ${servers.join(", ")}. When the user's task needs one, call \`enable_mcp_server\` with its name and end your turn; Weave restarts this session with the server and resumes you. Do not enable one the task does not need.`;
+}
+
 // Native subagents start from their task, not this session's system prompt.
 const subagentDeviceInstructions: HookCallback = () =>
   Promise.resolve({
@@ -2412,9 +2421,11 @@ interface ClaudeWeaveAppendInput {
   readonly hasWeaveMcp: boolean;
   readonly deviceTools: boolean;
   readonly questionTools?: boolean;
+  readonly onRequestMcpServers?: ReadonlyArray<string>;
 }
 
 function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
+  const onRequest = input.onRequestMcpServers ?? [];
   return (
     buildRuntimeInstructions({ harness: "Claude Code" }) +
     (input.hasWeaveMcp
@@ -2424,7 +2435,8 @@ function claudeWeaveAppend(input: ClaudeWeaveAppendInput): string {
         (input.deviceTools ? `\n${WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : "") +
         (input.questionTools
           ? `\n${WEAVE_QUESTION_TOOL_INSTRUCTIONS}\n\n${WEAVE_TRACKED_ANSWER_INSTRUCTIONS}\n`
-          : "")
+          : "") +
+        (onRequest.length === 0 ? "" : `\n${onRequestMcpServerInstructions(onRequest)}\n`)
       : "")
   );
 }
@@ -2543,6 +2555,11 @@ export function makeClaudeQueryOptions(input: {
   readonly toolSearchOverride?: "true";
   /** The thread's own tool overrides, applied on top of `settings`. */
   readonly toolOverrides?: ThreadToolOverrides;
+  /**
+   * Servers on request that the thread's Weave MCP session resolved, which adds managed servers
+   * to those `settings` and `toolOverrides` name. The append lists these.
+   */
+  readonly onRequestMcpServers?: ReadonlyArray<string>;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2648,8 +2665,17 @@ export function makeClaudeQueryOptions(input: {
           return needs === undefined || (needs === "question-tools" ? questionTools : hasWeaveMcp);
         })
         .flatMap((tool) => (tool === "Task" ? CLAUDE_NATIVE_SUBAGENT_TOOLS : [tool])),
-      // A server-level rule, `mcp__<server>`, removes every tool the server offers.
-      ...(input.toolOverrides?.omittedMcpServers ?? []).flatMap((server) => {
+      // A server-level rule, `mcp__<server>`, removes every tool the server offers. A server on
+      // request is left out the same way until the agent asks for it, even in a session without
+      // Weave's MCP server, where the agent cannot ask.
+      ...[
+        ...(input.toolOverrides?.omittedMcpServers ?? []),
+        ...(input.onRequestMcpServers ?? []),
+        ...onRequestMcpServerNames(
+          parseMcpServerNameList(input.settings?.onRequestMcpServers ?? ""),
+          input.toolOverrides,
+        ),
+      ].flatMap((server) => {
         const rule = claudeMcpServerRule(server);
         if (input.mcpServers && Object.hasOwn(input.mcpServers, server)) return [];
         return rule === undefined || rule === claudeMcpServerRule(WEAVE_MCP_SERVER_NAME)
@@ -2714,6 +2740,9 @@ export function makeClaudeQueryOptions(input: {
         hasWeaveMcp: input.mcpServers?.["weave"] !== undefined,
         deviceTools: deviceInstructions,
         questionTools,
+        ...(input.onRequestMcpServers === undefined
+          ? {}
+          : { onRequestMcpServers: input.onRequestMcpServers }),
         launchAppend: launchAppendSystemPrompt,
       }),
     },
@@ -13604,6 +13633,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(turnInput.appThread.toolOverrides === undefined
               ? {}
               : { toolOverrides: turnInput.appThread.toolOverrides }),
+            ...(mcpSession?.tools?.onRequestMcpServers === undefined
+              ? {}
+              : { onRequestMcpServers: mcpSession.tools.onRequestMcpServers }),
           });
           const systemPrompt = queryOptions.systemPrompt;
           const append =
@@ -13618,6 +13650,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             hasWeaveMcp,
             deviceTools: hasWeaveMcp && mcpSession?.capabilities?.has("device") === true,
             questionTools: hasWeaveMcp && mcpSession?.capabilities?.has("questions") === true,
+            ...(mcpSession?.tools?.onRequestMcpServers === undefined
+              ? {}
+              : { onRequestMcpServers: mcpSession.tools.onRequestMcpServers }),
           });
           // Claude Code replays a resumed session's first system prompt, so changes reach it as a
           // notice on the first normal turn; a new session starts with the current append.

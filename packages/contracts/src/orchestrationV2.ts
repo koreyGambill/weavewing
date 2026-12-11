@@ -3838,6 +3838,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverridesInput,
+    /** The on-request server the agent asked for, which names the change in the timeline. */
+    agentEnabledMcpServer: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.sidebar-group.set"),

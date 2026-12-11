@@ -173,6 +173,11 @@ const ThreadClaudeAiConnectorsField = Schema.Union([Schema.Boolean, ThreadClaude
 const managedToolOverrideFields = {
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /**
+   * MCP servers and claude.ai connectors the session leaves out until the agent asks for one by
+   * name. Absent, the thread follows its provider's default list; present, even empty, it replaces it.
+   */
+  onRequestMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
 };
 
 const StoredThreadToolOverrides = Schema.Struct({
@@ -288,6 +293,9 @@ export function threadToolOverridesNotice(overrides: ThreadToolOverrides): strin
     ...(overrides.claudeAiConnectors === "off" ? ["claude.ai connectors off"] : []),
     ...(omitted === 0 ? [] : [`${omitted} MCP ${omitted === 1 ? "server" : "servers"} off`]),
   ];
+  const onRequest = overrides.onRequestMcpServers?.length ?? 0;
+  if (onRequest > 0)
+    changes.push(`${onRequest} MCP ${onRequest === 1 ? "server" : "servers"} on request`);
   if (
     Object.keys(overrides.mcpServers ?? {}).length + Object.keys(overrides.skills ?? {}).length >
     0
@@ -296,4 +304,29 @@ export function threadToolOverridesNotice(overrides: ThreadToolOverrides): strin
   }
   const summary = changes.length === 0 ? "the provider's defaults" : changes.join(", ");
   return `Tools changed: ${summary}. This applies from the next message.`;
+}
+
+/** The timeline notice for a server the agent switched on with `enable_mcp_server`. */
+export function agentEnabledMcpServerNotice(server: string): string {
+  return `Enabled ${server} for this thread at the agent's request.`;
+}
+
+/** Splits a typed list of server names, separated by commas, spaces or new lines. */
+export function parseMcpServerNameList(text: string): ReadonlyArray<string> {
+  return [...new Set(text.split(/[\s,]+/).filter((name) => name.length > 0))];
+}
+
+/**
+ * The servers a thread has on request: its own list, else the provider's default, less anything
+ * the thread switched off and Weave's own server, sorted.
+ */
+export function onRequestMcpServerNames(
+  defaults: ReadonlyArray<string>,
+  overrides: ThreadToolOverrides | undefined,
+): ReadonlyArray<string> {
+  const off = new Set(overrides?.omittedMcpServers ?? []);
+  // filter copies the list, so sorting in place is safe; Hermes lacks toSorted.
+  return [...new Set(overrides?.onRequestMcpServers ?? defaults)]
+    .filter((name) => !off.has(name) && name !== WEAVE_MCP_SERVER_NAME)
+    .sort();
 }

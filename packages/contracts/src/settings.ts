@@ -37,6 +37,7 @@ import { OrchestrationV2ForkHistoryPolicy } from "./orchestrationV2.ts";
 import {
   CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   ClaudeRemovableBuiltinTool,
+  parseMcpServerNameList,
 } from "./threadToolOverrides.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
@@ -1197,6 +1198,15 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    onRequestMcpServers: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "MCP servers on request",
+        description:
+          "Names of MCP servers and claude.ai connectors that new threads leave out until the agent asks for one, separated by commas. The agent sees only their names; asking restarts its session with the server when its turn ends, then it continues. Asking for a connector while the connectors above are off turns them on for that connector alone. Applies when a thread's Claude process next starts.",
+        providerSettingsForm: { placeholder: "e.g. datadog, linear", clearWhenEmpty: "omit" },
+      }),
+    ),
   },
   {
     order: [
@@ -1207,6 +1217,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       "omittedBuiltinTools",
       "contextRewind",
       "claudeAiConnectors",
+      "onRequestMcpServers",
     ],
   },
 );
@@ -2169,6 +2180,31 @@ export const resolveIdleCompaction = (
   );
   return override === "default" ? globalIdleCompaction(settings) : override;
 };
+
+/** A Claude instance's settings, or none when the instance runs another driver. */
+export const claudeInstanceSettings = (
+  settings: Pick<ServerSettings, "providerInstances">,
+  instanceId: ProviderInstanceId,
+): Option.Option<ClaudeSettings> => {
+  const instance = Object.hasOwn(settings.providerInstances, instanceId)
+    ? settings.providerInstances[instanceId]
+    : undefined;
+  // Default instances are keyed by their driver kind and need no saved entry.
+  if ((instance?.driver ?? instanceId) !== "claudeAgent") return Option.none();
+  return decodeClaudeSettings(instance?.config ?? {}).pipe(
+    Option.orElse(() => decodeClaudeSettings({})),
+  );
+};
+
+/** The servers a Claude instance's new threads keep on request; empty for any other driver. */
+export const claudeOnRequestMcpServerDefaults = (
+  settings: Pick<ServerSettings, "providerInstances">,
+  instanceId: ProviderInstanceId,
+): ReadonlyArray<string> =>
+  claudeInstanceSettings(settings, instanceId).pipe(
+    Option.map((config) => parseMcpServerNameList(config.onRequestMcpServers)),
+    Option.getOrElse(() => []),
+  );
 
 export const ServerSettingsOperation = Schema.Literals([
   "normalize",

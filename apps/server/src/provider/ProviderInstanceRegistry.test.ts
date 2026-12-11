@@ -119,6 +119,7 @@ const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings =>
   idleCompaction: "default",
   contextRewind: false,
   claudeAiConnectors: "off",
+  onRequestMcpServers: "",
   ...overrides,
 });
 

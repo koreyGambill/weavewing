@@ -16,8 +16,13 @@ export interface McpProviderSessionTools {
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
   /**
-   * Changes whenever `servers` or `disabledSkills` do, without exposing a
-   * secret. Adapters compare it to decide when a live process is stale.
+   * MCP servers and claude.ai connectors left out of the session until the agent asks for one
+   * by name, sorted; absent when there are none. Only Claude threads have any.
+   */
+  readonly onRequestMcpServers?: ReadonlyArray<string>;
+  /**
+   * Changes whenever `servers`, `disabledSkills` or `onRequestMcpServers` do, without exposing
+   * a secret. Adapters compare it to decide when a live process is stale.
    */
   readonly fingerprint: string;
 }

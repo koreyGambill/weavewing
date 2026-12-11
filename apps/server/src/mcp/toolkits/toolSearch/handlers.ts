@@ -8,6 +8,7 @@ import {
   CONTEXT_REWIND_TOOL_NAMES,
   CONTEXT_REWIND_TURN_TOOL_NAMES,
 } from "../contextRewind/tools.ts";
+import { MCP_SERVER_REQUEST_TOOL_NAMES } from "../mcpServers/tools.ts";
 import { QUESTION_TOOL_NAMES } from "../questions/tools.ts";
 import { DECISION_TOOL_NAMES } from "../decisions/tools.ts";
 import { ToolSearchToolkit } from "./tools.ts";
@@ -30,6 +31,7 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
               : [...QUESTION_TOOL_NAMES, ...DECISION_TOOL_NAMES, "answer_give"]),
             ...(capabilities.has("context-rewind") ? [] : CONTEXT_REWIND_TOOL_NAMES),
             ...(capabilities.has("context-rewind-turn") ? [] : CONTEXT_REWIND_TURN_TOOL_NAMES),
+            ...(capabilities.has("mcp-on-request") ? [] : MCP_SERVER_REQUEST_TOOL_NAMES),
             ...(guideListed ? [] : ["guide"]),
           ]),
         ),

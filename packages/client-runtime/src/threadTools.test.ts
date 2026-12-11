@@ -13,10 +13,12 @@ import {
   connectorsResetPending,
   EMPTY_TOOL_OVERRIDES,
   mcpServerSections,
+  sameToolOverrides,
   threadToolsProvider,
   threadTurnRunning,
   toolsChangedSummary,
   withConnectorsMaster,
+  withMcpServerOnRequest,
   withMcpServerSwitched,
   toolRows,
   toolsFooterState,
@@ -317,7 +319,9 @@ describe("MCP servers", () => {
     provider: typeof defaults | typeof connectorsDefaultOn,
     staged: ThreadToolOverrides,
   ) =>
-    mcpServerSections({ inventory, provider, staged }).connectors.map((row) => [row.name, row.on]);
+    mcpServerSections({ inventory, provider, staged, onRequestDefaults: [] }).connectors.map(
+      (row) => [row.name, row.on],
+    );
 
   it("shows each connector on or off with the group's effective value", () => {
     expect(sections(defaults, EMPTY_TOOL_OVERRIDES)).toEqual([
@@ -338,7 +342,8 @@ describe("MCP servers", () => {
   const group = (
     provider: typeof defaults | typeof connectorsDefaultOn,
     saved: ThreadToolOverrides = EMPTY_TOOL_OVERRIDES,
-  ) => ({ provider, saved, names: connectorNames });
+    onRequestDefaults: ReadonlyArray<string> = [],
+  ) => ({ provider, saved, names: connectorNames, onRequestDefaults });
 
   it("switching one connector on with the group off turns the group on for it alone", () => {
     for (const provider of [defaults, connectorsDefaultOn]) {
@@ -428,9 +433,39 @@ describe("MCP servers", () => {
     expect(
       withMcpServerSwitched(off, "fixture-notes", true, group(defaults)).omittedMcpServers,
     ).toEqual([]);
-    expect(mcpServerSections({ inventory, provider: defaults, staged: off }).servers).toEqual([
-      { name: "fixture-notes", active: false, on: false },
-    ]);
+    expect(
+      mcpServerSections({ inventory, provider: defaults, staged: off, onRequestDefaults: [] })
+        .servers,
+    ).toEqual([{ name: "fixture-notes", active: false, on: false, onRequest: false }]);
+  });
+
+  it("puts a server on request and back, keeping the instance default until it changes", () => {
+    const byDefault = group(defaults, EMPTY_TOOL_OVERRIDES, ["fixture-notes"]);
+    const row = (staged: ThreadToolOverrides) =>
+      mcpServerSections({
+        inventory,
+        provider: defaults,
+        staged,
+        onRequestDefaults: byDefault.onRequestDefaults,
+      }).servers[0];
+    expect(row(EMPTY_TOOL_OVERRIDES)).toMatchObject({ on: false, onRequest: true });
+    // Switching it on writes the thread's own list; on request again matches the default.
+    const on = withMcpServerSwitched(EMPTY_TOOL_OVERRIDES, "fixture-notes", true, byDefault);
+    expect(on.onRequestMcpServers).toEqual([]);
+    expect(row(on)).toMatchObject({ on: true, onRequest: false });
+    const back = withMcpServerOnRequest(on, "fixture-notes", byDefault);
+    expect(sameToolOverrides(back, EMPTY_TOOL_OVERRIDES)).toBe(true);
+    // From off, on request clears the off switch.
+    const off = withMcpServerSwitched(
+      EMPTY_TOOL_OVERRIDES,
+      "fixture-notes",
+      false,
+      group(defaults),
+    );
+    expect(withMcpServerOnRequest(off, "fixture-notes", group(defaults))).toEqual({
+      ...EMPTY_TOOL_OVERRIDES,
+      onRequestMcpServers: ["fixture-notes"],
+    });
   });
 
   it("turning the group off forgets per-connector choices and keeps other servers", () => {

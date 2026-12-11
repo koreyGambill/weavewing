@@ -26,10 +26,12 @@ import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
+  onRequestMcpServerInstructions,
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { McpServerRequests } from "../orchestration-v2/McpServerRequests.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
@@ -69,6 +71,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
+  Layer.mock(McpServerRequests)({}),
   Layer.mock(ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(MonitoringDialogue)({}),
@@ -174,6 +177,7 @@ it.effect(
         ["answer_give", { "anthropic/alwaysLoad": true }],
         ["guide", { "anthropic/alwaysLoad": true }],
         ["context_rewind", { "anthropic/alwaysLoad": true }],
+        ["enable_mcp_server", { "anthropic/alwaysLoad": true }],
         ["send_to_user", { "anthropic/alwaysLoad": true }],
         ["question_ask", { "anthropic/alwaysLoad": true }],
         ["design_ask", { "anthropic/alwaysLoad": true }],
@@ -193,6 +197,8 @@ it.effect("agent context matches the committed budget", () =>
     const measured = {
       claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
       codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
+      // Added to the Claude append only while a thread has a server on request; one name here.
+      claudeOnRequestBlockBytes: utf8Bytes(onRequestMcpServerInstructions(["datadog"])),
       // The model sees these fields. outputSchema and annotations are protocol metadata.
       mcpToolListJsonBytes: utf8Bytes(
         JSON.stringify(

@@ -3,6 +3,8 @@ import {
   CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   ClaudeSettings,
   type ClaudeRemovableBuiltinTool,
+  onRequestMcpServerNames,
+  parseMcpServerNameList,
   type ProviderInstanceId,
   type ServerSettings,
   type ThreadMcpServer,
@@ -108,6 +110,36 @@ export interface ConnectorsGroup {
   readonly saved: ThreadToolOverrides;
   /** The connectors the inventory names; empty until it loads. */
   readonly names: ReadonlyArray<string>;
+  /** The servers the instance puts on request, which a thread's own list replaces. */
+  readonly onRequestDefaults: ReadonlyArray<string>;
+}
+
+/** The servers a Claude instance puts on request for new threads. */
+export function onRequestDefaults(
+  provider: Pick<ClaudeSettings, "onRequestMcpServers"> | null,
+): ReadonlyArray<string> {
+  return provider === null ? [] : parseMcpServerNameList(provider.onRequestMcpServers);
+}
+
+const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.length === b.length && a.every((value) => b.includes(value));
+
+// A list equal to the default stays unset, so a later default still reaches the thread.
+function withOnRequest(
+  staged: ThreadToolOverrides,
+  defaults: ReadonlyArray<string>,
+  server: string,
+  onRequest: boolean,
+): ThreadToolOverrides {
+  const current = staged.onRequestMcpServers ?? defaults;
+  const rest = current.filter((name) => name !== server);
+  const next = onRequest ? [...rest, server] : rest;
+  if (sameList(next, current)) return staged;
+  if (sameList(next, defaults)) {
+    const { onRequestMcpServers: _list, ...withoutList } = staged;
+    return withoutList;
+  }
+  return { ...staged, onRequestMcpServers: next };
 }
 
 // Back to the saved value keeps the saved setting, so an unsaved round trip changes nothing;
@@ -223,8 +255,6 @@ export const EMPTY_TOOL_OVERRIDES: ThreadToolOverrides = {
 
 /** Whether two selections are equal, whatever the order of their lists. */
 export function sameToolOverrides(left: ThreadToolOverrides, right: ThreadToolOverrides): boolean {
-  const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-    a.length === b.length && a.every((value) => b.includes(value));
   const sameSwitches = (
     a: Readonly<Record<string, boolean>> = {},
     b: Readonly<Record<string, boolean>> = {},
@@ -236,7 +266,12 @@ export function sameToolOverrides(left: ThreadToolOverrides, right: ThreadToolOv
     sameSwitches(left.skills, right.skills) &&
     left.claudeAiConnectors === right.claudeAiConnectors &&
     sameList(left.enabledBuiltinTools, right.enabledBuiltinTools) &&
-    sameList(left.omittedMcpServers, right.omittedMcpServers)
+    sameList(left.omittedMcpServers, right.omittedMcpServers) &&
+    // An unset list follows the instance's default, which an equal-looking list does not.
+    (left.onRequestMcpServers === undefined
+      ? right.onRequestMcpServers === undefined
+      : right.onRequestMcpServers !== undefined &&
+        sameList(left.onRequestMcpServers, right.onRequestMcpServers))
   );
 }
 
@@ -315,6 +350,8 @@ export interface McpServerRow {
   /** Loaded by the live session; false when only a probe found it. */
   readonly active: boolean;
   readonly on: boolean;
+  /** Left out until the agent asks for it; `on` is false then. */
+  readonly onRequest: boolean;
 }
 
 export interface McpServerSections {
@@ -326,13 +363,19 @@ export function mcpServerSections(input: {
   readonly inventory: ReadonlyArray<ThreadMcpServer>;
   readonly provider: ConnectorsProvider;
   readonly staged: ThreadToolOverrides;
+  readonly onRequestDefaults: ReadonlyArray<string>;
 }): McpServerSections {
   const groupOn = connectorsOn(input.provider, input.staged);
+  const onRequest = onRequestMcpServerNames(input.onRequestDefaults, input.staged);
   const row = (server: ThreadMcpServer): McpServerRow => ({
     name: server.name,
     active: server.active,
     // A connector is in the thread only while the group is on.
-    on: !input.staged.omittedMcpServers.includes(server.name) && (!server.connector || groupOn),
+    on:
+      !onRequest.includes(server.name) &&
+      !input.staged.omittedMcpServers.includes(server.name) &&
+      (!server.connector || groupOn),
+    onRequest: onRequest.includes(server.name),
   });
   return {
     servers: input.inventory.filter((server) => !server.connector).map(row),
@@ -345,11 +388,12 @@ export function mcpServerSections(input: {
  * alone, leaving the other connectors out.
  */
 export function withMcpServerSwitched(
-  staged: ThreadToolOverrides,
+  current: ThreadToolOverrides,
   server: string,
   on: boolean,
   group: ConnectorsGroup,
 ): ThreadToolOverrides {
+  const staged = withOnRequest(current, group.onRequestDefaults, server, false);
   if (on && group.names.includes(server) && !connectorsOn(group.provider, staged)) {
     return {
       ...withConnectorsGroup(group, staged, true),
@@ -361,6 +405,18 @@ export function withMcpServerSwitched(
   }
   const rest = staged.omittedMcpServers.filter((name) => name !== server);
   return { ...staged, omittedMcpServers: on ? rest : [...rest, server] };
+}
+
+/** Leaves a server out until the agent asks for it, whatever its switch said. */
+export function withMcpServerOnRequest(
+  staged: ThreadToolOverrides,
+  server: string,
+  group: ConnectorsGroup,
+): ThreadToolOverrides {
+  return {
+    ...withOnRequest(staged, group.onRequestDefaults, server, true),
+    omittedMcpServers: staged.omittedMcpServers.filter((name) => name !== server),
+  };
 }
 
 /** The group switch; turning it off forgets which connectors were left out one by one. */

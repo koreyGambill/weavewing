@@ -87,6 +87,7 @@ import {
   managedRuntimeModeCeilingMessage,
   WEAVE_MCP_SERVER_NAME,
   threadToolOverridesNotice,
+  agentEnabledMcpServerNotice,
   sameWaitingCounts,
   sameWaitingItems,
   sameWaitingAnswers,
@@ -6779,7 +6780,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       adapter.driver !== "claudeAgent" &&
       (command.toolOverrides.enabledBuiltinTools.length > 0 ||
         command.toolOverrides.claudeAiConnectors !== "default" ||
-        command.toolOverrides.omittedMcpServers.length > 0)
+        command.toolOverrides.omittedMcpServers.length > 0 ||
+        (command.toolOverrides.onRequestMcpServers?.length ?? 0) > 0)
     ) {
       return yield* reject("unsupported-provider");
     }
@@ -6866,7 +6868,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "system_notice",
         level: "info",
-        message: threadToolOverridesNotice(command.toolOverrides),
+        message:
+          command.agentEnabledMcpServer === undefined
+            ? threadToolOverridesNotice(command.toolOverrides)
+            : agentEnabledMcpServerNotice(command.agentEnabledMcpServer),
       },
     });
   });

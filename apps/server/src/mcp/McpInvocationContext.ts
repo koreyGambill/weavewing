@@ -25,6 +25,7 @@ const ALL_MCP_CAPABILITIES = [
   "questions",
   "context-rewind",
   "context-rewind-turn",
+  "mcp-on-request",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 

@@ -618,7 +618,10 @@ export interface ThreadManagementServiceShape {
    * the same conversation with the new tools. Refuses while a turn or background work runs.
    */
   readonly setThreadToolOverrides: (
-    input: OrchestrationV2SetThreadToolOverridesInput,
+    input: OrchestrationV2SetThreadToolOverridesInput & {
+      /** Names the on-request server the agent asked for in the timeline notice. */
+      readonly agentEnabledMcpServer?: string;
+    },
   ) => Effect.Effect<
     OrchestrationV2SetThreadToolOverridesResult,
     OrchestrationV2SetThreadToolOverridesError
@@ -1660,6 +1663,9 @@ const make = Effect.gen(function* () {
         ),
         threadId: input.threadId,
         toolOverrides: input.toolOverrides,
+        ...(input.agentEnabledMcpServer === undefined
+          ? {}
+          : { agentEnabledMcpServer: input.agentEnabledMcpServer }),
       });
       return {
         outcome: result.storedEvents.some(

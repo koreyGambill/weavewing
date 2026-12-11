@@ -21,10 +21,13 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   overrides?: ThreadToolOverrides,
+  /** Servers the thread keeps on request, from `onRequestMcpServerNames`. */
+  onRequest: ReadonlyArray<string> = [],
 ): McpProviderSessionTools {
   const effective = resolveThreadAgentTools(settings, projectId, overrides);
+  const requested = new Set(onRequest);
   const candidates: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
-    .filter(([, server]) => server.enabled)
+    .filter(([name, server]) => server.enabled && !requested.has(name))
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   const { servers } = expandEnvironmentReferences(
@@ -35,12 +38,21 @@ export function resolveAgentTools(
     ),
     (name) => process.env[name],
   );
+  // A managed server switched off stays off; on request applies only to one that is on.
+  const onRequestMcpServers = onRequest.filter(
+    (name) => !Object.hasOwn(effective.mcpServers, name) || effective.mcpServers[name]!.enabled,
+  );
   const disabledSkills = [...new Set(effective.disabledSkills)].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 && disabledSkills.length === 0 && onRequestMcpServers.length === 0
       ? ""
       : NodeCrypto.createHash("sha256")
-          .update(JSON.stringify({ servers, disabledSkills }))
+          .update(JSON.stringify({ servers, disabledSkills, onRequestMcpServers }))
           .digest("hex");
-  return { servers, disabledSkills, fingerprint };
+  return {
+    servers,
+    disabledSkills,
+    fingerprint,
+    ...(onRequestMcpServers.length === 0 ? {} : { onRequestMcpServers }),
+  };
 }

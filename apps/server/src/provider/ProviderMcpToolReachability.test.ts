@@ -69,6 +69,7 @@ import {
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { McpServerRequests } from "../orchestration-v2/McpServerRequests.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
@@ -125,6 +126,7 @@ const ACP_DRIVERS = new Set(["antigravity", "acpRegistry", "kiro", "grok", "fx"]
 const NON_ACP_DRIVERS = new Set(["codex", "claudeAgent", "cursor", "pi", "opencode", "muse"]);
 
 const toolHandlerServices = Layer.mergeAll(
+  Layer.mock(McpServerRequests)({}),
   Layer.mock(ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(MonitoringDialogue)({}),

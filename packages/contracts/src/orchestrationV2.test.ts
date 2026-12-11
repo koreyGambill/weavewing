@@ -2,7 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { NodeId, RunAttemptId, ThreadToolOverrides, TrimmedNonEmptyString } from "./index.ts";
+import {
+  NodeId,
+  onRequestMcpServerNames,
+  parseMcpServerNameList,
+  RunAttemptId,
+  ThreadToolOverrides,
+  TrimmedNonEmptyString,
+} from "./index.ts";
 import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
@@ -581,10 +588,36 @@ describe("thread tool overrides", () => {
     expect(connectors({ claudeAiConnectors: true })).toBe("on");
     expect(connectors({ claudeAiConnectors: false })).toBe("default");
     expect(connectors({})).toBe("default");
+    // A row from before servers could be on request follows the instance's on-request default.
+    expect(decode({ enabledBuiltinTools: [] }).onRequestMcpServers).toBeUndefined();
     for (const value of ["default", "on", "off"]) {
       expect(connectors({ claudeAiConnectors: value })).toBe(value);
     }
     expect(() => connectors({ claudeAiConnectors: "inherit" })).toThrow();
+  });
+
+  it("lists on-request servers from the thread or the default, never ones switched off", () => {
+    const overrides = (stored: Partial<ThreadToolOverrides>): ThreadToolOverrides => ({
+      enabledBuiltinTools: [],
+      claudeAiConnectors: "default",
+      omittedMcpServers: [],
+      ...stored,
+    });
+    expect(onRequestMcpServerNames(["linear", "datadog", "weave"], undefined)).toEqual([
+      "datadog",
+      "linear",
+    ]);
+    // A thread's own list, even an empty one, replaces the default.
+    expect(onRequestMcpServerNames(["datadog"], overrides({ onRequestMcpServers: [] }))).toEqual(
+      [],
+    );
+    expect(
+      onRequestMcpServerNames(
+        ["datadog"],
+        overrides({ onRequestMcpServers: ["sentry", "linear"], omittedMcpServers: ["sentry"] }),
+      ),
+    ).toEqual(["linear"]);
+    expect(parseMcpServerNameList(" datadog, linear\nlinear ,")).toEqual(["datadog", "linear"]);
   });
 
   it("refuses a write that names ToolSearch, Skill or an unknown tool", () => {
@@ -620,6 +653,7 @@ describe("thread tool overrides", () => {
       enabledBuiltinTools: ["Task", "SendMessage", "AskUserQuestion"],
       claudeAiConnectors: "on",
       omittedMcpServers: [],
+      onRequestMcpServers: ["datadog"],
       mcpServers: { docs: false },
       skills: { review: true },
     } as const;
@@ -629,6 +663,7 @@ describe("thread tool overrides", () => {
       enabledLaterBuiltinTools: ["SendMessage", "AskUserQuestion"],
       claudeAiConnectors: "on",
       omittedMcpServers: [],
+      onRequestMcpServers: ["datadog"],
       mcpServers: { docs: false },
       skills: { review: true },
     });

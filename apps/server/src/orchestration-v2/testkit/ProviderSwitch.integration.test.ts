@@ -10337,6 +10337,14 @@ describe("orchestration v2 provider switching", () => {
               _tag: "OrchestratorThreadToolOverridesRejectedError",
               reason: "unsupported-provider",
             });
+            // Only Claude can leave a server out until the agent asks for it.
+            const onRequest = yield* setTools(codexThreadId, "codex-on-request", {
+              enabledBuiltinTools: [],
+              claudeAiConnectors: "default",
+              omittedMcpServers: [],
+              onRequestMcpServers: ["datadog"],
+            }).pipe(Effect.flip);
+            assert.deepInclude(onRequest, { reason: "unsupported-provider" });
             assert.isUndefined(
               (yield* orchestrator.getThreadProjection(codexThreadId)).thread.toolOverrides,
             );

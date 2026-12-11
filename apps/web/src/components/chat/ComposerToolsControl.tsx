@@ -31,6 +31,7 @@ import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
+import { Toggle } from "../ui/toggle";
 import { toastManager } from "../ui/toast";
 import { cn } from "~/lib/utils";
 import { ComposerControl } from "./ComposerControl";
@@ -44,7 +45,9 @@ import {
   connectorsResetPending,
   type ConnectorsGroup,
   mcpServerSections,
+  onRequestDefaults,
   withConnectorsMaster,
+  withMcpServerOnRequest,
   withMcpServerSwitched,
   type McpServerRow,
   EMPTY_TOOL_OVERRIDES,
@@ -69,7 +72,11 @@ export interface ComposerToolsThread {
   readonly pendingBackgroundTasks: ReadonlyArray<unknown>;
 }
 
-const NO_CLAUDE_TOOLS = { omittedBuiltinTools: [], claudeAiConnectors: "off" } as const;
+const NO_CLAUDE_TOOLS = {
+  omittedBuiltinTools: [],
+  claudeAiConnectors: "off",
+  onRequestMcpServers: "",
+} as const;
 const NO_INVENTORY_ATOM: Atom.Atom<
   AsyncResult.AsyncResult<OrchestrationV2ListThreadMcpServersResult, unknown>
 > = Atom.make(AsyncResult.initial<OrchestrationV2ListThreadMcpServersResult, unknown>()).pipe(
@@ -150,7 +157,10 @@ export function ComposerToolsControl({
   thread: ComposerToolsThread;
   showClaudeTools?: boolean;
   managed?: ReturnType<typeof managedToolsForThread>;
-  provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
+  provider: Pick<
+    ClaudeSettings,
+    "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
+  >;
 }) {
   const [open, setOpen] = useState(false);
   useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
@@ -234,7 +244,10 @@ function ToolsPopoverContent({
   showClaudeTools: boolean;
   managed: ReturnType<typeof managedToolsForThread>;
   measured: ProviderTurnContextBreakdown | null;
-  provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
+  provider: Pick<
+    ClaudeSettings,
+    "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
+  >;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
   onStage: (value: ThreadToolOverrides) => void;
@@ -407,7 +420,7 @@ function McpServersSection({
   canList: boolean;
   inventory: AsyncResult.AsyncResult<OrchestrationV2ListThreadMcpServersResult, unknown>;
   onRetry: () => void;
-  provider: Pick<ClaudeSettings, "claudeAiConnectors">;
+  provider: Pick<ClaudeSettings, "claudeAiConnectors" | "onRequestMcpServers">;
   measured: ProviderTurnContextBreakdown | null;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
@@ -418,8 +431,14 @@ function McpServersSection({
     provider,
     saved,
     names: servers.filter((server) => server.connector).map((server) => server.name),
+    onRequestDefaults: onRequestDefaults(provider),
   };
-  const sections = mcpServerSections({ inventory: servers, provider, staged });
+  const sections = mcpServerSections({
+    inventory: servers,
+    provider,
+    staged,
+    onRequestDefaults: group.onRequestDefaults,
+  });
   const measuredTokens = new Map(
     (measured?.mcpServers ?? []).map((server) => [server.name, server.tokens]),
   );
@@ -428,7 +447,8 @@ function McpServersSection({
     <section className="border-t" aria-label="MCP servers">
       <h3 className="px-3 pt-2 font-medium text-muted-foreground text-xs">MCP servers</h3>
       <p className="px-3 pb-1 text-muted-foreground text-xs">
-        Off keeps a server's tools out of the model's context; the server may still connect.
+        Off keeps a server's tools out of the model's context; the server may still connect. On
+        request also keeps them out, but the agent can ask for the server when a task needs it.
       </p>
       {!canList ? (
         <p className="px-3 pb-2 text-muted-foreground text-xs">
@@ -454,6 +474,13 @@ function McpServersSection({
               row={row}
               measuredTokens={measuredTokens.get(row.name)}
               onChange={(on) => onStage(withMcpServerSwitched(staged, row.name, on, group))}
+              onRequestChange={(onRequest) =>
+                onStage(
+                  onRequest
+                    ? withMcpServerOnRequest(staged, row.name, group)
+                    : withMcpServerSwitched(staged, row.name, false, group),
+                )
+              }
             />
           ))}
         </ul>
@@ -478,6 +505,13 @@ function McpServersSection({
               nested
               measuredTokens={measuredTokens.get(row.name)}
               onChange={(on) => onStage(withMcpServerSwitched(staged, row.name, on, group))}
+              onRequestChange={(onRequest) =>
+                onStage(
+                  onRequest
+                    ? withMcpServerOnRequest(staged, row.name, group)
+                    : withMcpServerSwitched(staged, row.name, false, group),
+                )
+              }
             />
           ))}
         </ul>
@@ -529,11 +563,13 @@ function McpServerSwitchRow({
   nested = false,
   measuredTokens,
   onChange,
+  onRequestChange,
 }: {
   row: McpServerRow;
   nested?: boolean;
   measuredTokens: number | undefined;
   onChange: (on: boolean) => void;
+  onRequestChange: (onRequest: boolean) => void;
 }) {
   const name = (
     <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
@@ -545,10 +581,10 @@ function McpServerSwitchRow({
   );
   const padding = nested ? "pl-9" : "pl-3";
   return (
-    <li>
+    <li className="flex items-center gap-2 pr-3 hover:bg-accent/50">
       <label
         className={cn(
-          "grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-2.5 py-1.5 pr-3 hover:bg-accent/50",
+          "grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-2.5 py-1.5",
           padding,
         )}
       >
@@ -556,6 +592,15 @@ function McpServerSwitchRow({
         {name}
         {measuredTokens === undefined ? <span /> : <MeasuredTokens tokens={measuredTokens} />}
       </label>
+      <Toggle
+        size="segmented"
+        variant="outline"
+        pressed={row.onRequest}
+        onPressedChange={onRequestChange}
+        aria-label={`Put ${row.name} on request`}
+      >
+        On request
+      </Toggle>
     </li>
   );
 }

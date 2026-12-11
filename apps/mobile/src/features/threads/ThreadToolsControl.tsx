@@ -14,6 +14,7 @@ import {
   isRowOn,
   mcpServerSections,
   type McpServerRow,
+  onRequestDefaults,
   sameToolOverrides,
   threadTurnRunning,
   toolRows,
@@ -58,7 +59,10 @@ export interface ThreadToolsThread {
   readonly pendingBackgroundTasks: ReadonlyArray<unknown>;
 }
 
-type ToolsProvider = Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
+type ToolsProvider = Pick<
+  ClaudeSettings,
+  "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
+>;
 
 type ApplyState =
   | { readonly token: object; readonly status: "sending" }
@@ -210,8 +214,14 @@ function ThreadToolsSheetContent(props: {
     provider,
     saved,
     names: servers.filter((server) => server.connector).map((server) => server.name),
+    onRequestDefaults: onRequestDefaults(provider),
   };
-  const sections = mcpServerSections({ inventory: servers, provider, staged });
+  const sections = mcpServerSections({
+    inventory: servers,
+    provider,
+    staged,
+    onRequestDefaults: group.onRequestDefaults,
+  });
   const footer = toolsFooterState({
     provider,
     rows,
@@ -338,7 +348,7 @@ function ThreadToolsSheetContent(props: {
           <ListToggleRow
             key={row.name}
             label={row.name}
-            description={row.active ? undefined : "Not loaded in this session"}
+            description={serverRowDescription(row)}
             value={row.on}
             disabled={sending}
             onValueChange={switchServer(row)}
@@ -364,7 +374,7 @@ function ThreadToolsSheetContent(props: {
           <ListToggleRow
             key={row.name}
             label={row.name}
-            description={row.active ? undefined : "Not loaded in this session"}
+            description={serverRowDescription(row)}
             value={row.on}
             disabled={sending}
             onValueChange={switchServer(row)}
@@ -373,4 +383,10 @@ function ThreadToolsSheetContent(props: {
       </ListSection>
     </FitSheet>
   );
+}
+
+// A server on request is left out like an off one, but the agent may ask for it.
+function serverRowDescription(row: McpServerRow): string | undefined {
+  if (row.onRequest) return "On request: left out until the agent asks for it";
+  return row.active ? undefined : "Not loaded in this session";
 }

@@ -116,6 +116,10 @@ import {
   ContextRewindToolkit,
   ContextRewindTurnToolkit,
 } from "../../apps/server/src/mcp/toolkits/contextRewind/tools.ts";
+import {
+  MCP_SERVER_REQUEST_TOOL_NAMES,
+  McpServerRequestToolkit,
+} from "../../apps/server/src/mcp/toolkits/mcpServers/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { TerminalToolkit } from "../../apps/server/src/mcp/toolkits/terminal/tools.ts";
@@ -297,6 +301,8 @@ const McpToolUseExpect = Schema.Struct({
   notCalls: Schema.optional(Schema.Array(Schema.String)),
   /** First calls of these tools happen in this order. */
   order: Schema.optional(Schema.Array(Schema.String)),
+  /** The turn's last call is this tool, so the agent ended its turn after it. */
+  lastCall: Schema.optional(Schema.String),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   /**
@@ -416,6 +422,11 @@ export const McpToolUseCase = Schema.Struct({
      * context_rewind_turn to Codex.
      */
     contextRewind: Schema.optional(Schema.Boolean),
+    /**
+     * MCP servers the thread has on request: Claude's append lists them and Weave lists
+     * enable_mcp_server.
+     */
+    onRequestMcpServers: Schema.optional(Schema.Array(Schema.String)),
     /**
      * The Waiting-on-you cards setting is on: Weave lists the question tools, adds their text, and puts these
      * open and deferred questions ahead of the user's `prompt`, marking those under discussion.
@@ -697,6 +708,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   AnswerToolkit,
   GuideToolkit,
   ContextRewindToolkit,
+  McpServerRequestToolkit,
   ContextRewindTurnToolkit,
 ]
   .flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools))
@@ -778,6 +790,7 @@ const visibleWeave = (options: {
   readonly questionTools?: boolean;
   readonly contextRewind?: boolean;
   readonly contextRewindTurn?: boolean;
+  readonly onRequest?: boolean;
 }) =>
   weaveTools.filter(
     (tool) =>
@@ -791,7 +804,9 @@ const visibleWeave = (options: {
       (options.contextRewind === true ||
         !CONTEXT_REWIND_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
       (options.contextRewindTurn === true ||
-        !CONTEXT_REWIND_TURN_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))),
+        !CONTEXT_REWIND_TURN_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
+      (options.onRequest === true ||
+        !MCP_SERVER_REQUEST_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))),
   );
 
 /**
@@ -799,7 +814,13 @@ const visibleWeave = (options: {
  * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
  * and browser access decide.
  */
-const claudeQueryOptions = (model: Model, device = true, browser = true, questions = false) => {
+const claudeQueryOptions = (
+  model: Model,
+  device = true,
+  browser = true,
+  questions = false,
+  onRequestMcpServers: ReadonlyArray<string> = [],
+) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
@@ -814,6 +835,7 @@ const claudeQueryOptions = (model: Model, device = true, browser = true, questio
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
     questionToolsAvailable: questions,
+    ...(onRequestMcpServers.length > 0 ? { onRequestMcpServers } : {}),
   };
   return makeClaudeQueryOptions(input);
 };
@@ -824,8 +846,15 @@ export const weaveSystemAppend = (
   device = true,
   browser = true,
   questions = false,
+  onRequestMcpServers: ReadonlyArray<string> = [],
 ) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser, questions);
+  const { systemPrompt } = claudeQueryOptions(
+    model,
+    device,
+    browser,
+    questions,
+    onRequestMcpServers,
+  );
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -921,9 +950,14 @@ export const buildBase = (
     readonly questionTools?: boolean;
     /** The Claude context rewind setting is on: Weave lists context_rewind. */
     readonly contextRewind?: boolean;
+    /** MCP servers on request: the append lists them and Weave lists enable_mcp_server. */
+    readonly onRequestMcpServers?: ReadonlyArray<string>;
   },
 ) => {
-  const weave = visibleWeave(options);
+  const weave = visibleWeave({
+    ...options,
+    onRequest: (options.onRequestMcpServers?.length ?? 0) > 0,
+  });
   const firstAssistant = template.messages.findIndex((message) => message.role === "assistant");
   const head = template.messages.slice(0, firstAssistant === -1 ? undefined : firstAssistant);
   const systemTexts = [
@@ -948,7 +982,13 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : weaveSystemAppend(model, options.deviceAccess, options.browserAccess, options.questionTools);
+    : weaveSystemAppend(
+        model,
+        options.deviceAccess,
+        options.browserAccess,
+        options.questionTools,
+        options.onRequestMcpServers,
+      );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -1211,6 +1251,7 @@ const resumedSession = (
     world?.deviceAgentAccess !== false,
     world?.browserAgentAccess !== false,
     testCase.setup.questions !== undefined,
+    testCase.setup.onRequestMcpServers,
   );
   const sections = claudeAppendSections(current, current);
   // Cases name a section by its heading; Weave identifies its first occurrence as `weave:0:<heading>`.
@@ -2643,6 +2684,8 @@ export const gradeSample = (
     const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
     add(`order ${expect.order.join(" > ")}`, inOrder);
   }
+  if (expect.lastCall !== undefined)
+    add(`lastCall ${expect.lastCall}`, attempted.at(-1)?.tool === expect.lastCall);
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
     add(`minCalls ${t} >= ${n}`, count(t) >= n);
   for (const [t, n] of Object.entries(expect.maxCalls ?? {}))
@@ -3136,6 +3179,7 @@ export const cliInvocation = (
               world?.deviceAgentAccess !== false,
               world?.browserAgentAccess !== false,
               testCase.setup.questions !== undefined,
+              testCase.setup.onRequestMcpServers,
             ),
         ];
   const args = [
@@ -3608,6 +3652,7 @@ const main = Effect.gen(function* () {
     links: boolean,
     questionTools: boolean,
     contextRewind: boolean,
+    onRequestMcpServers: ReadonlyArray<string>,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3637,6 +3682,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               questionTools,
               contextRewind,
+              onRequestMcpServers,
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
@@ -3647,20 +3693,22 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.questions !== undefined}:${setup.contextRewind === true}`;
-  const base = yield* buildFor("top", true, true, false, false, false);
-  const bases = new Map<string, Base>([["top:true:true:false:false:false", base]]);
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.questions !== undefined}:${setup.contextRewind === true}:${(setup.onRequestMcpServers ?? []).join(",")}`;
+  const base = yield* buildFor("top", true, true, false, false, false, []);
+  const bases = new Map<string, Base>([["top:true:true:false:false:false:", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, links, questions, contextRewind] = key.split(":") as [
-      McpToolUseCase["setup"]["role"],
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
+    const [role = "top", device, browser, links, questions, contextRewind, onRequest = ""] =
+      key.split(":") as [
+        McpToolUseCase["setup"]["role"],
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
     bases.set(
       key,
       yield* buildFor(
@@ -3670,6 +3718,7 @@ const main = Effect.gen(function* () {
         links === "true",
         questions === "true",
         contextRewind === "true",
+        onRequest.split(",").filter((name) => name.length > 0),
       ),
     );
   }
