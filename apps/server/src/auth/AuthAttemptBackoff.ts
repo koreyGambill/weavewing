@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure address check, no I/O.
 import * as NodeNet from "node:net";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
