@@ -64,6 +64,7 @@ function setup(input: { providerInstanceId?: string; capability?: boolean } = {}
 /** The thread view's own row items, after a wide item that crowds a narrow row. */
 function ToolsRow(props: { readonly narrow?: boolean }) {
   const threadItems = useThreadComposerRowItems({
+    contextBreakdown: null,
     threadRef,
     bookmarksThreadRef: null,
     chipsThreadRef: null,

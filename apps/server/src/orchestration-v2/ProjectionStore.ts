@@ -980,11 +980,14 @@ function upsertProviderTurn(
   next: OrchestrationV2ProviderTurn,
 ): Array<OrchestrationV2ProviderTurn> {
   const { tokenUsage: _reported, ...rest } = next;
-  const tokenUsage = mergeProviderTurnTokenUsage(
-    turns.find((turn) => turn.id === next.id)?.tokenUsage,
-    next.tokenUsage,
-  );
-  return upsertById(turns, tokenUsage === undefined ? rest : { ...rest, tokenUsage });
+  const current = turns.find((turn) => turn.id === next.id);
+  const tokenUsage = mergeProviderTurnTokenUsage(current?.tokenUsage, next.tokenUsage);
+  const contextBreakdown = next.contextBreakdown ?? current?.contextBreakdown;
+  return upsertById(turns, {
+    ...rest,
+    ...(tokenUsage === undefined ? {} : { tokenUsage }),
+    ...(contextBreakdown === undefined ? {} : { contextBreakdown }),
+  });
 }
 
 function preserveRunRecordedFields(

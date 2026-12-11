@@ -312,11 +312,22 @@ Earlier messages and diffs stay in the thread. Dismiss the notice above the
 composer to keep the current session instead.
 
 On web and desktop, select the context meter in the composer to see token usage
-and the compaction threshold. It appears once the provider reports usage. You
+and what fills the context. It appears once the provider reports usage. You
 can also add **Context window** to the optional card in **Settings → Appearance
 → Thread details**.
 
-Claude Code also compacts at its configured context threshold. See
+For Claude, the popup shows what Claude itself measured after the latest turn, marked
+**Measured by Claude**: a bar of MCP tools, built-in tools, instruction files, the system
+prompt, skills, agents and the conversation, and what each MCP server costs, claude.ai
+connectors included. Tool definitions waiting behind tool search are listed apart, because
+they count only once Claude loads them. When tool search is off for the session, the popup
+says so and names the settings that turned it off, because every MCP tool's full definition
+then loads at the start. Threads from before this, and other providers, show Weavewing's
+estimate instead, labelled as an estimate.
+
+The last line says when the thread compacts. For Claude it is the point Claude reports.
+Without a measurement or an **Auto-compact after** setting, the provider decides and
+Weavewing doesn't know the point. See
 [compact long conversations](./providers-claude.md#compact-long-conversations).
 
 ## Goals

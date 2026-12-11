@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type ThreadId,
   type ProviderInstanceId,
+  type ProviderTurnContextBreakdown,
   type ThreadToolOverrides,
   type OrchestrationV2ListThreadMcpServersResult,
   type ScopedThreadRef,
@@ -78,7 +79,10 @@ const NO_INVENTORY_ATOM: Atom.Atom<
  * The row item for a thread's tools. Hidden for threads not on Claude and on servers without
  * per-thread tools; everything it shows comes from provider settings and the thread shell.
  */
-export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): ComposerRowItem {
+export function useComposerToolsRowItem(
+  threadRef: ScopedThreadRef | null,
+  measured: ProviderTurnContextBreakdown | null = null,
+): ComposerRowItem {
   const environmentId = threadRef?.environmentId ?? null;
   const shell = useQuietThreadShell(threadRef);
   const project = useProject(
@@ -113,6 +117,7 @@ export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): Comp
           provider={provider ?? NO_CLAUDE_TOOLS}
           showClaudeTools={provider !== null}
           managed={managed}
+          measured={measured}
         />
       ) : null,
     renderMenuRow: ({ openPopover, setValueElement }) => (
@@ -136,8 +141,10 @@ export function ComposerToolsControl({
   provider,
   showClaudeTools = true,
   managed = [],
+  measured = null,
 }: {
   ref?: Ref<ComposerToolsControlHandle>;
+  measured?: ProviderTurnContextBreakdown | null;
   environmentId: EnvironmentId;
   thread: ComposerToolsThread;
   showClaudeTools?: boolean;
@@ -194,6 +201,7 @@ export function ComposerToolsControl({
             provider={provider}
             showClaudeTools={showClaudeTools}
             managed={managed}
+            measured={measured}
             saved={saved}
             staged={stagedValue}
             onStage={(value) => setStaged({ threadId: thread.id, value })}
@@ -214,6 +222,7 @@ function ToolsPopoverContent({
   provider,
   showClaudeTools,
   managed,
+  measured,
   saved,
   staged,
   onStage,
@@ -223,6 +232,7 @@ function ToolsPopoverContent({
   thread: ComposerToolsThread;
   showClaudeTools: boolean;
   managed: ReturnType<typeof managedToolsForThread>;
+  measured: ProviderTurnContextBreakdown | null;
   provider: Pick<ClaudeSettings, "omittedBuiltinTools" | "claudeAiConnectors">;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
@@ -313,6 +323,7 @@ function ToolsPopoverContent({
             inventory={inventory}
             onRetry={retryInventory}
             provider={provider}
+            measured={measured}
             saved={saved}
             staged={staged}
             onStage={onStage}
@@ -387,6 +398,7 @@ function McpServersSection({
   inventory,
   onRetry,
   provider,
+  measured,
   saved,
   staged,
   onStage,
@@ -395,6 +407,7 @@ function McpServersSection({
   inventory: AsyncResult.AsyncResult<OrchestrationV2ListThreadMcpServersResult, unknown>;
   onRetry: () => void;
   provider: Pick<ClaudeSettings, "claudeAiConnectors">;
+  measured: ProviderTurnContextBreakdown | null;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
   onStage: (value: ThreadToolOverrides) => void;
@@ -406,6 +419,10 @@ function McpServersSection({
     names: servers.filter((server) => server.connector).map((server) => server.name),
   };
   const sections = mcpServerSections({ inventory: servers, provider, staged });
+  const measuredTokens = new Map(
+    (measured?.mcpServers ?? []).map((server) => [server.name, server.tokens]),
+  );
+  const measuredConnectors = measured?.mcpServers.filter((server) => server.connector) ?? [];
   return (
     <section className="border-t" aria-label="MCP servers">
       <h3 className="px-3 pt-2 font-medium text-muted-foreground text-xs">MCP servers</h3>
@@ -434,12 +451,23 @@ function McpServersSection({
             <McpServerSwitchRow
               key={row.name}
               row={row}
+              measuredTokens={measuredTokens.get(row.name)}
               onChange={(on) => onStage(withMcpServerSwitched(staged, row.name, on, group))}
             />
           ))}
         </ul>
       )}
-      <ConnectorsMaster group={group} saved={saved} staged={staged} onStage={onStage} />
+      <ConnectorsMaster
+        group={group}
+        measuredTokens={
+          measuredConnectors.length === 0
+            ? undefined
+            : measuredConnectors.reduce((sum, server) => sum + server.tokens, 0)
+        }
+        saved={saved}
+        staged={staged}
+        onStage={onStage}
+      />
       {sections.connectors.length === 0 ? null : (
         <ul aria-label="claude.ai connectors" className="pb-1">
           {sections.connectors.map((row) => (
@@ -447,6 +475,7 @@ function McpServersSection({
               key={row.name}
               row={row}
               nested
+              measuredTokens={measuredTokens.get(row.name)}
               onChange={(on) => onStage(withMcpServerSwitched(staged, row.name, on, group))}
             />
           ))}
@@ -458,11 +487,14 @@ function McpServersSection({
 
 function ConnectorsMaster({
   group,
+  measuredTokens,
   saved,
   staged,
   onStage,
 }: {
   group: ConnectorsGroup;
+  /** What the loaded connectors cost as Claude measured it; the flat estimate stands in without it. */
+  measuredTokens: number | undefined;
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
   onStage: (value: ThreadToolOverrides) => void;
@@ -477,7 +509,9 @@ function ConnectorsMaster({
       <ToolSwitchRow
         label="claude.ai connectors"
         description={connectorsDescription(group, staged, reset)}
-        estimatedTokens={CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS}
+        {...(measuredTokens === undefined
+          ? { estimatedTokens: CLAUDE_AI_CONNECTORS_ESTIMATED_TOKENS }
+          : { measuredTokens })}
         on={connectorsOn(group.provider, staged)}
         onChange={(on) => {
           setDroppedUnsaved(!on && connectorsPartial(group, staged));
@@ -492,10 +526,12 @@ function ConnectorsMaster({
 function McpServerSwitchRow({
   row,
   nested = false,
+  measuredTokens,
   onChange,
 }: {
   row: McpServerRow;
   nested?: boolean;
+  measuredTokens: number | undefined;
   onChange: (on: boolean) => void;
 }) {
   const name = (
@@ -511,12 +547,17 @@ function McpServerSwitchRow({
     <li>
       <label
         className={cn(
-          "grid cursor-pointer grid-cols-[auto_1fr] items-center gap-2.5 py-1.5 pr-3 hover:bg-accent/50",
+          "grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-2.5 py-1.5 pr-3 hover:bg-accent/50",
           padding,
         )}
       >
         <Switch size="sm" checked={row.on} onCheckedChange={onChange} />
         {name}
+        {measuredTokens === undefined ? (
+          <span />
+        ) : (
+          <MeasuredTokens tokens={measuredTokens} />
+        )}
       </label>
     </li>
   );
@@ -526,6 +567,7 @@ function ToolSwitchRow({
   label,
   description,
   estimatedTokens,
+  measuredTokens,
   on,
   onChange,
   asListItem = true,
@@ -533,6 +575,7 @@ function ToolSwitchRow({
   label: string;
   description: string;
   estimatedTokens?: number;
+  measuredTokens?: number;
   on: boolean;
   onChange: (on: boolean) => void;
   asListItem?: boolean;
@@ -544,7 +587,9 @@ function ToolSwitchRow({
         <span className="block font-medium text-sm">{label}</span>
         <span className="block text-muted-foreground text-xs">{description}</span>
       </span>
-      {estimatedTokens === undefined ? null : (
+      {measuredTokens !== undefined ? (
+        <MeasuredTokens tokens={measuredTokens} className="pt-0.5" />
+      ) : estimatedTokens === undefined ? null : (
         <span className="pt-0.5 font-mono text-muted-foreground text-xs tabular-nums">
           ~{formatTokenEstimate(estimatedTokens)}
         </span>
@@ -552,6 +597,18 @@ function ToolSwitchRow({
     </label>
   );
   return asListItem ? <li>{content}</li> : content;
+}
+
+/** A count Claude measured, so it carries no "~" and says where it came from on hover. */
+function MeasuredTokens({ tokens, className }: { tokens: number; className?: string }) {
+  return (
+    <span
+      className={cn("font-mono text-muted-foreground text-xs tabular-nums", className)}
+      title="Measured by Claude after the latest turn"
+    >
+      {formatTokenEstimate(tokens)}
+    </span>
+  );
 }
 
 function ToolsFooter({

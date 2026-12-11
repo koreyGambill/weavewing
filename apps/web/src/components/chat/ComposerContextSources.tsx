@@ -32,14 +32,17 @@ const TURN_WINDOW_OVERSCAN = 6;
 
 /**
  * What the used context is made of. Mounted only inside the open popup, so a closed ring sends
- * nothing; it reuses the Default context preview rather than measuring anything itself.
+ * nothing; it reuses the Default context preview rather than measuring anything itself. When the
+ * provider measured the context, its breakdown replaces Weave's estimate and only the turns remain.
  */
 export function ComposerContextSources({
   threadRef,
   usedTokens,
+  measured = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly usedTokens: number;
+  readonly measured?: boolean;
 }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
@@ -53,14 +56,18 @@ export function ComposerContextSources({
   const activeProviderThreadId = useQuietThreadShell(threadRef)?.activeProviderThreadId ?? null;
   const [open, setOpen] = useState<string | null>(null);
   if (!canRead) return null;
+  const preview = query.data;
+  // The measured breakdown already says what's using it; the preview adds only the turns.
+  if (measured && preview == null) return null;
   if (query.error)
     return (
       <p className="mt-3 text-muted-foreground text-xs">Could not estimate what's using it.</p>
     );
-  const preview = query.data;
   if (preview == null)
     return <p className="mt-3 text-muted-foreground text-xs">Estimating what's using it…</p>;
-  const breakdown = usedContextSources(preview, usedTokens, activeProviderThreadId);
+  const breakdown = measured
+    ? null
+    : usedContextSources(preview, usedTokens, activeProviderThreadId);
   const startingPromptTokens =
     preview.startingContext != null &&
     preview.startingContext.providerThreadId === activeProviderThreadId

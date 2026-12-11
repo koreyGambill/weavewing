@@ -1,4 +1,8 @@
-import type { ProviderDriverKind, ProviderInstanceId } from "@weave/contracts";
+import type {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderTurnContextBreakdown,
+} from "@weave/contracts";
 import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
@@ -34,9 +38,21 @@ export function hasAvailableCompactionProvider(input: {
   );
 }
 
-export function formatContextWindowCompactionMessage(autoCompactThreshold?: number | null): string {
+/**
+ * When the thread compacts, as far as Weave knows: Claude's own measurement first, then a
+ * threshold from Settings. Otherwise the provider decides, and Weave says it doesn't know.
+ */
+export function formatContextWindowCompactionMessage(
+  autoCompactThreshold?: number | null,
+  measured?: Pick<ProviderTurnContextBreakdown, "autoCompactThreshold"> | null,
+): string {
+  if (measured != null) {
+    return measured.autoCompactThreshold === undefined
+      ? "Claude won't compact this thread on its own."
+      : `Claude compacts this thread itself at about ${measured.autoCompactThreshold.toLocaleString("en-US")} tokens.`;
+  }
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
     return `Compacts automatically at about ${autoCompactThreshold.toLocaleString("en-US")} tokens.`;
   }
-  return "Context compacts automatically when needed.";
+  return "The provider decides when to compact. Weave doesn't know the point unless one is set in Settings.";
 }

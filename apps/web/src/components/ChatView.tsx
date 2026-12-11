@@ -405,6 +405,7 @@ import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
+  latestProviderTurnContextBreakdown,
   latestProviderTurnTokenUsage,
 } from "@weave/client-runtime/state/context-window";
 import {
@@ -1646,6 +1647,10 @@ export default function ChatView(props: ChatViewProps) {
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
+    activeProviderThread,
+  );
+  const activeContextBreakdown = latestProviderTurnContextBreakdown(
+    serverProjection?.providerTurns ?? [],
     activeProviderThread,
   );
   const activeThreadApiCost = useThreadApiCost({
@@ -3516,6 +3521,7 @@ export default function ChatView(props: ChatViewProps) {
     branch: activeThreadBranch,
     gitStatus: gitStatusQuery.data,
     agents: serverProjection?.subagents,
+    contextBreakdown: activeContextBreakdown,
     onOpenSideChat: sideChatsOffered && sideChat.available ? openSideChatStable : undefined,
     onRevealBookmark: revealBookmark,
   });
@@ -4343,6 +4349,7 @@ export default function ChatView(props: ChatViewProps) {
                               compactThreadUnavailable={compactThreadUnavailable}
                               compactDisabled={compactDisabled}
                               contextWindow={activeContextWindow}
+                              contextBreakdown={activeContextBreakdown}
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}
                               settings={settings}

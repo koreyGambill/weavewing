@@ -2,7 +2,7 @@ import {
   contextBreakdown,
   type ContextWindowSnapshot,
 } from "@weave/client-runtime/state/context-window";
-import type { ScopedThreadRef } from "@weave/contracts";
+import type { ProviderTurnContextBreakdown, ScopedThreadRef } from "@weave/contracts";
 import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
 
 import { cn } from "../../lib/utils";
@@ -11,6 +11,7 @@ import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popov
 import { ComposerControl } from "./ComposerControl";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ComposerContextSources } from "./ComposerContextSources";
+import { ComposerMeasuredContext } from "./ComposerMeasuredContext";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 import { ThreadCostDetails } from "./ThreadDetailsUsage";
 
@@ -21,34 +22,37 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 export function ComposerContextRing({
   threadRef,
   usage,
+  measured = null,
   cost,
   compactDisabled,
   onCompact,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly usage: ContextWindowSnapshot | null;
+  /** Claude's own measurement; without it the popup shows Weave's estimate. */
+  readonly measured?: ProviderTurnContextBreakdown | null;
   readonly cost: ThreadApiCost | null;
   readonly compactDisabled: boolean;
   readonly onCompact: () => void;
 }) {
   // A draft with nothing reported yet shows nothing rather than an empty meter.
   if (usage === null) return null;
-  const breakdown = contextBreakdown(usage);
-  const percent = breakdown.usedPercent ?? 0;
+  const meter = contextBreakdown(usage);
+  const percent = meter.usedPercent ?? 0;
   const tone =
-    breakdown.tone === "critical"
+    meter.tone === "critical"
       ? "text-destructive"
-      : breakdown.tone === "warning"
+      : meter.tone === "warning"
         ? "text-warning"
         : "text-foreground";
   const amount =
-    breakdown.maxTokens === null
-      ? formatContextWindowTokens(breakdown.usedTokens)
-      : `${formatContextWindowTokens(breakdown.usedTokens)} / ${formatContextWindowTokens(breakdown.maxTokens)}`;
+    meter.maxTokens === null
+      ? formatContextWindowTokens(meter.usedTokens)
+      : `${formatContextWindowTokens(meter.usedTokens)} / ${formatContextWindowTokens(meter.maxTokens)}`;
   const label =
-    breakdown.usedPercent === null
-      ? `Context: ${formatContextWindowTokens(breakdown.usedTokens)} tokens used`
-      : `Context: ${amount}, ${Math.round(breakdown.usedPercent)}% used`;
+    meter.usedPercent === null
+      ? `Context: ${formatContextWindowTokens(meter.usedTokens)} tokens used`
+      : `Context: ${amount}, ${Math.round(meter.usedPercent)}% used`;
   return (
     <Popover>
       <PopoverTrigger
@@ -86,7 +90,7 @@ export function ComposerContextRing({
         <span
           className={cn(
             "hidden tabular-nums @lg/composer-surface:inline",
-            breakdown.tone !== "normal" && tone,
+            meter.tone !== "normal" && tone,
           )}
         >
           {amount}
@@ -97,16 +101,16 @@ export function ComposerContextRing({
           <span className="font-medium">Context</span>
           <span className="text-muted-foreground tabular-nums">{amount}</span>
         </div>
-        {breakdown.usedPercent !== null ? (
+        {meter.usedPercent !== null ? (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border">
             <div
               className={cn("h-full bg-current", tone)}
-              style={{ width: `${Math.min(100, breakdown.usedPercent)}%` }}
+              style={{ width: `${Math.min(100, meter.usedPercent)}%` }}
             />
           </div>
         ) : null}
         <dl className="mt-2 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 text-xs">
-          {breakdown.rows.map((row) => (
+          {meter.rows.map((row) => (
             <BreakdownRow
               key={row.label}
               label={row.label}
@@ -115,12 +119,17 @@ export function ComposerContextRing({
             />
           ))}
         </dl>
-        <ComposerContextSources threadRef={threadRef} usedTokens={breakdown.usedTokens} />
-        {breakdown.kinds.length > 0 ? (
+        {measured === null ? null : <ComposerMeasuredContext breakdown={measured} />}
+        <ComposerContextSources
+          threadRef={threadRef}
+          usedTokens={meter.usedTokens}
+          measured={measured !== null}
+        />
+        {meter.kinds.length > 0 ? (
           <>
             <p className="mt-3 text-muted-foreground text-xs">Latest report from the provider</p>
             <dl className="mt-1 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 text-xs">
-              {breakdown.kinds.map((kind) => (
+              {meter.kinds.map((kind) => (
                 <BreakdownRow
                   key={kind.label}
                   label={kind.label}
@@ -153,7 +162,7 @@ export function ComposerContextRing({
             Compact
           </PopoverClose>
           <span className="min-w-0 text-muted-foreground text-xs">
-            {formatContextWindowCompactionMessage(usage.autoCompactThreshold)}
+            {formatContextWindowCompactionMessage(usage.autoCompactThreshold, measured)}
           </span>
         </div>
       </PopoverPopup>

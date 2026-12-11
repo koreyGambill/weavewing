@@ -174,6 +174,50 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.providerTurns[0]?.tokenUsage).toEqual(running.tokenUsage);
   });
 
+  it("keeps a measured context breakdown when a later turn update omits it", () => {
+    const completed = {
+      id: ProviderTurnId.make("provider-turn-breakdown"),
+      providerThreadId: ProviderThreadId.make("provider-thread-breakdown"),
+      nodeId: NodeId.make("provider-node-breakdown"),
+      runAttemptId: null,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status: "completed" as const,
+      startedAt: now,
+      completedAt: now,
+      contextBreakdown: {
+        measuredAt: "2026-12-11T00:00:00.000Z",
+        totalTokens: 100,
+        categories: {
+          systemPrompt: 10,
+          tools: 20,
+          mcp: 30,
+          instructions: 10,
+          skills: 10,
+          agents: 0,
+          conversation: 20,
+          other: 0,
+        },
+        deferredTokens: 0,
+        mcpServers: [],
+      },
+    };
+    const projection = { ...emptyProjection, providerTurns: [completed] };
+    const { contextBreakdown: _omitted, ...withoutBreakdown } = completed;
+    const event = {
+      id: "event-provider-turn-again",
+      type: "provider-turn.updated",
+      threadId,
+      driver: "claudeAgent",
+      occurredAt: now,
+      payload: withoutBreakdown,
+    } as OrchestrationV2DomainEvent;
+
+    const next = applyOrchestrationV2ProjectionEvent(projection, event);
+
+    expect(next?.providerTurns[0]?.contextBreakdown).toEqual(completed.contextBreakdown);
+  });
+
   it("applies thread lifecycle payloads instead of leaving stale metadata", () => {
     const archivedAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
     const event = {

@@ -126,6 +126,7 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { claudeContextUsageFixture } from "./claudeContextBreakdown.testkit.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
@@ -4211,6 +4212,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
     > &
       Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
+    readonly contextUsage?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["contextUsage"];
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
     readonly subagentLaunchToolUseId?: string;
@@ -4388,6 +4390,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
                 backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
                 mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
+                ...(options?.contextUsage === undefined
+                  ? {}
+                  : { contextUsage: options.contextUsage }),
                 readMcpResource:
                   options?.mcp?.readMcpResource ??
                   (() => Effect.die("unexpected MCP resource read")),
@@ -5074,6 +5079,85 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             noticeOf(content),
           );
         }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+  });
+
+  describe("ClaudeAdapterV2 measured context", () => {
+    const layers = Layer.mergeAll(
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+      NodeServices.layer,
+      NodeCrypto.layer,
+    );
+    const runOneTurn = Effect.fnUntraced(function* (
+      harness: Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>,
+    ) {
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-measured-context"),
+          providerTurnOrdinal: 1,
+          text: "Reply with OK.",
+          attachments: [],
+        }),
+      );
+      yield* harness.offerAndWait(makeResultFrame({ uuid: "measured-result", result: "OK" }));
+      yield* Queue.take(harness.terminalReceipts);
+      return harness.events.flatMap((event) =>
+        event.type === "provider_turn.updated" && event.providerTurn.status === "completed"
+          ? [event.providerTurn]
+          : [],
+      );
+    });
+
+    it.effect("stores Claude's measured breakdown on the completed turn", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          contextUsage: Effect.succeed(claudeContextUsageFixture({ toolSearch: { enabled: false } })),
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              { name: "artifacts", status: "connected", source: "user" },
+              { name: "claude.ai Metrics", status: "connected", source: "claudeai" },
+            ]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+          },
+          environment: {
+            CLAUDE_CONFIG_DIR: "/nonexistent-claude-config",
+            ENABLE_TOOL_SEARCH: "false",
+          },
+        });
+        const [completed] = yield* runOneTurn(harness);
+        const breakdown = completed?.contextBreakdown;
+        assert.equal(breakdown?.totalTokens, 35272);
+        assert.equal(breakdown?.autoCompactThreshold, 917000);
+        assert.deepEqual(
+          breakdown?.mcpServers.map((server) => [server.name, server.connector]),
+          [
+            ["artifacts", false],
+            ["claude.ai Metrics", true],
+          ],
+        );
+        assert.deepEqual(breakdown?.toolSearch, { enabled: false, setBy: "environment" });
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
+    it.effect("settles the turn without a breakdown when Claude cannot measure", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          contextUsage: Effect.fail(
+            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+              cause: new Error("unsupported"),
+              method: "getContextUsage",
+            }),
+          ),
+        });
+        const [completed] = yield* runOneTurn(harness);
+        assert.equal(completed?.status, "completed");
+        assert.isUndefined(completed?.contextBreakdown);
+      }).pipe(Effect.scoped, Effect.provide(layers)),
     );
   });
 

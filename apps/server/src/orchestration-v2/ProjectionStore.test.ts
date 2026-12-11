@@ -4173,7 +4173,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     "command reads skip finished leaf nodes of finished runs",
     () => commandReadsSkipSettledLeafNodes,
   );
-  it.effect("keeps the first report's input count and the latest usage across updates", () =>
+  it.effect("keeps the first input count, the latest usage and the measured breakdown across updates", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -4283,6 +4283,42 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ...replacementUsage,
         firstInputTokens: 11_000,
       });
+
+      // Claude's measured breakdown persists, and a later update that omits it keeps it.
+      const contextBreakdown = {
+        measuredAt: "2026-08-29T12:00:01.500Z",
+        totalTokens: 18_000,
+        categories: {
+          systemPrompt: 1_000,
+          tools: 3_000,
+          mcp: 5_000,
+          instructions: 2_000,
+          skills: 1_000,
+          agents: 0,
+          conversation: 6_000,
+          other: 0,
+        },
+        deferredTokens: 4_000,
+        mcpServers: [
+          { name: "metrics", connector: true, tokens: 5_000, deferredTokens: 4_000, tools: 9, loadedTools: 3 },
+        ],
+      };
+      for (const [index, payload] of [
+        { ...providerTurn, status: "completed" as const, completedAt: now, contextBreakdown },
+        { ...providerTurn, status: "completed" as const, completedAt: now },
+      ].entries()) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:provider-usage-reload:breakdown:${index}`),
+          type: "provider-turn.updated",
+          threadId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload,
+        });
+      }
+      const measured = yield* projectionStore.getThreadProjection(threadId);
+      assert.deepEqual(measured.providerTurns[0]?.contextBreakdown, contextBreakdown);
 
       // A turn whose first report carried no input count never takes a later report's.
       const unmeasuredTurn = {

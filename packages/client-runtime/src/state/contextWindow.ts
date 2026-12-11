@@ -2,6 +2,8 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
+  type ProviderSettingSource,
+  type ProviderTurnContextBreakdown,
   type ThreadTokenUsageSnapshot,
 } from "@weave/contracts";
 import { formatContextWindowTokens, formatCount } from "@weave/shared/usageFormat";
@@ -58,6 +60,27 @@ export function latestProviderTurnTokenUsage(
         (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
     )?.sourceTokenUsage ?? null
   );
+}
+
+/**
+ * The provider's own measurement after the newest settled turn on the active provider thread,
+ * or null when no turn there carries one: other providers, and threads from before Claude measured.
+ */
+export function latestProviderTurnContextBreakdown(
+  turns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal" | "status" | "contextBreakdown">
+  >,
+  providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
+): ProviderTurnContextBreakdown | null {
+  if (providerThread == null) return null;
+  let latest: (typeof turns)[number] | null = null;
+  for (const turn of turns) {
+    if (turn.providerThreadId !== providerThread.id || turn.contextBreakdown === undefined)
+      continue;
+    if (turn.status === "pending" || turn.status === "running") continue;
+    if (latest === null || turn.ordinal > latest.ordinal) latest = turn;
+  }
+  return latest?.contextBreakdown ?? null;
 }
 
 export function deriveLatestContextWindowSnapshot(
@@ -429,4 +452,53 @@ export function nextDefaultContextRefreshState(
     settledMarker,
     activeRunId: currentActiveRunId,
   };
+}
+
+const MEASURED_CONTEXT_SEGMENTS = [
+  ["mcp", "MCP"],
+  ["tools", "Tools"],
+  ["instructions", "Instructions"],
+  ["systemPrompt", "System prompt"],
+  ["skills", "Skills"],
+  ["agents", "Agents"],
+  ["other", "Other"],
+  ["conversation", "Conversation"],
+] as const satisfies ReadonlyArray<
+  readonly [keyof ProviderTurnContextBreakdown["categories"], string]
+>;
+
+export interface MeasuredContextSegment {
+  readonly key: keyof ProviderTurnContextBreakdown["categories"];
+  readonly label: string;
+  readonly tokens: number;
+}
+
+/** The measured categories in a fixed order, so a legend reads the same turn to turn; empty ones drop out. */
+export function measuredContextSegments(
+  breakdown: Pick<ProviderTurnContextBreakdown, "categories">,
+): ReadonlyArray<MeasuredContextSegment> {
+  return MEASURED_CONTEXT_SEGMENTS.flatMap(([key, label]) => {
+    const tokens = breakdown.categories[key];
+    return tokens > 0 ? [{ key, label, tokens }] : [];
+  });
+}
+
+const TOOL_SEARCH_SOURCE_LABELS: Record<ProviderSettingSource, string> = {
+  "launch-settings": "Claude's launch arguments in Settings",
+  local: "this project's local Claude settings",
+  project: "this project's Claude settings",
+  user: "your Claude user settings",
+  environment: "the server's environment",
+};
+
+/** One line for a session whose tool search is off, or null when it is on or unreported. */
+export function toolSearchOffNotice(
+  toolSearch: ProviderTurnContextBreakdown["toolSearch"],
+): string | null {
+  if (toolSearch === undefined || toolSearch.enabled) return null;
+  const source =
+    toolSearch.setBy === undefined
+      ? ""
+      : `, set by ENABLE_TOOL_SEARCH in ${TOOL_SEARCH_SOURCE_LABELS[toolSearch.setBy]}`;
+  return `Tool search is off for this session${source}, so every MCP tool's full definition loads at the start.`;
 }

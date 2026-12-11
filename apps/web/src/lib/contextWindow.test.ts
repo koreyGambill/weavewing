@@ -92,6 +92,21 @@ describe("live provider-turn usage (#8144)", () => {
       "Compacts automatically at about 150,000 tokens.",
     );
   });
+
+  it("says Claude's measured compaction point ahead of a configured one", () => {
+    expect(formatContextWindowCompactionMessage(150_000, { autoCompactThreshold: 917_000 })).toBe(
+      "Claude compacts this thread itself at about 917,000 tokens.",
+    );
+    expect(formatContextWindowCompactionMessage(null, {})).toBe(
+      "Claude won't compact this thread on its own.",
+    );
+  });
+
+  it("admits it does not know the compaction point without a measurement or setting", () => {
+    expect(formatContextWindowCompactionMessage(null, null)).toBe(
+      "The provider decides when to compact. Weave doesn't know the point unless one is set in Settings.",
+    );
+  });
 });
 
 describe("latestProviderTurnTokenUsage", () => {

@@ -1,0 +1,67 @@
+import type { ProviderTurnContextBreakdown } from "@weave/contracts";
+import { expect, it } from "vite-plus/test";
+import "~/index.css";
+
+import { render } from "../../../test/render";
+import { ComposerMeasuredContext } from "./ComposerMeasuredContext";
+
+const breakdown = (
+  overrides: Partial<ProviderTurnContextBreakdown> = {},
+): ProviderTurnContextBreakdown => ({
+  measuredAt: "2026-12-11T00:00:00.000Z",
+  totalTokens: 98_400,
+  windowTokens: 1_000_000,
+  autoCompactThreshold: 967_000,
+  categories: {
+    systemPrompt: 6_200,
+    tools: 13_800,
+    mcp: 61_500,
+    instructions: 11_900,
+    skills: 4_100,
+    agents: 900,
+    conversation: 0,
+    other: 0,
+  },
+  deferredTokens: 2_400,
+  mcpServers: [
+    {
+      name: "claude.ai Metrics",
+      connector: true,
+      tokens: 54_800,
+      deferredTokens: 0,
+      tools: 112,
+      loadedTools: 112,
+    },
+    { name: "tracker", connector: false, tokens: 3_100, deferredTokens: 0, tools: 14, loadedTools: 14 },
+  ],
+  ...overrides,
+});
+
+it("shows Claude's categories, each server's cost and connectors, labelled as measured", async () => {
+  await using screen = await render(<ComposerMeasuredContext breakdown={breakdown()} />);
+  await expect.element(screen.getByText("Measured by Claude")).toBeVisible();
+  const legend = screen.container.querySelector("dl")?.textContent ?? "";
+  expect(legend).toContain("MCP62k");
+  expect(legend).toContain("Instructions12k");
+  expect(legend).not.toContain("Conversation");
+  const servers = screen.getByRole("list", { name: "MCP servers" }).element().textContent ?? "";
+  expect(servers).toContain("claude.ai · 112 of 112 loaded");
+  expect(servers).toContain("55k");
+  expect(servers).toContain("tracker");
+  expect(screen.container.textContent).not.toContain("Tool search is off");
+});
+
+it("says when tool search is off and which settings turned it off", async () => {
+  await using screen = await render(
+    <ComposerMeasuredContext
+      breakdown={breakdown({ toolSearch: { enabled: false, setBy: "project" } })}
+    />,
+  );
+  await expect
+    .element(
+      screen.getByText(
+        "Tool search is off for this session, set by ENABLE_TOOL_SEARCH in this project's Claude settings, so every MCP tool's full definition loads at the start.",
+      ),
+    )
+    .toBeVisible();
+});

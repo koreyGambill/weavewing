@@ -165,8 +165,10 @@ function setup(
   const registry = AtomRegistry.make();
   return {
     registry,
-    wrap: (usedTokens: number, narrow = false) => {
-      const content = <ComposerContextSources threadRef={scopedRef} usedTokens={usedTokens} />;
+    wrap: (usedTokens: number, narrow = false, measured = false) => {
+      const content = (
+        <ComposerContextSources threadRef={scopedRef} usedTokens={usedTokens} measured={measured} />
+      );
       return (
         <RegistryContext.Provider value={registry}>
           {narrow ? <div className="w-80">{content}</div> : content}
@@ -400,4 +402,15 @@ it("omits the per-turn list when turnContext is absent or belongs to another pro
   await expect
     .element(screen.getByRole("list", { name: "Context by turn" }))
     .not.toBeInTheDocument();
+});
+
+it("leaves the estimate out when Claude measured the context, keeping Started at and the turns", async () => {
+  const { wrap } = setup(makePreview());
+  await using screen = await render(wrap(100_240));
+  await expect.element(screen.getByText("What's using it, estimated")).toBeVisible();
+
+  await screen.rerender(wrap(100_240, false, true));
+  expect(screen.container.textContent).not.toContain("estimated");
+  await expect.element(screen.getByRole("button", { name: /Started at/ })).toBeVisible();
+  await expect.element(screen.getByRole("region", { name: "Context by turn" })).toBeVisible();
 });

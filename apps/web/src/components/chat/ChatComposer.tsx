@@ -31,6 +31,7 @@ import type {
   ModelSelection,
   ProjectId,
   PreviewAnnotationPayload,
+  ProviderTurnContextBreakdown,
   ThreadContextRecord,
   EnvironmentContextRecord,
   WaitingItemContextRecord,
@@ -471,6 +472,7 @@ export interface ChatComposerProps {
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
   contextWindow: ContextWindowSnapshot | null;
+  contextBreakdown: ProviderTurnContextBreakdown | null;
   threadCost: ThreadApiCost | null;
 
   resolvedTheme: "light" | "dark";
@@ -590,6 +592,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     compactThreadUnavailable,
     compactDisabled,
     contextWindow,
+    contextBreakdown,
     threadCost,
     resolvedTheme,
     settings,
@@ -4113,6 +4116,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <ComposerContextRing
                       threadRef={scopeThreadRef(environmentId, activeThreadId)}
                       usage={contextWindow}
+                      measured={contextBreakdown}
                       cost={threadCost}
                       compactDisabled={compactDisabled}
                       onCompact={compactThreadContextStable}

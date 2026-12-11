@@ -59,8 +59,9 @@ at or above the model's context limit has no effect. A smaller number keeps the
 conversation shorter, but older detail is replaced by Claude's summary sooner.
 
 You can also send `/compact` in an existing conversation. Claude Code also
-compacts automatically. To see context usage, see
-[commands and skills](./composer.md#commands-and-skills).
+compacts automatically; after each turn the context popup shows the point Claude
+reports, such as "Claude compacts this thread itself at about 917,000 tokens". To see
+context usage, see [commands and skills](./composer.md#commands-and-skills).
 
 Weavewing sends `/compact` only when you request it. Returning to an idle thread or
 sending a message keeps the conversation history. Claude Code still compacts at
@@ -119,8 +120,9 @@ it, unless the thread had saved its own setting and you are only switching back 
 group off, switching on one connector turns the group on for that connector alone. Switching the
 group off clears the connectors you chose one by one, so switching it back on turns them all on;
 the description says so before you reload. A left-out server that the list no longer shows stays
-left out. Only the connectors as a whole have a token estimate, so the popover shows no total when
-some of them may be left out.
+left out. Before a thread's first measured turn, only the connectors as a whole have a token
+estimate, so the popover shows no total when some of them may be left out. Once Claude has
+measured the thread, the group and each server show what Claude counted instead, without the "~".
 
 **Restart agent session** saves the tools, and the thread's Claude session restarts before the next
 message, keeping the conversation. The change applies from that message, which can carry more

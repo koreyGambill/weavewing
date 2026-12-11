@@ -1598,6 +1598,61 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
 });
 export type OrchestrationV2ContextHandoff = typeof OrchestrationV2ContextHandoff.Type;
 
+/** Where a provider setting came from, as a kind; never a path. */
+export const ProviderSettingSource = Schema.Literals([
+  "launch-settings",
+  "local",
+  "project",
+  "user",
+  "environment",
+]);
+export type ProviderSettingSource = typeof ProviderSettingSource.Type;
+
+/** One MCP server's share of a measured context, with claude.ai connectors marked. */
+export const ProviderContextMcpServer = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  connector: Schema.Boolean,
+  /** Loaded tool definitions plus the server's instructions: what it costs in the window now. */
+  tokens: NonNegativeInt,
+  /** Definitions behind tool search, outside the window until the model loads them. */
+  deferredTokens: NonNegativeInt,
+  tools: NonNegativeInt,
+  loadedTools: NonNegativeInt,
+});
+export type ProviderContextMcpServer = typeof ProviderContextMcpServer.Type;
+
+/**
+ * What fills a provider thread's context window, as the provider itself measured it after a turn.
+ * The categories add up to `totalTokens`; deferred tool definitions sit outside the window.
+ */
+export const ProviderTurnContextBreakdown = Schema.Struct({
+  measuredAt: Schema.String,
+  totalTokens: NonNegativeInt,
+  windowTokens: Schema.optional(PositiveInt),
+  /** Absent when the provider will not compact on its own. */
+  autoCompactThreshold: Schema.optional(PositiveInt),
+  categories: Schema.Struct({
+    systemPrompt: NonNegativeInt,
+    tools: NonNegativeInt,
+    mcp: NonNegativeInt,
+    instructions: NonNegativeInt,
+    skills: NonNegativeInt,
+    agents: NonNegativeInt,
+    conversation: NonNegativeInt,
+    other: NonNegativeInt,
+  }),
+  deferredTokens: NonNegativeInt,
+  mcpServers: Schema.Array(ProviderContextMcpServer),
+  /** Off means every MCP tool's full definition loads at the start of each request. */
+  toolSearch: Schema.optional(
+    Schema.Struct({
+      enabled: Schema.Boolean,
+      setBy: Schema.optional(ProviderSettingSource),
+    }),
+  ),
+});
+export type ProviderTurnContextBreakdown = typeof ProviderTurnContextBreakdown.Type;
+
 export const OrchestrationV2ProviderTurn = Schema.Struct({
   id: ProviderTurnId,
   providerThreadId: ProviderThreadId,
@@ -1617,6 +1672,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
+  /** Kept when a later update of the turn omits it, like `tokenUsage`. */
+  contextBreakdown: Schema.optional(ProviderTurnContextBreakdown),
   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */
   model: Schema.optional(TrimmedNonEmptyString),
 });

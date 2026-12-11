@@ -18,6 +18,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  OrchestrationV2ProviderTurn,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -958,5 +959,71 @@ describe("context carry", () => {
         carry: { mode: "whole", coveredItems: 214, fellBack: false },
       }),
     ).toThrow();
+  });
+});
+
+describe("OrchestrationV2ProviderTurn context breakdown", () => {
+  const storedTurn = {
+    id: "provider-turn-1",
+    providerThreadId: "provider-thread-1",
+    nodeId: "node-1",
+    runAttemptId: null,
+    nativeTurnRef: null,
+    ordinal: 1,
+    status: "completed",
+    startedAt: null,
+    completedAt: null,
+  };
+  const breakdown = {
+    measuredAt: "2026-12-11T00:00:00.000Z",
+    totalTokens: 35_272,
+    windowTokens: 950_000,
+    autoCompactThreshold: 917_000,
+    categories: {
+      systemPrompt: 141,
+      tools: 3_409,
+      mcp: 7_314,
+      instructions: 4_963,
+      skills: 7_438,
+      agents: 69,
+      conversation: 11_938,
+      other: 0,
+    },
+    deferredTokens: 35_857,
+    mcpServers: [
+      {
+        name: "claude.ai Metrics",
+        connector: true,
+        tokens: 0,
+        deferredTokens: 17_875,
+        tools: 1,
+        loadedTools: 0,
+      },
+    ],
+    toolSearch: { enabled: false, setBy: "user" },
+  };
+
+  it("decodes a turn stored before turns carried a breakdown", () => {
+    const turn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn)(storedTurn);
+    expect(turn.contextBreakdown).toBeUndefined();
+  });
+
+  it("round-trips a measured breakdown", () => {
+    const turn = Schema.decodeUnknownSync(OrchestrationV2ProviderTurn)({
+      ...storedTurn,
+      contextBreakdown: breakdown,
+    });
+    expect(Schema.encodeSync(OrchestrationV2ProviderTurn)(turn).contextBreakdown).toEqual(breakdown);
+  });
+
+  it("lets a client built before the field decode a turn that carries it", () => {
+    const { contextBreakdown: _added, ...olderFields } = OrchestrationV2ProviderTurn.fields;
+    const olderClientTurn = Schema.Struct(olderFields);
+    const turn = Schema.decodeUnknownSync(olderClientTurn)({
+      ...storedTurn,
+      contextBreakdown: breakdown,
+    });
+    expect(turn.ordinal).toBe(1);
+    expect("contextBreakdown" in turn).toBe(false);
   });
 });

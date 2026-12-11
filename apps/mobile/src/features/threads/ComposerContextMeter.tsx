@@ -5,7 +5,10 @@ import {
   deriveLatestContextWindowSnapshot,
   formatContextTurnDelta,
   formatContextTurnSummary,
+  latestProviderTurnContextBreakdown,
   latestProviderTurnTokenUsage,
+  measuredContextSegments,
+  toolSearchOffNotice,
 } from "@weave/client-runtime/state/context-window";
 import {
   apiKeyThreadCost,
@@ -18,6 +21,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProviderInstanceId,
   type ProviderThreadId,
+  type ProviderTurnContextBreakdown,
   type ScopedThreadRef,
   type ServerProvider,
 } from "@weave/contracts";
@@ -71,6 +75,10 @@ export function ComposerContextMeter({
     activeProviderThread,
   );
   const usage = deriveLatestContextWindowSnapshot(entries, report, activeProviderThread);
+  const measured = latestProviderTurnContextBreakdown(
+    projection?.providerTurns ?? [],
+    activeProviderThread,
+  );
   if (usage === null) return null;
 
   const breakdown = contextBreakdown(usage);
@@ -149,6 +157,7 @@ export function ComposerContextMeter({
                 </View>
               ))}
             </View>
+            {measured === null ? null : <MeasuredContextSection breakdown={measured} />}
             <ContextDefaultSection
               key={activeProviderThread?.id ?? ""}
               threadRef={threadRef}
@@ -178,6 +187,45 @@ export function ComposerContextMeter({
         </Sheet>
       ) : null}
     </>
+  );
+}
+
+/** Claude's own measurement, the same categories and servers the web popup shows, as rows. */
+function MeasuredContextSection({ breakdown }: { readonly breakdown: ProviderTurnContextBreakdown }) {
+  const notice = toolSearchOffNotice(breakdown.toolSearch);
+  const servers = breakdown.mcpServers.filter((server) => server.tokens > 0);
+  return (
+    <View className="gap-2">
+      <View className="flex-row justify-between gap-4">
+        <Text className="font-weave-medium text-sm">What's using it</Text>
+        <Text className="text-sm text-foreground-secondary">Measured by Claude</Text>
+      </View>
+      {[
+        ...measuredContextSegments(breakdown).map(
+          (segment) => [`category:${segment.key}`, segment.label, segment.tokens] as const,
+        ),
+        ...servers.map(
+          (server) =>
+            [
+              `server:${server.name}`,
+              `${server.name}${server.connector ? " (claude.ai)" : ""}`,
+              server.tokens,
+            ] as const,
+        ),
+      ].map(([key, label, tokens]) => (
+        <View key={key} className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+          <Text className="text-sm text-foreground-secondary">{label}</Text>
+          <Text className="text-sm tabular-nums">{formatCount(tokens)}</Text>
+        </View>
+      ))}
+      {breakdown.autoCompactThreshold === undefined ? null : (
+        <Text className="text-sm text-foreground-secondary">
+          Claude compacts this thread itself at about{" "}
+          {breakdown.autoCompactThreshold.toLocaleString("en-US")} tokens.
+        </Text>
+      )}
+      {notice === null ? null : <Text className="text-sm text-foreground-secondary">{notice}</Text>}
+    </View>
   );
 }
 

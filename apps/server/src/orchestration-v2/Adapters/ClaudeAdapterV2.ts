@@ -5,6 +5,7 @@ import {
   toolOutputImages,
 } from "@weave/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import { claudeContextBreakdown } from "./claudeContextBreakdown.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   claudeAppendSections,
@@ -75,6 +76,7 @@ import {
   type SpawnedProcess as ClaudeSpawnedProcess,
   type SDKAssistantMessage,
   type SDKAPIRetryMessage,
+  type SDKControlGetContextUsageResponse,
   type SDKMessage,
   type SDKRateLimitInfo,
   type SDKResultMessage,
@@ -111,6 +113,7 @@ import {
 } from "@weave/shared/claudeCompaction";
 import {
   type ChatAttachment,
+  type ProviderSettingSource,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
   type ThreadToolOverrides,
@@ -307,6 +310,7 @@ function claudePromptCacheTtlMs(
 // Below that, Claude compacts 33,000 tokens short of the window: Claude Code 2.1.305's
 // getContextUsage reports a 150,000 window as a 117,000 threshold, for every catalog model.
 const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
+const CLAUDE_CONTEXT_USAGE_TIMEOUT = "2 seconds";
 
 // Claude Code's isEnvTruthy.
 function isClaudeEnvTruthy(value: string | undefined): boolean {
@@ -716,6 +720,14 @@ export interface ClaudeAgentSdkQuerySession {
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
+    ClaudeAgentSdkQueryRunnerError
+  >;
+  /**
+   * Claude's own measurement of the window, from the last response and local estimates. Absent
+   * where the session cannot measure, such as a replayed transcript.
+   */
+  readonly contextUsage?: Effect.Effect<
+    SDKControlGetContextUsageResponse,
     ClaudeAgentSdkQueryRunnerError
   >;
   readonly readMcpResource: (input: {
@@ -2059,6 +2071,11 @@ export const layerQueryRunner: Layer.Layer<
             mcpServerStatus: Effect.tryPromise({
               try: () => queryRuntime.mcpServerStatus(),
               catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
+            }),
+            contextUsage: Effect.tryPromise({
+              // Summary answers locally; full detail makes a token-count request per category.
+              try: () => queryRuntime.getContextUsage({ detail: "summary" }),
+              catch: (cause) => queryRunnerError(cause, "getContextUsage"),
             }),
             readMcpResource: ({ server, uri }) =>
               Effect.tryPromise({
@@ -5460,6 +5477,8 @@ interface ActiveClaudeTurnContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly autoCompactWindow: string;
+  /** Read only when Claude reports tool search off, to say which setting turned it off. */
+  readonly toolSearchSetBy: Effect.Effect<ProviderSettingSource | undefined>;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
@@ -6207,19 +6226,51 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // Settings env beats the process env, --settings over local over project over user, and a local
   // file an older Claude Code left in cwd applies under the root one. resolveSettings reads local
   // from cwd only.
-  const resolveClaudeEnv = Effect.fn("ClaudeAdapterV2.resolveClaudeEnv")(function* (
+  const resolveClaudeEnvSetting = Effect.fn("ClaudeAdapterV2.resolveClaudeEnvSetting")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
     name: string,
   ) {
     const launchValue = launchArgSettings?.env?.[name];
-    if (typeof launchValue === "string") return launchValue;
+    if (typeof launchValue === "string")
+      return { value: launchValue, source: "launch-settings" as const };
+    const userSettings = path.join(homePath, "settings.json");
     for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
       const value = yield* readSettingsEnv(settingsFile, name);
-      if (value !== undefined) return value;
+      if (value === undefined) continue;
+      const source: ProviderSettingSource =
+        settingsFile === userSettings
+          ? "user"
+          : settingsFile.endsWith("settings.local.json")
+            ? "local"
+            : "project";
+      return { value, source };
     }
-    return adapterOptions.environment[name];
+    const value = adapterOptions.environment[name];
+    return value === undefined ? undefined : { value, source: "environment" as const };
   });
+  const resolveClaudeEnv = (
+    cwd: string | null,
+    launchArgSettings: ClaudeSdkSettings | undefined,
+    name: string,
+  ) =>
+    resolveClaudeEnvSetting(cwd, launchArgSettings, name).pipe(
+      Effect.map((setting) => setting?.value),
+    );
+  const resolveToolSearchOffSource = (
+    cwd: string | null,
+    launchArgSettings: ClaudeSdkSettings | undefined,
+  ) =>
+    resolveClaudeEnvSetting(cwd, launchArgSettings, "ENABLE_TOOL_SEARCH").pipe(
+      Effect.map((setting) =>
+        setting === undefined ||
+        isClaudeEnvTruthy(setting.value) ||
+        claudeToolSearchOverride(setting.value) !== undefined
+          ? undefined
+          : setting.source,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
   const resolveToolSearchOverride = (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
@@ -9739,6 +9790,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
+        // A local control request (about 25 ms) after each prompt's result, so the popup always
+        // shows the tools and servers the current process loaded. Never holds up settlement long.
+        const measureContextBreakdown = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+        ) {
+          const liveQuery = yield* Ref.get(queryContext);
+          const contextUsage = liveQuery?.query.contextUsage;
+          if (liveQuery === null || liveQuery.stopping || contextUsage === undefined)
+            return undefined;
+          const measured = yield* Effect.all(
+            [contextUsage, liveQuery.query.mcpServerStatus],
+            { concurrency: 2 },
+          ).pipe(Effect.timeout(CLAUDE_CONTEXT_USAGE_TIMEOUT), Effect.option);
+          if (Option.isNone(measured)) return undefined;
+          const [usage, servers] = measured.value;
+          const breakdown = claudeContextBreakdown({
+            usage,
+            servers,
+            measuredAt: DateTime.formatIso(yield* DateTime.now),
+          });
+          if (breakdown.toolSearch?.enabled !== false) return breakdown;
+          const setBy = yield* context.toolSearchSetBy;
+          return setBy === undefined
+            ? breakdown
+            : { ...breakdown, toolSearch: { enabled: false, setBy } };
+        });
+
         const finalizeActiveTurn = Effect.fnUntraced(function* (requested: {
           readonly context: ActiveClaudeTurnContext;
           readonly status: Extract<
@@ -9962,6 +10040,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
 
+          const contextBreakdown =
+            input.status === "completed" &&
+            input.result !== undefined &&
+            input.result.origin?.kind !== "task-notification"
+              ? yield* measureContextBreakdown(input.context)
+              : undefined;
           const threadDisposition = input.threadDisposition ?? "reusable";
           const terminalEvent: ProviderAdapter.ProviderAdapterV2Event =
             input.status === "failed"
@@ -10006,6 +10090,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     status: input.status,
                     completedAt: input.completedAt,
                   }),
+                  ...(contextBreakdown === undefined ? {} : { contextBreakdown }),
                   turnTokenUsage: normalizeClaudeTurnTokenUsage(
                     input.result,
                     input.context.subagentsByTaskId.size > 0 ||
@@ -14002,6 +14087,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const context: ActiveClaudeTurnContext = {
               input: turnInput,
               autoCompactWindow,
+              toolSearchSetBy: resolveToolSearchOffSource(
+                querySession.settingsCwd,
+                querySession.launchArgSettings,
+              ),
               queryPolicy: querySession.queryPolicy,
               nativeThreadId,
               nativeTurnId,

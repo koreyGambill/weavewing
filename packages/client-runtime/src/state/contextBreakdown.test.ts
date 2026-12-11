@@ -6,7 +6,10 @@ import {
   contextTurnHistory,
   formatContextTurnDelta,
   formatContextTurnSummary,
+  latestProviderTurnContextBreakdown,
+  measuredContextSegments,
   nextDefaultContextRefreshState,
+  toolSearchOffNotice,
 } from "./contextWindow.ts";
 
 const usage = (fields: {
@@ -348,5 +351,79 @@ describe("nextDefaultContextRefreshState", () => {
     );
     expect(settledBRunningC.signal).toBe("pt-1|settled:run-b");
     expect(settledBRunningC.signal).not.toBe(runningB.signal);
+  });
+});
+
+describe("measured context", () => {
+  const providerThreadId = ProviderThreadId.make("provider-thread-measured");
+  const breakdown = (totalTokens: number) => ({
+    measuredAt: "2026-12-11T00:00:00.000Z",
+    totalTokens,
+    categories: {
+      systemPrompt: 141,
+      tools: 3_409,
+      mcp: 0,
+      instructions: 4_963,
+      skills: 7_438,
+      agents: 69,
+      conversation: totalTokens - 16_020,
+      other: 0,
+    },
+    deferredTokens: 0,
+    mcpServers: [],
+  });
+  const turn = (
+    ordinal: number,
+    status: "running" | "completed",
+    totalTokens?: number,
+    threadId = providerThreadId,
+  ) => ({
+    providerThreadId: threadId,
+    ordinal,
+    status,
+    ...(totalTokens === undefined ? {} : { contextBreakdown: breakdown(totalTokens) }),
+  });
+
+  it("uses the newest settled measurement on the active provider thread", () => {
+    const latest = latestProviderTurnContextBreakdown(
+      [
+        turn(1, "completed", 30_000),
+        turn(2, "completed", 40_000),
+        turn(3, "running", 50_000),
+        turn(4, "completed", 60_000, ProviderThreadId.make("provider-thread-retired")),
+        turn(5, "completed"),
+      ],
+      { id: providerThreadId },
+    );
+    expect(latest?.totalTokens).toBe(40_000);
+  });
+
+  it("has no measurement for a thread whose turns carry none", () => {
+    expect(
+      latestProviderTurnContextBreakdown([turn(1, "completed")], { id: providerThreadId }),
+    ).toBeNull();
+    expect(latestProviderTurnContextBreakdown([turn(1, "completed", 30_000)], null)).toBeNull();
+  });
+
+  it("orders the legend by category and drops empty ones", () => {
+    expect(measuredContextSegments(breakdown(40_000)).map((segment) => segment.label)).toEqual([
+      "Tools",
+      "Instructions",
+      "System prompt",
+      "Skills",
+      "Agents",
+      "Conversation",
+    ]);
+  });
+
+  it("says which setting turned tool search off, and nothing when it is on", () => {
+    expect(toolSearchOffNotice({ enabled: false, setBy: "user" })).toBe(
+      "Tool search is off for this session, set by ENABLE_TOOL_SEARCH in your Claude user settings, so every MCP tool's full definition loads at the start.",
+    );
+    expect(toolSearchOffNotice({ enabled: false })).toBe(
+      "Tool search is off for this session, so every MCP tool's full definition loads at the start.",
+    );
+    expect(toolSearchOffNotice({ enabled: true })).toBeNull();
+    expect(toolSearchOffNotice(undefined)).toBeNull();
   });
 });

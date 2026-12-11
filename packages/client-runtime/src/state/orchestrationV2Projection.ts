@@ -462,11 +462,14 @@ function withMergedTokenUsage(
   next: OrchestrationV2ProviderTurn,
 ): OrchestrationV2ProviderTurn {
   const { tokenUsage: _reported, ...rest } = next;
-  const tokenUsage = mergeProviderTurnTokenUsage(
-    base.providerTurns.find((turn) => turn.id === next.id)?.tokenUsage,
-    next.tokenUsage,
-  );
-  return tokenUsage === undefined ? rest : { ...rest, tokenUsage };
+  const current = base.providerTurns.find((turn) => turn.id === next.id);
+  const tokenUsage = mergeProviderTurnTokenUsage(current?.tokenUsage, next.tokenUsage);
+  const contextBreakdown = next.contextBreakdown ?? current?.contextBreakdown;
+  return {
+    ...rest,
+    ...(tokenUsage === undefined ? {} : { tokenUsage }),
+    ...(contextBreakdown === undefined ? {} : { contextBreakdown }),
+  };
 }
 
 function preserveTrackedAsks<

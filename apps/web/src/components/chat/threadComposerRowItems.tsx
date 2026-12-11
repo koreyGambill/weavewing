@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   MessageFollowUp,
   OrchestrationV2Subagent,
+  ProviderTurnContextBreakdown,
   ScopedThreadRef,
   ThreadId,
   VcsStatusResult,
@@ -102,11 +103,13 @@ export function useThreadComposerRowItems(input: {
   readonly branch: string | null;
   readonly gitStatus: Pick<VcsStatusResult, "refName" | "pr" | "sourceControlProvider"> | null;
   readonly agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
+  /** Claude's latest measurement, for the Tools control's per-server costs. */
+  readonly contextBreakdown: ProviderTurnContextBreakdown | null;
   readonly onOpenSideChat: (() => void) | undefined;
   readonly onRevealBookmark: (bookmark: MessageFollowUp) => void;
 }): ReadonlyArray<ComposerRowItem> {
   const bookmarks = orderBookmarks(useThreadFollowUpList(input.bookmarksThreadRef));
-  const tools = useComposerToolsRowItem(input.threadRef);
+  const tools = useComposerToolsRowItem(input.threadRef, input.contextBreakdown);
   const details = sideAreaDetailsRowItem(input.threadRef);
   const chips = useComposerRowChipItems({
     threadRef: input.chipsThreadRef,
