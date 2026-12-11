@@ -249,6 +249,92 @@ it("offers the description toggle only when an option has a description", async 
     .not.toBeInTheDocument();
 });
 
+it("leaves the description toggle off a card in the chat", async () => {
+  const question = {
+    ...answered,
+    options: [{ id: "mac", label: "Mac only", description: longDescription }, answered.options[1]!],
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard question={question} threadRef={threadRef} inTimeline />,
+    { router: false },
+  );
+  await expect.element(screen.getByText(longDescription)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /option descriptions/ }))
+    .not.toBeInTheDocument();
+});
+
+const openQuestion: ThreadQuestion = {
+  ...answered,
+  state: "open",
+  closedAt: null,
+  answer: null,
+  answeredBy: null,
+};
+
+it("keeps the title row to the ref, the title and the status, with the rest on a line below", async () => {
+  const replaced: ThreadQuestion = {
+    ...answered,
+    id: "Q7",
+    state: "replaced",
+    replacedBy: "Q8",
+    answer: { chosenOptionIds: [], notes: "Why the PC at all?", submittedAt: null },
+    answeredBy: null,
+  };
+  // router: false because the card never navigates.
+  await using screen = await render(
+    <ThreadQuestionCard
+      question={openQuestion}
+      threadRef={threadRef}
+      replaces={replaced}
+      inTimeline
+    />,
+    { router: false },
+  );
+  const card = screen.getByRole("region", { name: /^Q8:/ }).element();
+  const header = card.querySelector("header")!;
+  const replaces = screen.getByRole("button", { name: "Replaces Q7" });
+  const useNote = screen.getByRole("button", { name: "Use note from Q7" });
+  const age = card.querySelector("time")!;
+  await expect.element(replaces).toBeVisible();
+  for (const element of [replaces.element(), useNote.element(), age]) {
+    expect(header.contains(element)).toBe(false);
+    expect(element.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      header.getBoundingClientRect().bottom,
+    );
+  }
+  expect(header.textContent).toBe(
+    "Q8Which machine should agents drive?" +
+      header.querySelector("[data-slot=question-status]")!.textContent,
+  );
+});
+
+it("keeps the title's width as the status badge changes", async () => {
+  const widths = async (question: ThreadQuestion, label: string) => {
+    // router: false because the card never navigates.
+    await using screen = await render(
+      <div style={{ width: 480 }}>
+        <ThreadQuestionCard question={question} threadRef={threadRef} inTimeline />
+      </div>,
+      { router: false },
+    );
+    const card = screen.getByRole("region", { name: /^Q8:/ });
+    await expect.element(card.getByText(label, { exact: true })).toBeVisible();
+    return {
+      title: card.getByRole("heading").element().getBoundingClientRect().width,
+      status: card.element().querySelector("[data-slot=question-status]")!.getBoundingClientRect()
+        .width,
+    };
+  };
+  const open = await widths(openQuestion, "Open");
+  const snoozed = await widths({ ...openQuestion, state: "deferred" }, "Snoozed");
+  const received = await widths(answered, "Received by the agent");
+  expect(open.status).toBeGreaterThan(0);
+  expect(snoozed).toEqual(open);
+  expect(received).toEqual(open);
+});
+
 // Starts each composer test with an empty composer and empties it again, even after a failure.
 const emptyComposer = () => {
   useComposerDraftStore.setState({ draftsByThreadKey: {} });

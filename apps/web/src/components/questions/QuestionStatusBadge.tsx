@@ -80,9 +80,38 @@ export function questionStatusLabel(status: ThreadQuestionStatus): string {
   return STATUS[status].label;
 }
 
-/** A question's status, with what it means on hover; the same hue everywhere it shows. */
-export function QuestionStatusBadge({ status }: { readonly status: ThreadQuestionStatus }) {
-  return <CardStatusBadge {...STATUS[status]} />;
+const STATUS_LABELS = [...new Set(Object.values(STATUS).map((entry) => entry.label))];
+
+/**
+ * A question's status, with what it means on hover; the same hue everywhere it shows. With
+ * `reserveWidth` it takes the width of its widest label, so the title beside it never reflows
+ * as the status changes.
+ */
+export function QuestionStatusBadge({
+  status,
+  reserveWidth = false,
+}: {
+  readonly status: ThreadQuestionStatus;
+  readonly reserveWidth?: boolean;
+}) {
+  const badge = <CardStatusBadge {...STATUS[status]} />;
+  if (!reserveWidth) return badge;
+  // Every label sits hidden in the same grid cell, so the cell is as wide as the widest one. The
+  // hidden labels are generated content, so neither the page's text nor a screen reader has them.
+  // In a narrow card the cell takes its own row under the title, starting at the left edge.
+  return (
+    <span
+      data-slot="question-status"
+      className="inline-grid shrink-0 justify-items-end @max-[28rem]:basis-full @max-[28rem]:justify-items-start *:col-start-1 *:row-start-1 [&>[aria-hidden]>*]:before:content-[attr(data-label)]"
+    >
+      {STATUS_LABELS.map((label) => (
+        <span key={label} aria-hidden className="invisible flex">
+          <Badge size="sm" data-label={label} />
+        </span>
+      ))}
+      {badge}
+    </span>
+  );
 }
 
 /** A card's status badge with its meaning on hover and focus, shared by every card kind. */

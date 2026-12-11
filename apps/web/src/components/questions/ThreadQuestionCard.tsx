@@ -359,7 +359,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       </HelpButton>
     );
   // A replaced question links to its replacement where its badge would be, so it says it once.
-  const statusControl =
+  const statusControl = (reserveWidth: boolean) =>
     question.state === "replaced" && question.replacedBy !== null ? (
       questionLink(
         question.replacedBy,
@@ -367,7 +367,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         `The agent asked this again as ${question.replacedBy}. Show it.`,
       )
     ) : (
-      <QuestionStatusBadge status={status} />
+      <QuestionStatusBadge status={status} reserveWidth={reserveWidth} />
     );
 
   const idFacts = {
@@ -390,7 +390,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         stackOnNarrow
       >
         {replacesLink}
-        {statusControl}
+        {statusControl(false)}
         {nextReference}
         {actions}
         {reopenButton}
@@ -417,11 +417,10 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       }
       onCollapse={closed && !answered ? () => setExpanded(false) : undefined}
       ref={cardRef}
-      controls={
+      // The title row holds only the ref, the title and the status, so the title keeps its width.
+      controls={statusControl(true)}
+      meta={
         <>
-          {actions}
-          {replacesLink}
-          {carryNoteButton}
           {closed ? null : failed ? (
             <QuestionDraftNotSaved questionId={question.id} onRetry={retry} />
           ) : editedFromComposer ? (
@@ -431,9 +430,14 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           ) : (
             <CardAge since={question.createdAt} verb="Asked" />
           )}
-          {statusControl}
+          {replacesLink}
+          {carryNoteButton}
           {nextReference}
-          {renderOptions === undefined && question.options.some((option) => option.description) ? (
+          {actions}
+          {/* The chat shows descriptions in full; the Waiting view can cut them to one line. */}
+          {!inTimeline &&
+          renderOptions === undefined &&
+          question.options.some((option) => option.description) ? (
             <Tooltip>
               <TooltipTrigger
                 render={

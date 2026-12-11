@@ -231,6 +231,7 @@ export function ThreadCard({
   heading,
   onCollapse,
   controls,
+  meta,
   ref,
   children,
 }: {
@@ -242,6 +243,8 @@ export function ThreadCard({
   readonly onCollapse?: (() => void) | undefined;
   /** The header's right side, such as the status badge. */
   readonly controls?: ReactNode;
+  /** A quiet line under the title, such as the age and links to related items. */
+  readonly meta?: ReactNode;
   readonly ref?: Ref<HTMLElement> | undefined;
   readonly children?: ReactNode;
 }) {
@@ -271,6 +274,10 @@ export function ThreadCard({
         )}
         {controls}
       </header>
+      {meta ? (
+        // Hidden when every item in it renders nothing, such as an age that is not shown yet.
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden">{meta}</div>
+      ) : null}
       {children}
     </section>
   );
