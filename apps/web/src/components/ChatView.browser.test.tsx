@@ -1211,15 +1211,19 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     if (round % 2 === 1) await open(other.id, "Answer 2 for other.");
   }
   // The thread keeps its latest structure, and the timeline may remember the one before it.
-  // Browser work still queued when a collection runs, such as resize notifications a busy
-  // machine has not delivered yet, can hold a replaced structure through that one collection.
-  await vi.waitFor(async () => {
-    await cdp().send("HeapProfiler.collectGarbage");
-    const kept = shown
-      .slice(0, -2)
-      .flatMap((structure, round) => (structure.deref() ? [round] : []));
-    expect(kept).toEqual([]);
-  });
+  // Undelivered browser work, such as resize notifications, can hold a replaced structure
+  // through one collection. A forced collection takes about half a second on a loaded
+  // machine, so waitFor's default second can end before one check finishes.
+  await vi.waitFor(
+    async () => {
+      await cdp().send("HeapProfiler.collectGarbage");
+      const kept = shown
+        .slice(0, -2)
+        .flatMap((structure, round) => (structure.deref() ? [round] : []));
+      expect(kept).toEqual([]);
+    },
+    { timeout: 5_000 },
+  );
 });
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {
