@@ -47,7 +47,7 @@ const link = (
   ...overrides,
 });
 
-function setup(alphaToBeta: Partial<PeerLinkSummary>) {
+function setup(alphaToBeta: Partial<PeerLinkSummary>, alpha: Partial<ReachServerInput> = {}) {
   const request = vi.fn();
   const change: SquareChangeState = {
     pending: null,
@@ -62,7 +62,12 @@ function setup(alphaToBeta: Partial<PeerLinkSummary>) {
   };
   const model = buildReachModel({
     servers: [
-      server({ environmentId: ALPHA, label: "Alpha", links: [link(BETA, "Beta", alphaToBeta)] }),
+      server({
+        environmentId: ALPHA,
+        label: "Alpha",
+        links: [link(BETA, "Beta", alphaToBeta)],
+        ...alpha,
+      }),
       server({ environmentId: BETA, label: "Beta", links: [link(ALPHA, "Alpha")] }),
     ],
     now: DateTime.makeUnsafe(0),
@@ -90,6 +95,18 @@ describe("EnvironmentMap", () => {
       }),
       "renew",
     );
+  });
+
+  it("says where to renew an expired link when this app cannot manage the linking server", async () => {
+    const { model, change } = setup({ status: "expired" }, { canManage: false });
+    await using _screen = await render(<EnvironmentMap model={model} change={change} />);
+
+    await userEvent.click(page.getByRole("button", { name: "Alpha a link needs renewing" }));
+    await expect.element(page.getByText("expired", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText("Renew it from a device with full access to Alpha."))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Renew" })).not.toBeInTheDocument();
   });
 
   it("says how many days are left on a link about to expire", async () => {
