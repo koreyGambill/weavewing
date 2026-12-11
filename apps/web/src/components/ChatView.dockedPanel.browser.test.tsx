@@ -137,3 +137,71 @@ it("keeps the question card and composer clear of a docked side panel but leaves
   });
   expect(message.getBoundingClientRect().width).toBe(messageWidth);
 });
+
+it("narrows the chat beside a side panel that takes real room, without doubling the clearance", async () => {
+  const thread = threadWithHistory("docked-panel-room", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState({
+    open: false,
+    pinned: false,
+    locked: null,
+    maximized: false,
+    takesRoom: false,
+  });
+  await page.viewport(1280, 800);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const messageText = page.getByText(`Answer 0 for ${thread.id}.`);
+  await expect.element(messageText).toBeVisible();
+  const submit = page.getByRole("button", { name: "Submit message", exact: true });
+
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "calendar" });
+    dispatch({ type: "pin" });
+  });
+  await using _panel = {
+    [Symbol.asyncDispose]: () =>
+      act(() => {
+        useToolSidebarStore.setState({ takesRoom: false });
+        useToolSidebarStore.getState().dispatch({ type: "close" });
+      }),
+  };
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  const takeRoom = panel.getByRole("button", { name: "Take real room" });
+  await expect.element(takeRoom).toHaveAttribute("aria-pressed", "false");
+  await vi.waitFor(() =>
+    expect(panel.element().getBoundingClientRect().left).toBeLessThan(
+      messageText.element().getBoundingClientRect().right,
+    ),
+  );
+
+  await takeRoom.click();
+  await expect.element(takeRoom).toHaveAttribute("aria-pressed", "true");
+  expect(JSON.parse(localStorage.getItem("weavewing_tool_sidebar")!).state.takesRoom).toBe(true);
+  const composer = document.querySelector<HTMLElement>('[data-workspace-area="composer"]')!;
+  await vi.waitFor(() => {
+    const edge = panel.element().getBoundingClientRect().left;
+    expect(messageText.element().getBoundingClientRect().right).toBeLessThanOrEqual(edge);
+    expect(submit.element().getBoundingClientRect().right).toBeLessThanOrEqual(edge);
+    // The chat already ends at the panel, so the composer pads no further.
+    expect(composer.style.getPropertyValue("--docked-tool-clearance")).toMatch(/^(0px)?$/);
+  });
+
+  await takeRoom.click();
+  await vi.waitFor(() =>
+    expect(panel.element().getBoundingClientRect().left).toBeLessThan(
+      messageText.element().getBoundingClientRect().right,
+    ),
+  );
+});

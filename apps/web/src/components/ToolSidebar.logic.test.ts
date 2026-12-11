@@ -192,6 +192,16 @@ describe("side area", () => {
     expect(restoreSideArea(hidden).stripVisible).toBe(false);
   });
 
+  it("floats over the content by default and remembers taking real room instead", () => {
+    expect(INITIAL_SIDE_AREA.takesRoom).toBe(false);
+    const roomy = run(INITIAL_SIDE_AREA, { type: "takeRoom" });
+    expect(roomy.takesRoom).toBe(true);
+    expect(restoreSideArea(roomy).takesRoom).toBe(true);
+    expect(run(roomy, { type: "takeRoom" }).takesRoom).toBe(false);
+    // Stored before the toggle existed.
+    expect(restoreSideArea(decodeBasePanel(basePanel)).takesRoom).toBe(false);
+  });
+
   it("names the strip's views on request without touching the open view, and remembers it", () => {
     const open = run(INITIAL_SIDE_AREA, { type: "pressStripView", view: "links" });
     expect(open.stripExpanded).toBe(false);
@@ -396,6 +406,7 @@ describe("side area", () => {
       stripVisible: true,
       stripExpanded: false,
       width: 640,
+      takesRoom: false,
       maximized: false,
       floating: false,
       toolGroups: INITIAL_SIDE_AREA.toolGroups,

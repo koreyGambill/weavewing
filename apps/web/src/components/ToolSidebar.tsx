@@ -40,6 +40,7 @@ import {
   PanelRight,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
+  Columns2Icon,
   PinIcon,
   SquarePlus,
   ExternalLink,
@@ -317,6 +318,8 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(dispose);
   }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
+  const takesRoom =
+    useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
   const stripWidth = isWide && stripVisible ? shownStripWidth : 0;
   const panelStripWidth = closing ? (retainedPanel?.besideStrip ? shownStripWidth : 0) : stripWidth;
@@ -457,7 +460,11 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           "isolate flex min-h-0 min-w-0 flex-1",
           coversContent && "invisible",
         )}
-        style={stripWidth > 0 ? { paddingRight: stripWidth } : undefined}
+        style={
+          stripWidth > 0 || takesRoom
+            ? { paddingRight: stripWidth + (takesRoom ? panelWidth : 0) }
+            : undefined
+        }
         inert={coversContent || undefined}
         data-workspace-content
       >
@@ -556,6 +563,7 @@ function SideArea({
   const locked = useToolSidebarStore((state) => state.locked);
   const workTab = useToolSidebarStore((state) => state.workTab);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
+  const takesRoom = useToolSidebarStore((state) => state.takesRoom);
   const threadRef = useSideAreaThreadRef();
   const selectedThread = useSelectedThreadRef();
   // A stored view this connection may not use opens as the default view, as an unknown id does.
@@ -925,6 +933,20 @@ function SideArea({
               </TooltipTrigger>
               <TooltipPopup>Open {definition.title} as a page</TooltipPopup>
             </Tooltip>
+          ) : null}
+          {wide && !floating && !maximized ? (
+            <HeaderToggle
+              label="Take real room"
+              hint={
+                takesRoom
+                  ? "Taking real room: the chat narrows beside the panel. Turn off to float over the chat"
+                  : "Floating over the chat. Take real room: narrow the chat so nothing is covered"
+              }
+              pressed={takesRoom}
+              onClick={() => dispatch({ type: "takeRoom" })}
+            >
+              <Columns2Icon />
+            </HeaderToggle>
           ) : null}
           {wide && (
             <HeaderToggle

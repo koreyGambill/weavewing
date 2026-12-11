@@ -441,6 +441,7 @@ const PersistedSideArea = Schema.Struct({
   selectedView: Schema.optionalKey(Schema.String),
   width: Schema.Finite,
   pinned: Schema.Boolean,
+  takesRoom: Schema.optionalKey(Schema.Boolean),
   locked: Schema.NullOr(ScopedThreadRef),
   threadView: Schema.optionalKey(Schema.String),
   stripVisible: Schema.optionalKey(Schema.Boolean),
@@ -467,6 +468,8 @@ export interface SideAreaState {
   readonly width: number;
   /** Stays open through thread switches and outside clicks; the content still follows. */
   readonly pinned: boolean;
+  /** Docked beside the content, which narrows to keep clear of it, instead of covering it. */
+  readonly takesRoom: boolean;
   readonly hidden: ReadonlyArray<ViewId>;
   /** The rail's tools, in order, in the groups its dividers set off. */
   readonly toolGroups: ReadonlyArray<ToolGroup>;
@@ -492,6 +495,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   view: "details",
   width: 300,
   pinned: false,
+  takesRoom: false,
   hidden: [],
   toolGroups: DEFAULT_TOOL_GROUPS,
   locked: null,
@@ -544,6 +548,7 @@ export type SideAreaAction =
   | { type: "setHidden"; view: ViewId; hidden: boolean; strip?: true }
   | { type: "arrangeTools"; groups: ReadonlyArray<ToolGroup> }
   | { type: "pin" }
+  | { type: "takeRoom" }
   | { type: "lock"; thread: ScopedThreadRef | null }
   | { type: "float" }
   | { type: "maximize" }
@@ -594,6 +599,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
       view,
       width: clampSideAreaWidth(width),
       pinned,
+      takesRoom: current.value.takesRoom ?? INITIAL_SIDE_AREA.takesRoom,
       locked,
       maximized: false,
       floating: false,
@@ -919,6 +925,8 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
       return { ...state, toolGroups: restoreToolGroups(action.groups, null) };
     case "pin":
       return { ...state, pinned: !state.pinned };
+    case "takeRoom":
+      return { ...state, takesRoom: !state.takesRoom };
     case "lock":
       return { ...state, locked: action.thread };
     case "float":

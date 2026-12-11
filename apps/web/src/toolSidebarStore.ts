@@ -195,6 +195,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         view,
         width,
         pinned,
+        takesRoom,
         hidden,
         toolGroups,
         locked,
@@ -209,6 +210,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         ...storedSideAreaView(view, revealSection),
         width,
         pinned,
+        takesRoom,
         hidden,
         toolGroups,
         // Builds from before groups read the flat order.
