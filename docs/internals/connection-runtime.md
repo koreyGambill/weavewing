@@ -193,6 +193,19 @@ request that did not declare `expiredCredentialReason`
 ([`failEnvironmentAuthInvalid`](../../apps/server/src/auth/http.ts)). Other HTTP
 requests do not declare it, so their failures keep the older reason.
 
+Prefer refusing an old client to mapping for it. A client sends its
+`CLIENT_WIRE_REVISION` on the WebSocket-ticket request, and the server refuses a ticket
+below `MINIMUM_CLIENT_WIRE_REVISION`
+([`environment.ts`](../../packages/contracts/src/environment.ts)) with a 426 the client
+shows as "This app is older than the server. Update it to connect." and does not
+retry. For a change older clients cannot decode, raise both numbers to the same new
+value instead of adding a capability. Clients built before revisions existed send none
+and count as 0; once the minimum passes 0 they get a 401 `invalid_credential`, the
+refusal they already stop on, because they cannot decode the 426. The check sits on the
+ticket request because a browser cannot read a refused WebSocket upgrade's status, so a
+client that skips the ticket, such as the same-origin web app its server serves, is
+never refused.
+
 A value with no older equivalent maps to the nearest one the older client already
 shows. Removing a key an older client requires is the same problem: keep it on the
 wire with `RetiredKey` in `baseSchemas.ts`, which always encodes a fixed value and
