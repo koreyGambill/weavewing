@@ -2564,8 +2564,10 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   }));
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
+  const firstOlderPage = Promise.withResolvers<void>();
   using _posts = answerRpc(WS_METHODS.channelsPosts, ({ before, limit = 50 }: ChannelPostsInput) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
+      if (before === 11) await firstOlderPage.promise;
       const eligible = rows.filter((post) => before === undefined || post.id < before);
       const posts = eligible.slice(0, limit);
       return { posts, nextCursor: eligible.length > limit ? posts.at(-1)!.id : null };
@@ -2590,6 +2592,12 @@ it("anchors prepended history and keeps one continuous list as the live page cha
       screen.getByRole("button", { name: "Load older posts" }).element() as HTMLButtonElement
     ).click(),
   );
+  // A scroll event while the page loads must not record a shifted anchor.
+  await expect.element(screen.getByText("Loading older posts…")).toBeInTheDocument();
+  await act(() => {
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  firstOlderPage.resolve();
   await expect
     .element(screen.getByRole("button", { name: "Actions for History post 1", exact: true }))
     .toBeInTheDocument();

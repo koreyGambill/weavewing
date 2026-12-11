@@ -587,11 +587,14 @@ function ChannelFeed({
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
               onScroll={(event) => onScroll(event.currentTarget)}
             >
-              {isLoading ? (
-                <SideToolEmpty>Loading older posts…</SideToolEmpty>
-              ) : latest && hasOlder && !search.trim() ? (
-                <Button size="sm" variant="ghost" onClick={loadOlder}>
-                  {loadFailed ? "Retry loading older posts" : "Load older posts"}
+              {/* Loading keeps the button's slot so the rows the reader is anchored to stay put. */}
+              {isLoading || (latest && hasOlder && !search.trim()) ? (
+                <Button size="sm" variant="ghost" disabled={isLoading} onClick={loadOlder}>
+                  {isLoading
+                    ? "Loading older posts…"
+                    : loadFailed
+                      ? "Retry loading older posts"
+                      : "Load older posts"}
                 </Button>
               ) : null}
               {latest ? (
