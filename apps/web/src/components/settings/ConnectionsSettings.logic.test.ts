@@ -5,6 +5,7 @@ import {
   applyWslEnableSelection,
   isProtectedPairingEndpoint,
   isServerNetworkAccessible,
+  networkAccessWithoutEndpointDescription,
   parseManualDesktopSshTarget,
   resolveAccessEnvironmentId,
   resolveTailscaleServeBaseUrl,
@@ -315,5 +316,19 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("networkAccessWithoutEndpointDescription", () => {
+  it("says the computer is offline and recovers by itself when it has no network address", () => {
+    expect(networkAccessWithoutEndpointDescription({ endpointUrl: null })).toBe(
+      "This computer has no network address yet. Devices can connect as soon as it joins a network, without a restart.",
+    );
+  });
+
+  it("names the LAN address when there is one", () => {
+    expect(
+      networkAccessWithoutEndpointDescription({ endpointUrl: "http://192.168.1.20:3773" }),
+    ).toBe("Reachable at http://192.168.1.20:3773");
   });
 });

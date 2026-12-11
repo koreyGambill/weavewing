@@ -104,6 +104,15 @@ export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
 }
 
+/** What the network access row says when no LAN or Tailscale address is shown as reachable. */
+export function networkAccessWithoutEndpointDescription(
+  state: Pick<DesktopServerExposureState, "endpointUrl">,
+): string {
+  return state.endpointUrl
+    ? `Reachable at ${state.endpointUrl}`
+    : "This computer has no network address yet. Devices can connect as soon as it joins a network, without a restart.";
+}
+
 /** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
  * means unchecked. */
 export function missingTailscaleEndpointDescription(

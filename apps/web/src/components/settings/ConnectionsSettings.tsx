@@ -20,6 +20,7 @@ import * as Cause from "effect/Cause";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   missingTailscaleEndpointDescription,
+  networkAccessWithoutEndpointDescription,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -488,7 +489,7 @@ function ConnectionsSettingsContent({
             hiddenEndpointCount={Math.max(visibleDesktopNetworkAdvertisedEndpoints.length - 1, 0)}
             expanded={isAdvertisedEndpointListExpanded}
             onToggleExpanded={() => setIsAdvertisedEndpointListExpanded((expanded) => !expanded)}
-            fallback={`Reachable at ${desktopServerExposureState.endpointUrl ?? "this computer's network address"}`}
+            fallback={networkAccessWithoutEndpointDescription(desktopServerExposureState)}
           />
           <p>Over plain HTTP. Use Tailscale or a VPN away from home.</p>
         </div>
