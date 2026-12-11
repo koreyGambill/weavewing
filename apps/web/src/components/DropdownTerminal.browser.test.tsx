@@ -187,6 +187,53 @@ function fixtureApp(controls?: React.ReactNode) {
 const sessionPicker = () => page.getByRole("button", { name: /^Terminal session:/ });
 const openNewSessionMenu = () => sessionPicker().click();
 
+const dropdownTerminal = () => page.getByRole("region", { name: "Drop-down terminal" });
+const sessionDot = () =>
+  page
+    .getByRole("menuitemradio", { name: "This PC | local-lab" })
+    .element()
+    .querySelector<HTMLElement>("[data-session-theme-dot]")!.style.backgroundColor;
+const dismissThemeMenu = () => userEvent.keyboard("{Escape}{Escape}");
+
+async function openSessionStyle() {
+  await sessionPicker().click();
+  const session = page.getByRole("menuitemradio", { name: "This PC | local-lab" });
+  await userEvent.hover(session);
+  await userEvent.hover(
+    page
+      .elementLocator(session.element().parentElement!)
+      .getByRole("menuitem", { name: "Style session" }),
+  );
+}
+
+async function renderOpenTerminal() {
+  await using stack = new AsyncDisposableStack();
+  stack.use(await render(fixtureApp()));
+  await pressMod("j");
+  return stack.move();
+}
+
+async function applyOceanSessionTheme() {
+  await openSessionStyle();
+  await page.getByRole("menuitemradio", { name: "Ocean", exact: true }).click();
+  await expect.element(dropdownTerminal()).toHaveAttribute("data-dropdown-session-theme", "ocean");
+  await dismissThemeMenu();
+}
+
+async function addBuildToolsTab() {
+  const terminal = dropdownTerminal();
+  await terminal.getByRole("button", { name: "New session tab", exact: true }).click();
+  await expect
+    .element(terminal.getByRole("button", { name: "Tab 2", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.dblClick(terminal.getByRole("button", { name: "Tab 2", exact: true }));
+  await terminal.getByRole("textbox", { name: "Tab name" }).fill("Build tools");
+  await userEvent.keyboard("{Enter}");
+  const buildTab = terminal.getByRole("button", { name: "Build tools", exact: true });
+  await expect.element(buildTab).toHaveAttribute("aria-pressed", "true");
+  return buildTab;
+}
+
 it("keeps each session’s machine across disconnects and reopening", async () => {
   using _environment = installFakeEnvironment([]);
   const { remote } = setup();
@@ -432,31 +479,11 @@ it("keeps sessions' shells apart and supports switching, renaming and filtered c
   );
 });
 
-it("applies a theme to the selected session without changing other sessions", async () => {
+it("applies preset and custom colors to the selected session and resets to the preset", async () => {
   using _environment = installFakeEnvironment([]);
   setup();
-  await using _screen = await render(fixtureApp());
-  await pressMod("j");
-  const terminal = page.getByRole("region", { name: "Drop-down terminal" });
-  const openStyle = async () => {
-    await sessionPicker().click();
-    const session = page.getByRole("menuitemradio", { name: "This PC | local-lab" });
-    await userEvent.hover(session);
-    await userEvent.hover(
-      page
-        .elementLocator(session.element().parentElement!)
-        .getByRole("menuitem", { name: "Style session" }),
-    );
-  };
-  const dismissThemeMenu = async () => {
-    await userEvent.keyboard("{Escape}{Escape}");
-  };
-  await openStyle();
-  const sessionDot = () =>
-    page
-      .getByRole("menuitemradio", { name: "This PC | local-lab" })
-      .element()
-      .querySelector<HTMLElement>("[data-session-theme-dot]")!.style.backgroundColor;
+  await using _screen = await renderOpenTerminal();
+  await openSessionStyle();
   const appAccent = sessionDot();
   await page.getByRole("menuitemradio", { name: "Grove", exact: true }).click();
   const groveAccent = sessionDot();
@@ -472,46 +499,71 @@ it("applies a theme to the selected session without changing other sessions", as
   expect(ocean.element().querySelectorAll("span[aria-hidden] > span")).toHaveLength(3);
   await ocean.click();
   expect(sessionDot()).not.toBe(groveAccent);
-  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "ocean");
-  await dismissThemeMenu();
-  await terminal.getByRole("button", { name: "New session tab", exact: true }).click();
+  await expect.element(dropdownTerminal()).toHaveAttribute("data-dropdown-session-theme", "ocean");
+});
+
+it("starts a new session without the active session's theme and clears a theme to the computer default", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  await applyOceanSessionTheme();
+  await sessionPicker().click();
+  await page.getByRole("menuitem", { name: "This PC", exact: true }).click();
+  await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
+  await openSessionStyle();
+  await page.getByRole("menuitemradio", { name: "Iris", exact: true }).click();
   await expect
-    .element(terminal.getByRole("button", { name: "Tab 2", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await userEvent.dblClick(terminal.getByRole("button", { name: "Tab 2", exact: true }));
-  const tabName = terminal.getByRole("textbox", { name: "Tab name" });
-  await tabName.fill("Build tools");
-  await userEvent.keyboard("{Enter}");
-  await expect
-    .element(terminal.getByRole("button", { name: "Build tools", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  const tabGroup = terminal.getByRole("group", { name: "Session tabs" }).element() as HTMLElement;
-  const buildTab = terminal.getByRole("button", { name: "Build tools", exact: true });
+    .element(sessionPicker())
+    .toHaveAccessibleName("Terminal session: This PC | local-lab");
+  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "iris");
+  await page.getByRole("menuitemradio", { name: "Use computer default", exact: true }).click();
+  await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
+});
+
+it("shortens a renamed session tab's label as the tab strip narrows", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await renderOpenTerminal();
+  const buildTab = await addBuildToolsTab();
+  const tabGroup = dropdownTerminal()
+    .getByRole("group", { name: "Session tabs" })
+    .element() as HTMLElement;
   tabGroup.style.maxWidth = "147px";
   await expect.poll(() => buildTab.element().textContent).toBe("Bui");
   tabGroup.style.maxWidth = "90px";
   await expect.poll(() => buildTab.element().textContent).toBe("2");
   tabGroup.style.removeProperty("max-width");
   await expect.poll(() => buildTab.element().textContent).toBe("Build tools");
-  await terminal
-    .getByRole("button", { name: "Build tools", exact: true })
-    .click({ button: "right" });
+});
+
+it("styles a workspace tab without changing the session theme or the other tabs", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  await applyOceanSessionTheme();
+  const buildTab = await addBuildToolsTab();
+  await buildTab.click({ button: "right" });
   await userEvent.hover(page.getByRole("menuitem", { name: "Style workspace tab", exact: true }));
   await page.getByRole("menuitemradio", { name: "Cyber", exact: true }).click();
-  const workspace = page.elementLocator(
-    document.querySelector("[data-dropdown-workspace-palette]")!,
-  );
-  await expect.element(workspace).toHaveAttribute("data-dropdown-workspace-palette", "cyber");
+  const workspace = () =>
+    page.elementLocator(document.querySelector("[data-dropdown-workspace-palette]")!);
+  await expect.element(workspace()).toHaveAttribute("data-dropdown-workspace-palette", "cyber");
   await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "ocean");
   await dismissThemeMenu();
   await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
-  await expect
-    .element(page.elementLocator(document.querySelector("[data-dropdown-workspace-palette]")!))
-    .toHaveAttribute("data-dropdown-workspace-palette", "");
-  await terminal.getByRole("button", { name: "Build tools", exact: true }).click();
-  await expect
-    .element(page.elementLocator(document.querySelector("[data-dropdown-workspace-palette]")!))
-    .toHaveAttribute("data-dropdown-workspace-palette", "cyber");
+  await expect.element(workspace()).toHaveAttribute("data-dropdown-workspace-palette", "");
+  await buildTab.click();
+  await expect.element(workspace()).toHaveAttribute("data-dropdown-workspace-palette", "cyber");
+});
+
+it("styles a split tab without changing the session theme or the other split tab", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  await applyOceanSessionTheme();
   const initialTab = terminal.getByRole("tab").first();
   const initialTabId = initialTab.element().getAttribute("data-tab-id")!;
   await terminal.getByRole("button", { name: "New tab", exact: true }).click();
@@ -544,20 +596,14 @@ it("applies a theme to the selected session without changing other sessions", as
   await openTabStyle();
   await page.getByRole("menuitemradio", { name: "Use workspace theme", exact: true }).click();
   await expect.element(tabPalette(newTabId)).toHaveAttribute("data-dropdown-tab-palette", "");
-  await dismissThemeMenu();
+});
 
-  await sessionPicker().click();
-  await page.getByRole("menuitem", { name: "This PC", exact: true }).click();
-  await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
-  await openStyle();
-  await page.getByRole("menuitemradio", { name: "Iris", exact: true }).click();
-  await expect
-    .element(sessionPicker())
-    .toHaveAccessibleName("Terminal session: This PC | local-lab");
-  await expect.element(terminal).toHaveAttribute("data-dropdown-session-theme", "iris");
-  await page.getByRole("menuitemradio", { name: "Use computer default", exact: true }).click();
-  await expect.element(terminal).not.toHaveAttribute("data-dropdown-session-theme");
-  await dismissThemeMenu();
+it("asks before closing a session tab and keeps it when canceled", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  const buildTab = await addBuildToolsTab();
   const closeBuild = terminal.getByRole("button", { name: "Close tab Build tools", exact: true });
   await userEvent.hover(buildTab);
   await closeBuild.click();
