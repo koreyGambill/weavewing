@@ -49,6 +49,14 @@ it again as a newer question that reflects the discussion. On a question with
 no options the note is the answer; tick **Keep open** to send it as a
 discussion instead.
 
+When the options look different, such as layouts or styles, the agent can show
+them as pictures. Click anywhere on a picture to pick it. Its corner button,
+shown on hover or always on touch screens, opens the picture large; step
+through the other options with the arrow keys and pick one with **Select
+this**. Each option's cost and the agent's reasoning are under **Cost and
+reasoning**. Design choice cards an agent asked before this (numbered G) still
+show as they did.
+
 Paste or drop an image into a question's note to show the agent what you mean.
 The note gets a marker such as `[Q1 image 1]` and the card shows the image. The
 image waits on the card and joins your message only together with the answer:

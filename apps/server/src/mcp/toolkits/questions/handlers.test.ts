@@ -113,10 +113,9 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
             ask: (input) =>
               Effect.suspend(() => {
                 designAsks.push(input);
-                return input.title === "Too big"
+                return input.css === "Too big"
                   ? Effect.fail(new HtmlRender.HtmlRenderPageTooLargeError({ sizeBytes: 1 }))
                   : Effect.succeed({
-                      groupId: "G1",
                       questionIds: ["Q3", "Q4"],
                       mockAttachmentIds: ["question-caller-mock-html"],
                     });
@@ -138,8 +137,6 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
   );
 
 const design = {
-  title: "Settings layout",
-  summary: "The settings page groups its sections.",
   css: ".card{padding:8px}",
   choices: [
     {
@@ -163,29 +160,30 @@ const design = {
   ],
 };
 
-it.effect("asks a design group on the calling thread, with local images only for full access", () =>
-  Effect.gen(function* () {
-    const result = yield* call(design, scope, "design_ask");
-    expect(result.structuredContent).toEqual({
-      group: "G1",
-      questionIds: ["Q3", "Q4"],
-      mocks: ["question-caller-mock-html"],
-    });
-    expect(designAsks).toEqual([{ ...design, threadId, localImages: false }]);
-    const tooBig = yield* call({ ...design, title: "Too big" }, scope, "design_ask");
-    expect(tooBig.isError).toBe(true);
-    const outside = yield* call(design, { ...scope, thread: undefined }, "design_ask").pipe(
-      Effect.flip,
-    );
-    expect(outside.message).toContain("not found");
-    expect(designAsks).toHaveLength(2);
-    const fullAccess = {
-      ...scope,
-      thread: { ...scope.thread!, threadId: fullAccessThreadId },
-    };
-    yield* call(design, fullAccess, "design_ask");
-    expect(designAsks[2]).toEqual({ ...design, threadId: fullAccessThreadId, localImages: true });
-  }),
+it.effect(
+  "asks visual questions on the calling thread, with local images only for full access",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* call(design, scope, "design_ask");
+      expect(result.structuredContent).toEqual({
+        questionIds: ["Q3", "Q4"],
+        mocks: ["question-caller-mock-html"],
+      });
+      expect(designAsks).toEqual([{ ...design, threadId, localImages: false }]);
+      const tooBig = yield* call({ ...design, css: "Too big" }, scope, "design_ask");
+      expect(tooBig.isError).toBe(true);
+      const outside = yield* call(design, { ...scope, thread: undefined }, "design_ask").pipe(
+        Effect.flip,
+      );
+      expect(outside.message).toContain("not found");
+      expect(designAsks).toHaveLength(2);
+      const fullAccess = {
+        ...scope,
+        thread: { ...scope.thread!, threadId: fullAccessThreadId },
+      };
+      yield* call(design, fullAccess, "design_ask");
+      expect(designAsks[2]).toEqual({ ...design, threadId: fullAccessThreadId, localImages: true });
+    }),
 );
 
 it.effect("lists the calling thread's questions without the user's unsent drafts", () =>

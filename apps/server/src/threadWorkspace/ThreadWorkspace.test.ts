@@ -23,7 +23,6 @@ import {
   type WaitingItemContextRecord,
   type WaitingItemSummary,
   waitingMirror,
-  threadDesignGroup,
   type ThreadWorkspaceError,
 } from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2944,107 +2943,85 @@ const designChoice = (prompt: string, mockAttachmentId?: string) => ({
   ],
 });
 
-it.effect("asks a design group's choices as questions in one write, each a Waiting row", () =>
-  Effect.gen(function* () {
-    const h = yield* harness();
-    const mock = mockOf("thread-test");
-    const asked = yield* h.writes.designAsk({
-      threadId,
-      title: "Settings layout",
-      summary: "How the settings page groups its sections.",
-      choices: [
-        designChoice("How should sections sit?", mock),
-        designChoice("Where does search go?"),
-      ],
-    });
-
-    expect(asked.groupId).toBe("G1");
-    expect(asked.questionIds).toEqual(["Q1", "Q2"]);
-    const saved = yield* h.service.get({ threadId });
-    expect(saved.designGroups).toEqual([
-      {
-        id: "G1",
-        title: "Settings layout",
-        summary: "How the settings page groups its sections.",
-        createdAt: expect.any(String),
-      },
-    ]);
-    expect(saved.questions[0]).toMatchObject({
-      id: "Q1",
-      state: "open",
-      options: [
-        { id: "tabs", label: "Tabs", description: "One section at a time." },
-        { id: "scroll", label: "One scroll", description: "Every section on one page." },
-      ],
-      recommendedOptionIds: ["tabs"],
-      multiSelect: false,
-      design: {
-        groupId: "G1",
-        options: [
-          {
-            optionId: "tabs",
-            cost: "A click to switch.",
-            why: "Short pages.",
-            mockAttachmentId: mock,
-          },
-          { optionId: "scroll", marks: ["current"] },
+it.effect(
+  "asks each design_ask choice as its own visual question in one write, each a Waiting row",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const mock = mockOf("thread-test");
+      const asked = yield* h.writes.designAsk({
+        threadId,
+        choices: [
+          designChoice("How should sections sit?", mock),
+          designChoice("Where does search go?"),
         ],
-      },
-    });
+      });
 
-    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
-    const { items } = yield* h.service.waitingItems(threadId);
-    expect(items.map((item) => [item.ref, item.group])).toEqual([
-      ["Q1", "G1"],
-      ["Q2", "G1"],
-      ["Q3", undefined],
-    ]);
-    expect(waitingMirror(items).waitingCounts).toMatchObject({
-      question: 3,
-      liveQuestions: 3,
-      live: 3,
-    });
+      expect(asked.questionIds).toEqual(["Q1", "Q2"]);
+      const saved = yield* h.service.get({ threadId });
+      expect(saved.designGroups).toBeUndefined();
+      expect(saved.questions[0]).not.toHaveProperty("design");
+      expect(saved.questions[0]).toMatchObject({
+        id: "Q1",
+        state: "open",
+        options: [
+          { id: "tabs", label: "Tabs", description: "One section at a time." },
+          { id: "scroll", label: "One scroll", description: "Every section on one page." },
+        ],
+        recommendedOptionIds: ["tabs"],
+        multiSelect: false,
+        visual: {
+          options: [
+            {
+              optionId: "tabs",
+              cost: "A click to switch.",
+              why: "Short pages.",
+              mockAttachmentId: mock,
+            },
+            { optionId: "scroll", marks: ["current"] },
+          ],
+        },
+      });
 
-    // A pick is an ordinary draft answer, so it goes out like any question's answer.
-    const drafted = yield* h.service.questionDraft({
-      threadId,
-      answers: { Q1: { chosenOptionIds: ["scroll"], notes: "Keep search pinned." } },
-    });
-    expect(drafted.questions[0]?.answer).toMatchObject({
-      chosenOptionIds: ["scroll"],
-      notes: "Keep search pinned.",
-      submittedAt: null,
-    });
+      yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
+      const { items } = yield* h.service.waitingItems(threadId);
+      expect(items.map((item) => [item.ref, item.group])).toEqual([
+        ["Q1", undefined],
+        ["Q2", undefined],
+        ["Q3", undefined],
+      ]);
+      expect(waitingMirror(items).waitingCounts).toMatchObject({
+        question: 3,
+        liveQuestions: 3,
+        live: 3,
+      });
 
-    // A replacement asked with question_ask is a plain question outside the group.
-    const replaced = yield* h.service.questionAsk({
-      threadId,
-      questions: [{ prompt: "Where does search go now?", replaces: "Q2" }],
-    });
-    expect(replaced.questions.at(-1)).not.toHaveProperty("design");
-    expect(threadDesignGroup(replaced, "G1")?.questions.map((question) => question.id)).toEqual([
-      "Q1",
-    ]);
+      // A pick is an ordinary draft answer, so it goes out like any question's answer.
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: ["scroll"], notes: "Keep search pinned." } },
+      });
+      expect(drafted.questions[0]?.answer).toMatchObject({
+        chosenOptionIds: ["scroll"],
+        notes: "Keep search pinned.",
+        submittedAt: null,
+      });
 
-    const next = yield* h.writes.designAsk({
-      threadId,
-      title: "Empty state",
-      summary: "",
-      choices: [designChoice("What shows first?")],
-    });
-    expect([next.groupId, next.questionIds]).toEqual(["G2", ["Q5"]]);
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      const next = yield* h.writes.designAsk({
+        threadId,
+        choices: [designChoice("What shows first?")],
+      });
+      expect(next.questionIds).toEqual(["Q4"]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("refuses a design group whose mock is not an HTML page of its thread", () =>
+it.effect("refuses a visual question whose mock is not an HTML page of its thread", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     const refusal = (mockAttachmentId: string) =>
       h.writes
         .designAsk({
           threadId,
-          title: "Settings layout",
-          summary: "",
           choices: [designChoice("Fine?"), designChoice("Sections?", mockAttachmentId)],
         })
         .pipe(
@@ -3064,8 +3041,6 @@ it.effect("refuses a design group whose mock is not an HTML page of its thread",
     const duplicate = yield* h.writes
       .designAsk({
         threadId,
-        title: "Settings layout",
-        summary: "",
         choices: [
           {
             prompt: "Twice?",
@@ -3083,75 +3058,53 @@ it.effect("refuses a design group whose mock is not an HTML page of its thread",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("adopts a carried design choice as a plain question, dropping its mocks", () =>
-  Effect.gen(function* () {
-    const h = yield* harness();
-    const question = {
-      id: "Q1",
-      prompt: "How should sections sit?",
-      options: [
-        { id: "tabs", label: "Tabs", description: "One at a time." },
-        { id: "scroll", label: "One scroll", description: "All on one page." },
-      ],
-      recommendedOptionIds: [],
-      multiSelect: false,
-      state: "open" as const,
-      createdAt: "2026-12-01T10:00:00.000Z",
-      closedAt: null,
-      answer: null,
-      answeredBy: null,
-      replacedBy: null,
-    };
-    // A peer could name any attachment of this machine as a mock.
-    const designed = {
-      ...question,
-      design: {
-        groupId: "G1",
-        options: [{ optionId: "tabs", mockAttachmentId: mockOf("thread-elsewhere") }],
-      },
-    };
-    const carried = {
-      questions: [designed],
-      items: [],
-      artifacts: [],
-      summaryNotes: "",
-      childPreamble: "",
-    };
-    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("adopted");
-    const saved = yield* h.service.get({ threadId });
-    expect(saved.questions).toEqual([question]);
-    expect(yield* h.service.adopt({ threadId, records: carried })).toBe("same");
-    expect((yield* h.service.waitingItems(threadId)).items[0]?.group).toBeUndefined();
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-it.effect("numbers a new design group above every group a question names", () =>
-  Effect.gen(function* () {
-    const h = yield* harness();
-    yield* h.writes.designAsk({
-      threadId,
-      title: "Settings layout",
-      summary: "",
-      choices: [designChoice("Sections?")],
-    });
-    // A question can name a group the workspace no longer lists, as records stored earlier can.
-    const file = h.path.join(
-      h.config.stateDir,
-      "thread-workspaces",
-      `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`,
-    );
-    const stored = JSON.parse(yield* h.fs.readFileString(file));
-    stored.workspace.questions[0].design.groupId = "G4";
-    yield* h.fs.writeFileString(file, JSON.stringify(stored));
-
-    const next = yield* h.writes.designAsk({
-      threadId,
-      title: "Empty state",
-      summary: "",
-      choices: [designChoice("What shows first?")],
-    });
-    expect(next.groupId).toBe("G5");
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+it.effect(
+  "adopts a carried design or visual question as a plain question, dropping its mocks",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const question = {
+        id: "Q1",
+        prompt: "How should sections sit?",
+        options: [
+          { id: "tabs", label: "Tabs", description: "One at a time." },
+          { id: "scroll", label: "One scroll", description: "All on one page." },
+        ],
+        recommendedOptionIds: [],
+        multiSelect: false,
+        state: "open" as const,
+        createdAt: "2026-12-01T10:00:00.000Z",
+        closedAt: null,
+        answer: null,
+        answeredBy: null,
+        replacedBy: null,
+      };
+      // A peer could name any attachment of this machine as a mock.
+      const designed = {
+        ...question,
+        design: {
+          groupId: "G1",
+          options: [{ optionId: "tabs", mockAttachmentId: mockOf("thread-elsewhere") }],
+        },
+      };
+      const visual = {
+        ...question,
+        id: "Q2",
+        visual: { options: [{ optionId: "tabs", mockAttachmentId: mockOf("thread-elsewhere") }] },
+      };
+      const carried = {
+        questions: [designed, visual],
+        items: [],
+        artifacts: [],
+        summaryNotes: "",
+        childPreamble: "",
+      };
+      expect(yield* h.service.adopt({ threadId, records: carried })).toBe("adopted");
+      const saved = yield* h.service.get({ threadId });
+      expect(saved.questions).toEqual([question, { ...question, id: "Q2" }]);
+      expect(yield* h.service.adopt({ threadId, records: carried })).toBe("same");
+      expect((yield* h.service.waitingItems(threadId)).items[0]?.group).toBeUndefined();
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 const snooze = (

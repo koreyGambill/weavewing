@@ -13,7 +13,7 @@ export const GUIDE_TOPICS = [
     name: "design-choices",
     title: "Design choices",
     summary:
-      "Ask the user to choose between designs or approaches with design_ask, one mock per option.",
+      "Ask visual questions with design_ask: options shown as picture tiles, one small mock each.",
   },
 ] as const;
 

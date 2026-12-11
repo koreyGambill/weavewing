@@ -40,6 +40,7 @@ import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionSnoozeMenu } from "./QuestionSnoozeMenu";
 import { QuestionStatusBadge, questionStatusLabel } from "./QuestionStatusBadge";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
+import { VisualQuestionOptions } from "./VisualQuestionOptions";
 import {
   CardAge,
   HelpButton,
@@ -141,10 +142,9 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
 }
 
 /**
- * One agent question. While open or deferred: its options, one row each, and one box holding the
- * note and the buttons, so nothing appears or moves as the user chooses. Add to message puts a
- * pick in the composer as an answer, or a note alone as a discussion. Once answered: the same
- * card, read-only. Once withdrawn or replaced: one line, which expands to the card.
+ * One agent question: its options as rows, or picture tiles for a visual question, and one box
+ * for the note and buttons, so nothing moves as the user chooses. Answered: the same card,
+ * read-only. Withdrawn or replaced: one line, which expands to the card.
  */
 export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   question,
@@ -440,6 +440,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {/* The chat shows descriptions in full; the Waiting view can cut them to one line. */}
           {!inTimeline &&
           renderOptions === undefined &&
+          question.visual === undefined &&
           question.options.some((option) => option.description) ? (
             <Tooltip>
               <TooltipTrigger
@@ -479,6 +480,14 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           disabled: closed || !canAct || !editable,
           onChoose: choose,
         })
+      ) : question.options.length > 0 && question.visual !== undefined ? (
+        <VisualQuestionOptions
+          question={question}
+          threadRef={threadRef}
+          chosenOptionIds={shown.chosenOptionIds}
+          disabled={closed || !canAct || !editable}
+          onChoose={choose}
+        />
       ) : question.options.length > 0 ? (
         <QuestionOptions
           question={question}

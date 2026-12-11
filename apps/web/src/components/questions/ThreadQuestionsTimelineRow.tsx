@@ -11,7 +11,7 @@ import { useDockedToolClearanceRef } from "../dockedToolClearance";
 
 /**
  * The cards of the questions one `question_ask` or `design_ask` call created, where the agent
- * asked them; a design group's choices share one card.
+ * asked them; a stored design group's choices share one card.
  */
 export function ThreadQuestionsTimelineRow({
   ref,

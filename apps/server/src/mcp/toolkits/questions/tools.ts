@@ -77,16 +77,13 @@ export const QuestionToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Ask the user to choose between options that are easier to judge with a picture: layouts, flows, styles, or approaches and plans shown as small sketches. Give each option a mock. Use it, not a hand-built page or prose; use question_ask when a picture adds nothing. Answers arrive like question_ask answers. For how to draw the mocks, give costs and recommend, read guide topic `design-choices` first. Returns the group, question and mock ids.",
+      "Ask visual questions: each `choices` entry becomes an ordinary numbered question whose options show as picture tiles, one small mock per option with its title and a one-line `what` under it. Use it whenever the options differ visibly: layouts, styles, flows, or approaches drawn as sketches. Use it, not a hand-built page or prose; use question_ask when the options would look alike. `cost` and `why` are folded under the card, so keep each to a sentence. Answers arrive like question_ask answers. Read guide topic `design-choices` first for how to draw the mocks. Returns the question and mock ids.",
     parameters: Schema.Struct({
-      title: ThreadDesignAskInput.fields.title,
-      summary: ThreadDesignAskInput.fields.summary,
       css: ThreadDesignAskInput.fields.css,
       choices: ThreadDesignAskInput.fields.choices,
     }),
     // The mock ids let thread deletion find the pages, as it finds html_render's.
     success: Schema.Struct({
-      group: Schema.String,
       questionIds: Schema.Array(Schema.String),
       mocks: Schema.Array(Schema.String),
     }),

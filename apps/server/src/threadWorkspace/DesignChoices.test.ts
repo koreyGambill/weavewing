@@ -15,7 +15,7 @@ const harness = (
   failures: {
     readonly store?: string;
     readonly write?: boolean;
-    /** The write holds here after it stored the group, as a commit still returning. */
+    /** The write holds here after it stored the questions, as a commit still returning. */
     readonly written?: Deferred.Deferred<void>;
     readonly release?: Deferred.Deferred<void>;
   } = {},
@@ -47,7 +47,7 @@ const harness = (
               yield* Deferred.succeed(failures.written, undefined);
               yield* Deferred.await(failures.release);
             }
-            return { workspace: undefined as never, groupId: "G1", questionIds: ["Q1", "Q2"] };
+            return { workspace: undefined as never, questionIds: ["Q1", "Q2"] };
           }),
       }),
     ),
@@ -57,8 +57,6 @@ const harness = (
 
 const input = {
   threadId,
-  title: "Settings layout",
-  summary: "How the settings page groups its sections.",
   css: ".card{padding:8px}",
   localImages: false,
   choices: [
@@ -79,63 +77,65 @@ const input = {
   ],
 };
 
-it.effect("publishes each mock with the shared stylesheet and stores the group with them", () => {
-  const h = harness();
-  return Effect.gen(function* () {
-    const designChoices = yield* DesignChoices.DesignChoices;
-    expect(yield* designChoices.ask(input)).toEqual({
-      groupId: "G1",
-      questionIds: ["Q1", "Q2"],
-      mockAttachmentIds: ["thread-design-page1", "thread-design-page2", "thread-design-page3"],
-    });
-    expect(h.stored).toHaveLength(3);
-    for (const page of h.stored) {
-      expect(page).toMatch(/^<!doctype html>.*<style>\.card\{padding:8px\}<\/style><\/head><body>/);
-    }
-    expect(h.stored[2]).toContain("<body><p>Side</p></body>");
-    expect(h.writes).toEqual([
-      {
-        threadId,
-        title: input.title,
-        summary: input.summary,
-        choices: [
-          {
-            prompt: "How should sections sit?",
-            options: [
-              {
-                id: "tabs",
-                title: "Tabs",
-                what: "One at a time.",
-                mockAttachmentId: "thread-design-page1",
-              },
-              { id: "scroll", title: "One scroll", what: "All on one page." },
-            ],
-          },
-          {
-            prompt: "Where does search go?",
-            options: [
-              {
-                id: "top",
-                title: "Top",
-                what: "Above the sections.",
-                mockAttachmentId: "thread-design-page2",
-              },
-              {
-                id: "side",
-                title: "Side",
-                what: "Beside them.",
-                mockAttachmentId: "thread-design-page3",
-              },
-            ],
-          },
-        ],
-      },
-    ]);
-    expect(h.discarded).toEqual([]);
-  }).pipe(Effect.provide(h.layer));
-});
+it.effect(
+  "publishes each mock with the shared stylesheet and stores the questions with them",
+  () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const designChoices = yield* DesignChoices.DesignChoices;
+      expect(yield* designChoices.ask(input)).toEqual({
+        questionIds: ["Q1", "Q2"],
+        mockAttachmentIds: ["thread-design-page1", "thread-design-page2", "thread-design-page3"],
+      });
+      expect(h.stored).toHaveLength(3);
+      for (const page of h.stored) {
+        expect(page).toMatch(
+          /^<!doctype html>.*<style>\.card\{padding:8px\}<\/style><\/head><body>/,
+        );
+      }
+      expect(h.stored[2]).toContain("<body><p>Side</p></body>");
+      expect(h.writes).toEqual([
+        {
+          threadId,
+          choices: [
+            {
+              prompt: "How should sections sit?",
+              options: [
+                {
+                  id: "tabs",
+                  title: "Tabs",
+                  what: "One at a time.",
+                  mockAttachmentId: "thread-design-page1",
+                },
+                { id: "scroll", title: "One scroll", what: "All on one page." },
+              ],
+            },
+            {
+              prompt: "Where does search go?",
+              options: [
+                {
+                  id: "top",
+                  title: "Top",
+                  what: "Above the sections.",
+                  mockAttachmentId: "thread-design-page2",
+                },
+                {
+                  id: "side",
+                  title: "Side",
+                  what: "Beside them.",
+                  mockAttachmentId: "thread-design-page3",
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      expect(h.discarded).toEqual([]);
+    }).pipe(Effect.provide(h.layer));
+  },
+);
 
-it.effect("discards the mocks it published when the group is not stored", () => {
+it.effect("discards the mocks it published when the questions are not stored", () => {
   const h = harness({ write: true });
   return Effect.gen(function* () {
     const designChoices = yield* DesignChoices.DesignChoices;
@@ -183,7 +183,7 @@ it.effect("refuses inconsistent options before it publishes any mock", () => {
   }).pipe(Effect.provide(h.layer));
 });
 
-it.effect("keeps the mocks of a stored group when interrupted as the write returns", () =>
+it.effect("keeps the mocks of stored questions when interrupted as the write returns", () =>
   Effect.gen(function* () {
     const written = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();

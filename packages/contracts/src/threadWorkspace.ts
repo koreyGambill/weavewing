@@ -138,15 +138,28 @@ export const ThreadDesignOption = Schema.Struct({
   mockAttachmentId: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadDesignOption = typeof ThreadDesignOption.Type;
-/** Marks a question as one choice of a design group; see `ThreadDesignGroup`. */
+/**
+ * Marks a question as one choice of a design group; see `ThreadDesignGroup`. Only questions asked
+ * before visual questions carry it; `design_ask` now writes `visual` instead.
+ */
 export const ThreadQuestionDesign = Schema.Struct({
   groupId: TrimmedNonEmptyString,
   options: Schema.Array(ThreadDesignOption),
 });
 export type ThreadQuestionDesign = typeof ThreadQuestionDesign.Type;
 /**
+ * Makes a question a visual question: its options show as picture tiles. It is a field of its own,
+ * not `design` without a group, so a client that predates it decodes the question and shows it as
+ * a plain one.
+ */
+export const ThreadQuestionVisual = Schema.Struct({
+  options: Schema.Array(ThreadDesignOption),
+});
+export type ThreadQuestionVisual = typeof ThreadQuestionVisual.Type;
+/**
  * Choices an agent asked together about one design, each an ordinary question that names the
- * group. `id` is server-assigned: G1, G2, ... per thread, never reused.
+ * group. `id` is server-assigned: G1, G2, ... per thread, never reused. Kept so stored groups still
+ * show; nothing creates one now.
  */
 export const ThreadDesignGroup = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -212,6 +225,7 @@ export const ThreadQuestion = Schema.Struct({
   ...ArtifactQuestion.fields,
   kind: Schema.optional(ThreadQuestionKind),
   design: Schema.optional(ThreadQuestionDesign),
+  visual: Schema.optional(ThreadQuestionVisual),
   state: ThreadQuestionState,
   createdAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
@@ -394,10 +408,6 @@ const DESIGN_ASK_MAX_MOCK_LENGTH = 200_000;
 const DesignText = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 export const ThreadDesignAskInput = Schema.Struct({
   threadId: ThreadId,
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
-  summary: DesignText(2_000).annotate({
-    description: "What is being designed and where it fits.",
-  }),
   css: Schema.optional(DesignText(50_000).annotate({ description: "Shared by every mock." })),
   choices: Schema.Array(
     Schema.Struct({
@@ -408,7 +418,9 @@ export const ThreadDesignAskInput = Schema.Struct({
         Schema.Struct({
           id: TrimmedNonEmptyString,
           title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
-          what: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+          what: TrimmedNonEmptyString.check(Schema.isMaxLength(500)).annotate({
+            description: "One short line under the picture, under 80 characters.",
+          }),
           cost: Schema.optional(DesignText(500)),
           why: Schema.optional(DesignText(500)),
           recommended: Schema.optional(Schema.Boolean),

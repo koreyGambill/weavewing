@@ -54,7 +54,7 @@ const units = (
   );
 
 describe("questionRowUnits", () => {
-  it("gives a design group one card where its first choice sits, holding every choice", () => {
+  it("gives a stored design group one card where its first choice sits, holding every choice", () => {
     const questions = [question("Q1"), choice("Q2"), choice("Q3"), choice("Q4")];
     expect(units(["Q1", "Q2", "Q3"], questions)).toEqual(["question:Q1", "G1[Q2,Q3,Q4]"]);
   });
@@ -133,6 +133,12 @@ describe("design options", () => {
         mockAttachmentId: null,
       },
     ]);
+    const visual = designOptions(
+      question("Q2", {
+        visual: { options: [{ optionId: "scroll", mockAttachmentId: "thread-html-2" }] },
+      }),
+    );
+    expect(visual.map((option) => option.mockAttachmentId)).toEqual([null, "thread-html-2"]);
   });
 
   it("shows the pick first, then the recommendation, then the first option", () => {

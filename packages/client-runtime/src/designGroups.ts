@@ -70,7 +70,7 @@ export function designStep(count: number, index: number) {
   };
 }
 
-/** One option of a design choice, from the question's option and its design fields. */
+/** One option of a design choice or visual question, from the question's option and its mock. */
 export interface DesignOptionView {
   readonly id: string;
   readonly title: string;
@@ -83,10 +83,11 @@ export interface DesignOptionView {
 }
 
 export function designOptions(
-  question: Pick<ThreadQuestion, "options" | "recommendedOptionIds" | "design">,
+  question: Pick<ThreadQuestion, "options" | "recommendedOptionIds" | "design" | "visual">,
 ): ReadonlyArray<DesignOptionView> {
+  const fields = (question.visual ?? question.design)?.options;
   return question.options.map((option) => {
-    const design = question.design?.options.find((entry) => entry.optionId === option.id);
+    const design = fields?.find((entry) => entry.optionId === option.id);
     return {
       id: option.id,
       title: option.label,

@@ -6,26 +6,25 @@ import * as Layer from "effect/Layer";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadWorkspace from "./ThreadWorkspace.ts";
 
-/** A mock is body HTML; the group's shared stylesheet goes in each mock's head. */
+/** A mock is body HTML; the call's shared stylesheet goes in each mock's head. */
 const mockDocument = (body: string, css: string | undefined) =>
   `<!doctype html><html><head><meta charset="utf-8">${css ? `<style>${css}</style>` : ""}</head><body>${body}</body></html>`;
 
 /**
- * Design choices: questions an agent asks together about one design, each option with an
- * optional mock page. Answers go through the ordinary question flow.
+ * Visual questions: ordinary questions whose options each carry an optional mock page, shown as
+ * picture tiles. Answers go through the ordinary question flow.
  */
 export class DesignChoices extends Context.Service<
   DesignChoices,
   {
     /**
-     * Publishes each option's mock as a sandboxed page of the thread, then stores the group and
-     * its questions in one write; a failure leaves no mock behind.
+     * Publishes each option's mock as a sandboxed page of the thread, then stores one question
+     * per choice in one write; a failure leaves no mock behind.
      */
     readonly ask: (
       input: ThreadDesignAskInput & { readonly localImages: boolean },
     ) => Effect.Effect<
       {
-        readonly groupId: string;
         readonly questionIds: ReadonlyArray<string>;
         /** The pages it published, which go when the thread is deleted. */
         readonly mockAttachmentIds: ReadonlyArray<string>;
@@ -74,19 +73,14 @@ const make = Effect.gen(function* () {
           return { ...choice, options };
         }),
       );
-      // Once the group is stored its questions name the pages, so they must outlive an interrupt.
-      const { groupId, questionIds } = yield* workspace
-        .designAsk({
-          threadId: input.threadId,
-          title: input.title,
-          summary: input.summary,
-          choices,
-        })
+      // Once stored, the questions name the pages, so they must outlive an interrupt.
+      const { questionIds } = yield* workspace
+        .designAsk({ threadId: input.threadId, choices })
         .pipe(
           Effect.tap(() => Effect.sync(() => (committed = true))),
           Effect.uninterruptible,
         );
-      return { groupId, questionIds, mockAttachmentIds: [...published] };
+      return { questionIds, mockAttachmentIds: [...published] };
     }).pipe(Effect.onError(() => (committed ? Effect.void : htmlRender.discard(published))));
   });
 

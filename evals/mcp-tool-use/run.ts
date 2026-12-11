@@ -1780,7 +1780,6 @@ export const weaveDefault = (
         ...(sample.testCase.setup.questions ?? []).map((question) => Number(question.id.slice(1))),
       );
       return {
-        group: "G1",
         questionIds: Array.from({ length: asked }, (_, index) => `Q${last + index + 1}`),
         mocks: [],
       };

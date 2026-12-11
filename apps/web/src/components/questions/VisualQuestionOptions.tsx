@@ -1,0 +1,328 @@
+import {
+  type DesignOptionView,
+  designOptions,
+  designToggledPick,
+} from "@weave/client-runtime/design-groups";
+import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2Icon } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
+
+import { cn } from "~/lib/utils";
+import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
+
+// A mock reports its own height once loaded; this is what it takes until then.
+const MOCK_INITIAL_HEIGHT = 360;
+
+/**
+ * A visual question's options as picture tiles: each option's mock with its title and one line
+ * under it. A click anywhere on a tile picks it; its corner button opens the mocks large, one at a
+ * time. Cost and reasoning sit folded under the tiles.
+ */
+export function VisualQuestionOptions({
+  question,
+  threadRef,
+  chosenOptionIds,
+  disabled,
+  onChoose,
+}: QuestionOptionsSlot & {
+  readonly question: ThreadQuestion;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const options = designOptions(question);
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const pick = (optionId: string) =>
+    onChoose(designToggledPick(chosenOptionIds, optionId, question.multiSelect));
+  const reasoned = options.filter((option) => option.cost !== null || option.why !== null);
+  return (
+    <div className="min-w-0 space-y-2">
+      <div
+        role={question.multiSelect ? "group" : "radiogroup"}
+        aria-label={question.prompt}
+        className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-2"
+      >
+        {options.map((option, index) => (
+          <VisualOptionTile
+            key={option.id}
+            option={option}
+            threadRef={threadRef}
+            multiSelect={question.multiSelect}
+            picked={chosenOptionIds.includes(option.id)}
+            disabled={disabled}
+            onPick={() => pick(option.id)}
+            onExpand={() => setExpanded(index)}
+          />
+        ))}
+      </div>
+      {reasoned.length > 0 ? (
+        <Collapsible>
+          <CollapsibleTrigger className="group/reasons flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+            <ChevronDownIcon
+              aria-hidden
+              className="size-3.5 -rotate-90 transition-transform duration-150 group-data-panel-open/reasons:rotate-0 motion-reduce:transition-none"
+            />
+            Cost and reasoning
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pt-1.5 text-xs">
+              {reasoned.map((option) => (
+                <div key={option.id} className="contents">
+                  <dt className="font-medium">{option.title}</dt>
+                  <dd className="min-w-0 space-y-0.5 text-muted-foreground wrap-break-word">
+                    {option.cost !== null ? <p>Cost: {option.cost}</p> : null}
+                    {option.why !== null ? <p>Why: {option.why}</p> : null}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </CollapsiblePanel>
+        </Collapsible>
+      ) : null}
+      {expanded !== null ? (
+        <VisualOptionDialog
+          question={question}
+          options={options}
+          threadRef={threadRef}
+          index={expanded}
+          onIndex={setExpanded}
+          chosenOptionIds={chosenOptionIds}
+          disabled={disabled}
+          onPick={pick}
+          onClose={() => setExpanded(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function OptionMock({
+  option,
+  threadRef,
+}: {
+  readonly option: DesignOptionView;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  return option.mockAttachmentId === null ? (
+    <p className="flex size-full min-h-24 items-center justify-center text-xs text-muted-foreground">
+      No picture
+    </p>
+  ) : (
+    <HtmlRenderFrame
+      key={option.mockAttachmentId}
+      environmentId={threadRef.environmentId}
+      threadRef={threadRef}
+      htmlRender={{
+        attachmentId: option.mockAttachmentId,
+        title: `Mock: ${option.title}`,
+        height: MOCK_INITIAL_HEIGHT,
+      }}
+    />
+  );
+}
+
+function OptionLabels({ option }: { readonly option: DesignOptionView }) {
+  return (
+    <>
+      {option.recommended ? (
+        <Badge variant="info-outline" size="sm">
+          Recommended
+        </Badge>
+      ) : null}
+      {option.marks.map((mark) => (
+        <Badge key={mark} variant="outline" size="sm">
+          {mark}
+        </Badge>
+      ))}
+    </>
+  );
+}
+
+/** One option: the whole tile picks it, and the corner button, a separate target, expands it. */
+function VisualOptionTile({
+  option,
+  threadRef,
+  multiSelect,
+  picked,
+  disabled,
+  onPick,
+  onExpand,
+}: {
+  readonly option: DesignOptionView;
+  readonly threadRef: ScopedThreadRef;
+  readonly multiSelect: boolean;
+  readonly picked: boolean;
+  readonly disabled: boolean;
+  readonly onPick: () => void;
+  readonly onExpand: () => void;
+}) {
+  return (
+    <div className="group/tile relative min-w-0">
+      <button
+        type="button"
+        role={multiSelect ? "checkbox" : "radio"}
+        aria-checked={picked}
+        aria-label={option.title}
+        disabled={disabled}
+        onClick={onPick}
+        className={cn(
+          "flex size-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:cursor-pointer enabled:hover:border-foreground/40",
+          picked ? "border-primary ring-2 ring-primary" : "border-border",
+        )}
+      >
+        {/* Inert and click-through, so a click on the picture picks the tile. */}
+        <span
+          inert
+          aria-hidden
+          className="pointer-events-none block h-36 shrink-0 overflow-hidden border-b border-border bg-muted/40"
+        >
+          <OptionMock option={option} threadRef={threadRef} />
+        </span>
+        <span className="block min-w-0 space-y-0.5 px-2.5 pt-2 pb-2.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
+            <span
+              aria-hidden
+              className={cn(
+                "inline-flex size-3.5 shrink-0 items-center justify-center border-2",
+                multiSelect ? "rounded-xs" : "rounded-full",
+                picked ? "border-primary" : "border-muted-foreground",
+              )}
+            >
+              {picked ? (
+                <span
+                  className={cn("size-1.5 bg-primary", multiSelect ? "rounded-xs" : "rounded-full")}
+                />
+              ) : null}
+            </span>
+            <span className="min-w-0 wrap-break-word">{option.title}</span>
+            <OptionLabels option={option} />
+          </span>
+          {option.what ? (
+            <span className="block text-xs text-muted-foreground wrap-break-word">
+              {option.what}
+            </span>
+          ) : null}
+        </span>
+      </button>
+      {option.mockAttachmentId !== null ? (
+        // Shown on hover and keyboard focus; touch has no hover, so it stays visible there.
+        <span className="absolute end-1.5 top-1.5 opacity-0 transition-opacity duration-150 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="glass"
+                  aria-label={`Expand ${option.title}`}
+                  onClick={onExpand}
+                />
+              }
+            >
+              <Maximize2Icon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="left">Expand</TooltipPopup>
+          </Tooltip>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** One option's mock large, stepping through the question's options with buttons or arrow keys. */
+function VisualOptionDialog({
+  question,
+  options,
+  threadRef,
+  index,
+  onIndex,
+  chosenOptionIds,
+  disabled,
+  onPick,
+  onClose,
+}: {
+  readonly question: ThreadQuestion;
+  readonly options: ReadonlyArray<DesignOptionView>;
+  readonly threadRef: ScopedThreadRef;
+  readonly index: number;
+  readonly onIndex: (index: number) => void;
+  readonly chosenOptionIds: ReadonlyArray<string>;
+  readonly disabled: boolean;
+  readonly onPick: (optionId: string) => void;
+  readonly onClose: () => void;
+}) {
+  const current = Math.min(Math.max(0, index), options.length - 1);
+  const option = options[current];
+  if (option === undefined) return null;
+  const previous = current > 0 ? current - 1 : null;
+  const next = current < options.length - 1 ? current + 1 : null;
+  const picked = chosenOptionIds.includes(option.id);
+  const step = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft" && previous !== null) onIndex(previous);
+    else if (event.key === "ArrowRight" && next !== null) onIndex(next);
+    else return;
+    event.preventDefault();
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogPopup className="max-w-4xl" onKeyDown={step}>
+        <DialogHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle>{option.title}</DialogTitle>
+            <OptionLabels option={option} />
+          </div>
+          <DialogDescription>
+            {question.id} · Option {current + 1} of {options.length}
+            {option.what ? ` · ${option.what}` : ""}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="overflow-hidden rounded-md border border-border">
+            <OptionMock option={option} threadRef={threadRef} />
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <div className="flex gap-2 sm:me-auto">
+            <Button
+              variant="outline"
+              aria-label="Previous option"
+              disabled={previous === null}
+              onClick={() => previous !== null && onIndex(previous)}
+            >
+              <ChevronLeftIcon />
+              Previous
+            </Button>
+            <Button
+              variant="outline"
+              aria-label="Next option"
+              disabled={next === null}
+              onClick={() => next !== null && onIndex(next)}
+            >
+              Next
+              <ChevronRightIcon />
+            </Button>
+          </div>
+          <Button
+            variant={picked ? "secondary" : "default"}
+            aria-pressed={picked}
+            disabled={disabled}
+            onClick={() => onPick(option.id)}
+          >
+            {picked ? "Selected" : "Select this"}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
