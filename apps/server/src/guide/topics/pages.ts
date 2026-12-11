@@ -13,14 +13,13 @@ An inline page is a small HTML page shown in the thread with \`html_render\`. Us
 
 ## When the user answers on the page
 
-A page cannot send a message or act for the user. The user answers by sending a message, so the page turns their clicks into text they put in the composer and send themselves:
+A page cannot send a message or act for the user. It adds answers to their composer:
 
-1. Show the result as text in a readonly \`<textarea>\` that updates as they click, and select all of it on focus.
-2. Add one button, **Copy**, that copies that text with \`navigator.clipboard.writeText\`, falls back to \`document.execCommand("copy")\` on the selected textarea, and says "Copied" or "Select and copy the text" by what happened.
-3. Say under it: "Paste this into your message and send it."
-4. Start the text with the page's name, so it reads on its own in the thread: \`Card radius: 12px\`, \`Release plan: B\`.
+1. A button or control calls \`weave.answer(text)\`. The text appears in the composer as a chip the user can edit or delete, and nothing reaches you until they send. Several calls make several chips, so call it once per answer, from a click; a call within a second of the last is refused.
+2. Keep each answer short and self-describing, starting with the page's name, so it reads on its own in the thread: \`Palette: Harbor\`, \`Card radius: 12px\`.
+3. \`weave.answer\` returns a promise. Say "Added to your message" when it resolves; if it rejects, as on a page opened on its own, show the error and the answer as selectable text.
 
-Never build a Submit or Send button that looks as if it reaches you, and never wait for a page to report back. Apply exactly what the user sends; ask in prose only about what the page could not express.
+Never label a button Submit or Send, and never wait for a page to report back. Apply exactly what the user sends; ask in prose only about what the page could not express.
 
 ## Patterns
 
@@ -38,5 +37,5 @@ Never build a Submit or Send button that looks as if it reaches you, and never w
 - **Rank or sort.** One row per item with Up and Down buttons, or a segmented control per item for its bucket. Buttons work by touch and keyboard where drag and drop does not.
 - **Tune.** Range inputs, toggles and selects over a live preview. Start every control at the product's current value and show that value as "current", so the user can return to it.
 - **Mark up a mock.** A click on the mock or image drops a numbered pin and opens a comment box. Put \`data-name\` on the parts of a mock the user may point at, so each line names the part it sits on; percentage coordinates locate pins on an image. In a full-access thread, a local image named by its absolute path is inlined.
-- **Read-only page.** No result box or button. Give charts fixed pixel heights.
+- **Read-only page.** No answer button. Give charts fixed pixel heights.
 `;

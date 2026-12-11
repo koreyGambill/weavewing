@@ -39,7 +39,7 @@ it.effect("lists every topic with its one-line summary when no topic is given", 
 it.effect("returns a topic's Markdown, ignoring case and surrounding space", () =>
   Effect.gen(function* () {
     expect(yield* call(" Pages ")).toEqual({
-      guide: expect.stringMatching(/^# Inline pages\n[\s\S]*Paste this into your message/),
+      guide: expect.stringMatching(/^# Inline pages\n[\s\S]*weave\.answer\(text\)/),
     });
     expect(yield* call("design-choices")).toEqual({
       guide: expect.stringMatching(/^# Design choices\n[\s\S]*design_ask/),
