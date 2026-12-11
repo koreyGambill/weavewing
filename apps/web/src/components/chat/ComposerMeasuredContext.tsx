@@ -12,7 +12,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 const SEGMENT_COLORS: Record<MeasuredContextSegment["key"], string> = {
   mcp: "bg-warning",
   tools: "bg-info",
-  instructions: "bg-external",
+  instructions: "bg-fuchsia-500",
   systemPrompt: "bg-muted-foreground",
   skills: "bg-success",
   agents: "bg-update",

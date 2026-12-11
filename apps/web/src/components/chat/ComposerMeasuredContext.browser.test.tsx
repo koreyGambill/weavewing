@@ -90,3 +90,34 @@ it("says when Claude reports tool search is off and why, or that the cause is no
     )
     .toBeVisible();
 });
+
+/** The hue, in degrees, of a CSS colour as the browser paints it. */
+function paintedHue(color: string) {
+  const context = document.createElement("canvas").getContext("2d")!;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((value) => value / 255) as [
+    number,
+    number,
+    number,
+  ];
+  const max = Math.max(r, g, b);
+  const delta = max - Math.min(r, g, b);
+  if (delta === 0) return 0;
+  const hue =
+    max === r ? ((g - b) / delta) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  return (hue * 60 + 360) % 360;
+}
+
+it("paints MCP and Instructions in clearly different hues", async () => {
+  await using screen = await render(<ComposerMeasuredContext breakdown={breakdown()} />);
+  await expect.element(screen.getByText("Measured by Claude")).toBeVisible();
+  const swatch = (label: string) =>
+    getComputedStyle(
+      [...screen.container.querySelectorAll("dt")]
+        .find((term) => term.textContent === label)!
+        .parentElement!.querySelector("span")!,
+    ).backgroundColor;
+  const gap = Math.abs(paintedHue(swatch("MCP")) - paintedHue(swatch("Instructions")));
+  expect(Math.min(gap, 360 - gap)).toBeGreaterThan(60);
+});
