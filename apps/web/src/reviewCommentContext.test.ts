@@ -76,6 +76,37 @@ describe("review comment context parsing", () => {
     );
   });
 
+  it("starts a side with no selected lines at the line before them, as git's hunk headers do", () => {
+    const fileDiff = parsePatchFiles(
+      [
+        "diff --git a/checks.yml b/checks.yml",
+        "--- a/checks.yml",
+        "+++ b/checks.yml",
+        "@@ -1,5 +1,5 @@",
+        " one",
+        "-two",
+        " three",
+        " four",
+        " five",
+        "+six",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-empty-side" },
+    )[0]!.files[0]!;
+    const comment = (line: number, side: "additions" | "deletions") =>
+      buildDiffReviewComment({
+        id: "comment-empty-side",
+        sectionId: "turn:1",
+        sectionTitle: "Turn 1",
+        filePath: "checks.yml",
+        fileDiff,
+        range: { start: line, side, end: line, endSide: side },
+        text: "Here.",
+      })!.diff;
+
+    expect(comment(5, "additions")).toBe("@@ -5,0 +5,1 @@\n+six");
+    expect(comment(2, "deletions")).toBe("@@ -2,1 +1,0 @@\n-two");
+  });
+
   it("keeps a selection's trailing blank line and whitespace in the rendered excerpt", () => {
     const fileDiff = parsePatchFiles(
       [

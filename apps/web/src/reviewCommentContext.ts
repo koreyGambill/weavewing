@@ -415,15 +415,19 @@ export function resolveDiffReviewAnchor(
     : { position: last };
 }
 
+/**
+ * One side of a hunk header. A side with no selected lines starts, as in git, at the line before
+ * where they would be, the last line on that side above the selection, or 0 at the top.
+ */
 function getDiffRange(
   lines: ReadonlyArray<DiffReviewLine>,
+  linesBefore: () => ReadonlyArray<DiffReviewLine>,
   key: "oldLineNumber" | "newLineNumber",
 ): { start: number; count: number } {
   const numberedLines = lines.filter((line) => line[key] !== null);
-  return {
-    start: numberedLines[0]?.[key] ?? 0,
-    count: numberedLines.length,
-  };
+  const first = numberedLines[0]?.[key];
+  if (first !== undefined && first !== null) return { start: first, count: numberedLines.length };
+  return { start: linesBefore().findLast((line) => line[key] !== null)?.[key] ?? 0, count: 0 };
 }
 
 function getDiffChangeMarker(change: DiffReviewLine["change"]): string {
@@ -482,8 +486,15 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
-  const oldRange = getDiffRange(selectedLines, "oldLineNumber");
-  const newRange = getDiffRange(selectedLines, "newLineNumber");
+  const linesBefore = () =>
+    normalizedStartIndex === 0
+      ? []
+      : buildDiffReviewLines(input.fileDiff, includeExpandedContext, {
+          startIndex: 0,
+          endIndex: normalizedStartIndex - 1,
+        });
+  const oldRange = getDiffRange(selectedLines, linesBefore, "oldLineNumber");
+  const newRange = getDiffRange(selectedLines, linesBefore, "newLineNumber");
 
   return {
     id: input.id,

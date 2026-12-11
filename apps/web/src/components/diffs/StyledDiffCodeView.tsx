@@ -20,6 +20,12 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
   --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr);
 }
 
+/* The add-comment button otherwise starts at the line number's last glyph; a small gap keeps the
+   number readable. */
+[data-utility-button] {
+  margin-right: calc(-1lh + 1ch - 2px);
+}
+
 /* Translucent find matches keep the syntax colours under them. */
 :host {
   --diffs-bg-search-match-override: light-dark(#ff963288, #ff963266);
