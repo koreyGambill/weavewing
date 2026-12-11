@@ -160,26 +160,95 @@ it.effect("discards earlier mocks and stores nothing when a later mock is refuse
   }).pipe(Effect.provide(h.layer));
 });
 
-it.effect("refuses inconsistent options before it publishes any mock", () => {
+const icons = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `icon${index}`,
+    title: `Icon ${index}`,
+    mock: `<circle r="${index}"/>`,
+  }));
+const svgTemplate = '<svg viewBox="0 0 24 24">{{mock}}</svg>';
+
+it.effect.each([
+  {
+    refused: "options with the same id",
+    options: [
+      { id: "a", title: "A", what: "First.", mock: "<p>A</p>" },
+      { id: "a", title: "A again", what: "Second.", mock: "<p>A again</p>" },
+    ],
+    message: "must be unique",
+  },
+  {
+    refused: "more than six tiles outside a grid",
+    options: icons(7),
+    message: "takes at most 6",
+  },
+  {
+    refused: "a template outside a grid",
+    template: svgTemplate,
+    options: icons(2),
+    message: "only a grid question uses",
+  },
+  {
+    refused: "a grid option with a cost",
+    grid: true,
+    template: svgTemplate,
+    options: [...icons(1), { ...icons(2)[1]!, cost: "A day." }],
+    message: "has cost, why or marks",
+  },
+  {
+    refused: "a grid template without its slot",
+    grid: true,
+    template: "<svg></svg>",
+    options: icons(2),
+    message: "must contain {{mock}}",
+  },
+  {
+    refused: "a grid mock that is not SVG",
+    grid: true,
+    options: [
+      { id: "a", title: "A", mock: "<p>A</p>" },
+      { id: "b", title: "B", mock: "<svg></svg>" },
+    ],
+    message: "must be an <svg>",
+  },
+  {
+    refused: "grid mocks over their total size",
+    grid: true,
+    options: Array.from({ length: 60 }, (_, index) => ({
+      id: `big${index}`,
+      title: `Big ${index}`,
+      mock: `<svg>${"x".repeat(1_900)}</svg>`,
+    })),
+    message: "total over 100000 characters",
+  },
+])("refuses $refused before it publishes any mock", ({ refused: _, message, ...choice }) => {
   const h = harness();
   return Effect.gen(function* () {
     const designChoices = yield* DesignChoices.DesignChoices;
-    const twice = {
-      ...input,
-      choices: [
-        input.choices[0]!,
-        {
-          prompt: "Which one?",
-          options: [
-            { id: "a", title: "A", what: "First.", mock: "<p>A</p>" },
-            { id: "a", title: "A again", what: "Second.", mock: "<p>A again</p>" },
-          ],
-        },
-      ],
-    };
-    const error = yield* designChoices.ask(twice).pipe(Effect.flip);
-    expect(error.message).toContain("must be unique");
+    const asked = { ...input, choices: [input.choices[0]!, { prompt: "Which one?", ...choice }] };
+    const error = yield* designChoices.ask(asked).pipe(Effect.flip);
+    expect(error.message).toContain(message);
     expect([h.stored, h.writes, h.discarded]).toEqual([[], [], []]);
+  }).pipe(Effect.provide(h.layer));
+});
+
+it.effect("keeps a grid question's drawings on the question and publishes no page for them", () => {
+  const h = harness();
+  return Effect.gen(function* () {
+    const designChoices = yield* DesignChoices.DesignChoices;
+    const options = icons(30);
+    yield* designChoices.ask({
+      threadId,
+      localImages: false,
+      choices: [{ prompt: "Which icon?", grid: true, template: svgTemplate, options }],
+    });
+    expect(h.stored).toEqual([]);
+    expect(h.writes[0]?.choices[0]).toEqual({
+      prompt: "Which icon?",
+      grid: true,
+      template: svgTemplate,
+      options: options.map(({ mock, ...option }) => ({ ...option, drawing: mock })),
+    });
   }).pipe(Effect.provide(h.layer));
 });
 

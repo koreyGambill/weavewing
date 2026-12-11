@@ -26,7 +26,7 @@ const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
-// design_ask allows 8 choices of 6 options, each with at most one mock.
+// design_ask publishes a mock page for at most 8 choices of 6 options; grid options publish none.
 const MAX_DESIGN_MOCKS = 48;
 // Both tools ask thread questions, so clients place each question's card at the call.
 const QUESTION_ASKING_TOOL_NAMES: ReadonlySet<string> = new Set(["question_ask", "design_ask"]);

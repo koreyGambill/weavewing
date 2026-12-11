@@ -12,7 +12,8 @@ const mockDocument = (body: string, css: string | undefined) =>
 
 /**
  * Visual questions: ordinary questions whose options each carry an optional mock page, shown as
- * picture tiles. Answers go through the ordinary question flow.
+ * picture tiles, or in a grid question an SVG drawing stored on the question itself, so a pick
+ * among many small items publishes no pages. Answers go through the ordinary question flow.
  */
 export class DesignChoices extends Context.Service<
   DesignChoices,
@@ -66,9 +67,11 @@ const make = Effect.gen(function* () {
           const options = yield* Effect.forEach(choice.options, ({ mock, ...option }) =>
             mock === undefined
               ? Effect.succeed(option)
-              : store(mock).pipe(
-                  Effect.map((mockAttachmentId) => ({ ...option, mockAttachmentId })),
-                ),
+              : choice.grid === true
+                ? Effect.succeed({ ...option, drawing: mock })
+                : store(mock).pipe(
+                    Effect.map((mockAttachmentId) => ({ ...option, mockAttachmentId })),
+                  ),
           );
           return { ...choice, options };
         }),

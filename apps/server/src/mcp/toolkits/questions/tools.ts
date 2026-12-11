@@ -77,7 +77,7 @@ export const QuestionToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Ask visual questions: each `choices` entry becomes an ordinary numbered question whose options show as picture tiles, one small mock per option with its title and a one-line `what` under it. Use it whenever the options differ visibly: layouts, styles, flows, or approaches drawn as sketches. Use it, not a hand-built page or prose; use question_ask when the options would look alike. `cost` and `why` are folded under the card, so keep each to a sentence. Answers arrive like question_ask answers. Read guide topic `design-choices` first for how to draw the mocks. Returns the question and mock ids.",
+      "Ask visual questions: each `choices` entry becomes an ordinary numbered question whose options show as picture tiles, one small mock per option with its title and a one-line `what` under it. Use it whenever the options differ visibly: layouts, styles, flows, or approaches drawn as sketches. Use it, not a hand-built page or prose; use question_ask when the options would look alike. `cost` and `why` are folded under the card, so keep each to a sentence. Ask one question per decision, however many options it has, so the user leaves one note. For one pick among many small items, such as icons, colors or symbols, set `grid`: small SVG tiles in pages, up to 200, with a shared `template` so each mock is only what differs. Otherwise give two to six options. Answers arrive like question_ask answers. Read guide topic `design-choices` first for how to draw the mocks. Returns the question and mock ids.",
     parameters: Schema.Struct({
       css: ThreadDesignAskInput.fields.css,
       choices: ThreadDesignAskInput.fields.choices,

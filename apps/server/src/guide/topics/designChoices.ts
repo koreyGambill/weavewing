@@ -9,8 +9,8 @@ Each choice is its own question card, numbered Q like any other: its \`prompt\` 
 ## Before you ask
 
 - **Read the real state.** Take the current design, values and constraints from the code, config or tickets, never from memory. When one option is what exists today, give it the mark \`current\`.
-- **Offer options that look different at a glance.** Two to six per question that differ in a way the user cares about. Put the difference in the mock, not in the prose. Drop an option you would never build.
-- **One decision per question.** Each \`choices\` entry has its own \`prompt\`, up to eight per call. Nothing is shared between the cards, so each \`details\` says in a sentence or two what is being designed, where it lives and what this question decides. Set \`multiSelect\` only when the user may pick more than one option.
+- **Offer options that look different at a glance.** Two to six per question that differ in a way the user cares about. Put the difference in the mock, not in the prose. Drop an option you would never build. A pick among many small items is a grid; see below.
+- **One question per decision.** A decision or a classification is one question with one note, however many options it has; split into several questions only when the decisions are separate and each deserves its own note. Each \`choices\` entry has its own \`prompt\`, up to eight per call. Nothing is shared between the cards, so each \`details\` says in a sentence or two what is being designed, where it lives and what this question decides. Set \`multiSelect\` only when the user may pick more than one option.
 
 ## The call
 
@@ -22,6 +22,20 @@ Each choice is its own question card, numbered Q like any other: its \`prompt\` 
   - \`cost\`: one sentence on what choosing it costs: build effort, risk, or what it rules out later. Give every option one, the recommended one too.
   - \`recommended\` with \`why\`: mark exactly one option per question when you have a recommendation, and say in one sentence why it wins. Leave \`recommended\` off when you have none.
   - \`marks\`: up to three short labels shown on the tile, such as \`current\` or \`fastest\`. Never use a mark to recommend.
+
+## Grids of small picks
+
+When the user picks among many small items, such as icons, colors, symbols or emoji, set \`grid: true\` on the choice. Its options show as small tiles, a picture and a title each, in pages the user flips through, with one note for the whole pick. Offer as many as the decision deserves, up to 200; set \`multiSelect\` when the user may keep several.
+
+- Each option's \`mock\` is SVG, not HTML. Put what every option shares in the choice's \`template\`, an \`<svg>\` holding \`{{mock}}\`, so each mock is only what differs, such as \`<path d="M4 12h16"/>\`. Without a template, each mock is a whole \`<svg>\`.
+- Give the template a \`viewBox\` and draw with \`currentColor\` or the theme variables, such as \`var(--primary)\`; a color swatch uses its literal color.
+- A grid option has an \`id\`, a \`title\` of a word or two and its \`mock\`; \`what\` is optional and shows on hover, and \`recommended\` still marks your pick. It has no \`cost\`, \`why\` or \`marks\`.
+
+\`\`\`json
+{ "prompt": "Which icon should mark a snoozed thread?", "grid": true,
+  "template": "<svg viewBox=\\"0 0 24 24\\" fill=\\"none\\" stroke=\\"currentColor\\" stroke-width=\\"2\\">{{mock}}</svg>",
+  "options": [{ "id": "moon", "title": "Moon", "mock": "<path d=\\"M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z\\"/>" }] }
+\`\`\`
 
 ## Drawing small
 

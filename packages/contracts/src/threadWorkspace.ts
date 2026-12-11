@@ -136,6 +136,8 @@ export const ThreadDesignOption = Schema.Struct({
   marks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** A sandboxed HTML page in the question's own thread, published like an `html_render` page. */
   mockAttachmentId: Schema.optional(TrimmedNonEmptyString),
+  /** A grid option's SVG drawing, or what fills the question's `template`. */
+  drawing: Schema.optional(Schema.String),
 });
 export type ThreadDesignOption = typeof ThreadDesignOption.Type;
 /**
@@ -154,6 +156,10 @@ export type ThreadQuestionDesign = typeof ThreadQuestionDesign.Type;
  */
 export const ThreadQuestionVisual = Schema.Struct({
   options: Schema.Array(ThreadDesignOption),
+  /** Small tiles in pages, each an option's `drawing`, for a pick among many small items. */
+  grid: Schema.optional(Schema.Literal(true)),
+  /** The SVG every grid option's drawing fills, at its `{{mock}}`. */
+  template: Schema.optional(Schema.String),
 });
 export type ThreadQuestionVisual = typeof ThreadQuestionVisual.Type;
 /**
@@ -409,7 +415,18 @@ export const ThreadQuestionAskInput = Schema.Struct({
 });
 export type ThreadQuestionAskInput = typeof ThreadQuestionAskInput.Type;
 const DESIGN_ASK_MAX_CHOICES = 8;
-const DESIGN_ASK_MAX_OPTIONS = 6;
+/** The technical ceiling on one question's options; a question that is not a grid takes six. */
+const DESIGN_ASK_MAX_OPTIONS = 200;
+export const DESIGN_ASK_MAX_TILE_OPTIONS = 6;
+/** The longest grid drawing, its template, and all of one grid question's drawings together. */
+export const DESIGN_GRID_MAX_DRAWING_LENGTH = 2_000;
+const DESIGN_GRID_MAX_TEMPLATE_LENGTH = 4_000;
+export const DESIGN_GRID_MAX_DRAWINGS_LENGTH = 100_000;
+/** Where a grid option's mock goes in its question's template. */
+export const DESIGN_GRID_TEMPLATE_SLOT = "{{mock}}";
+/** A grid option's whole SVG: its drawing in its question's template, or the drawing alone. */
+export const designGridSvg = (template: string | undefined, drawing: string): string =>
+  template === undefined ? drawing : template.replace(DESIGN_GRID_TEMPLATE_SLOT, () => drawing);
 const DESIGN_ASK_MAX_MOCK_LENGTH = 200_000;
 const DesignText = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 export const ThreadDesignAskInput = Schema.Struct({
@@ -420,13 +437,26 @@ export const ThreadDesignAskInput = Schema.Struct({
       prompt: ArtifactQuestion.fields.prompt,
       details: ArtifactQuestion.fields.details,
       multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
+      grid: Schema.optional(
+        Schema.Boolean.annotate({
+          description:
+            "Small tiles in pages, for one pick among many small items such as icons, colors or symbols. Each mock is SVG; no cost, why or marks.",
+        }),
+      ),
+      template: Schema.optional(
+        DesignText(DESIGN_GRID_MAX_TEMPLATE_LENGTH).annotate({
+          description: `Grid only: an <svg> every option's mock fills at ${DESIGN_GRID_TEMPLATE_SLOT}.`,
+        }),
+      ),
       options: Schema.Array(
         Schema.Struct({
           id: TrimmedNonEmptyString,
           title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
-          what: TrimmedNonEmptyString.check(Schema.isMaxLength(500)).annotate({
-            description: "One short line under the picture, under 80 characters.",
-          }),
+          what: Schema.optional(
+            TrimmedNonEmptyString.check(Schema.isMaxLength(500)).annotate({
+              description: "One short line under the picture, under 80 characters. Grid: optional.",
+            }),
+          ),
           cost: Schema.optional(DesignText(500)),
           why: Schema.optional(DesignText(500)),
           recommended: Schema.optional(Schema.Boolean),
@@ -439,7 +469,10 @@ export const ThreadDesignAskInput = Schema.Struct({
             Schema.String.check(
               Schema.isMinLength(1),
               Schema.isMaxLength(DESIGN_ASK_MAX_MOCK_LENGTH),
-            ).annotate({ description: "Body HTML of this option's mock." }),
+            ).annotate({
+              description:
+                "Body HTML of this option's mock. Grid: its SVG, or what fills the template.",
+            }),
           ),
         }),
       ).check(Schema.isMinLength(2), Schema.isMaxLength(DESIGN_ASK_MAX_OPTIONS)),

@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { designOptions, type DesignOptionView } from "@weave/client-runtime/design-groups";
+import {
+  designOptions,
+  designStep,
+  type DesignOptionView,
+} from "@weave/client-runtime/design-groups";
 import {
   closedQuestionShownAnswer,
   questionNoteDiscussBlock,
@@ -62,6 +66,7 @@ import {
 } from "../waiting/waitingItemDiscuss";
 
 const NOTE_SAVE_DELAY_MS = 600;
+const GRID_PAGE_SIZE = 8;
 
 export interface ThreadQuestionCardProps {
   readonly threadRef: QuestionThreadRef;
@@ -321,6 +326,13 @@ function QuestionCard(props: {
   );
   const carriedNote = replacedQuestionNote(question, notes, props.replaces);
   const designs = question.design === undefined ? null : designOptions(question);
+  // Phones show a grid question's options as rows of titles, a page at a time.
+  const grid = question.visual?.grid === true;
+  const [gridPage, setGridPage] = useState(0);
+  const gridStep = designStep(Math.ceil(question.options.length / GRID_PAGE_SIZE), gridPage);
+  const listedOptions = grid
+    ? question.options.slice(gridStep.index * GRID_PAGE_SIZE, (gridStep.index + 1) * GRID_PAGE_SIZE)
+    : question.options;
   const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
 
   const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
@@ -490,7 +502,7 @@ function QuestionCard(props: {
           {question.multiSelect ? (
             <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
           ) : null}
-          {question.options.map((option) => {
+          {listedOptions.map((option) => {
             const design = designs?.find((entry) => entry.id === option.id);
             return (
               <OptionRow
@@ -511,6 +523,35 @@ function QuestionCard(props: {
               </OptionRow>
             );
           })}
+          {grid && question.options.length > GRID_PAGE_SIZE ? (
+            <View className="flex-row items-center gap-2">
+              <Button
+                label="Previous"
+                size="compact"
+                accessibilityLabel="Previous page"
+                disabled={gridStep.previous === null}
+                onPress={() => gridStep.previous !== null && setGridPage(gridStep.previous)}
+              />
+              <Text
+                accessibilityLiveRegion="polite"
+                className="flex-1 text-center font-sans text-sm tabular-nums text-foreground-muted"
+              >
+                Page {gridStep.label} · {chosenOptionIds.length} picked
+              </Text>
+              <Button
+                label="Next"
+                size="compact"
+                accessibilityLabel="Next page"
+                disabled={gridStep.next === null}
+                onPress={() => gridStep.next !== null && setGridPage(gridStep.next)}
+              />
+            </View>
+          ) : null}
+          {grid ? (
+            <Text className="font-sans text-xs text-foreground-muted">
+              Pictures show on desktop and web
+            </Text>
+          ) : null}
         </View>
       ) : null}
       {agentWithdrew ? (

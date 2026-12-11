@@ -3012,6 +3012,39 @@ it.effect(
         choices: [designChoice("What shows first?")],
       });
       expect(next.questionIds).toEqual(["Q4"]);
+
+      const template = '<svg viewBox="0 0 24 24">{{mock}}</svg>';
+      yield* h.writes.designAsk({
+        threadId,
+        choices: [
+          {
+            prompt: "Which icon?",
+            grid: true,
+            template,
+            options: [
+              { id: "moon", title: "Moon", drawing: "<circle r='4'/>", recommended: true },
+              { id: "bell", title: "Bell", what: "Rings.", drawing: "<path d='M4 4'/>" },
+            ],
+          },
+        ],
+      });
+      const grid = (yield* h.service.get({ threadId })).questions[4];
+      expect(grid).toMatchObject({
+        id: "Q5",
+        options: [
+          { id: "moon", label: "Moon", description: "" },
+          { id: "bell", label: "Bell", description: "Rings." },
+        ],
+        recommendedOptionIds: ["moon"],
+        visual: {
+          grid: true,
+          template,
+          options: [
+            { optionId: "moon", drawing: "<circle r='4'/>" },
+            { optionId: "bell", drawing: "<path d='M4 4'/>" },
+          ],
+        },
+      });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

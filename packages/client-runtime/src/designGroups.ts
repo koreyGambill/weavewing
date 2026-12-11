@@ -80,6 +80,8 @@ export interface DesignOptionView {
   readonly marks: ReadonlyArray<string>;
   readonly recommended: boolean;
   readonly mockAttachmentId: string | null;
+  /** A grid option's SVG drawing, before its question's template. */
+  readonly drawing: string | null;
 }
 
 export function designOptions(
@@ -97,6 +99,7 @@ export function designOptions(
       marks: design?.marks ?? [],
       recommended: question.recommendedOptionIds.includes(option.id),
       mockAttachmentId: design?.mockAttachmentId ?? null,
+      drawing: design?.drawing ?? null,
     };
   });
 }

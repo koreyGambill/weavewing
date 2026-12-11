@@ -15,6 +15,11 @@ import {
   THREAD_QUESTIONS_ARTIFACT_ID,
   threadQuestionAnswerable,
   threadQuestionTitle,
+  DESIGN_ASK_MAX_TILE_OPTIONS,
+  DESIGN_GRID_MAX_DRAWING_LENGTH,
+  DESIGN_GRID_MAX_DRAWINGS_LENGTH,
+  DESIGN_GRID_TEMPLATE_SLOT,
+  designGridSvg,
   questionWaitingItems,
   taskWaitingItems,
   isDelegatedAppThread,
@@ -321,6 +326,7 @@ export type DesignAskWrite = Omit<ThreadDesignAskInput, "css" | "choices"> & {
       readonly options: ReadonlyArray<
         Omit<ThreadDesignAskInput["choices"][number]["options"][number], "mock"> & {
           readonly mockAttachmentId?: string;
+          readonly drawing?: string;
         }
       >;
     }
@@ -331,20 +337,53 @@ export type DesignAskWrite = Omit<ThreadDesignAskInput, "css" | "choices"> & {
 export function designChoiceProblem(choice: {
   readonly prompt: string;
   readonly multiSelect?: boolean | undefined;
+  readonly grid?: boolean | undefined;
+  readonly template?: string | undefined;
   readonly options: ReadonlyArray<{
     readonly id: string;
     readonly recommended?: boolean | undefined;
+    readonly cost?: string | undefined;
+    readonly why?: string | undefined;
+    readonly marks?: ReadonlyArray<string> | undefined;
+    readonly mock?: string | undefined;
+    readonly drawing?: string | undefined;
   }>;
 }): string | null {
-  return artifactQuestionIsConsistent({
-    options: choice.options,
-    recommendedOptionIds: choice.options.flatMap((option) =>
-      option.recommended === true ? [option.id] : [],
-    ),
-    multiSelect: choice.multiSelect ?? false,
-  })
-    ? null
-    : `Option ids of "${threadQuestionTitle(choice.prompt)}" must be unique, with at most one recommended unless multiSelect.`;
+  const title = threadQuestionTitle(choice.prompt);
+  if (
+    !artifactQuestionIsConsistent({
+      options: choice.options,
+      recommendedOptionIds: choice.options.flatMap((option) =>
+        option.recommended === true ? [option.id] : [],
+      ),
+      multiSelect: choice.multiSelect ?? false,
+    })
+  )
+    return `Option ids of "${title}" must be unique, with at most one recommended unless multiSelect.`;
+  if (choice.grid !== true) {
+    if (choice.template !== undefined)
+      return `"${title}" has a template, which only a grid question uses.`;
+    return choice.options.length > DESIGN_ASK_MAX_TILE_OPTIONS
+      ? `"${title}" has ${choice.options.length} options; a question that is not a grid takes at most ${DESIGN_ASK_MAX_TILE_OPTIONS}. Set grid for one pick among many small items, or ask separate decisions as separate questions.`
+      : null;
+  }
+  if (choice.template !== undefined && !choice.template.includes(DESIGN_GRID_TEMPLATE_SLOT))
+    return `The template of "${title}" must contain ${DESIGN_GRID_TEMPLATE_SLOT}.`;
+  let total = 0;
+  for (const option of choice.options) {
+    if (option.cost !== undefined || option.why !== undefined || option.marks !== undefined)
+      return `Grid option "${option.id}" of "${title}" has cost, why or marks; a grid tile shows only its picture and title.`;
+    const drawing = option.drawing ?? option.mock;
+    if (drawing === undefined) return `Grid option "${option.id}" of "${title}" needs a mock.`;
+    if (drawing.length > DESIGN_GRID_MAX_DRAWING_LENGTH)
+      return `The mock of grid option "${option.id}" of "${title}" is over ${DESIGN_GRID_MAX_DRAWING_LENGTH} characters.`;
+    if (!/^\s*<svg[\s>]/i.test(designGridSvg(choice.template, drawing)))
+      return `The mock of grid option "${option.id}" of "${title}" must be an <svg>, alone or through the template.`;
+    total += drawing.length;
+  }
+  return total > DESIGN_GRID_MAX_DRAWINGS_LENGTH
+    ? `The mocks of "${title}" total over ${DESIGN_GRID_MAX_DRAWINGS_LENGTH} characters; use a template so each mock holds only what differs.`
+    : null;
 }
 
 /** Who writes the list: the user, or an agent calling from the thread whose turn it is. */
@@ -1833,7 +1872,7 @@ const make = Effect.gen(function* () {
           options: choice.options.map((option) => ({
             id: option.id,
             label: option.title,
-            description: option.what,
+            description: option.what ?? "",
           })),
           recommendedOptionIds: choice.options.flatMap((option) =>
             option.recommended === true ? [option.id] : [],
@@ -1850,7 +1889,10 @@ const make = Effect.gen(function* () {
               ...(option.mockAttachmentId === undefined
                 ? {}
                 : { mockAttachmentId: option.mockAttachmentId }),
+              ...(option.drawing === undefined ? {} : { drawing: option.drawing }),
             })),
+            ...(choice.grid === true ? { grid: true as const } : {}),
+            ...(choice.template === undefined ? {} : { template: choice.template }),
           },
           state: "open",
           createdAt: now,

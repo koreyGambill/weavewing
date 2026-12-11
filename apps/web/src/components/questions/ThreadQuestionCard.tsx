@@ -41,6 +41,7 @@ import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { QuestionSnoozeMenu } from "./QuestionSnoozeMenu";
 import { QuestionStatusBadge, questionStatusLabel } from "./QuestionStatusBadge";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
+import { VisualGridOptions } from "./VisualGridOptions";
 import { VisualQuestionOptions } from "./VisualQuestionOptions";
 import {
   CardAge,
@@ -480,6 +481,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           disabled: closed || !canAct || !editable,
           onChoose: choose,
         })
+      ) : question.options.length > 0 && question.visual?.grid === true ? (
+        <VisualGridOptions
+          question={question}
+          chosenOptionIds={shown.chosenOptionIds}
+          disabled={closed || !canAct || !editable}
+          onChoose={choose}
+        />
       ) : question.options.length > 0 && question.visual !== undefined ? (
         <VisualQuestionOptions
           question={question}

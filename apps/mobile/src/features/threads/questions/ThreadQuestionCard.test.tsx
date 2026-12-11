@@ -108,6 +108,7 @@ function setup(input: {
   readonly draftsLoaded?: boolean;
   readonly questionState?: ThreadQuestion["state"];
   readonly snooze?: ThreadQuestion["snooze"];
+  readonly gridOptions?: number;
 }) {
   harness.canAct = input.canAct;
   harness.draftsLoaded = input.draftsLoaded ?? true;
@@ -124,6 +125,16 @@ function setup(input: {
     answeredBy: null,
     replacedBy: null,
     ...(input.snooze === undefined ? {} : { snooze: input.snooze }),
+    ...(input.gridOptions === undefined
+      ? {}
+      : {
+          options: Array.from({ length: input.gridOptions }, (_, index) => ({
+            id: `icon${index}`,
+            label: `Icon ${index}`,
+            description: "",
+          })),
+          visual: { grid: true as const, options: [] },
+        }),
   };
   harness.workspace = { revision: 1, questions: [question], items: [] };
   harness.draft =
@@ -152,7 +163,11 @@ async function renderCard(
   );
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((item) => item.textContent === label);
-  return { button, [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
+  return {
+    button,
+    text: () => container.textContent ?? "",
+    [Symbol.asyncDispose]: () => act(async () => root.unmount()),
+  };
 }
 
 it("puts a reference to a question without a note in the composer", async () => {
@@ -191,6 +206,19 @@ it("shows a question snoozed on another device as deferred, with Reopen in place
   expect(card.button("Reopen")?.disabled).toBe(false);
   expect(card.button("Not yet")).toBeUndefined();
   expect(card.button("Discuss")?.disabled).toBe(false);
+});
+
+it("pages a grid question's options as rows of titles, eight to a page", async () => {
+  setup({ canAct: true, draftText: null, gridOptions: 10 });
+  await using card = await renderCard();
+  expect(card.text()).toContain("Icon 7");
+  expect(card.text()).not.toContain("Icon 8");
+  expect(card.text()).toContain("Page 1 of 2 · 0 picked");
+  expect(card.button("Previous")?.disabled).toBe(true);
+  await act(async () => card.button("Next")?.click());
+  expect(card.text()).toContain("Icon 9");
+  expect(card.text()).not.toContain("Icon 0");
+  expect(card.button("Next")?.disabled).toBe(true);
 });
 
 it("keeps Discuss off on a connection that cannot answer questions", async () => {

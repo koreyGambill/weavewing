@@ -121,6 +121,7 @@ describe("design options", () => {
         marks: ["current"],
         recommended: true,
         mockAttachmentId: "thread-html-1",
+        drawing: null,
       },
       {
         id: "scroll",
@@ -131,6 +132,7 @@ describe("design options", () => {
         marks: [],
         recommended: false,
         mockAttachmentId: null,
+        drawing: null,
       },
     ]);
     const visual = designOptions(
