@@ -46,6 +46,7 @@ import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { toKindScopedComposerContextId } from "@weave/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 import {
@@ -318,7 +319,10 @@ export function useComposerContextImport(input: {
           !pageAnswerBelongsToThread(record.pageAttachmentId, composerDraftTarget.threadId)
         )
           continue;
-        const imported = pageAnswerContextRecord({ ...record, answerId: randomUUID() });
+        // A pasted answer is cleaned as the page's own is, and one left with no text is dropped.
+        const text = stripHtmlRenderAnswerText(record.text);
+        if (text.length === 0) continue;
+        const imported = pageAnswerContextRecord({ ...record, text, answerId: randomUUID() });
         const store = useComposerDraftStore.getState();
         store.setPageAnswers(
           composerDraftTarget,

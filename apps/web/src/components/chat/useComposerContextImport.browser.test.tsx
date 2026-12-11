@@ -297,15 +297,17 @@ it("imports a page answer only into the thread whose page wrote it, as a chip of
       }}
     />,
   );
-  const pasted = answer(ownPage, "Palette: Meadow");
+  // Hidden characters in a pasted answer are stripped as a page's own would be.
+  const pasted = answer(ownPage, "Palette:\u200b Meadow");
   const foreign = answer("thread-page-other-1b9f2c3d-0000-4000-8000-000000000002", "Forged");
+  const blank = answer(ownPage, "\u200b\u2060 \n");
   const pastes: ReadonlyMap<string, string>[] = [];
   await act(() => {
-    pastes.push(importer.importContextRecords([pasted, foreign], environmentId, target));
+    pastes.push(importer.importContextRecords([pasted, foreign, blank], environmentId, target));
     pastes.push(importer.importContextRecords([pasted], environmentId, target));
   });
 
-  // Each paste is a new chip, so pasting the same answer twice keeps both.
+  // Each paste is a new chip, so pasting the same answer twice keeps both; a blank one is dropped.
   const pastedIds = pastes.map((rewritten) => rewritten.get(pasted.contextId));
   expect(pastes.map((rewritten) => [...rewritten.keys()])).toEqual([
     [pasted.contextId],
