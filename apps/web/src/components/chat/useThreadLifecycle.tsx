@@ -330,8 +330,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activeThreadKey !== null && restoringBranchThreadKeys.has(activeThreadKey);
   const [revealedBranchMismatchKey, setRevealedBranchMismatchKey] = useState<string | null>(null);
   const [, setBranchMismatchDismissTick] = useState(0);
-  const composerHasDraftContent = useComposerDraftStore((store) =>
-    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
+  // Read only while a mismatch can show the banner: the first character typed into an empty
+  // composer otherwise re-renders the whole chat view.
+  const composerHasDraftContent = useComposerDraftStore(
+    (store) =>
+      localCheckoutBranchMismatch !== null &&
+      composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
   );
   const activeBranchMismatchKey = branchMismatchKey(
     activeThread?.id ?? null,

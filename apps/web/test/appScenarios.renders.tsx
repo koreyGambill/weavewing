@@ -341,6 +341,9 @@ it("app-type-in-composer", async () => {
   });
   // The footer controls re-render for the first character only, not per keystroke.
   expect(counted.components.ComposerControlsBar).toBe(1);
+  // The first character creates the draft; with no branch mismatch to warn about, the chat
+  // view around the composer does not render for it.
+  expect(counted.components.ChatView).toBeUndefined();
   await report("app-type-in-composer", [counted]);
 });
 
