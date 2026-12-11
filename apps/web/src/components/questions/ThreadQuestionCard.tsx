@@ -37,7 +37,7 @@ import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionSnoozeMenu } from "./QuestionSnoozeMenu";
-import { QuestionStatusBadge } from "./QuestionStatusBadge";
+import { QuestionStatusBadge, questionStatusLabel } from "./QuestionStatusBadge";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import {
   CardAge,
@@ -370,6 +370,11 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       <QuestionStatusBadge status={status} />
     );
 
+  const idFacts = {
+    kind: "question",
+    askedAt: question.createdAt,
+    state: questionStatusLabel(status),
+  } as const;
   // An answered question keeps its whole card, so scrolling back reads as it did when asked.
   const answered = question.state === "answered";
   if (closed && !answered && !expanded) {
@@ -378,6 +383,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
         id={inTimeline ? threadQuestionElementId(question.id) : undefined}
         label={`${question.id}: ${question.prompt}`}
         refLabel={threadQuestionRefLabel(question)}
+        idFacts={idFacts}
         title={question.prompt}
         outcome={outcome}
         onExpand={() => setExpanded(true)}
@@ -404,6 +410,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       heading={
         <ThreadCardHeading
           refLabel={threadQuestionRefLabel(question)}
+          idFacts={idFacts}
           title={question.prompt}
           editable={editable}
         />

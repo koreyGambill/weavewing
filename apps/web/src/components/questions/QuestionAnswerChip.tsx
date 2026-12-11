@@ -42,6 +42,7 @@ import {
   NOTE_SAVE_DELAY_MS,
   useQuestionDraftEdits,
 } from "./useQuestionDraftEdits";
+import { CARD_ID_HELP } from "./CardIdLabel";
 
 /** What a chip in a sent message shows: the record as sent, never the live question. */
 export interface SentChip {
@@ -99,6 +100,7 @@ function StagedQuestionChip(props: {
         `${record.questionId}: ${record.question}`,
         record.choice,
         threadQuestionNoteWithoutImageMarkers(record.questionId, record.note),
+        CARD_ID_HELP.question.answering,
       ]
         .filter(Boolean)
         .join("\n")}

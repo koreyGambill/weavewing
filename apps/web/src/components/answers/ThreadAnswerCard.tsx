@@ -142,6 +142,7 @@ export function ThreadAnswerCard({
             ? ["In composer", "info-outline"]
             : ["Answered", "outline"];
   const badge = <CardStatusBadge label={status} variant={variant} help={status} />;
+  const idFacts = { kind: "answer", askedAt: ask.createdAt, state: status } as const;
   const nextReference = (
     <NextReferenceButton
       item={{ kind: "answer", answerId: ask.id }}
@@ -176,6 +177,7 @@ export function ThreadAnswerCard({
         id={id}
         label={label}
         refLabel={ask.id}
+        idFacts={idFacts}
         title={question}
         outcome={
           latest
@@ -197,7 +199,14 @@ export function ThreadAnswerCard({
       id={id}
       label={label}
       waiting={waiting}
-      heading={<ThreadCardHeading refLabel={ask.id} title={question} editable={waiting} />}
+      heading={
+        <ThreadCardHeading
+          refLabel={ask.id}
+          idFacts={idFacts}
+          title={question}
+          editable={waiting}
+        />
+      }
       controls={
         <>
           {badge}

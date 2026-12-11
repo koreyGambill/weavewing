@@ -131,7 +131,19 @@ export function DesignGroupCard({
       id={undefined}
       label={`${group.id}: ${group.title}`}
       waiting={waiting}
-      heading={<ThreadCardHeading refLabel={group.id} title={group.title} editable={waiting} />}
+      heading={
+        <ThreadCardHeading
+          refLabel={group.id}
+          idFacts={{
+            kind: "design",
+            askedAt: group.createdAt,
+            state: waiting ? "Waiting on you" : "Closed",
+            questionIds: questions.map((question) => question.id),
+          }}
+          title={group.title}
+          editable={waiting}
+        />
+      }
       controls={
         <>
           {actions}

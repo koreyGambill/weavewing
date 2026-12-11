@@ -443,7 +443,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
       type="button"
       data-waiting-row={row.key}
       aria-expanded={open}
-      aria-label={`${row.ref} ${row.title}, in ${row.threadTitle}${row.blocksThread ? ", blocks its thread" : ""}`}
+      aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${row.blocksThread ? ", blocks its thread" : ""}`}
       onClick={() => toggleRow(row.key)}
       className={cn(
         "flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
@@ -453,6 +453,11 @@ const WaitingRowLine = memo(function WaitingRowLine({
       <span className="flex w-full min-w-0 items-baseline gap-1.5">
         <Icon aria-hidden className="size-3.5 shrink-0 self-center text-muted-foreground" />
         <span className="shrink-0 font-semibold tabular-nums text-info-foreground">{row.ref}</span>
+        {row.groupChoices ? (
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            {row.groupChoices}
+          </span>
+        ) : null}
         <span className="min-w-0 flex-1 truncate">{row.title}</span>
         {row.since ? (
           <CardAge since={row.since} verb={row.tab === "answers" ? "Answered" : "Asked"} compact />

@@ -103,11 +103,24 @@ export function DecisionTimelineRow({
   );
 }
 
+function decisionIdFacts(decision: Decision) {
+  return {
+    kind: "decision",
+    askedAt: decision.createdAt,
+    state: DECISION_STATE_LABEL[decision.state],
+  } as const;
+}
+
 function DecisionHeading({ decision, waiting }: { decision: Decision; waiting: boolean }) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
       <ScaleIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <ThreadCardHeading refLabel={decision.id} title="Decision" editable={waiting} />
+      <ThreadCardHeading
+        refLabel={decision.id}
+        idFacts={decisionIdFacts(decision)}
+        title="Decision"
+        editable={waiting}
+      />
     </span>
   );
 }
@@ -490,6 +503,7 @@ function SettledDecisionLine({
         id={decisionElementId(decision.id)}
         label={label}
         refLabel={decision.id}
+        idFacts={decisionIdFacts(decision)}
         title={decision.text}
         outcome={outcome}
         onExpand={() => setExpanded(true)}

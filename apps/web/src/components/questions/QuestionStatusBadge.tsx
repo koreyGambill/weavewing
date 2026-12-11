@@ -76,6 +76,10 @@ const STATUS: Record<
   },
 };
 
+export function questionStatusLabel(status: ThreadQuestionStatus): string {
+  return STATUS[status].label;
+}
+
 /** A question's status, with what it means on hover; the same hue everywhere it shows. */
 export function QuestionStatusBadge({ status }: { readonly status: ThreadQuestionStatus }) {
   return <CardStatusBadge {...STATUS[status]} />;

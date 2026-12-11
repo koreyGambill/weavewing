@@ -129,10 +129,16 @@ describe("waitingToolLists", () => {
       [ENV],
     );
     expect(
-      grouped.questions.map((row) => [row.ref, row.itemKey, row.group, row.key.split(":").at(-1)]),
+      grouped.questions.map((row) => [
+        row.ref,
+        row.groupChoices,
+        row.itemKey,
+        row.group,
+        row.key.split(":").at(-1),
+      ]),
     ).toEqual([
-      ["G1", "q2", "G1", "G1"],
-      ["Q4", "q4", undefined, "q4"],
+      ["G1", "Q2, Q3", "q2", "G1", "G1"],
+      ["Q4", undefined, "q4", undefined, "q4"],
     ]);
     expect(waitingBadge(grouped).count).toBe(2);
   });

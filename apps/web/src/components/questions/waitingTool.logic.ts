@@ -44,6 +44,8 @@ export interface WaitingToolRow {
   readonly since: string | null;
   /** Question only: its design group, which the row stands for whole; `itemKey` is the choice to open. */
   readonly group?: string;
+  /** The choices of a design group listed in this row, such as "Q4, Q5", so its G ref explains itself. */
+  readonly groupChoices?: string;
   /** Question only: its thread has stopped with this question open, so nothing moves until you act. */
   readonly blocksThread: boolean;
   /** A set-aside question only: how it comes back. Absent, it waits for you to reopen it. */
@@ -64,6 +66,12 @@ export const NO_WAITING_ROWS: WaitingToolLists = {
   answers: [],
   tasks: [],
 };
+
+function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): string {
+  return members.length <= 3
+    ? members.map((member) => member.ref).join(", ")
+    : `${members.length} choices`;
+}
 
 const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
 
@@ -99,6 +107,7 @@ export function waitingToolLists(
         readonly since?: string | undefined;
         readonly group?: string | undefined;
         readonly snooze?: ThreadQuestionSnoozeWake | undefined;
+        readonly members?: ReadonlyArray<{ readonly ref: string }> | undefined;
       },
       blocksThread = false,
       setAside = false,
@@ -115,6 +124,7 @@ export function waitingToolLists(
       title: item.title,
       since: item.since ?? null,
       ...(item.group === undefined ? {} : { group: item.group }),
+      ...(item.members === undefined ? {} : { groupChoices: designGroupChoices(item.members) }),
       blocksThread,
       ...(setAside && item.snooze !== undefined ? { snooze: item.snooze } : {}),
     });
@@ -196,6 +206,7 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.title === b.title &&
   a.since === b.since &&
   a.group === b.group &&
+  a.groupChoices === b.groupChoices &&
   a.threadTitle === b.threadTitle &&
   a.projectId === b.projectId &&
   a.blocksThread === b.blocksThread &&

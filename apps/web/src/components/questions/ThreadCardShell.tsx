@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { CardIdLabel, type CardIdFacts } from "./CardIdLabel";
 
 /** A card button with its hint on hover and focus; the hint stays reachable while disabled. */
 export function HelpButton({
@@ -102,6 +103,7 @@ export function ThreadCardClosedLine({
   id,
   label,
   refLabel,
+  idFacts,
   title,
   outcome,
   hint,
@@ -115,6 +117,8 @@ export function ThreadCardClosedLine({
   /** The section's accessible name, such as "Q3: Which backoff?". */
   readonly label: string;
   readonly refLabel: string;
+  /** Set to explain the ref on hover; the ref then sits outside the expand button. */
+  readonly idFacts?: CardIdFacts;
   readonly title: string;
   readonly outcome: string | null;
   /** More for the line's tooltip, such as why it was dismissed. */
@@ -138,36 +142,48 @@ export function ThreadCardClosedLine({
           stackOnNarrow && "flex-wrap justify-end @min-[28rem]:flex-nowrap",
         )}
       >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                ref={expandRef}
-                type="button"
-                aria-expanded={false}
-                onClick={onExpand}
-                className={cn(
-                  headingButtonClass,
-                  "items-baseline gap-2",
-                  stackOnNarrow && "basis-full @min-[28rem]:basis-auto",
-                )}
-              />
-            }
-          >
-            <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
-              {refLabel}
-            </span>
-            <span className="min-w-0 flex-1 truncate">{title}</span>
-            {outcome ? (
-              <span className="max-w-[45%] shrink-0 truncate font-semibold">{outcome}</span>
-            ) : null}
-          </TooltipTrigger>
-          <TooltipPopup side="top" className="max-w-96">
-            <p>{title}</p>
-            {outcome ? <p className="font-semibold">{outcome}</p> : null}
-            {hint}
-          </TooltipPopup>
-        </Tooltip>
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 items-baseline gap-2",
+            stackOnNarrow && "basis-full @min-[28rem]:basis-auto",
+          )}
+        >
+          {idFacts ? (
+            <CardIdLabel
+              refLabel={refLabel}
+              facts={idFacts}
+              className="shrink-0 font-semibold tabular-nums text-muted-foreground"
+            />
+          ) : null}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  ref={expandRef}
+                  type="button"
+                  aria-expanded={false}
+                  onClick={onExpand}
+                  className={cn(headingButtonClass, "items-baseline gap-2")}
+                />
+              }
+            >
+              {idFacts ? null : (
+                <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
+                  {refLabel}
+                </span>
+              )}
+              <span className="min-w-0 flex-1 truncate">{title}</span>
+              {outcome ? (
+                <span className="max-w-[45%] shrink-0 truncate font-semibold">{outcome}</span>
+              ) : null}
+            </TooltipTrigger>
+            <TooltipPopup side="top" className="max-w-96">
+              <p>{title}</p>
+              {outcome ? <p className="font-semibold">{outcome}</p> : null}
+              {hint}
+            </TooltipPopup>
+          </Tooltip>
+        </span>
         {children}
       </div>
       {detail}
@@ -178,23 +194,27 @@ export function ThreadCardClosedLine({
 /** The card's ref and title, in the primary color while the user can still act on it. */
 export function ThreadCardHeading({
   refLabel,
+  idFacts,
   title,
   editable,
 }: {
   readonly refLabel: string;
+  /** Set to explain the ref on hover and focus. */
+  readonly idFacts?: CardIdFacts;
   readonly title: string;
   readonly editable: boolean;
 }) {
+  const refClass = cn(
+    "shrink-0 text-sm font-semibold tabular-nums",
+    editable ? "text-primary" : "text-muted-foreground",
+  );
   return (
     <>
-      <span
-        className={cn(
-          "shrink-0 text-sm font-semibold tabular-nums",
-          editable ? "text-primary" : "text-muted-foreground",
-        )}
-      >
-        {refLabel}
-      </span>
+      {idFacts ? (
+        <CardIdLabel refLabel={refLabel} facts={idFacts} className={refClass} />
+      ) : (
+        <span className={refClass}>{refLabel}</span>
+      )}
       <h3 className="min-w-40 flex-1 text-sm font-medium leading-snug break-words">{title}</h3>
     </>
   );
