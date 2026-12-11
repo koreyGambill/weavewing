@@ -144,10 +144,14 @@ export function DesignGroupCard({
           editable={waiting}
         />
       }
+      meta={
+        <>
+          <CardAge since={group.createdAt} verb="Asked" />
+          {actions}
+        </>
+      }
       controls={
         <>
-          {actions}
-          <CardAge since={group.createdAt} verb="Asked" />
           {waiting ? (
             <HelpButton
               help={

@@ -198,6 +198,21 @@ it("switches the mock with its tab, and puts a pick and note in the composer wit
   );
 });
 
+it("puts the group's age on the line under its title, as a question card does", async () => {
+  resetServer([choice("Q1", "How should sections sit?"), choice("Q2", "Where do actions go?")]);
+  // router: false because the card never navigates.
+  await using screen = await render(<LiveCard />, { router: false });
+  const group = screen.getByRole("region", { name: /^G1:/ });
+  await expect.element(group).toBeVisible();
+  const header = group.element().querySelector("header")!;
+  const age = group.element().querySelector("time")!;
+  expect(header.contains(age)).toBe(false);
+  expect(age.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    header.getBoundingClientRect().bottom,
+  );
+  await expect.element(screen.getByRole("button", { name: "Answer G1" })).toBeVisible();
+});
+
 it("compares a choice's options side by side, and a pick there saves like a pick in a tab", async () => {
   await page.viewport(1200, 900);
   resetServer([choice("Q1", "How should sections sit?")]);
