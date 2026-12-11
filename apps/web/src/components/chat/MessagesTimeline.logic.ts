@@ -1779,6 +1779,8 @@ function deriveTimelineTurnFolds(
   });
 }
 
+const NO_WOKEN_QUESTIONS: ReadonlyMap<string, string> = new Map();
+
 export function deriveMessagesTimelineRows(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
@@ -1800,6 +1802,8 @@ export function deriveMessagesTimelineRows(input: {
   worktreeSetup?: WorktreeSetupSnapshot | null;
   toolCallVisibility?: ToolCallVisibility;
   revealedMessageId?: MessageId | null;
+  /** When each waiting question last woke from a snooze, by question id. */
+  wokenQuestionAt?: ReadonlyMap<string, string>;
 }): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
@@ -2660,6 +2664,7 @@ export function deriveMessagesTimelineRows(input: {
     },
     (runId) => runId !== unsettledRunId && !runIdIsActiveResponse(runId),
     terminalAssistantMessageIds,
+    input.wokenQuestionAt ?? NO_WOKEN_QUESTIONS,
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2677,18 +2682,19 @@ export function deriveMessagesTimelineRows(input: {
 }
 
 /**
- * Agents ask partway through a turn and write the reply that explains the question afterwards, so
- * once a turn has ended its question cards follow its final reply, in the order asked. A running
- * turn keeps them where they were asked so nothing moves under the reader mid-stream, and a turn
- * with no reply keeps them in place.
+ * Once a turn ends its question cards follow its final reply, which explains them; a running turn
+ * or one with no reply keeps them where asked. A question woken from a snooze instead follows the
+ * last reply written by its wake, where the reader was.
  */
 function placeQuestionCardsAfterReply(
   rows: ReadonlyArray<MessagesTimelineRow>,
   rowRunId: (rowId: string) => RunId | null,
   runEnded: (runId: RunId) => boolean,
   terminalAssistantMessageIds: ReadonlySet<string>,
+  wokenQuestionAt: ReadonlyMap<string, string>,
 ): MessagesTimelineRow[] {
   const replyEndByRunId = new Map<RunId, number>();
+  const replyAtByRunId = new Map<RunId, number>();
   const replyRunIdByMessageId = new Map<string, RunId>();
   for (const [index, row] of rows.entries()) {
     if (
@@ -2698,30 +2704,77 @@ function placeQuestionCardsAfterReply(
       terminalAssistantMessageIds.has(row.message.id)
     ) {
       replyEndByRunId.set(row.message.runId, index);
+      replyAtByRunId.set(row.message.runId, Date.parse(row.message.createdAt));
       replyRunIdByMessageId.set(row.message.id, row.message.runId);
     }
     const metaRunId =
       row.kind === "assistant-meta" ? replyRunIdByMessageId.get(row.message.id) : undefined;
     if (metaRunId !== undefined) replyEndByRunId.set(metaRunId, index);
   }
+  const replyEndBefore = (wokenAt: number) => {
+    let end: number | null = null;
+    for (const [runId, index] of replyEndByRunId) {
+      const at = replyAtByRunId.get(runId) ?? Number.NaN;
+      if (runEnded(runId) && at <= wokenAt && (end === null || index > end)) end = index;
+    }
+    return end;
+  };
   const cardsByReplyEnd = new Map<number, MessagesTimelineRow[]>();
-  const movedIndexes = new Set<number>();
-  for (const [index, row] of rows.entries()) {
-    if (row.kind !== "thread-questions") continue;
-    const runId = rowRunId(row.id);
-    if (runId === null || !runEnded(runId)) continue;
-    const replyEnd = replyEndByRunId.get(runId);
-    if (replyEnd === undefined || replyEnd < index) continue;
-    movedIndexes.add(index);
+  const wokenByReplyEnd = new Map<number, Array<{ row: MessagesTimelineRow; at: number }>>();
+  const replacedRows = new Map<number, MessagesTimelineRow | null>();
+  const placeAfterOwnReply = (index: number, row: MessagesTimelineRow, runId: RunId | null) => {
+    const replyEnd = runId !== null && runEnded(runId) ? replyEndByRunId.get(runId) : undefined;
+    if (replyEnd === undefined || replyEnd < index) return false;
     const cards = cardsByReplyEnd.get(replyEnd) ?? [];
     cards.push({ ...row, relocated: true });
     cardsByReplyEnd.set(replyEnd, cards);
+    return true;
+  };
+  for (const [index, row] of rows.entries()) {
+    if (row.kind !== "thread-questions") continue;
+    const runId = rowRunId(row.id);
+    const askedAt = Date.parse(row.createdAt);
+    const woken = row.questionIds.flatMap((id) => {
+      const at = Date.parse(wokenQuestionAt.get(id) ?? "");
+      const replyEnd = at > askedAt ? replyEndBefore(at) : null;
+      return replyEnd === null ? [] : [{ id, at, replyEnd }];
+    });
+    if (woken.length === 0) {
+      if (placeAfterOwnReply(index, row, runId)) replacedRows.set(index, null);
+      continue;
+    }
+    // The card woken last keeps the row's id, so the move that just happened is the one pulsed.
+    const latest = woken.reduce((last, entry) => (entry.at >= last.at ? entry : last));
+    for (const entry of woken) {
+      const cards = wokenByReplyEnd.get(entry.replyEnd) ?? [];
+      cards.push({
+        row: {
+          ...row,
+          id: entry === latest ? row.id : `${row.id}:woken:${entry.id}`,
+          questionIds: [entry.id],
+          relocated: true,
+        },
+        at: entry.at,
+      });
+      wokenByReplyEnd.set(entry.replyEnd, cards);
+    }
+    const askedIds = row.questionIds.filter((id) => !woken.some((entry) => entry.id === id));
+    const asked = { ...row, id: `${row.id}:asked`, questionIds: askedIds };
+    replacedRows.set(
+      index,
+      askedIds.length === 0 || placeAfterOwnReply(index, asked, runId) ? null : asked,
+    );
   }
-  if (movedIndexes.size === 0) return [...rows];
-  return rows.flatMap((row, index) => [
-    ...(movedIndexes.has(index) ? [] : [row]),
-    ...(cardsByReplyEnd.get(index) ?? []),
-  ]);
+  if (replacedRows.size === 0) return [...rows];
+  return rows.flatMap((row, index) => {
+    const replaced = replacedRows.get(index);
+    const woken = (wokenByReplyEnd.get(index) ?? []).toSorted((a, b) => a.at - b.at);
+    return [
+      ...(replaced === undefined ? [row] : replaced === null ? [] : [replaced]),
+      ...(cardsByReplyEnd.get(index) ?? []),
+      ...woken.map((entry) => entry.row),
+    ];
+  });
 }
 
 function timelineRowIsOwnUserMessage(
@@ -2852,6 +2905,7 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
+    wokenQuestionAt: previousWokenQuestionAt,
     ...previousContext
   } = previous.input;
   const {
@@ -2863,6 +2917,7 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
+    wokenQuestionAt,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
@@ -2875,6 +2930,7 @@ function replaceStreamingMessageRows(
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
     !shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) ||
     !shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) ||
+    !shallow(previousWokenQuestionAt, wokenQuestionAt) ||
     !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
   ) {
     return null;
@@ -3273,6 +3329,7 @@ export function sameRowsInput(
     const next = right[key];
     if (Object.is(previous, next)) continue;
     if (previous instanceof Set && next instanceof Set && shallow(previous, next)) continue;
+    if (previous instanceof Map && next instanceof Map && shallow(previous, next)) continue;
     // Grouping archives recreates the disclosure rows even when the visible entries are unchanged.
     if (
       key === "timelineEntries" &&

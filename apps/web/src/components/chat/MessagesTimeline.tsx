@@ -126,6 +126,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import { BookmarkRail } from "./BookmarkRail";
 import { QuestionDismissedTimelineRow } from "../questions/QuestionDismissedTimelineRow";
 import { ThreadQuestionsTimelineRow } from "../questions/ThreadQuestionsTimelineRow";
+import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { DecisionTimelineRow } from "../decisions/DecisionTimelineRow";
 import { ThreadTasksTimelineRow } from "../tasks/ThreadTasksTimelineRow";
 import { useQuestionReveal } from "../questions/useQuestionReveal";
@@ -926,6 +927,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
+  const { workspace: questionsWorkspace } = useThreadQuestionsWorkspace(
+    citationThreadRef,
+    timelineEntries.some((entry) => entry.kind === "thread-questions"),
+  );
+  const wokenQuestionAt = new Map(
+    (questionsWorkspace?.questions ?? []).flatMap((question) =>
+      question.state === "open" && question.wokenAt !== undefined
+        ? [[question.id, question.wokenAt] as const]
+        : [],
+    ),
+  );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
@@ -945,6 +957,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
+    wokenQuestionAt,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   useRecordRelocatedRows(rows, rowIsRelocated, listIdentityKey);

@@ -1402,6 +1402,67 @@ describe("deriveMessagesTimelineRows", () => {
       const entries = [msg("user", "user", 0), card("q-1", 1)];
       expect(rowsFor(entries, false)).toEqual([{ id: "user" }, { id: "q-1" }]);
     });
+
+    it("follow the last reply written by their wake once woken from a snooze", () => {
+      const inRun = (entry: TimelineEntry, run: string): TimelineEntry =>
+        entry.kind === "message"
+          ? { ...entry, message: { ...entry.message, runId: RunId.make(run) } }
+          : { ...entry, runId: RunId.make(run) };
+      const entries = [
+        msg("user-1", "user", 0),
+        { ...card("asked", 1), questionIds: ["Q1", "Q2"] },
+        msg("reply-1", "assistant", 3),
+        inRun(msg("user-2", "user", 10), "turn-2"),
+        inRun(msg("reply-2", "assistant", 13), "turn-2"),
+        inRun(msg("user-3", "user", 20), "turn-3"),
+        inRun(msg("reply-3", "assistant", 23), "turn-3"),
+      ];
+      const derive = (wokenQuestionAt: ReadonlyMap<string, string>) =>
+        deriveMessagesTimelineRows({
+          timelineEntries: entries,
+          latestRun: {
+            runId: RunId.make("turn-3"),
+            status: "completed",
+            startedAt: at(20),
+            completedAt: at(24),
+          },
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+          wokenQuestionAt,
+        }).flatMap((row) =>
+          row.kind === "thread-questions"
+            ? [`${row.questionIds.join("+")}${row.relocated ? " moved" : ""}`]
+            : row.kind === "message"
+              ? [row.id]
+              : [],
+        );
+      // Q1 woke between the second and third turns; Q2 is still where it was asked.
+      const woken = new Map([["Q1", at(15)]]);
+      const expected = [
+        "user-1",
+        "reply-1",
+        "Q2 moved",
+        "user-2",
+        "reply-2",
+        "Q1 moved",
+        "user-3",
+        "reply-3",
+      ];
+      expect(derive(woken)).toEqual(expected);
+      // A reload derives the same place from the same stored wake time.
+      expect(derive(new Map(woken))).toEqual(expected);
+      // A wake time from before the question was asked is not a wake.
+      expect(derive(new Map([["Q1", at(0)]]))).toEqual([
+        "user-1",
+        "reply-1",
+        "Q1+Q2 moved",
+        "user-2",
+        "reply-2",
+        "user-3",
+        "reply-3",
+      ]);
+    });
   });
 
   it("keeps consecutive trailing assistant messages visible after a steer and under hideAll", () => {
