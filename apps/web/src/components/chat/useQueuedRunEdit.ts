@@ -45,7 +45,11 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
+import {
+  buildMessageContext,
+  isResponseContextRecord,
+  unattachedContextMessage,
+} from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -185,6 +189,8 @@ async function submitQueuedRunEdit(input: {
       retainedRecords: keptRecords,
       trackedAnswer: { text: editText, draft: answerDraft },
     }) ?? { version: 1 as const, records: [] };
+    const unattached = unattachedContextMessage(editText, context);
+    if (unattached !== null) return unattached;
     const result = await input.editQueuedRun({
       environmentId,
       input: {

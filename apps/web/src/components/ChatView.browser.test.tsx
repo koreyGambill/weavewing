@@ -5,6 +5,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import {
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -25,6 +26,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
+import { unavailableComposerContextReferences } from "@weave/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -1084,6 +1086,139 @@ it("an answer chip and its card edit one draft, and Send carries it as it is the
   await expect
     .element(card.getByRole("textbox", { name: "Note for Q1" }))
     .toHaveValue("Keep e2e advisory");
+});
+
+it("sends every kind of composer chip with its content, none of it unavailable", async () => {
+  using answering = await answerChipScene("thread-every-chip");
+  const { scene } = answering;
+  const { threadRef, thread } = scene;
+  scene.workspace = {
+    ...scene.workspace,
+    items: [
+      {
+        id: "T1",
+        text: "Rotate keys",
+        state: "open",
+        owner: "you",
+        createdAt: "2026-03-17T19:12:28.000Z",
+        doneAt: null,
+        details: "",
+        parentId: null,
+        links: [],
+      },
+    ],
+  } as ThreadWorkspace;
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toBeVisible();
+  const drafts = useComposerDraftStore.getState();
+  // Staged while the composer is open, as a page button, a card or a diff adds them.
+  await act(() => {
+    drafts.setPageAnswers(threadRef, [
+      pageAnswerContextRecord({
+        answerId: "picked",
+        pageAttachmentId: `${thread.id}-1b9f2c3d-0000-4000-8000-000000000001-html`,
+        title: "Proposal: a calmer palette",
+        text: "Palette: build it like this",
+      }),
+    ]);
+    drafts.addArtifactAnswers(threadRef, [
+      {
+        version: 1,
+        kind: "artifact-answer",
+        contextId: ComposerContextId.make("answer_design-palette"),
+        label: "Palette",
+        artifactId: "design-options",
+        questionId: "palette",
+        answerRevision: 1,
+        title: "Palette",
+        artifactVersion: 1,
+        question: "Which palette?",
+        choice: "Harbor",
+        note: "warmer greys",
+      },
+    ]);
+    drafts.setWaitingItems(threadRef, [
+      waitingItemDiscussRecord({ itemKind: "task", key: "T1", ref: "T1", title: "Rotate keys" }),
+    ]);
+    drafts.addReviewComment(
+      threadRef,
+      buildFileReviewComment({
+        id: "rc-every",
+        filePath: "src/app.ts",
+        startLine: 2,
+        endLine: 2,
+        text: "Rename this",
+        contents: "one\ntwo\n",
+      }),
+    );
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor, { position: { x: 4, y: 4 } });
+  await userEvent.keyboard("{End} the ");
+
+  using _uploads = acceptAttachmentUploads();
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "image.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "image.png" }).first()).toBeVisible();
+  await userEvent.keyboard(" is clearer");
+
+  await page.getByRole("button", { name: "Submit message" }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  const sent = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  const message = sent?.type === "message.dispatch" ? sent : undefined;
+  const records = message?.context?.records ?? [];
+  expect(records).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "page-answer",
+        text: "Palette: build it like this",
+      }),
+      expect.objectContaining({ kind: "artifact-answer", questionId: "Q1", choice: "Lint" }),
+      expect.objectContaining({ kind: "artifact-answer", choice: "Harbor", note: "warmer greys" }),
+      expect.objectContaining({ kind: "waiting-item", key: "T1" }),
+      expect.objectContaining({ kind: "review-comment", text: "Rename this" }),
+      expect.objectContaining({ kind: "image", name: "image.png" }),
+    ]),
+  );
+  expect(unavailableComposerContextReferences({ text: message?.text ?? "", records })).toEqual([]);
+});
+
+it("keeps a message whose chip lost its content, and says which chip", async () => {
+  const thread = threadWithHistory("orphan-reference", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const prompt = "Go with [Proposal](weave-context://v1/page-answer/page-answer_lost) please";
+  useComposerDraftStore.getState().setPrompt(threadRef, prompt);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await page.getByRole("button", { name: "Submit message" }).click();
+  await expect
+    .element(
+      page.getByText(/^“Proposal” is in your message, but its content could not be attached/),
+    )
+    .toBeVisible();
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(prompt);
 });
 
 it("a refused draft save shows on the card and its answer chip, stops Send, and Retry saves it", async () => {

@@ -1,6 +1,7 @@
 import {
   remapComposerContextAttachments,
   sanitizeComposerContextLabel,
+  unavailableComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
 import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
@@ -129,6 +130,41 @@ function withOwnPageAnswersInCommand(command: OrchestrationV2Command): Orchestra
   }
 }
 
+function sentMessage(command: OrchestrationV2Command) {
+  switch (command.type) {
+    case "message.dispatch":
+    case "queued-run.edit":
+      return { threadId: command.threadId, text: command.text, context: command.context };
+    case "thread.create":
+      return command.initialMessage === undefined
+        ? undefined
+        : {
+            threadId: command.threadId,
+            text: command.initialMessage.text,
+            context: command.initialMessage.context,
+          };
+    default:
+      return undefined;
+  }
+}
+
+// The agent will see these references as unavailable. Ids only, never what the user wrote.
+const logUnavailableReferences = Effect.fn("ThreadMessageIntake.logUnavailableReferences")(
+  function* (command: OrchestrationV2Command) {
+    const message = sentMessage(command);
+    if (message === undefined) return;
+    const missing = unavailableComposerContextReferences({
+      text: message.text,
+      records: message.context?.records ?? [],
+    });
+    if (missing.length === 0) return;
+    yield* Effect.logWarning("A user message references context it does not carry", {
+      threadId: message.threadId,
+      references: missing.map(({ kind, contextId }) => ({ kind, contextId })),
+    });
+  },
+);
+
 /** The keys of one kind of waiting item a user's message discusses, from its Discuss references. */
 function discussedKeys(
   context: OrchestrationMessageContext | undefined,
@@ -193,6 +229,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   command: OrchestrationV2Command,
 ) {
   const incoming = withOwnPageAnswersInCommand(command);
+  yield* logUnavailableReferences(incoming);
   if (incoming.type !== "queued-run.edit") return yield* dispatchAccepted(incoming);
   const workspace = yield* ThreadWorkspace;
   const before = yield* workspace

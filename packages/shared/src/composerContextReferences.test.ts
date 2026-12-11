@@ -18,6 +18,7 @@ import {
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
+  unavailableComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
@@ -333,6 +334,22 @@ describe("provider projection", () => {
     });
     expect(captured).toContain(citation);
     expect(captured).not.toContain("assistant_citations");
+  });
+
+  it("lists each reference the agent would get as unavailable: no record, or two with its id", () => {
+    const text =
+      "[log](weave-context://v1/terminal/ctx_t) [gone](weave-context://v1/page-answer/ctx_gone) [gone](weave-context://v1/page-answer/ctx_gone)";
+    expect(
+      unavailableComposerContextReferences({ text, records: [terminal] }).map(
+        (occurrence) => occurrence.contextId,
+      ),
+    ).toEqual(["ctx_gone"]);
+    expect(
+      unavailableComposerContextReferences({
+        text: "[log](weave-context://v1/terminal/ctx_t)",
+        records: [terminal, terminal],
+      }).map((occurrence) => occurrence.contextId),
+    ).toEqual(["ctx_t"]);
   });
 
   it("uses the payload kind when a reference disagrees with its record", () => {

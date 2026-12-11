@@ -106,6 +106,7 @@ import {
 } from "../../lib/composerContextReferences";
 import {
   buildMessageContext,
+  unattachedContextMessage,
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
@@ -1056,6 +1057,14 @@ export function useComposerSend(input: ComposerSendInput) {
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
+    // The draft stays as it is, so the user can fix the reference and send again.
+    const unattached = unattachedContextMessage(messageTextForSend, outgoingMessageContext);
+    if (unattached !== null) {
+      toastManager.add(
+        stackedThreadToast({ type: "error", title: "Message not sent", description: unattached }),
+      );
+      return;
+    }
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({

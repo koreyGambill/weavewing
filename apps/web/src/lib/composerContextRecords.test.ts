@@ -22,12 +22,14 @@ import {
   composerContextImportLookupIds,
   isSameComposerContextPayload,
   pageAnswerContextRecord,
+  pageAnswerReference,
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
   pullRequestContextKindLabel,
   resolveUserMessageContext,
   responseContextRecord,
   reviewCommentContextLabel,
+  unattachedContextMessage,
   selectedMessageContextFragment,
   reviewCommentContextRecord,
   terminalContextRecord,
@@ -239,6 +241,23 @@ describe("composerContextRecords", () => {
     });
     expect(record.title).toBe("Pick a text: palette");
     expect(record.label).toBe("Pick a text: palette");
+  });
+
+  it("names a reference that would reach the agent without its content", () => {
+    const answer = (text: string) =>
+      pageAnswerContextRecord({
+        answerId: "answer-1",
+        pageAttachmentId: "thread-1-page",
+        title: "Palette",
+        text,
+      });
+    const text = `Go with ${formatInlineContextReference(pageAnswerReference(answer("Harbor")))}`;
+    expect(unattachedContextMessage(text, { version: 1, records: [answer("Harbor")] })).toBeNull();
+    // The server drops a page answer whose text is empty, so it is as missing as no record.
+    for (const records of [[], [answer(" \n")]])
+      expect(unattachedContextMessage(text, { version: 1, records })).toBe(
+        "“Palette” is in your message, but its content could not be attached. Remove it and add it again.",
+      );
   });
 
   it("shortens a long reply label without splitting an emoji", () => {

@@ -34,6 +34,7 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
   trackedAskContextForMessage,
+  unavailableComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
 
 import {
@@ -470,6 +471,27 @@ export function buildMessageContext(input: {
           : {}),
         ...(draft?.discuss.length ? { discussAnswers: draft.discuss.map(({ id }) => id) } : {}),
       };
+}
+
+/**
+ * Why a message must not send, or null: a reference in its text whose content the agent would not
+ * receive. That is one with no record, or a page answer the server drops because its text is empty.
+ */
+export function unattachedContextMessage(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+): string | null {
+  const records = (context?.records ?? []).filter(
+    (record) =>
+      record.kind !== "page-answer" ||
+      !("text" in record) ||
+      stripHtmlRenderAnswerText(record.text).length > 0,
+  );
+  const missing = unavailableComposerContextReferences({ text, records });
+  if (missing.length === 0) return null;
+  const names = missing.map((occurrence) => `“${occurrence.label}”`).join(", ");
+  const one = missing.length === 1;
+  return `${names} ${one ? "is" : "are"} in your message, but ${one ? "its" : "their"} content could not be attached. Remove ${one ? "it" : "them"} and add ${one ? "it" : "them"} again.`;
 }
 
 export function asKnownContextRecord(

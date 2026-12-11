@@ -640,16 +640,36 @@ function formatEnvelopeEntry(
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
+// An id held by two records resolves to neither, so the agent is never handed the wrong one.
+function composerContextRecordsById(records: ReadonlyArray<ComposerContextRecord>) {
+  const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
+  for (const record of records) {
+    recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
+  }
+  return recordsById;
+}
+
+/** The references in `text` the agent would receive as unavailable, one per id. */
+export function unavailableComposerContextReferences(input: {
+  text: string;
+  records: ReadonlyArray<ComposerContextRecord>;
+}): ComposerContextReferenceOccurrence[] {
+  const recordsById = composerContextRecordsById(input.records);
+  const seen = new Set<ComposerContextId>();
+  return collectComposerContextReferences(input.text).filter((occurrence) => {
+    if (seen.has(occurrence.contextId)) return false;
+    seen.add(occurrence.contextId);
+    return recordsById.get(occurrence.contextId) === undefined;
+  });
+}
+
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
-  const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
-  for (const record of input.records) {
-    recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
-  }
+  const recordsById = composerContextRecordsById(input.records);
   // A Discuss reference becomes a short line ahead of the message instead of an inline marker.
   const about: string[] = [];
   const replaced = replaceComposerContextReferences(input.text, (occurrence) => {
