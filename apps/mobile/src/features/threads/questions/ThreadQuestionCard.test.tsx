@@ -104,6 +104,7 @@ function setup(input: {
   readonly draftText: string | null;
   readonly draftsLoaded?: boolean;
   readonly questionState?: ThreadQuestion["state"];
+  readonly snooze?: ThreadQuestion["snooze"];
 }) {
   harness.canAct = input.canAct;
   harness.draftsLoaded = input.draftsLoaded ?? true;
@@ -119,6 +120,7 @@ function setup(input: {
     answer: null,
     answeredBy: null,
     replacedBy: null,
+    ...(input.snooze === undefined ? {} : { snooze: input.snooze }),
   };
   harness.workspace = { revision: 1, questions: [question], items: [] };
   harness.draft =
@@ -169,6 +171,19 @@ it("takes the question's reference out of the composer and keeps the words aroun
   await act(async () => card.button("Stop discussing")?.click());
   expect(harness.setText).toHaveBeenCalledWith("env:chat", "Before what about memory?");
   expect(harness.insert).not.toHaveBeenCalled();
+});
+
+it("shows a question snoozed on another device as deferred, with Reopen in place of Not yet", async () => {
+  setup({
+    canAct: true,
+    draftText: null,
+    questionState: "deferred",
+    snooze: { wake: { until: "turns", turns: 5 }, since: "2026-01-02T00:00:00.000Z" },
+  });
+  await using card = await renderCard();
+  expect(card.button("Reopen")?.disabled).toBe(false);
+  expect(card.button("Not yet")).toBeUndefined();
+  expect(card.button("Discuss")?.disabled).toBe(false);
 });
 
 it("keeps Discuss off on a connection that cannot answer questions", async () => {

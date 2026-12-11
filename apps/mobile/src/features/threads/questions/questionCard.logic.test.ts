@@ -154,7 +154,12 @@ describe("workspaceQuestionRows", () => {
         questions: [
           question({ id: "Q1", prompt: "Pick one" }),
           question({ id: "Q2", state: "deferred", sentInMessageId: "m1" as never }),
-          question({ id: "Q3", state: "deferred", discussedInMessageId: "m2" as never }),
+          question({
+            id: "Q3",
+            state: "deferred",
+            discussedInMessageId: "m2" as never,
+            snooze: { wake: { until: "needed" }, note: "Before billing.", since },
+          }),
           question({ id: "Q4", state: "answered" }),
           question({ id: "Q5", state: "withdrawn", userChangedAt: since }),
         ],
@@ -178,6 +183,7 @@ describe("workspaceQuestionRows", () => {
         since,
         state: "discussing",
         deferred: true,
+        snooze: { until: "needed" },
       },
     ]);
   });
