@@ -7,8 +7,11 @@ import {
   type LimitAccount,
 } from "@weave/shared/usageLimits";
 
+import { useLayoutEffect, useState } from "react";
+
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -157,9 +160,28 @@ function chartLabel(accounts: ReadonlyArray<LimitAccount>): string {
   return `Usage limits: ${parts.filter(Boolean).join(", ")}. Open Usage`;
 }
 
+/**
+ * Whether the meters fit the room the footer leaves them. The slot grows from a zero basis, so its
+ * width never depends on whether the meters show, and hiding them cannot make them fit again.
+ */
+function useMetersFit() {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [fits, setFits] = useState(true);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the footer slot against the meters before paint and remeasures through a ResizeObserver
+  useLayoutEffect(() => {
+    const meters = slot?.firstElementChild;
+    if (!slot || !(meters instanceof HTMLElement)) return;
+    const measure = () => setFits(meters.offsetWidth <= slot.clientWidth);
+    measure();
+    return observeResize([slot, meters], measure);
+  }, [slot]);
+  return [setSlot, fits] as const;
+}
+
 /** One ring per pinned account, filled to its tightest limit. Opens the Usage panel. */
 export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void }) {
   const accounts = useSidebarLimitAccounts();
+  const [slotRef, fits] = useMetersFit();
   const [pins] = useSidebarUsagePins();
   const pinned = accounts.filter((account) => isPinned(pins, account.key));
   if (pinned.length === 0) return null;
@@ -174,37 +196,50 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
   };
 
   return (
-    <div className="ms-1 flex min-w-0 flex-1 items-center">
-      <PreviewCard>
-        <PreviewCardTrigger
-          delay={150}
-          render={
-            <Button variant="ghost" size="xs" aria-label={chartLabel(pinned)} onClick={openUsage} />
-          }
-        >
-          <span aria-hidden className="flex items-center gap-1.5">
-            {pinned.map((account) => (
-              // The provider's mark names each ring without a hover.
-              <span key={account.key} className="flex items-center gap-0.5">
-                <ProviderInstanceIcon
-                  driverKind={account.driver}
-                  displayName={
-                    account.displayName ??
-                    providerClients.get(account.driver)?.label ??
-                    String(account.driver)
-                  }
-                  className="size-3"
-                  iconClassName="size-3"
-                />
-                <LimitRing account={account} />
-              </span>
-            ))}
-          </span>
-        </PreviewCardTrigger>
-        <PreviewCardPopup side="top" align="start">
-          <LimitSummary accounts={pinned} />
-        </PreviewCardPopup>
-      </PreviewCard>
+    // As the window narrows the sidebar gives way to the chat; the meters go first, whole, rather
+    // than squeezing the footer's other controls or showing a sliver.
+    <div
+      ref={slotRef}
+      data-sidebar-usage-limits=""
+      className={cn("ms-1 flex min-w-0 flex-1 items-center", !fits && "invisible")}
+    >
+      <span className="flex shrink-0">
+        <PreviewCard>
+          <PreviewCardTrigger
+            delay={150}
+            render={
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label={chartLabel(pinned)}
+                onClick={openUsage}
+              />
+            }
+          >
+            <span aria-hidden className="flex items-center gap-1.5">
+              {pinned.map((account) => (
+                // The provider's mark names each ring without a hover.
+                <span key={account.key} className="flex items-center gap-0.5">
+                  <ProviderInstanceIcon
+                    driverKind={account.driver}
+                    displayName={
+                      account.displayName ??
+                      providerClients.get(account.driver)?.label ??
+                      String(account.driver)
+                    }
+                    className="size-3"
+                    iconClassName="size-3"
+                  />
+                  <LimitRing account={account} />
+                </span>
+              ))}
+            </span>
+          </PreviewCardTrigger>
+          <PreviewCardPopup side="top" align="start">
+            <LimitSummary accounts={pinned} />
+          </PreviewCardPopup>
+        </PreviewCard>
+      </span>
     </div>
   );
 }

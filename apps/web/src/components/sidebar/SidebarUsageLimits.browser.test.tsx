@@ -203,6 +203,33 @@ it("pins and unpins accounts from the Usage panel and keeps the choice", async (
   }
 });
 
+it("hides the meters whole when the footer is too narrow for them, and shows them again", async () => {
+  setup();
+  await using screen = await render(
+    <RegistryProvider
+      initialValues={[[environmentPresentations.presentationsWithProvidersAtom, presentations]]}
+    >
+      <TooltipProvider>
+        <div data-testid="footer" className="flex w-80">
+          <span className="w-16 shrink-0" />
+          <SidebarUsageLimits />
+        </div>
+      </TooltipProvider>
+    </RegistryProvider>,
+  );
+  const chart = screen.getByRole("button", { name: /^Usage limits:/ });
+  await expect.element(chart).toBeVisible();
+  const button = chart.element();
+
+  const footer = screen.getByTestId("footer").element() as HTMLElement;
+  footer.style.width = "8rem";
+  // Hidden, not clipped: a squeezed meter must not stay reachable from the keyboard.
+  await vi.waitFor(() => expect(getComputedStyle(button).visibility).toBe("hidden"));
+
+  footer.style.width = "20rem";
+  await expect.element(screen.getByRole("button", { name: /^Usage limits:/ })).toBeVisible();
+});
+
 it("opens the Usage panel on click and on Enter", async () => {
   setup();
   await using screen = await render(<Fixture />);
