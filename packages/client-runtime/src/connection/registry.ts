@@ -375,7 +375,9 @@ export const make = Effect.gen(function* () {
           });
           yield* SubscriptionRef.changes(supervisor.state).pipe(
             Stream.runForEach((state) =>
-              state.phase === "blocked" && state.lastFailure?.reason === "unsupported"
+              state.phase === "blocked" &&
+              (state.lastFailure?.reason === "unsupported" ||
+                state.lastFailure?.reason === "client-out-of-date")
                 ? setCompatibility(environmentId, state.lastFailure)
                 : Effect.void,
             ),

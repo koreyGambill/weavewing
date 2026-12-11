@@ -590,7 +590,10 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* EnvironmentAuthenticatedPrincipal;
-            yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
+            // Only the connection's own ticket states a revision; media tickets ride on it.
+            if (args.params.use === "rpc") {
+              yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
+            }
             yield* appendCredentialResponseHeaders;
             return yield* serverAuth.issueWebSocketTicket(session, { use: args.params.use });
           },
