@@ -1740,8 +1740,9 @@ export const layer = Layer.effect(
               }),
             );
 
+        // Status and channel subjects name no thread.
         const eventThreadId =
-          eventFire === null || eventFire.subject.startsWith("status:")
+          eventFire === null || /^(?:status|channel):/.test(eventFire.subject)
             ? null
             : ThreadId.make(eventFire.subject);
 

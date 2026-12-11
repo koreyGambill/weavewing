@@ -1484,6 +1484,35 @@ it.effect("a channel post runs the task with the post listed as data, not other 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a review automation a channel post triggers reviews its targets, not a thread", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const builds = yield* createChannel("builds");
+        const agent = {
+          type: "review",
+          kind: "standards",
+          rules: [{ id: "rule", title: "Use Sparkwing", instructions: "Land through Sparkwing." }],
+          targets: {
+            state: "all",
+            threadIds: [],
+            includeChildren: false,
+            minAgeMs: 0,
+            updatedWithinMs: null,
+          },
+          delivery: "thread-or-alert",
+        };
+        const schedule = { type: "event", event: "channel_post", channelId: builds };
+        yield* service.upsert(yield* decode({ ...input, agent, schedule }));
+        yield* queued(`channel:${builds}`, yield* postTo("builds", "PR 12 opened"));
+        yield* f.tick;
+        expect(yield* Ref.get(f.reviews)).toEqual([null]);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("posts during a channel task's cooldown all reach its next run", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
