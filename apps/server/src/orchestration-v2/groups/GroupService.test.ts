@@ -1225,7 +1225,13 @@ it.effect("records who confirmed a goal and when, and confirms on unchanged note
     yield* groups.dispatch({
       commandId: CommandId.make("seed-goal"),
       commands: [
-        { ...createGroup(first), kind: "initiative" },
+        {
+          type: "group.create",
+          groupId: first,
+          name: "Initiative",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
         { type: "group.create", groupId: goalId, kind: "goal", parentId: first, name: "Ship" },
         { type: "group.set-notes", groupId: goalId, notes: "On track." },
       ],
@@ -1274,7 +1280,13 @@ it.effect("reports whether each ticket linked to an initiative or its goals is d
     yield* groups.dispatch({
       commandId: CommandId.make("seed-ticket-links"),
       commands: [
-        { ...createGroup(first), kind: "initiative" },
+        {
+          type: "group.create",
+          groupId: first,
+          name: "Initiative",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
         { type: "group.create", groupId: goalId, kind: "goal", parentId: first, name: "Ship" },
         { type: "group.add-tracker-link", groupId: first, link: link(trackerLink, "BW-1") },
         { type: "group.add-tracker-link", groupId: goalId, link: link(anotherLink, "BW-2") },
