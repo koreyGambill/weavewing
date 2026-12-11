@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPeriodColumns } from "./UsageProviderChart";
+import { buildPeriodColumns, formatCostTick } from "./UsageProviderChart";
 
 describe("buildPeriodColumns", () => {
   const days = ["2026-08-01", "2026-08-02", "2026-08-03"];
@@ -43,5 +43,17 @@ describe("buildPeriodColumns", () => {
       { provider: "pi", value: 5 },
       { provider: "muse", value: 7 },
     ]);
+  });
+});
+
+describe("formatCostTick", () => {
+  it("gives ticks one step apart different labels", () => {
+    const labels = [0.002, 0.004, 0.006, 0.008].map((tick) => formatCostTick(tick, 0.002));
+    expect(labels).toEqual(["$0.002", "$0.004", "$0.006", "$0.008"]);
+  });
+
+  it("keeps cents for steps of a cent or more", () => {
+    expect(formatCostTick(50, 25)).toBe("$50.00");
+    expect(formatCostTick(0.05, 0.05)).toBe("$0.05");
   });
 });

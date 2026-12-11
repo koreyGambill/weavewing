@@ -10,7 +10,7 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@weave/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { CircleAlertIcon, ChevronDownIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@weave/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -70,7 +70,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -674,6 +673,10 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const unpricedProviders = providersWithoutPrices(merged.models);
+  // Records exist but none has a list price, so every dollar figure would read $0.00.
+  const nothingPriced = merged.records > 0 && merged.costQuality.unpricedShare >= 1;
+  const somethingUnpriced = !nothingPriced && merged.costQuality.unpricedShare > 0;
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -691,30 +694,24 @@ function UsageOverview({
                 figureClass(loadingPartial),
               )}
             >
-              {metric === "cost" ? formatUsd(merged.costUsd) : formatTokens(merged.totalTokens)}
+              {metric === "tokens"
+                ? formatTokens(merged.totalTokens)
+                : nothingPriced
+                  ? "Unpriced"
+                  : formatUsd(merged.costUsd)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>
                 <span className={figureClass(loadingPartial)}>
                   {formatCount(merged.sessions)} sessions
                 </span>
-                {metric === "cost" && " · API estimate"}
+                {metric === "cost" &&
+                  (nothingPriced
+                    ? " · no list price for these models"
+                    : somethingUnpriced
+                      ? ` · API estimate · leaves out ${formatPercent(merged.costQuality.unpricedShare)} of records, which have no list price`
+                      : " · API estimate")}
               </span>
-              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label="Unpriced usage details"
-                  >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    API estimate excludes {formatPercent(merged.costQuality.unpricedShare)} unpriced
-                    records.
-                  </PopoverPopup>
-                </Popover>
-              )}
             </p>
           </div>
 
@@ -732,6 +729,7 @@ function UsageOverview({
             const sessionLabel = `${formatCount(providerSessions)} ${
               providerSessions === 1 ? "session" : "sessions"
             }`;
+            const providerUnpriced = unpricedProviders.has(provider);
             const providerLoading = loadingProviders.has(provider);
             const awaitingData = providerLoading && !providersWithData.has(provider);
             return (
@@ -767,9 +765,11 @@ function UsageOverview({
                   >
                     {awaitingData
                       ? "-"
-                      : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0)
-                        : formatTokens(totals?.totalTokens ?? 0)}
+                      : metric === "tokens"
+                        ? formatTokens(totals?.totalTokens ?? 0)
+                        : providerUnpriced
+                          ? "Unpriced"
+                          : formatUsd(totals?.costUsd ?? 0)}
                   </dd>
                 </dl>
                 <p
@@ -779,9 +779,11 @@ function UsageOverview({
                     awaitingData && "invisible",
                   )}
                 >
-                  {metric === "cost"
-                    ? `${formatPercent(share)} of cost · ${formatTokens(totals?.totalTokens ?? 0)} tokens`
-                    : `${formatPercent(share)} of tokens · ${formatUsd(totals?.costUsd ?? 0)}`}
+                  {metric === "tokens"
+                    ? `${formatPercent(share)} of tokens · ${providerUnpriced ? "unpriced" : formatUsd(totals?.costUsd ?? 0)}`
+                    : providerUnpriced
+                      ? `${formatTokens(totals?.totalTokens ?? 0)} tokens · no list price`
+                      : `${formatPercent(share)} of cost · ${formatTokens(totals?.totalTokens ?? 0)} tokens`}
                 </p>
               </div>
             );
@@ -792,19 +794,25 @@ function UsageOverview({
           <h2 className="text-sm font-medium text-foreground">
             {shownHourly ? "Hourly" : "Daily"} {metric === "tokens" ? "processed tokens" : "cost"}
           </h2>
-          <UsageProviderChart
-            providers={activeProviders}
-            loadingProviders={chartLoadingProviders}
-            days={days}
-            daily={merged.daily}
-            hours={hours}
-            hourly={merged.hourly}
-            metric={metric}
-            referenceTime={shownWindow.untilTime}
-            resolution={shownHourly ? "hour" : "day"}
-            timeZone={shownWindow.timeZone}
-            hour12={hour12}
-          />
+          {metric === "cost" && nothingPriced ? (
+            <p className="text-sm text-muted-foreground">
+              None of this usage has a list price, so there is no cost to chart.
+            </p>
+          ) : (
+            <UsageProviderChart
+              providers={activeProviders}
+              loadingProviders={chartLoadingProviders}
+              days={days}
+              daily={merged.daily}
+              hours={hours}
+              hourly={merged.hourly}
+              metric={metric}
+              referenceTime={shownWindow.untilTime}
+              resolution={shownHourly ? "hour" : "day"}
+              timeZone={shownWindow.timeZone}
+              hour12={hour12}
+            />
+          )}
         </div>
       </section>
 
@@ -844,7 +852,7 @@ function UsageOverview({
           <Metric
             loading={loadingPartial}
             label="Cache savings"
-            value={formatUsd(merged.costQuality.cacheSavingsUsd)}
+            value={nothingPriced ? "Unpriced" : formatUsd(merged.costQuality.cacheSavingsUsd)}
           />
         </dl>
       </section>
@@ -1080,6 +1088,23 @@ function ProviderMark({
       displayName={presentation.label}
       iconClassName={className}
     />
+  );
+}
+
+/** Providers whose every record in the window lacks a list price. */
+function providersWithoutPrices(models: MergedUsage["models"]): ReadonlySet<UsageProviderKind> {
+  const counts = new Map<UsageProviderKind, { records: number; unpriced: number }>();
+  for (const model of models) {
+    const count = counts.get(model.provider) ?? { records: 0, unpriced: 0 };
+    counts.set(model.provider, {
+      records: count.records + model.records,
+      unpriced: count.unpriced + model.unpricedRecords,
+    });
+  }
+  return new Set(
+    [...counts]
+      .filter(([, count]) => count.records > 0 && count.unpriced >= count.records)
+      .map(([provider]) => provider),
   );
 }
 

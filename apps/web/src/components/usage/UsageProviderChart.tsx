@@ -169,6 +169,17 @@ function niceScale(peak: number, count: number): { max: number; ticks: readonly 
   return { max, ticks };
 }
 
+/** Formats a cost tick with enough decimals that ticks one `step` apart never read the same. */
+export function formatCostTick(value: number, step: number): string {
+  const digits = step > 0 ? Math.min(6, Math.max(2, -Math.floor(Math.log10(step)))) : 2;
+  return value.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
 const PLACEHOLDER_TICKS = Array.from({ length: TICK_COUNT + 1 }, (_, index) => index);
 
 function chartScale(
@@ -432,6 +443,9 @@ export function UsageProviderChart({
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity", loading && "opacity-40 delay-150");
   const format = metric === "tokens" ? formatTokens : formatUsd;
+  const tickStep = (scale.ticks[1] ?? 0) - (scale.ticks[0] ?? 0);
+  const formatTick = (tick: number) =>
+    metric === "tokens" ? formatTokens(tick) : formatCostTick(tick, tickStep);
   const formatPeriod = (period: string) =>
     resolution === "hour" ? formatHourShort(period, timeZone, hour12) : formatDayShort(period);
   const formatTooltipPeriod = (period: string) =>
@@ -450,7 +464,7 @@ export function UsageProviderChart({
                   className="absolute right-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
                   style={{ top: `${(toY(tick) / VIEW_HEIGHT) * 100}%` }}
                 >
-                  {tick === 0 ? "0" : format(tick)}
+                  {tick === 0 ? "0" : formatTick(tick)}
                 </span>
               ))
             : null}

@@ -141,3 +141,33 @@ it("stacks the cost chart under the figures at a docked panel's width", async ()
   expect(headingBox.top).toBeGreaterThan(figure.getBoundingClientRect().bottom);
   expect(heading.element().scrollWidth).toBeLessThanOrEqual(heading.element().clientWidth);
 });
+
+const UNPRICED = {
+  costUsd: 0,
+  cacheSavingsUsd: 0,
+  costSource: "unpriced",
+  unpricedRecords: 5,
+} as const;
+
+it("says usage is unpriced instead of showing zero dollars when nothing has a price", async () => {
+  using _usage = showCostWith([bucket({ ...UNPRICED, provider: "codex", model: "gpt-x" })]);
+  await page.viewport(1440, 900);
+  await using screen = await renderDocked();
+  await expect.element(screen.getByText(/no list price for these models/)).toBeVisible();
+  expect(screen.getByText("$0.00", { exact: true }).elements()).toHaveLength(0);
+  expect(screen.getByText(/of cost/).elements()).toHaveLength(0);
+  expect(screen.getByText("Unpriced", { exact: true }).elements().length).toBeGreaterThan(1);
+});
+
+it("shows the priced total and says plainly that the rest is unpriced", async () => {
+  using _usage = showCostWith([
+    bucket(),
+    bucket({ ...UNPRICED, provider: "codex", model: "gpt-x" }),
+  ]);
+  await page.viewport(1440, 900);
+  await using screen = await renderDocked();
+  await expect
+    .element(screen.getByText(/leaves out \S+ of records, which have no list price/))
+    .toBeVisible();
+  await expect.element(screen.getByText("$10.00", { exact: true }).first()).toBeVisible();
+});
