@@ -60,6 +60,24 @@ export function goalStatus(
   return { kind: "all finished" as const, count: 0 };
 }
 
+/** A goal unconfirmed this long is stale once its initiative has had activity since. */
+export const GOAL_CONFIRMATION_LIMIT_MS = 24 * 60 * 60 * 1000;
+
+/** Confirmation, or for goals from before confirmations, the last notes edit or creation. */
+export function goalCheckedAt(goal: Pick<Group, "confirmed" | "notesEditedAt" | "createdAt">) {
+  return goal.confirmed?.at ?? goal.notesEditedAt ?? goal.createdAt;
+}
+
+export function goalStale(
+  goal: Pick<Group, "status" | "confirmed" | "notesEditedAt" | "createdAt">,
+  activityAt: string | null,
+  now: number,
+) {
+  if (goal.status === "done" || goal.status === "dropped" || activityAt === null) return false;
+  const checked = Date.parse(goalCheckedAt(goal));
+  return now - checked > GOAL_CONFIRMATION_LIMIT_MS && Date.parse(activityAt) > checked;
+}
+
 export function mostPressing<
   T extends { goal: Pick<Group, "updatedAt">; status: ReturnType<typeof goalStatus> },
 >(rows: readonly T[]) {
@@ -102,28 +120,29 @@ export function initiativeGoals<
   const current = (ref: ScopedThreadRef | null) =>
     ref && liveEnvironments.has(ref.environmentId) ? lookup(ref) : undefined;
   const lead = current(initiative.leadThread);
-  return projection.groups
-    .filter((goal) => goal.kind === "goal" && goal.parentId === initiative.id)
+  const goals = projection.groups.filter(
+    (goal) => goal.kind === "goal" && goal.parentId === initiative.id,
+  );
+  const scope = new Set([initiative.id, ...goals.map((goal) => goal.id)]);
+  const activityAt =
+    projection.memberships
+      .filter((link) => scope.has(link.groupId))
+      .map((link) => lookup(link.thread)?.updatedAt)
+      .filter((time) => time !== undefined)
+      .toSorted((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+  return goals
     .toSorted((a, b) => a.order - b.order)
     .map((goal) => {
       const links = projection.memberships
         .filter((link) => link.groupId === goal.id)
         .toSorted((a, b) => a.order - b.order)
         .map((link) => ({ link, relation: link.relation, shell: lookup(link.thread) }));
-      const stale =
-        goal.notesEditedAt !== null &&
-        links.some(
-          ({ relation, shell }) =>
-            relation === "member" &&
-            shell !== undefined &&
-            Date.parse(shell.updatedAt) > Date.parse(goal.notesEditedAt ?? ""),
-        );
       const status = goalStatus(
         goal,
         lead,
         links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
       );
-      return { goal, links, stale, status };
+      return { goal, links, activityAt, status };
     });
 }
 

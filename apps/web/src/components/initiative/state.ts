@@ -26,6 +26,14 @@ export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   idleTtlMs: 0,
 });
 
+export const groupTicketStates = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "groups:ticket-states",
+  tag: WS_METHODS.groupsTicketStates,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId }) => groupProjectionQueryAtom(environmentId),
+});
+
 export function useInitiativesEnabled() {
   return useClientSettings((settings) => settings.initiativesEnabled);
 }

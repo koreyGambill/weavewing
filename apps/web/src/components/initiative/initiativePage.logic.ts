@@ -1,7 +1,13 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
-import type { Group, GroupMembership, GroupProjection, ScopedProjectRef } from "@weave/contracts";
+import type {
+  Group,
+  GroupMembership,
+  GroupProjection,
+  GroupTicketStates,
+  ScopedProjectRef,
+} from "@weave/contracts";
 import type { WaitingToolRow } from "../questions/waitingTool.logic";
 import { sameThread } from "./goals";
 
@@ -119,4 +125,20 @@ export function relatedInitiatives(
     .filter((group) => group.kind === "initiative" && shared.has(group.id))
     .map((group) => ({ group, shared: shared.get(group.id)! }))
     .toSorted((a, b) => b.shared - a.shared || a.group.name.localeCompare(b.group.name));
+}
+
+/**
+ * Whether to offer closing the initiative. Every linked ticket must be known done, and a dismissal
+ * holds only for the set of tickets that was linked when "Not yet" was chosen.
+ */
+export function closeOffer(
+  states: GroupTicketStates | null,
+  dismissed: string | null,
+): { readonly count: number; readonly signature: string } | null {
+  if (!states?.length || !states.every((state) => state.done === true)) return null;
+  const signature = states
+    .map((state) => state.linkId)
+    .toSorted()
+    .join(",");
+  return signature === dismissed ? null : { count: states.length, signature };
 }

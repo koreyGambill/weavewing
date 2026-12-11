@@ -9,7 +9,9 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useState } from "react";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
@@ -18,7 +20,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
-import type { InitiativeGoalRow } from "./goals";
+import { goalCheckedAt, goalStale, type InitiativeGoalRow } from "./goals";
 import { useGoalMutation } from "./state";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
@@ -143,13 +145,22 @@ export function GoalRow({
   previousOrder: number | undefined;
   nextOrder: number | undefined;
 }) {
-  const { goal, links, stale, status } = row;
+  const { goal, links, activityAt, status } = row;
+  const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
   const groupId = goal.id;
   const closed = status.kind === "done" || status.kind === "dropped";
-  const summaryTime = goal.notesEditedAt;
+  const stale = goalStale(goal, activityAt, now);
+  const confirmed = goal.confirmed;
+  const confirmedBy = confirmed?.by.kind === "thread" ? confirmed.by : null;
+  const confirmer = threads.find(
+    (thread) =>
+      thread.environmentId === confirmedBy?.environmentId && thread.id === confirmedBy.threadId,
+  );
+  const updatedAt =
+    goal.notesEditedAt !== null && goal.notesEditedAt !== confirmed?.at ? goal.notesEditedAt : null;
   return (
     <article className="space-y-1 border-b border-border px-3 py-2 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -233,22 +244,62 @@ export function GoalRow({
         </div>
       </div>
       {goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>}
-      {summaryTime && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <p
-                className={
-                  stale ? "text-xs text-warning-foreground" : "text-xs text-muted-foreground"
-                }
-              >
-                {stale && <ClockIcon aria-label="Stale summary" className="mr-1 inline size-3" />}
-                Updated <RelativeTime timestamp={summaryTime} />
-              </p>
-            }
-          />
-          <TooltipPopup>{`${new Date(summaryTime).toLocaleString()}${stale ? " · A helping thread changed since this summary." : ""}`}</TooltipPopup>
-        </Tooltip>
+      {(updatedAt || confirmed || stale) && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <p
+                  className={
+                    stale ? "text-xs text-warning-foreground" : "text-xs text-muted-foreground"
+                  }
+                />
+              }
+            >
+              {stale && <ClockIcon aria-label="Stale goal" className="mr-1 inline size-3" />}
+              {updatedAt && (
+                <>
+                  Updated <RelativeTime timestamp={updatedAt} />
+                  {confirmed && " · "}
+                </>
+              )}
+              {confirmed ? (
+                <>
+                  {updatedAt ? "confirmed" : "Confirmed"} <RelativeTime timestamp={confirmed.at} />{" "}
+                  by{" "}
+                  {confirmedBy ? (
+                    <ThreadLink
+                      thread={{
+                        environmentId: confirmedBy.environmentId,
+                        threadId: confirmedBy.threadId,
+                      }}
+                      title={confirmer?.title ?? "an agent thread"}
+                    />
+                  ) : (
+                    "you"
+                  )}
+                </>
+              ) : (
+                !updatedAt && (
+                  <>
+                    Never confirmed · added <RelativeTime timestamp={goal.createdAt} />
+                  </>
+                )
+              )}
+            </TooltipTrigger>
+            <TooltipPopup>{`${new Date(goalCheckedAt(goal)).toLocaleString()}${stale ? " · Not confirmed for 24 hours while the initiative had activity." : ""}`}</TooltipPopup>
+          </Tooltip>
+          {stale && mutation.allowed && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={mutation.pending}
+              onClick={() => void mutation.change({ type: "group.confirm", groupId })}
+            >
+              Confirm
+            </Button>
+          )}
+        </div>
       )}
       <TrackerLinks links={goal.trackerLinks} />
       {links.length > 0 && (

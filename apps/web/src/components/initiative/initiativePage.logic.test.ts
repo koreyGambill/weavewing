@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   GroupId,
   GroupMembershipId,
+  GroupTrackerLinkId,
   ProjectId,
   ThreadId,
   type Group,
@@ -10,6 +11,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import type { WaitingToolRow } from "../questions/waitingTool.logic";
 import {
+  closeOffer,
   initiativeProjects,
   initiativeQuestions,
   initiativeThreadRows,
@@ -175,5 +177,49 @@ describe("related initiatives", () => {
       ["Two shared", 2],
       ["One shared", 1],
     ]);
+  });
+});
+
+describe("close offer", () => {
+  const first = GroupTrackerLinkId.make("00000000-0000-4000-8000-00000000000a");
+  const second = GroupTrackerLinkId.make("00000000-0000-4000-8000-00000000000b");
+
+  it("offers to close only when every linked ticket is known done", () => {
+    expect(closeOffer(null, null)).toBeNull();
+    expect(closeOffer([], null)).toBeNull();
+    expect(
+      closeOffer(
+        [
+          { linkId: first, done: true },
+          { linkId: second, done: false },
+        ],
+        null,
+      ),
+    ).toBeNull();
+    expect(
+      closeOffer(
+        [
+          { linkId: first, done: true },
+          { linkId: second, done: null },
+        ],
+        null,
+      ),
+    ).toBeNull();
+    expect(
+      closeOffer(
+        [
+          { linkId: second, done: true },
+          { linkId: first, done: true },
+        ],
+        null,
+      ),
+    ).toEqual({ count: 2, signature: `${first},${second}` });
+  });
+
+  it("stays dismissed until the linked tickets change", () => {
+    const done = [{ linkId: first, done: true }];
+    const offer = closeOffer(done, null)!;
+    expect(closeOffer(done, offer.signature)).toBeNull();
+    expect(closeOffer([...done, { linkId: second, done: true }], offer.signature)?.count).toBe(2);
   });
 });

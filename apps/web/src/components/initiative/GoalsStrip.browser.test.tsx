@@ -13,6 +13,8 @@ import {
   type GroupDispatchInput,
   type GroupMembership,
   type GroupProjection,
+  type GroupTrackerLink,
+  GroupTrackerLinkId,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
@@ -94,6 +96,8 @@ vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
 }));
 
 const timestamp = "2020-01-01T00:00:00.000Z";
+// After the fake threads' last activity, so a goal confirmed then is not stale.
+const confirmedAt = "2026-03-18T00:00:00.000Z";
 
 const setup = Effect.fnUntraced(function* (
   options: {
@@ -102,6 +106,10 @@ const setup = Effect.fnUntraced(function* (
     defer?: boolean;
     /** Adds a related initiative sharing the helper and a member thread no shell holds. */
     wider?: boolean;
+    /** Marks Other goal confirmed by the helper thread after its last activity. */
+    confirmed?: boolean;
+    /** Links one ticket to the initiative and one to First goal. */
+    tickets?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -149,7 +157,18 @@ const setup = Effect.fnUntraced(function* (
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
       },
-      { ...group(otherId, "Other goal"), order: 1 },
+      {
+        ...group(otherId, "Other goal"),
+        order: 1,
+        ...(options.confirmed
+          ? {
+              confirmed: {
+                at: confirmedAt,
+                by: { kind: "thread" as const, environmentId: ENVIRONMENT_ID, threadId: helper.id },
+              },
+            }
+          : {}),
+      },
     ],
     memberships: [lead.id, helper.id, ...(options.wider ? [ThreadId.make("gone")] : [])].map(
       (threadId, order) => ({
@@ -177,6 +196,18 @@ const setup = Effect.fnUntraced(function* (
       id: GroupMembershipId.make(randomUUID()),
       groupId: relatedId,
     });
+  }
+  if (options.tickets) {
+    const ticket = (key: string): GroupTrackerLink => ({
+      id: GroupTrackerLinkId.make(randomUUID()),
+      tracker: "bitwing",
+      target: "ticket",
+      key,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    initial.groups[0] = { ...initial.groups[0]!, trackerLinks: [ticket("BW-1")] };
+    initial.groups[1] = { ...initial.groups[1]!, trackerLinks: [ticket("BW-2")] };
   }
   const live = yield* SubscriptionRef.make<GroupProjection | null>(options.defer ? null : initial);
   const subscribe = vi.fn(() =>
@@ -217,6 +248,11 @@ const setup = Effect.fnUntraced(function* (
               return { ...record, notes: command.notes, notesEditedAt: timestamp };
             case "group.set-status":
               return { ...record, status: command.status };
+            case "group.confirm":
+              return {
+                ...record,
+                confirmed: { at: confirmedAt, by: { kind: "user" as const } },
+              };
             case "group.add-tracker-link":
               return {
                 ...record,
@@ -265,9 +301,25 @@ const setup = Effect.fnUntraced(function* (
         nextBeforeSequence: beforeSequence ? null : 2,
       }),
   );
+  const doneTickets = new Set<string>();
+  const ticketStates = vi.fn(() =>
+    Effect.map(SubscriptionRef.get(live), (projection) =>
+      (projection ?? initial).groups
+        .filter(({ id, parentId }) => id === initiativeId || parentId === initiativeId)
+        .flatMap(({ trackerLinks }) => trackerLinks)
+        .filter(({ target }) => target === "ticket")
+        .map(({ id, key }) => ({ linkId: id, done: doneTickets.has(key) })),
+    ),
+  );
+  const tickets = answerRpc(WS_METHODS.groupsTicketStates, ticketStates);
   return {
     initiativeId,
     firstId,
+    doneTickets,
+    ticketStates,
+    bump: SubscriptionRef.update(live, (value) =>
+      value ? { ...value, sequence: value.sequence + 1 } : value,
+    ),
     lead,
     helper,
     commands,
@@ -275,6 +327,8 @@ const setup = Effect.fnUntraced(function* (
     pageUrl: `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
     publish: SubscriptionRef.set(live, initial),
     [Symbol.dispose]() {
+      tickets[Symbol.dispose]();
+      localStorage.removeItem(`weave:initiative-close-dismissed:${ENVIRONMENT_ID}:${initiativeId}`);
       history[Symbol.dispose]();
       dispatch[Symbol.dispose]();
       subscription[Symbol.dispose]();
@@ -668,4 +722,93 @@ it.effect("starts New thread from the initiative page in the initiative", () =>
       );
     });
   }),
+);
+
+it.effect("shows who last confirmed each goal and confirms a stale one from its row", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ confirmed: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const row = (name: string) =>
+        page.elementLocator(
+          page.getByRole("heading", { name, exact: true }).element().closest("article")!,
+        );
+      await expect.element(page.getByRole("heading", { name: "Other goal" })).toBeVisible();
+      await expect
+        .element(row("Other goal").getByText(/^Confirmed .* by Helper thread$/))
+        .toBeVisible();
+      await expect
+        .element(row("Other goal").getByRole("link", { name: "Helper thread" }))
+        .toBeVisible();
+      expect(row("Other goal").getByLabelText("Stale goal").query()).toBeNull();
+
+      const first = row("First goal");
+      await expect.element(first.getByLabelText("Stale goal")).toBeVisible();
+      await expect.element(first.getByText(/^Updated /)).toBeVisible();
+      await first.getByRole("button", { name: "Confirm", exact: true }).click();
+      await expect.element(first.getByText(/confirmed .* by you$/)).toBeVisible();
+      expect(first.getByLabelText("Stale goal").query()).toBeNull();
+      expect(first.getByRole("button", { name: "Confirm", exact: true }).query()).toBeNull();
+      expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: fixture.firstId }]);
+    });
+  }),
+);
+
+it.effect(
+  "offers to close once every linked ticket is done, until Not yet, a new link or a reopen",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.acquireDisposable(setup({ tickets: true }));
+      fixture.doneTickets.add("BW-1");
+      yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+      yield* Effect.promise(async () => {
+        await expect.element(page.getByRole("heading", { name: "First goal" })).toBeVisible();
+        await expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(0);
+        expect(page.getByText(/Close this initiative\?/).query()).toBeNull();
+      });
+      fixture.doneTickets.add("BW-2");
+      yield* fixture.bump;
+      yield* Effect.promise(async () => {
+        const banner = page.getByRole("status").filter({ hasText: "Close this initiative?" });
+        await expect
+          .element(banner.getByText("All 2 linked tickets are done. Close this initiative?"))
+          .toBeVisible();
+        await banner.getByRole("button", { name: "Not yet" }).click();
+        await expect.element(banner).not.toBeInTheDocument();
+      });
+      const reads = fixture.ticketStates.mock.calls.length;
+      fixture.doneTickets.delete("BW-2");
+      yield* fixture.bump;
+      yield* Effect.promise(() =>
+        expect.poll(() => fixture.ticketStates.mock.calls.length).toBeGreaterThan(reads),
+      );
+      fixture.doneTickets.add("BW-2");
+      yield* fixture.bump;
+      yield* Effect.promise(async () => {
+        const banner = page.getByRole("status").filter({ hasText: "Close this initiative?" });
+        await expect.element(banner).toBeVisible();
+        await banner.getByRole("button", { name: "Not yet" }).click();
+        await expect.element(banner).not.toBeInTheDocument();
+      });
+      yield* fixture.bump;
+      fixture.doneTickets.add("BW-3");
+      yield* Effect.promise(async () => {
+        await page.getByRole("button", { name: "Add tracker link" }).click();
+        const dialog = page.getByRole("dialog", { name: "Add tracker link" });
+        await dialog.getByLabelText("Tracker").fill("bitwing");
+        await dialog.getByLabelText("Key").fill("BW-3");
+        await dialog.getByLabelText("URL").fill("https://tracker.example/BW-3");
+        await dialog.getByRole("button", { name: "Add link" }).click();
+        const banner = page.getByRole("status").filter({ hasText: "Close this initiative?" });
+        await expect.element(banner.getByText(/^All 3 linked tickets are done/)).toBeVisible();
+        await banner.getByRole("button", { name: "Close initiative" }).click();
+        await expect.element(page.getByRole("button", { name: "Reopen initiative" })).toBeVisible();
+        await expect.element(banner).not.toBeInTheDocument();
+        expect(fixture.commands.at(-1)).toEqual({
+          type: "group.set-status",
+          groupId: fixture.initiativeId,
+          status: "done",
+        });
+      });
+    }),
 );

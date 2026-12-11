@@ -41,6 +41,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
 import { GoalEditor, ThreadLink } from "./GoalRows";
 import { GoalList } from "./GoalsStrip";
+import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
 import { goalLinkedThreads, initiativeGoals } from "./goals";
 import {
@@ -318,6 +319,9 @@ function InitiativeContent({
         </p>
       )}
       <div className="@container/initiative min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
+        <div className="mx-auto max-w-[600px] @3xl/initiative:max-w-6xl">
+          <InitiativeCloseBanner environmentId={environmentId} initiative={initiative} />
+        </div>
         <div className="mx-auto flex max-w-[600px] flex-col pb-6 @3xl/initiative:max-w-6xl @3xl/initiative:flex-row @3xl/initiative:items-start">
           <div className="contents @3xl/initiative:flex @3xl/initiative:min-w-0 @3xl/initiative:flex-[1.55] @3xl/initiative:flex-col @3xl/initiative:border-r @3xl/initiative:border-border">
             <InitiativeObjective {...{ environmentId, initiative, canEdit }} />

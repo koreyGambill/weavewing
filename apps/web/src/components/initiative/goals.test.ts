@@ -8,7 +8,14 @@ import {
   type GroupProjection,
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { goalStatus, initiativeGoals, mostPressing, type GoalThread } from "./goals";
+import {
+  GOAL_CONFIRMATION_LIMIT_MS,
+  goalStale,
+  goalStatus,
+  initiativeGoals,
+  mostPressing,
+  type GoalThread,
+} from "./goals";
 
 const open = { status: null };
 const idle: GoalThread = {
@@ -174,5 +181,91 @@ describe("initiative goals", () => {
 
   it("reads all finished once the live environment lists the settled helper", () => {
     expect(statusOf([finished], new Set([environmentId]))).toBe("all finished");
+  });
+});
+
+describe("goal staleness", () => {
+  const added = "2026-12-01T00:00:00.000Z";
+  const hour = 60 * 60 * 1000;
+  const later = (ms: number) => new Date(Date.parse(added) + ms).toISOString();
+  const goal = { status: null, notesEditedAt: null, createdAt: added };
+  const now = Date.parse(added) + GOAL_CONFIRMATION_LIMIT_MS + hour;
+
+  it("goes stale once a day passes without confirmation while the initiative has activity", () => {
+    expect(goalStale(goal, later(hour), now)).toBe(true);
+    expect(goalStale(goal, later(hour), Date.parse(added) + GOAL_CONFIRMATION_LIMIT_MS)).toBe(
+      false,
+    );
+  });
+
+  it("stays fresh without activity since the last confirmation", () => {
+    expect(goalStale(goal, null, now)).toBe(false);
+    const confirmed = {
+      ...goal,
+      confirmed: { at: later(2 * hour), by: { kind: "user" } as const },
+    };
+    expect(goalStale(confirmed, later(hour), now)).toBe(false);
+  });
+
+  it("is not stale after a recent confirmation, or once the goal is closed", () => {
+    const confirmed = {
+      ...goal,
+      confirmed: { at: later(GOAL_CONFIRMATION_LIMIT_MS), by: { kind: "user" } as const },
+    };
+    expect(goalStale(confirmed, later(GOAL_CONFIRMATION_LIMIT_MS + 1), now)).toBe(false);
+    expect(goalStale({ ...goal, status: "done" }, later(hour), now)).toBe(false);
+  });
+
+  it("dates activity from the initiative's threads for each row", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const initiativeId = GroupId.make("00000000-0000-4000-8000-000000000001");
+    const base = {
+      homeProject: { environmentId, projectId: ProjectId.make("project-1") },
+      order: 0,
+      notes: "",
+      notesEditedAt: null,
+      status: null,
+      statusChangedAt: null,
+      leadThread: null,
+      briefRef: null,
+      trackerLinks: [],
+      createdAt: added,
+      updatedAt: added,
+    };
+    const initiative: Group = {
+      ...base,
+      id: initiativeId,
+      name: "I",
+      parentId: null,
+      kind: "initiative",
+    };
+    const goalRecord: Group = {
+      ...base,
+      id: GroupId.make("00000000-0000-4000-8000-000000000002"),
+      name: "G",
+      parentId: initiativeId,
+      kind: "goal",
+    };
+    const threadId = ThreadId.make("lead");
+    const projection: GroupProjection = {
+      sequence: 1,
+      groups: [initiative, goalRecord],
+      memberships: [
+        {
+          id: GroupMembershipId.make("00000000-0000-4000-8000-000000000003"),
+          groupId: initiativeId,
+          thread: { environmentId, threadId },
+          relation: "member",
+          order: 0,
+          addedBy: { kind: "user" },
+          createdAt: added,
+          updatedAt: added,
+        },
+      ],
+    };
+    const shell = { ...idle, updatedAt: later(hour), environmentId, id: threadId };
+    const [row] = initiativeGoals(projection, initiative, [shell], new Set([environmentId]));
+    expect(row?.activityAt).toBe(later(hour));
+    expect(goalStale(row!.goal, row!.activityAt, now)).toBe(true);
   });
 });
