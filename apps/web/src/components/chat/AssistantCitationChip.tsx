@@ -35,6 +35,7 @@ import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCom
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
+import { resolveThreadOpenRoute, showThreadConversation } from "../../lib/sideChatPane";
 import { revealAnswerInChat } from "../questions/questionReveal";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
@@ -55,9 +56,14 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
           return;
         event.preventDefault();
-        void navigate(route).then(() =>
-          revealAnswerInChat(scopedThreadKey(sourceRef), answer.id, answer.n),
-        );
+        const targetRef = resolveThreadOpenRoute(sourceRef, sourceThread);
+        if (targetRef === sourceRef) showThreadConversation(sourceRef);
+        // Queue the reveal before navigating so a newly mounted timeline waits for its rows.
+        revealAnswerInChat(scopedThreadKey(sourceRef), answer.id, answer.n);
+        void navigate({
+          ...route,
+          params: { environmentId: targetRef.environmentId, threadId: targetRef.threadId },
+        });
       },
     };
   }

@@ -17,7 +17,8 @@ import { useThreadTrackedAsks } from "../../state/threads";
 import { AnswersSection } from "./AnswersSection";
 import { TrackAnswerToggle } from "./TrackAnswerToggle";
 import { AssistantCitationEmbed } from "../chat/AssistantCitationChip";
-import { subscribeQuestionReveal } from "../questions/questionReveal";
+import { servePendingQuestionReveal, subscribeQuestionReveal } from "../questions/questionReveal";
+import { toastManager } from "../ui/toast";
 import { ThreadAnswerCard } from "./ThreadAnswerCard";
 
 const commands = vi.hoisted(() => ({
@@ -241,4 +242,63 @@ it("lets the chat quote an answer card's body and goes back to the card from the
   );
   await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A1 · / }));
   await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith("answer:A1:1", expect.any(Function)));
+});
+
+it("queues an answer quote reveal for an unmounted thread and handles a missing answer safely", async () => {
+  const otherRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("other-thread"));
+  const missingRef = scopeThreadRef(
+    EnvironmentId.make("environment"),
+    ThreadId.make("missing-answer-thread"),
+  );
+  const missingReveal = vi.fn(() => false);
+  using _missingSub = {
+    [Symbol.dispose]: subscribeQuestionReveal(scopedThreadKey(missingRef), missingReveal),
+  };
+  using toastSpy = vi.spyOn(toastManager, "add");
+  await using screen = await render(
+    <>
+      <AssistantCitationEmbed
+        citation={{
+          version: 1,
+          ...otherRef,
+          messageId: trackedAnswerCitationSource("A2", 1),
+          text: "remote answer",
+          start: 0,
+          end: 13,
+          prefix: "",
+          suffix: "",
+        }}
+        leading
+        trailing
+      />
+      <AssistantCitationEmbed
+        citation={{
+          version: 1,
+          ...missingRef,
+          messageId: trackedAnswerCitationSource("A9", 1),
+          text: "gone answer",
+          start: 0,
+          end: 11,
+          prefix: "",
+          suffix: "",
+        }}
+        leading
+        trailing
+      />
+    </>,
+  );
+
+  await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A2 · / }));
+  const lateReveal = vi.fn(() => true);
+  expect(servePendingQuestionReveal(scopedThreadKey(otherRef), lateReveal)).toBe(true);
+  expect(lateReveal).toHaveBeenCalledWith("answer:A2:1", expect.any(Function));
+
+  await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A9 · / }));
+  expect(missingReveal).toHaveBeenCalledWith("answer:A9:1", expect.any(Function));
+  expect(toastSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "info",
+      title: "A9's answer is not in the loaded part of the chat",
+    }),
+  );
 });

@@ -13,6 +13,7 @@ export const ASSISTANT_CITATION_MAX_ID_LENGTH = 4_096;
  * quote; in this slot they still parse it and show the quoted text.
  */
 const TRACKED_ANSWER_SOURCE = /^tracked-answer:(A[1-9]\d*):([1-9]\d*)$/;
+const TRACKED_ANSWER_ID_MAX_LENGTH = 32;
 
 export function trackedAnswerCitationSource(id: string, n: number): MessageId {
   return MessageId.make(`tracked-answer:${id}:${n}`);
@@ -23,7 +24,10 @@ export function citedTrackedAnswer(
   messageId: string,
 ): { readonly id: string; readonly n: number } | null {
   const match = TRACKED_ANSWER_SOURCE.exec(messageId);
-  return match ? { id: match[1]!, n: Number(match[2]) } : null;
+  if (!match) return null;
+  const id = match[1]!;
+  const n = Number(match[2]);
+  return id.length <= TRACKED_ANSWER_ID_MAX_LENGTH && Number.isSafeInteger(n) ? { id, n } : null;
 }
 
 /** Positions are UTF-16 offsets, not Markdown offsets. */

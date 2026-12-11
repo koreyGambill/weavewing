@@ -329,4 +329,22 @@ describe("quotes of a tracked answer", () => {
     expect(expanded).not.toContain("tracked-answer:");
     expect(assistantCitationLabel(answerQuote)).toBe("A1 · Why is it cold?");
   });
+
+  it("rejects malformed or out-of-range tracked-answer ids so real or corrupt ids stay message quotes", () => {
+    for (const invalid of [
+      "tracked-answer:A0:1",
+      "tracked-answer:A1:0",
+      "tracked-answer:A01:1",
+      "tracked-answer:A1:01",
+      "tracked-answer:Q1:1",
+      "tracked-answer:a1:1",
+      "tracked-answer:A1:1:extra",
+      "prefix:tracked-answer:A1:1",
+      "tracked-answer:A1:1 ",
+      "tracked-answer:A1:9007199254740992",
+      `tracked-answer:A${"1".repeat(32)}:1`,
+    ]) {
+      expect(citedTrackedAnswer(invalid), invalid).toBeNull();
+    }
+  });
 });
