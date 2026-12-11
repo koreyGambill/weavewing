@@ -387,10 +387,13 @@ function EventTriggerFields({
   environmentId,
   draft,
   setDraft,
+  channelError,
 }: {
   environmentId: EnvironmentId;
   draft: DraftState;
   setDraft: Dispatch<SetStateAction<DraftState>>;
+  /** A save failed for want of a channel, and none is chosen yet. */
+  channelError: boolean;
 }) {
   const update = (patch: Partial<DraftState>) => setDraft((current) => ({ ...current, ...patch }));
   const environment = useEnvironment(environmentId);
@@ -460,7 +463,11 @@ function EventTriggerFields({
             }}
             items={Object.fromEntries(channelItems)}
           >
-            <SelectTrigger id="scheduled-task-event-channel">
+            <SelectTrigger
+              id="scheduled-task-event-channel"
+              aria-invalid={channelError || undefined}
+              aria-describedby={channelError ? "scheduled-task-event-channel-error" : undefined}
+            >
               <SelectValue placeholder="Choose a channel" />
             </SelectTrigger>
             <SelectPopup>
@@ -471,6 +478,14 @@ function EventTriggerFields({
               ))}
             </SelectPopup>
           </Select>
+          {channelError ? (
+            <p
+              id="scheduled-task-event-channel-error"
+              className="text-xs text-destructive-foreground"
+            >
+              Choose the channel whose posts run this automation.
+            </p>
+          ) : null}
           <p className="text-xs text-muted-foreground">
             A script can post here with weave channel post. Posts from this automation&apos;s own
             threads and their subagents never trigger it.
@@ -2064,6 +2079,16 @@ function ScheduledTaskEditorForm({
     shownModel,
   );
 
+  const idleCheckinDenial =
+    environment?.serverConfig?.environment.capabilities.idleWorkCheckins !== true
+      ? "This server does not support idle check-ins."
+      : !draft.threadId
+        ? "Idle check-ins continue a thread. Add one from that thread’s Automations panel."
+        : null;
+  const [channelMissingOnSave, setChannelMissingOnSave] = useState(false);
+  const channelUnset =
+    draft.scheduleMode === "event" && draft.eventKind === "channel_post" && !draft.eventChannelId;
+
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(
       stackedThreadToast({
@@ -2132,6 +2157,10 @@ function ScheduledTaskEditorForm({
     const schedule = scheduleFromDraft(draft);
     if (schedule === null) {
       for (const error of scheduleDraftErrors(draft)) reportFailure(error.title, error.description);
+      if (channelUnset) {
+        setChannelMissingOnSave(true);
+        focusField("#scheduled-task-event-channel");
+      }
       return;
     }
     const limitErrors = offersLimits ? limitsDraftErrors(draft) : [];
@@ -2605,15 +2634,18 @@ function ScheduledTaskEditorForm({
                   <Toggle value="once">Once</Toggle>
                 ) : null}
                 <Toggle value="interval">Interval</Toggle>
-                <Toggle
-                  value="idle_checkin"
-                  disabled={
-                    !draft.threadId ||
-                    environment?.serverConfig?.environment.capabilities.idleWorkCheckins !== true
-                  }
-                >
-                  Idle check-in
-                </Toggle>
+                {idleCheckinDenial === null ? (
+                  <Toggle value="idle_checkin">Idle check-in</Toggle>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="inline-flex" />}>
+                      <Toggle value="idle_checkin" disabled>
+                        Idle check-in
+                      </Toggle>
+                    </TooltipTrigger>
+                    <TooltipPopup>{idleCheckinDenial}</TooltipPopup>
+                  </Tooltip>
+                )}
                 <Toggle
                   value="webhook"
                   disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
@@ -2788,7 +2820,12 @@ function ScheduledTaskEditorForm({
                 ) : null}
               </div>
             ) : draft.scheduleMode === "event" ? (
-              <EventTriggerFields environmentId={environmentId} draft={draft} setDraft={setDraft} />
+              <EventTriggerFields
+                environmentId={environmentId}
+                draft={draft}
+                setDraft={setDraft}
+                channelError={channelMissingOnSave && channelUnset}
+              />
             ) : draft.scheduleMode === "once" ? (
               <div className="flex items-center gap-2">
                 <Label htmlFor="scheduled-task-run-at">Run on</Label>

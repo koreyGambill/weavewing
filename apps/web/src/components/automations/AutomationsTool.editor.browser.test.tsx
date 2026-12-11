@@ -402,15 +402,22 @@ it("hides a new thread's settings while runs go to the triggering thread, and re
   await expect.element(workspace).toHaveTextContent("Use the project checkout");
 });
 
-it("fills the channel routing template and saves it for the chosen channel", async () => {
+it("fills the channel routing template, marks a missing channel inline, and saves the chosen one", async () => {
   setup([existing]);
   await using screen = await render(<AutomationsTool threadRef={null} />);
   await userEvent.click(screen.getByRole("button", { name: "New from template" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Route channel posts" }));
   await userEvent.click(editor().getByRole("button", { name: "Create task" }));
   expect(state.upsert).not.toHaveBeenCalled();
-  await userEvent.click(editor().getByRole("combobox", { name: "When a post arrives in" }));
+  const channel = editor().getByRole("combobox", { name: "When a post arrives in" });
+  await expect.element(channel).toHaveFocus();
+  await expect.element(channel).toHaveAttribute("aria-invalid", "true");
+  await expect
+    .element(channel)
+    .toHaveAccessibleDescription("Choose the channel whose posts run this automation.");
+  await userEvent.click(channel);
   await userEvent.click(page.getByRole("option", { name: "Builds" }));
+  await expect.element(channel).not.toHaveAttribute("aria-invalid");
   await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
   await expect
     .element(page.getByRole("option", { name: "The thread that triggered the run" }))

@@ -258,3 +258,40 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
   await expect.element(page.getByRole("option", { name: /Claude model/ })).toBeVisible();
   await expect.element(search).not.toHaveFocus();
 });
+
+it("shortens the model name beside the provider icon only in the composer", async () => {
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [{ slug: "gpt-6-astra", name: "GPT-6-Astra", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const options = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
+  const picker = (isComposerOwned: boolean) => (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={entries[0]!.instanceId}
+      model="gpt-6-astra"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      isComposerOwned={isComposerOwned}
+      onInstanceModelChange={vi.fn()}
+    />
+  );
+  await using screen = await render(picker(false));
+  const label = () => screen.container.querySelector("[data-chat-provider-model-picker-label]");
+  await vi.waitFor(() => expect(label()?.textContent).toBe("GPT-6-Astra"));
+  await screen.rerender(picker(true));
+  await vi.waitFor(() => expect(label()?.textContent).toBe("6 Astra"));
+});
