@@ -439,6 +439,27 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // A catalog written under another safeStorage key, such as the app's pre-rename name, never
+  // decrypts again. Moving it aside lets the app start empty while keeping it for recovery.
+  const setAsideUndecryptableCatalog = Effect.fn(
+    "desktop.connectionCatalogStore.setAsideUndecryptableCatalog",
+  )(function* (error: DesktopConnectionCatalogStoreProtectionError) {
+    const keptPath = `${catalogPath}.unreadable-${yield* Clock.currentTimeMillis}`;
+    yield* fileSystem.rename(catalogPath, keptPath).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not set aside an undecryptable connection catalog.", {
+          keptPath,
+          cause,
+        }).pipe(Effect.andThen(Effect.fail(error))),
+      ),
+    );
+    yield* Effect.logWarning(
+      "Set aside a connection catalog this app cannot decrypt; saved connections start empty.",
+      { keptPath, error: error.message },
+    );
+    return Option.none<string>();
+  });
+
   const writeCatalog = Effect.fn("desktop.connectionCatalogStore.writeCatalog")(function* (
     catalog: string,
   ) {
@@ -514,7 +535,12 @@ export const make = Effect.gen(function* () {
       if (!(yield* encryptionAvailable)) {
         return Option.none<string>();
       }
-      return Option.some(yield* decryptDocument(document.value));
+      return yield* decryptDocument(document.value).pipe(
+        Effect.asSome,
+        Effect.catchTags({
+          DesktopConnectionCatalogStoreProtectionError: setAsideUndecryptableCatalog,
+        }),
+      );
     }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
     set: Effect.fn("desktop.connectionCatalogStore.set")(function* (catalog) {
       if (!(yield* encryptionAvailable)) {
