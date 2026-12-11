@@ -155,3 +155,20 @@ it.effect("records each refusal as a backoff attempt with the wait", () =>
     assert.notInclude(JSON.stringify(attempts), "not-a-real-token");
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("fails open for new addresses once the table is full, until stale ones age out", () =>
+  Effect.gen(function* () {
+    const sprayed = (i: number) =>
+      requestFrom(`10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`);
+    for (let i = 0; i < AuthAttemptBackoff.MAX_TRACKED_ADDRESSES; i++) {
+      yield* failTimes(sprayed(i), 1);
+    }
+    yield* failTimes(requestFrom("203.0.113.1"), AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    assert.strictEqual(yield* retryAfter(requestFrom("203.0.113.1")), 0);
+    assert.strictEqual(yield* retryAfter(requestFrom("203.0.113.2")), 0);
+
+    yield* TestClock.adjust(Duration.millis(AuthAttemptBackoff.BACKOFF_RESET_MS));
+    yield* failTimes(requestFrom("203.0.113.3"), AuthAttemptBackoff.FAILURES_BEFORE_BACKOFF);
+    assert.strictEqual(yield* retryAfter(requestFrom("203.0.113.3")), 1);
+  }).pipe(Effect.provide(layer)),
+);

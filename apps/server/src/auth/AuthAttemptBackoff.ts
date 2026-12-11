@@ -16,9 +16,9 @@ const FIRST_BACKOFF_MS = 1_000;
 export const MAX_BACKOFF_MS = 5 * 60_000;
 /** An address with no failure for this long starts again from nothing. */
 export const BACKOFF_RESET_MS = 10 * 60_000;
-// Addresses beyond this many share one state, so a spray of addresses cannot grow memory.
-const MAX_TRACKED_ADDRESSES = 10_000;
-const OVERFLOW_ADDRESS = "*";
+// Bounds memory. Once this many addresses are tracked, a new one is neither counted nor refused
+// until stale entries age out: failing open keeps a spray of addresses from locking out everyone.
+export const MAX_TRACKED_ADDRESSES = 10_000;
 
 /** The address must wait this many seconds before presenting another credential. */
 export class AuthAttemptBackoffError extends Schema.TaggedError<AuthAttemptBackoffError>()(
@@ -71,25 +71,21 @@ export const make = Effect.gen(function* () {
   };
 
   const current = (address: string, now: number) => {
-    const key = states.has(address)
-      ? address
-      : states.size >= MAX_TRACKED_ADDRESSES
-        ? OVERFLOW_ADDRESS
-        : undefined;
-    const state = key === undefined ? undefined : states.get(key);
-    if (key !== undefined && state !== undefined && isExpired(state, now)) {
-      states.delete(key);
+    const state = states.get(address);
+    if (state !== undefined && isExpired(state, now)) {
+      states.delete(address);
       return undefined;
     }
     return state;
   };
 
-  const slotFor = (address: string, now: number) => {
-    if (states.has(address) || states.size < MAX_TRACKED_ADDRESSES) return address;
+  /** Whether the address has, or can get, an entry. */
+  const trackable = (address: string, now: number) => {
+    if (states.has(address) || states.size < MAX_TRACKED_ADDRESSES) return true;
     for (const [key, state] of states) {
       if (isExpired(state, now)) states.delete(key);
     }
-    return states.size < MAX_TRACKED_ADDRESSES ? address : OVERFLOW_ADDRESS;
+    return states.size < MAX_TRACKED_ADDRESSES;
   };
 
   const check: AuthAttemptBackoff["Service"]["check"] = Effect.fn("AuthAttemptBackoff.check")(
@@ -113,9 +109,8 @@ export const make = Effect.gen(function* () {
     Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
         const address = addressOf(request);
-        if (address === undefined) return;
-        const slot = slotFor(address, now);
-        const previous = states.get(slot);
+        if (address === undefined || !trackable(address, now)) return;
+        const previous = states.get(address);
         const state =
           previous === undefined || isExpired(previous, now)
             ? { recentFailures: [], delayMs: 0, blockedUntil: 0, lastFailureAt: now }
@@ -135,7 +130,7 @@ export const make = Effect.gen(function* () {
             state.blockedUntil = now + FIRST_BACKOFF_MS;
           }
         }
-        states.set(slot, state);
+        states.set(address, state);
       }),
     );
 
