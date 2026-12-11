@@ -45,6 +45,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { environmentContextRecord, pageAnswerContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
+import { buildFileReviewComment } from "~/reviewCommentContext";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
@@ -660,6 +661,57 @@ it("sends a page answer as edited in its chip, and drops a deleted one", async (
       ? sent.context?.records.filter((record) => record.kind === "page-answer")
       : [],
   ).toEqual([expect.objectContaining({ text: "Palette: Harbor, warmer greys\n" })]);
+});
+
+it("sends a review comment as edited in its chip", async () => {
+  const thread = threadWithHistory("review-comment-edit", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const drafts = useComposerDraftStore.getState();
+  drafts.setPrompt(threadRef, "Look at ");
+  drafts.setReviewComments(threadRef, [
+    buildFileReviewComment({
+      id: "rc-edit",
+      filePath: "src/app.ts",
+      startLine: 2,
+      endLine: 3,
+      text: "Rename this",
+      contents: "one\ntwo\nthree\n",
+    }),
+  ]);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await page.getByRole("button", { name: "Review comment, app.ts L2 to L3. Show details" }).click();
+  const field = page.getByRole("textbox", { name: "Comment on app.ts L2 to L3" });
+  await expect.element(field).toHaveValue("Rename this");
+  await field.fill("Rename this to total");
+  expect(drafts.getComposerDraft(threadRef)?.reviewComments).toEqual([
+    expect.objectContaining({ id: "rc-edit", text: "Rename this to total" }),
+  ]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Submit message" }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  const sent = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  expect(
+    sent && "context" in sent
+      ? sent.context?.records.filter((record) => record.kind === "review-comment")
+      : [],
+  ).toEqual([expect.objectContaining({ filePath: "src/app.ts", text: "Rename this to total" })]);
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {

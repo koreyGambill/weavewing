@@ -1,13 +1,14 @@
 import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@weave/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
-import type {
-  EnvironmentContextRecord,
-  ArtifactAnswerContextRecord,
-  WaitingItemContextRecord,
-  PageAnswerContextRecord,
-  PreviewAnnotationPayload,
-  ThreadContextRecord,
+import {
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  type EnvironmentContextRecord,
+  type ArtifactAnswerContextRecord,
+  type WaitingItemContextRecord,
+  type PageAnswerContextRecord,
+  type PreviewAnnotationPayload,
+  type ThreadContextRecord,
 } from "@weave/contracts";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
 import { videoMimeType } from "@weave/shared/video";
@@ -16,7 +17,7 @@ import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { ComposerContextActionsContext } from "./composerContextActions";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
-import { composerFileNeedsReattach } from "~/composerDraftStore";
+import { composerFileNeedsReattach, useComposerDraftStore } from "~/composerDraftStore";
 import { useTheme } from "~/hooks/useTheme";
 import type { AttachmentUploadState } from "~/lib/attachmentUploadState";
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
@@ -40,6 +41,8 @@ import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTermin
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { PageAnswerChip } from "./chat/PageAnswerChip";
 import { QuestionAnswerChip, QuestionDiscussChip } from "./questions/QuestionAnswerChip";
+import { QuestionNoteField } from "./questions/QuestionNoteField";
+import { Button } from "./ui/button";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -305,24 +308,102 @@ function previewAnnotationTooltip(annotation: PreviewAnnotationPayload): string 
   return lines.join("\n");
 }
 
-function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
+function ComposerReviewCommentDetails(props: {
+  comment: ReviewCommentContext;
+  /** Present for a comment staged in this composer, which then edits and removes it in place. */
+  editing?: { onTextChange: (text: string) => void; onRemove: () => void } | undefined;
+}) {
+  const { comment, editing } = props;
+  const location = comment.filePath.startsWith("artifact:")
+    ? comment.sectionTitle
+    : comment.filePath;
   return (
     <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
-        <div className="truncate text-xs font-medium text-foreground">
-          {comment.filePath.startsWith("artifact:") ? comment.sectionTitle : comment.filePath}
-        </div>
+        <div className="truncate text-xs font-medium text-foreground">{location}</div>
         <div className="text-secondary-label text-2xs">
           {comment.sectionTitle} · {comment.rangeLabel}
         </div>
       </div>
-      {comment.text.trim() ? <ChatMarkdown text={comment.text.trim()} cwd={undefined} /> : null}
+      {editing ? (
+        <QuestionNoteField
+          size="sm"
+          rows={3}
+          aria-label={`Comment on ${reviewCommentContextLabel(comment)}`}
+          maxLength={COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS}
+          placeholder="Your comment…"
+          value={comment.text}
+          onChange={(event) => editing.onTextChange(event.target.value)}
+        />
+      ) : comment.text.trim() ? (
+        <ChatMarkdown text={comment.text.trim()} cwd={undefined} />
+      ) : null}
       {comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
           <ReadOnlySourcePreview name="review.diff" text={comment.diff} />
         </div>
       ) : null}
+      {editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            Edits here change the comment in the diff too.
+          </p>
+          <Button size="xs" variant="outline" onClick={editing.onRemove}>
+            Remove from message
+          </Button>
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * A review comment staged in a composer opens to edit its text in place, the same stored comment
+ * the diff or file view shows; anywhere else it only shows the comment.
+ */
+function ReviewCommentChip(props: {
+  record: ReviewCommentContext;
+  detailsMode: ContextPresentationCapability["details"];
+}) {
+  const { record } = props;
+  const { composerTarget } = use(ComposerContextActionsContext);
+  const label = reviewCommentContextLabel(record);
+  if (composerTarget === undefined)
+    return (
+      <ContextChip
+        icon={<MessageCircleIcon />}
+        label={label}
+        kindLabel="Review comment"
+        details={<ComposerReviewCommentDetails comment={record} />}
+        detailsMode={props.detailsMode}
+        kind="review-comment"
+      />
+    );
+  const changeText = (text: string) => {
+    const store = useComposerDraftStore.getState();
+    const comments = store.getComposerDraft(composerTarget)?.reviewComments ?? [];
+    store.setReviewComments(
+      composerTarget,
+      comments.map((comment) => (comment.id === record.id ? { ...comment, text } : comment)),
+    );
+  };
+  return (
+    <ContextChipPopover
+      kind="review-comment"
+      icon={<MessageCircleIcon />}
+      label={label}
+      accessibleLabel={`Review comment, ${label}`}
+      composerLayer
+    >
+      <ComposerReviewCommentDetails
+        comment={record}
+        editing={{
+          onTextChange: changeText,
+          onRemove: () =>
+            useComposerDraftStore.getState().removeReviewComment(composerTarget, record.id),
+        }}
+      />
+    </ContextChipPopover>
   );
 }
 
@@ -490,14 +571,21 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
             />
           );
         }
+        if (!isPullRequest)
+          return (
+            <ReviewCommentChip
+              record={entry.record}
+              detailsMode={definition.capabilities.details}
+            />
+          );
         return (
           <ContextChip
-            icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
+            icon={<PullRequestGlyph.pullRequest />}
             label={reviewCommentContextLabel(entry.record)}
-            kindLabel={isPullRequest ? pullRequestContextKindLabel(entry.record) : "Review comment"}
+            kindLabel={pullRequestContextKindLabel(entry.record)}
             details={<ComposerReviewCommentDetails comment={entry.record} />}
             detailsMode={definition.capabilities.details}
-            kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
+            kind={PULL_REQUEST_CHIP_KINDS[pullRequestState]}
           />
         );
       },

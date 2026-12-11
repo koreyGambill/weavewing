@@ -2,6 +2,7 @@ import type { CodeViewDiffItem, FileDiffMetadata, SelectedLineRange } from "@pie
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { StrictMode, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
@@ -49,6 +50,14 @@ vi.mock("./StyledDiffCodeView", () => ({
 
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
+import { ComposerContextActionsContext } from "../composerContextActions";
+import {
+  ComposerContextRecordsContext,
+  ComposerContextReferenceChip,
+  composerContextRecordsFromDraft,
+} from "../composerContextPresentation";
+import { reviewCommentContextId } from "~/lib/composerContextRecords";
+import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 const target = DraftId.make("diff-draft-test");
 const range: SelectedLineRange = { start: 1, end: 1, side: "additions" };
@@ -95,6 +104,43 @@ function view(
         onFileCollapsedChange={() => {}}
       />
     </StrictMode>
+  );
+}
+
+const NO_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
+
+// The composer's chips for the draft's review comments, as the composer renders them.
+function StagedCommentChips() {
+  const comments = useComposerDraftStore(
+    (store) => store.getComposerDraft(target)?.reviewComments ?? NO_COMMENTS,
+  );
+  const records = composerContextRecordsFromDraft({
+    terminalContexts: [],
+    reviewComments: comments,
+  });
+  return (
+    <ComposerContextActionsContext
+      value={{
+        environmentId: null,
+        composerTarget: target,
+        expandImage: () => {},
+        expandVideo: () => {},
+        openFile: () => {},
+        openMention: () => {},
+        openPullRequest: () => {},
+      }}
+    >
+      <ComposerContextRecordsContext value={records}>
+        {comments.map((comment) => (
+          <ComposerContextReferenceChip
+            key={comment.id}
+            kind="review-comment"
+            contextId={reviewCommentContextId(comment.id)}
+            label={comment.rangeLabel}
+          />
+        ))}
+      </ComposerContextRecordsContext>
+    </ComposerContextActionsContext>
   );
 }
 
@@ -159,5 +205,37 @@ describe("diff comment drafts", () => {
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+  });
+
+  it("shows a comment edited in its composer chip, and drops one removed there", async () => {
+    using _drafts = setup();
+    await using _screen = await render(
+      <>
+        {view([file("shared.ts")])}
+        <StagedCommentChips />
+      </>,
+      { container },
+    );
+    await click("Comment on shared.ts");
+    await typeComment("First thought");
+    await click("Add to message");
+    expect(container.querySelector("p")?.textContent).toBe("First thought");
+
+    const chip = page.getByRole("button", { name: "Review comment, shared.ts L1. Show details" });
+    await userEvent.click(chip);
+    const popover = page.getByRole("dialog", { name: "Review comment, shared.ts L1" });
+    const field = popover.getByRole("textbox", { name: "Comment on shared.ts L1" });
+    await expect.element(field).toHaveValue("First thought");
+    await field.fill("Second thought");
+    await vi.waitFor(() =>
+      expect(container.querySelector("p")?.textContent).toBe("Second thought"),
+    );
+
+    await userEvent.click(popover.getByRole("button", { name: "Remove from message" }));
+    await expect.element(chip).not.toBeInTheDocument();
+    expect(container.querySelector("p")).toBeNull();
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft?.reviewComments ?? []).toEqual([]);
+    expect(draft?.prompt ?? "").not.toContain("review-comment_");
   });
 });
