@@ -651,69 +651,69 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
-  it.effect("protocol rejection preserves enablement through recovery and relaunch", () =>
-    Effect.gen(function* () {
-      const error = new ConnectionBlockedError({
-        reason: "unsupported",
-        detail: "Use a compatible client.",
-      });
-      const rejection = yield* Ref.make<ConnectionBlockedError | undefined>(error);
-      const harness = yield* makeHarness([REMOTE_TARGET], [], [], {
-        beforePrepareRoute: () => Ref.get(rejection),
-      });
-      yield* Effect.gen(function* () {
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        yield* registry.start;
-        yield* SubscriptionRef.changes(registry.entries).pipe(
-          Stream.filter(
-            (entries) => entries.get(REMOTE_TARGET.environmentId)?.unsupportedReason !== undefined,
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-        );
-        expect(yield* Ref.get(harness.storedDisabled)).toEqual(new Set());
-        expect(
-          (yield* SubscriptionRef.get(registry.entries)).get(REMOTE_TARGET.environmentId),
-        ).toMatchObject({ enabled: true, unsupportedReason: error.message });
-        yield* awaitConnectionState(
-          registry,
-          REMOTE_TARGET.environmentId,
-          (state) => !state.desired && state.phase === "available",
-        );
-        expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
+  it.effect.each(["unsupported", "client-out-of-date"] as const)(
+    "a %s rejection preserves enablement through recovery and relaunch",
+    (reason) =>
+      Effect.gen(function* () {
+        const error = new ConnectionBlockedError({ reason, detail: "Use a compatible client." });
+        const rejection = yield* Ref.make<ConnectionBlockedError | undefined>(error);
+        const harness = yield* makeHarness([REMOTE_TARGET], [], [], {
+          beforePrepareRoute: () => Ref.get(rejection),
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+          yield* SubscriptionRef.changes(registry.entries).pipe(
+            Stream.filter(
+              (entries) =>
+                entries.get(REMOTE_TARGET.environmentId)?.unsupportedReason !== undefined,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          expect(yield* Ref.get(harness.storedDisabled)).toEqual(new Set());
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(REMOTE_TARGET.environmentId),
+          ).toMatchObject({ enabled: true, unsupportedReason: error.message });
+          yield* awaitConnectionState(
+            registry,
+            REMOTE_TARGET.environmentId,
+            (state) => !state.desired && state.phase === "available",
+          );
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
 
-        yield* Ref.set(rejection, undefined);
-        yield* registry.setCompatibility(REMOTE_TARGET.environmentId, null);
-        yield* awaitConnectionState(
-          registry,
-          REMOTE_TARGET.environmentId,
-          (state) => state.phase === "connected",
-        );
-        expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
-        yield* registry.setCompatibility(REMOTE_TARGET.environmentId, error);
-        yield* awaitConnectionState(
-          registry,
-          REMOTE_TARGET.environmentId,
-          (state) => !state.desired && state.phase === "available",
-        );
-        expect(yield* Ref.get(harness.releasedSessions)).toBe(1);
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+          yield* Ref.set(rejection, undefined);
+          yield* registry.setCompatibility(REMOTE_TARGET.environmentId, null);
+          yield* awaitConnectionState(
+            registry,
+            REMOTE_TARGET.environmentId,
+            (state) => state.phase === "connected",
+          );
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+          yield* registry.setCompatibility(REMOTE_TARGET.environmentId, error);
+          yield* awaitConnectionState(
+            registry,
+            REMOTE_TARGET.environmentId,
+            (state) => !state.desired && state.phase === "available",
+          );
+          expect(yield* Ref.get(harness.releasedSessions)).toBe(1);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
 
-      yield* Effect.gen(function* () {
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const entry = (yield* SubscriptionRef.get(registry.entries)).get(
-          REMOTE_TARGET.environmentId,
-        );
-        expect(entry?.enabled).toBe(true);
-        expect(entry?.unsupportedReason).toBeUndefined();
-        yield* registry.start;
-        yield* awaitConnectionState(
-          registry,
-          REMOTE_TARGET.environmentId,
-          (state) => state.phase === "connected",
-        );
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
-    }),
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const entry = (yield* SubscriptionRef.get(registry.entries)).get(
+            REMOTE_TARGET.environmentId,
+          );
+          expect(entry?.enabled).toBe(true);
+          expect(entry?.unsupportedReason).toBeUndefined();
+          yield* registry.start;
+          yield* awaitConnectionState(
+            registry,
+            REMOTE_TARGET.environmentId,
+            (state) => state.phase === "connected",
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
 
   it.effect.each([
