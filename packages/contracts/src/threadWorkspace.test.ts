@@ -6,6 +6,7 @@ import {
   ThreadQuestionUpdateInput,
   ThreadWorkspace,
   threadDesignGroup,
+  threadQuestionTitle,
 } from "./threadWorkspace.ts";
 
 const decodeQuestion = Schema.decodeUnknownSync(ThreadQuestion);
@@ -187,5 +188,15 @@ describe("snoozed questions", () => {
       snooze: { wake: { until: "turns", turns: 3 }, note: "Later" },
     });
     expect(olderUpdate).toEqual({ threadId: "thread-1", id: "Q1", state: "deferred" });
+  });
+});
+
+describe("threadQuestionTitle", () => {
+  it("adds an ellipsis only when words or characters were dropped", () => {
+    expect(threadQuestionTitle("Ship the\nfix  today?")).toBe("Ship the fix today?");
+    expect(threadQuestionTitle("One two three four five six seven eight nine")).toBe(
+      "One two three four five six seven eight…",
+    );
+    expect(threadQuestionTitle(`${"x".repeat(90)}`)).toBe(`${"x".repeat(80)}…`);
   });
 });

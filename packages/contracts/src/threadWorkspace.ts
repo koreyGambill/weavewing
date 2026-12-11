@@ -485,7 +485,6 @@ export const ThreadQuestionDraftInput = Schema.Struct({
   ),
 });
 export type ThreadQuestionDraftInput = typeof ThreadQuestionDraftInput.Type;
-/** A question's short title: its prompt's first eight words, at most 80 characters. */
 /** Withdrawn by the agent rather than dismissed by the user, which records `userChangedAt`. */
 export const threadQuestionAgentWithdrew = (
   question: Pick<ThreadQuestion, "state" | "userChangedAt">,
@@ -503,10 +502,11 @@ export const threadQuestionAnswerable = (
 /** A question's card label: its id, and "Task" for work only the user can do. */
 export const threadQuestionRefLabel = (question: Pick<ThreadQuestion, "id" | "kind">): string =>
   question.kind === "task" ? `${question.id} · Task` : question.id;
+/** A question's short title: its prompt's first eight words, at most 80 characters. */
 export const threadQuestionTitle = (prompt: string): string => {
-  const words = prompt.replace(/\s+/g, " ").trim().split(" ");
-  const title = words.slice(0, 8).join(" ").slice(0, 80);
-  return title.length < prompt.trim().length ? `${title}…` : title;
+  const normalized = prompt.replace(/\s+/g, " ").trim();
+  const title = normalized.split(" ").slice(0, 8).join(" ").slice(0, 80);
+  return title.length < normalized.length ? `${title}…` : title;
 };
 /**
  * A design group with its current choices, in the order the agent asked them; undefined if
