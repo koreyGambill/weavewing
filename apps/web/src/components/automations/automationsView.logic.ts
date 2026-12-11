@@ -112,6 +112,8 @@ const COMPACT_EVENT_LABELS = {
 export function compactScheduleLabel(schedule: ScheduledTaskSchedule): string | null {
   switch (schedule.type) {
     case "event":
+      if (schedule.event === "run_ended" && (schedule.contextPercent ?? 0) > 0)
+        return `At ${schedule.contextPercent}% context`;
       return schedule.event === "run_ended" && (schedule.everyTurns ?? 1) > 1
         ? `Every ${schedule.everyTurns} turns`
         : COMPACT_EVENT_LABELS[schedule.event];

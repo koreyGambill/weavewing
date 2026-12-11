@@ -277,20 +277,22 @@ interface WebhookDeliveryRow {
 }
 
 /**
- * A save that omits `everyTurns` keeps the stored count setting, so clients that predate it don't
- * clear it; 1 means every turn, which is stored as no count at all.
+ * A save that omits `everyTurns` or `contextPercent` keeps the stored setting, so clients that
+ * predate them don't clear it; 1 turn and 0 percent mean off, which is stored as no setting at all.
  */
 function eventScheduleWithTurns(
   schedule: ScheduledTaskEventSchedule,
   existing: ScheduledTask["schedule"] | undefined,
 ): ScheduledTaskEventSchedule {
-  const { everyTurns: requested, ...rest } = schedule;
-  const everyTurns =
-    requested ??
-    (existing?.type === "event" && existing.event === schedule.event
-      ? existing.everyTurns
-      : undefined);
-  return everyTurns === undefined || everyTurns <= 1 ? rest : { ...rest, everyTurns };
+  const { everyTurns: requestedTurns, contextPercent: requestedPercent, ...rest } = schedule;
+  const stored = existing?.type === "event" && existing.event === schedule.event ? existing : null;
+  const everyTurns = requestedTurns ?? stored?.everyTurns;
+  const contextPercent = requestedPercent ?? stored?.contextPercent;
+  return {
+    ...rest,
+    ...(everyTurns === undefined || everyTurns <= 1 ? {} : { everyTurns }),
+    ...(contextPercent === undefined || contextPercent <= 0 ? {} : { contextPercent }),
+  };
 }
 
 function sameSummaries(
@@ -2535,6 +2537,18 @@ export const layer = Layer.effect(
       if (schedule.type === "event" && schedule.everyTurns !== undefined) {
         if (schedule.event !== "run_ended") {
           return yield* taskError("Only a turn-ended trigger can count turns.", { taskId: id });
+        }
+      }
+      if (schedule.type === "event" && schedule.contextPercent !== undefined) {
+        if (schedule.event !== "run_ended") {
+          return yield* taskError("Only a turn-ended trigger can watch context usage.", {
+            taskId: id,
+          });
+        }
+        if (schedule.everyTurns !== undefined) {
+          return yield* taskError("A context usage trigger cannot also count turns.", {
+            taskId: id,
+          });
         }
       }
       if (schedule.type === "interval" && schedule.wakeWhen !== undefined) {

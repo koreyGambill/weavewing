@@ -154,6 +154,45 @@ const loadThreadContext = Effect.fn("ScheduledTaskEventTriggers.loadThreadContex
   };
 });
 
+type ContextUsageRow = {
+  provider_thread_id: string;
+  used: number | null;
+  max: number | null;
+};
+
+const usagePercent = (row: ContextUsageRow | undefined) =>
+  row?.used == null || row.max == null || row.max <= 0 ? null : (row.used / row.max) * 100;
+
+/**
+ * The context usage the ended run last reported, as a percent of the window, and the last report
+ * of an earlier run on the same provider thread. A new provider session has no earlier report.
+ * Null when the provider reported no usage or no window size.
+ */
+const loadContextUsage = Effect.fn("ScheduledTaskEventTriggers.loadContextUsage")(function* (
+  threadId: ThreadId,
+  runOrdinal: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const latestReport = (earlierRuns: boolean, providerThreadId: string | null) =>
+    sql<ContextUsageRow>`
+      SELECT pt.provider_thread_id,
+        json_extract(pt.payload_json, '$.tokenUsage.usedTokens') AS used,
+        json_extract(pt.payload_json, '$.tokenUsage.maxTokens') AS max
+      FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id = r.run_id
+      JOIN orchestration_v2_projection_provider_turns pt ON pt.run_attempt_id = a.attempt_id
+      WHERE r.thread_id = ${threadId}
+        AND ${earlierRuns ? sql`r.ordinal < ${runOrdinal}` : sql`r.ordinal = ${runOrdinal}`}
+        AND (${providerThreadId} IS NULL OR pt.provider_thread_id = ${providerThreadId})
+        AND json_extract(pt.payload_json, '$.tokenUsage.usedTokens') IS NOT NULL
+      ORDER BY r.ordinal DESC, json_extract(pt.payload_json, '$.tokenUsage.updatedAt') DESC
+      LIMIT 1`;
+  const [current] = yield* latestReport(false, null);
+  if (current === undefined) return { current: null, previous: null };
+  const [previous] = yield* latestReport(true, current.provider_thread_id);
+  return { current: usagePercent(current), previous: usagePercent(previous) };
+});
+
 /**
  * Drops a task's idle subject rows once both their last fire and last counted turn are older than
  * the retention window. The later of the two counts, so a recent turn's dedupe survives an old fire.
@@ -212,11 +251,27 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
             coalesce(json_extract(payload_json, '$.origin.event'), '') LIKE 'monitoring%' AS advisory
           FROM orchestration_v2_projection_messages WHERE message_id = ${fact.runUserMessageId}`;
   const lineage = thread?.lineage ?? [];
+  const usage =
+    fact.threadId !== null &&
+    fact.runOrdinal !== undefined &&
+    matching.some((task) => task.schedule.contextPercent !== undefined)
+      ? yield* loadContextUsage(fact.threadId, fact.runOrdinal)
+      : null;
   const moved: ScheduledTaskId[] = [];
   for (const task of matching) {
     // A task's own turns and the threads it started never retrigger it.
     if (origin?.task_id === task.id || (task.reviewsThreads === true && origin?.advisory === 1))
       continue;
+    let detail = fact.detail;
+    const threshold = task.schedule.contextPercent;
+    if (threshold !== undefined) {
+      // Fires on the turn that crosses the threshold, so usage must drop below it to fire again.
+      const current = usage?.current ?? null;
+      const previous = usage?.previous ?? null;
+      if (current === null || current < threshold) continue;
+      if (previous !== null && previous >= threshold) continue;
+      detail = `${detail} Context usage reached ${Math.floor(current)}% of the window (threshold ${threshold}%).`;
+    }
     const queued = yield* sql.withTransaction(
       Effect.gen(function* () {
         if (lineage.length > 0) {
@@ -261,7 +316,7 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
             ? nowIso
             : isoAfter(row.last_fired_at, eventCooldownSeconds(task.schedule) * 1_000);
         const dueAt = row?.due_at ?? (coalesceDue > cooldownDue ? coalesceDue : cooldownDue);
-        const event = encodeStoredEvent({ detail: fact.detail, occurredAt: fact.occurredAt });
+        const event = encodeStoredEvent({ detail, occurredAt: fact.occurredAt });
         yield* sql`INSERT INTO scheduled_task_event_subjects
             (task_id, subject, due_at, event_key, event_json, event_count)
           VALUES (${task.id}, ${fact.subject}, ${dueAt}, ${fact.key}, ${event}, 1)

@@ -85,6 +85,7 @@ import {
   clampManagedRuntimeMode,
   DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
   DEFAULT_RUN_ENDED_COOLDOWN_SECONDS,
+  MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
@@ -450,6 +451,24 @@ function EventTriggerFields({
           <p className="text-xs text-muted-foreground">
             Runs once every this many turn ends, counted across all the threads below. Leave it
             blank to run after every turn.
+          </p>
+        </Field>
+      ) : null}
+      {draft.eventKind === "run_ended" ? (
+        <Field label="At context" hint="% used" htmlFor="scheduled-task-event-context-percent">
+          <Input
+            id="scheduled-task-event-context-percent"
+            type="number"
+            nativeInput
+            min={1}
+            max={MAX_EVENT_CONTEXT_PERCENT}
+            placeholder="Off"
+            value={draft.eventContextPercent}
+            onChange={(event) => update({ eventContextPercent: event.target.value })}
+          />
+          <p className="text-xs text-muted-foreground">
+            Runs when a turn ends with the thread's context window at least this full, once until
+            usage drops below it again. Providers that don't report a window size never trigger it.
           </p>
         </Field>
       ) : null}

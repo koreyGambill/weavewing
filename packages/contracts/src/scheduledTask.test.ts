@@ -106,4 +106,13 @@ describe("ScheduledTaskAgentUpsertSchedule", () => {
     expect(decodeAgentSchedule(counted)).not.toHaveProperty("everyTurns");
     expect(decodeUpsertSchedule(counted)).toMatchObject({ everyTurns: 3 });
   });
+
+  it("offers agents no context threshold, unlike the full upsert schedule", () => {
+    const jsonSchema = (schema: Schema.Top) => JSON.stringify(Schema.toJsonSchemaDocument(schema));
+    expect(jsonSchema(ScheduledTaskAgentUpsertSchedule)).not.toContain("contextPercent");
+    const threshold = { type: "event", event: "run_ended", contextPercent: 80 };
+    expect(decodeAgentSchedule(threshold)).not.toHaveProperty("contextPercent");
+    expect(decodeUpsertSchedule(threshold)).toMatchObject({ contextPercent: 80 });
+    expect(() => decodeUpsertSchedule({ ...threshold, contextPercent: 100 })).toThrow();
+  });
 });

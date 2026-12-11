@@ -1056,3 +1056,167 @@ it.effect("only a turn-ended trigger can count turns", () =>
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+/** Records a finished run whose provider turn reported this context usage, then publishes it. */
+const endRunWithUsage = (
+  f: Fixture,
+  threadId: string,
+  ordinal: number,
+  usage: { readonly used: number; readonly max: number | null } | null,
+  providerThreadId = `provider-thread:${threadId}`,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runId = `run:${threadId}:${ordinal}`;
+    const attemptId = `attempt:${runId}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider,
+      provider_thread_id, status, requested_at, completed_at, payload_json)
+      VALUES (${runId}, ${threadId}, ${ordinal}, 'codex', ${providerThreadId}, 'completed',
+        '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z', '{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts (attempt_id, thread_id, run_id,
+      attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+      VALUES (${attemptId}, ${threadId}, ${runId}, 1, ${`node:${runId}`}, 'codex',
+        ${providerThreadId}, 'completed', '{}')`;
+    const tokenUsage =
+      usage === null
+        ? undefined
+        : {
+            usedTokens: usage.used,
+            ...(usage.max === null ? {} : { maxTokens: usage.max }),
+            updatedAt: `1970-01-01T00:00:${String(ordinal).padStart(2, "0")}.000Z`,
+          };
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, thread_id,
+      provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+      VALUES (${`provider-turn:${runId}`}, ${threadId}, ${providerThreadId}, ${`node:${runId}`},
+        ${attemptId}, ${ordinal}, 'completed', ${JSON.stringify({ tokenUsage })})`;
+    yield* f.publish(yield* runEnded(runId, threadId, `message:${runId}`, { ordinal }));
+  });
+
+const contextFires = (f: Fixture) =>
+  Ref.get(f.launches).pipe(
+    Effect.map((prompts) => prompts.filter((prompt) => prompt.includes("Context usage reached"))),
+  );
+
+it.effect("a context usage rule fires once at the threshold and again after usage drops", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:marker");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            schedule: {
+              type: "event",
+              event: "run_ended",
+              threadIds: ["thread:a"],
+              contextPercent: 80,
+              cooldownSeconds: 0,
+            },
+          }),
+        );
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            title: "Marker",
+            schedule: { type: "event", event: "run_ended", threadIds: ["thread:marker"] },
+          }),
+        );
+        let markers = 0;
+        // Turn ends are handled in order, so a queued marker turn means earlier ones were handled.
+        const settle = Effect.gen(function* () {
+          markers += 1;
+          yield* endRunWithUsage(f, "thread:marker", markers, null);
+          yield* queued("thread:marker", `run:run:thread:marker:${markers}`);
+          yield* f.tick;
+        });
+        yield* endRunWithUsage(f, "thread:a", 1, { used: 70, max: 100 });
+        yield* settle;
+        expect(yield* contextFires(f)).toHaveLength(0);
+        yield* endRunWithUsage(f, "thread:a", 2, { used: 80, max: 100 });
+        yield* settle;
+        const [fired] = yield* contextFires(f);
+        expect(fired).toContain("Context usage reached 80% of the window (threshold 80%).");
+        expect(fired).toContain("on thread thread:a.");
+        // Still above the threshold: no second fire.
+        yield* endRunWithUsage(f, "thread:a", 3, { used: 90, max: 100 });
+        yield* settle;
+        expect(yield* contextFires(f)).toHaveLength(1);
+        // Compaction drops usage below the threshold; the next crossing fires again.
+        yield* endRunWithUsage(f, "thread:a", 4, { used: 30, max: 100 });
+        yield* settle;
+        yield* endRunWithUsage(f, "thread:a", 5, { used: 85, max: 100 });
+        yield* settle;
+        const fires = yield* contextFires(f);
+        expect(fires).toHaveLength(2);
+        expect(fires[1]).toContain("Context usage reached 85%");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a context usage rule never fires when usage or the window size is unknown", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:marker");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            schedule: {
+              type: "event",
+              event: "run_ended",
+              threadIds: ["thread:a"],
+              contextPercent: 50,
+              cooldownSeconds: 0,
+            },
+          }),
+        );
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            title: "Marker",
+            schedule: { type: "event", event: "run_ended", threadIds: ["thread:marker"] },
+          }),
+        );
+        yield* endRunWithUsage(f, "thread:a", 1, null);
+        yield* endRunWithUsage(f, "thread:a", 2, { used: 900_000, max: null });
+        yield* endRunWithUsage(f, "thread:marker", 1, null);
+        yield* queued("thread:marker", "run:run:thread:marker:1");
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(1);
+        expect(yield* contextFires(f)).toHaveLength(0);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a context usage rule keeps its threshold when an older client saves it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const schedule = { type: "event", event: "run_ended", contextPercent: 80 };
+        const { task } = yield* service.upsert(yield* decode({ ...input, schedule }));
+        const resave = (next: object) =>
+          decode({ ...input, id: task.id, schedule: next }).pipe(
+            Effect.flatMap(service.upsert),
+            Effect.map((saved) => saved.task.schedule),
+          );
+        expect(yield* resave({ type: "event", event: "run_ended" })).toMatchObject({
+          contextPercent: 80,
+        });
+        expect(yield* resave({ ...schedule, contextPercent: 0 })).not.toHaveProperty(
+          "contextPercent",
+        );
+        const error = yield* service
+          .upsert(yield* decode({ ...input, schedule: { ...schedule, everyTurns: 3 } }))
+          .pipe(Effect.flip);
+        expect(error.message).toBe("A context usage trigger cannot also count turns.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

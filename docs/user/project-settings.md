@@ -152,6 +152,13 @@ counts turn ends across all the threads it watches and runs on every one that re
 the number; the count keeps through a pause and a restart, and starts over when you
 change the number. Automations shows how many turns are left, such as "In 3 turns".
 
+To run when a thread's context fills up, set **At context** to a percent, such as 80. The task
+runs when a turn ends with the thread's context window at least that full, and the prompt says
+the percentage it reached. It runs once per thread until usage drops below the percent, after
+a compaction or a new session, and then crosses it again. A thread whose provider reports no
+context window size never triggers it. It can't be combined with **Every**, and agents'
+scheduling tool does not offer it. Saving from mobile keeps the percent.
+
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. Open an existing event task there to
 edit its filters, cooldown, and coalesce time; use web or desktop to change which

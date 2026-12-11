@@ -260,10 +260,11 @@ const SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS = {
 };
 
 export const MAX_EVENT_EVERY_TURNS = 1000;
+export const MAX_EVENT_CONTEXT_PERCENT = 99;
 
 /**
- * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns`, so that tool's
- * schema stays as it was; a save without it keeps the stored setting.
+ * An event trigger as agents' scheduling tool offers it. It lacks `everyTurns` and `contextPercent`,
+ * so that tool's schema stays as it was; a save without them keeps the stored settings.
  */
 const ScheduledTaskAgentEventSchedule = Schema.Struct(ScheduledTaskEventScheduleFields).annotate(
   SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS,
@@ -276,6 +277,12 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
   ).annotate({
     description:
       "run_ended only: run on every Nth turn end, counted across all matching threads. Omitted on save: keep the stored setting. 1: every turn.",
+  }),
+  contextPercent: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_EVENT_CONTEXT_PERCENT })),
+  ).annotate({
+    description:
+      "run_ended only: run when a turn ends with the thread's context usage at or above this percent, once until usage drops below it again. Omitted on save: keep the stored setting. 0: off.",
   }),
 }).annotate(SCHEDULED_TASK_EVENT_SCHEDULE_ANNOTATIONS);
 export type ScheduledTaskEventSchedule = typeof ScheduledTaskEventSchedule.Type;
@@ -744,6 +751,9 @@ export function eventCooldownSeconds(schedule: ScheduledTaskEventSchedule): numb
 }
 
 export function scheduledTaskEventLabel(schedule: ScheduledTaskEventSchedule): string {
+  if (schedule.event === "run_ended" && (schedule.contextPercent ?? 0) > 0) {
+    return `When context reaches ${schedule.contextPercent}%`;
+  }
   if (schedule.event === "run_ended" && (schedule.everyTurns ?? 1) > 1) {
     return `Every ${schedule.everyTurns} turns`;
   }

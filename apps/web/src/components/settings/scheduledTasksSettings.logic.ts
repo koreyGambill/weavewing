@@ -8,6 +8,7 @@ import {
 } from "@weave/contracts";
 import {
   EnvironmentId,
+  MAX_EVENT_CONTEXT_PERCENT,
   MAX_EVENT_EVERY_TURNS,
   MAX_EVENT_FILTER_THREADS,
   MAX_GRANT_SUBAGENTS,
@@ -181,6 +182,8 @@ export interface DraftState {
   readonly eventCoalesceSeconds: string;
   /** Run on every this many turn ends; blank runs on every one. */
   readonly eventEveryTurns: string;
+  /** Run when a turn ends with context usage crossing this percent; blank turns it off. */
+  readonly eventContextPercent: string;
   /** Set when the automation reviews threads instead of running a turn. */
   readonly review: ReviewDraft | null;
   readonly maxRunsPerHour: string;
@@ -207,6 +210,7 @@ export const EVENT_DRAFT_DEFAULTS = {
   eventCooldownSeconds: "",
   eventCoalesceSeconds: "",
   eventEveryTurns: "",
+  eventContextPercent: "",
 } as const;
 
 function parseWhole(value: string, minimum: number, maximum: number): number | null | undefined {
@@ -260,6 +264,22 @@ export function scheduleDraftErrors(draft: DraftState) {
         title: "Invalid turn count",
         description: `Enter a whole number of turns from 1 to ${MAX_EVENT_EVERY_TURNS}, or leave it blank.`,
       });
+    if (draft.eventKind === "run_ended") {
+      const contextPercent = parseWhole(draft.eventContextPercent, 1, MAX_EVENT_CONTEXT_PERCENT);
+      if (contextPercent === null)
+        errors.push({
+          title: "Invalid context percent",
+          description: `Enter a whole percent from 1 to ${MAX_EVENT_CONTEXT_PERCENT}, or leave it blank.`,
+        });
+      else if (
+        contextPercent !== undefined &&
+        (parseWhole(draft.eventEveryTurns, 1, MAX_EVENT_EVERY_TURNS) ?? 1) > 1
+      )
+        errors.push({
+          title: "Choose one turn condition",
+          description: "A context percent can't be combined with a turn count.",
+        });
+    }
     if (draft.eventProjectIds?.length === 0)
       errors.push({
         title: "Select trigger projects",
@@ -393,9 +413,14 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
         ? { includeDescendants: true }
         : {}),
       ...timing,
-      // Blank sends 1 so a cleared count is saved; the server keeps the stored count otherwise.
+      // Blank sends 1 turn or 0 percent so a cleared setting is saved; the server keeps the stored
+      // setting otherwise.
       ...(draft.eventKind === "run_ended"
-        ? { everyTurns: parseWhole(draft.eventEveryTurns, 1, MAX_EVENT_EVERY_TURNS) ?? 1 }
+        ? {
+            everyTurns: parseWhole(draft.eventEveryTurns, 1, MAX_EVENT_EVERY_TURNS) ?? 1,
+            contextPercent:
+              parseWhole(draft.eventContextPercent, 1, MAX_EVENT_CONTEXT_PERCENT) ?? 0,
+          }
         : {}),
     };
   }
@@ -487,6 +512,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
           eventCoalesceSeconds:
             schedule.coalesceSeconds === undefined ? "" : String(schedule.coalesceSeconds),
           eventEveryTurns: schedule.everyTurns === undefined ? "" : String(schedule.everyTurns),
+          eventContextPercent:
+            schedule.contextPercent === undefined ? "" : String(schedule.contextPercent),
         }
       : EVENT_DRAFT_DEFAULTS),
     review: task.agent?.type === "review" ? reviewDraftFromAgent(task.agent) : null,

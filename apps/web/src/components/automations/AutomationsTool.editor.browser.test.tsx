@@ -214,3 +214,28 @@ it("edits and saves an automation without a Settings scope", async () => {
     ),
   );
 });
+
+it("saves a turn-ended automation that runs at a context percent", async () => {
+  setup([
+    { ...existing, schedule: { type: "event", event: "run_ended", everyTurns: 5 }, turnCount: 0 },
+  ]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+  await userEvent.fill(editor().getByRole("spinbutton", { name: /^Every/ }), "");
+  await userEvent.fill(editor().getByRole("spinbutton", { name: /^At context/ }), "80");
+  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await vi.waitFor(() =>
+    expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        environmentId,
+        input: expect.objectContaining({
+          id: existing.id,
+          schedule: expect.objectContaining({ event: "run_ended", contextPercent: 80 }),
+        }),
+      },
+      undefined,
+    ),
+  );
+});

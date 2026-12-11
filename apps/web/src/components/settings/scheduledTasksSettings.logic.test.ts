@@ -287,7 +287,7 @@ describe("event scheduled tasks", () => {
     } as const;
     const draft = taskToDraft({ ...legacyTask, schedule });
     expect(draft.scheduleMode).toBe("event");
-    expect(scheduleFromDraft(draft)).toEqual({ ...schedule, everyTurns: 1 });
+    expect(scheduleFromDraft(draft)).toEqual({ ...schedule, everyTurns: 1, contextPercent: 0 });
     expect(
       scheduleFromDraft({
         ...draft,
@@ -295,13 +295,20 @@ describe("event scheduled tasks", () => {
         eventThreadIds: [],
         eventCoalesceSeconds: "",
       }),
-    ).toEqual({ type: "event", event: "run_ended", cooldownSeconds: 600, everyTurns: 1 });
+    ).toEqual({
+      type: "event",
+      event: "run_ended",
+      cooldownSeconds: 600,
+      everyTurns: 1,
+      contextPercent: 0,
+    });
     const projectIds = [ProjectId.make("project:other"), legacyTask.projectId];
     expect(scheduleFromDraft({ ...draft, eventProjectIds: [] })).toBeNull();
     const selected = { ...schedule, projectId: projectIds[0]!, projectIds };
     expect(scheduleFromDraft(taskToDraft({ ...legacyTask, schedule: selected }))).toEqual({
       ...selected,
       everyTurns: 1,
+      contextPercent: 0,
     });
     expect(scheduleFromDraft({ ...draft, eventCoalesceSeconds: "3601" })).toBeNull();
   });
@@ -320,6 +327,23 @@ describe("event scheduled tasks", () => {
     const created = scheduleFromDraft({ ...draft, eventKind: "thread_created" });
     expect(created).not.toHaveProperty("everyTurns");
     expect(scheduleLabel(schedule)).toBe("Every 5 turns");
+  });
+
+  it("round-trips a context percent, sends 0 to clear it, and rejects it with a turn count", () => {
+    const schedule = { type: "event", event: "run_ended", contextPercent: 80 } as const;
+    const draft = taskToDraft({ ...legacyTask, schedule });
+    expect(draft.eventContextPercent).toBe("80");
+    expect(scheduleFromDraft(draft)).toMatchObject({ contextPercent: 80 });
+    expect(scheduleFromDraft({ ...draft, eventContextPercent: "" })).toMatchObject({
+      contextPercent: 0,
+    });
+    expect(scheduleFromDraft({ ...draft, eventContextPercent: "100" })).toBeNull();
+    expect(scheduleDraftErrors({ ...draft, eventEveryTurns: "3" })).toEqual([
+      expect.objectContaining({ title: "Choose one turn condition" }),
+    ]);
+    const created = scheduleFromDraft({ ...draft, eventKind: "thread_created" });
+    expect(created).not.toHaveProperty("contextPercent");
+    expect(scheduleLabel(schedule)).toBe("When context reaches 80%");
   });
 });
 
