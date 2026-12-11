@@ -3,7 +3,6 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
 import { WorkspaceTitlebar } from "./WorkspaceTitlebar";
-import { useDesktopSidebarExpanded } from "./ui/sidebar";
 import { useWorkspaceVisit } from "./reviews/WorkspaceHistoryButton";
 import * as DateTime from "effect/DateTime";
 import { ContextArchiveRow } from "./chat/ContextArchiveRow";
@@ -524,7 +523,6 @@ export default function ChatView(props: ChatViewProps) {
     inlineArchiveRunIds,
   } = props;
   const embedded = parentPanel !== undefined;
-  const desktopSidebarExpanded = useDesktopSidebarExpanded();
   const inlineSideChat = inlineSideChatDepth > 0;
   const gt = useGT();
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -3711,7 +3709,8 @@ export default function ChatView(props: ChatViewProps) {
         data-sidebar-resize-width="left"
         className={cn(
           "relative [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-          tiledWorkspace ? "bg-transparent" : "bg-background",
+          "bg-background",
+          tiledWorkspace && "wco:bg-transparent",
           isElectron
             ? cn(
                 "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -4603,7 +4602,6 @@ export default function ChatView(props: ChatViewProps) {
               headerRelationship === null &&
               isElectron &&
               isMacPlatform(navigator.platform) &&
-              desktopSidebarExpanded &&
               !embedded
                 ? {
                     title: activeThread.title,
