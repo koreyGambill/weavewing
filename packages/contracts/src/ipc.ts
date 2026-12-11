@@ -411,6 +411,12 @@ export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSche
  */
 export const SSH_RELEASE_NOT_FOUND_DIAGNOSTIC = "weave-ssh: release-not-found";
 
+/**
+ * The line an SSH launch prints when the host's desktop app is running but its server did not
+ * answer in time, usually because the host is busy. Retrying soon can succeed.
+ */
+export const SSH_DESKTOP_SERVER_UNANSWERED_DIAGNOSTIC = "weave-ssh: desktop-server-unanswered";
+
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 

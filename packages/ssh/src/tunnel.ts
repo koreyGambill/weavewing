@@ -1,6 +1,7 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+  SSH_DESKTOP_SERVER_UNANSWERED_DIAGNOSTIC,
   SSH_RELEASE_NOT_FOUND_DIAGNOSTIC,
 } from "@weave/contracts";
 import type { DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentTarget } from "@weave/contracts";
@@ -72,6 +73,9 @@ const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 240;
 const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
 const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
+// A desktop app whose live process owns the home is the only server a launch
+// could reach, so its probe waits long enough for a heavily loaded host.
+const REMOTE_DESKTOP_READY_TIMEOUT_MS = 15_000;
 // The runner's exit status when the release for its version returns 404.
 const RELEASE_NOT_FOUND_EXIT_STATUS = 44;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
@@ -629,20 +633,28 @@ managed_server_running() {
 // SSH launch started is left to the runner, which may replace it.
 const REMOTE_DESKTOP_SERVER_SCRIPT = `DESKTOP_CLI="$DEFAULT_SERVER_HOME/command/weavewing"
 [ -x "$DESKTOP_CLI" ] || DESKTOP_CLI="$DEFAULT_SERVER_HOME/bin/t3"
+DESKTOP_SERVER_UNANSWERED=0
 desktop_server_answers() {
   [ -x "$DESKTOP_CLI" ] || return 1
   DESKTOP_RUNTIME_INFO="$("$DESKTOP_CLI" __ssh-helper runtime-port "$DEFAULT_SERVER_HOME/userdata/server-runtime.json" 2>/dev/null)" || return 1
-  pid_ours "\${DESKTOP_RUNTIME_INFO%% *}" &&
-    ! managed_server_running "\${DESKTOP_RUNTIME_INFO%% *}" &&
-    "$DESKTOP_CLI" __ssh-helper wait-ready "\${DESKTOP_RUNTIME_INFO#* }" "${REMOTE_REUSE_READY_TIMEOUT_MS}" "${SSH_READY_PROBE_TIMEOUT_MS}" >/dev/null 2>&1
+  pid_ours "\${DESKTOP_RUNTIME_INFO%% *}" || return 1
+  ! managed_server_running "\${DESKTOP_RUNTIME_INFO%% *}" || return 1
+  "$DESKTOP_CLI" __ssh-helper wait-ready "\${DESKTOP_RUNTIME_INFO#* }" "${REMOTE_DESKTOP_READY_TIMEOUT_MS}" "${SSH_READY_PROBE_TIMEOUT_MS}" >/dev/null 2>&1 && return 0
+  DESKTOP_SERVER_UNANSWERED=1
+  return 1
 }
 explain_no_desktop_server() {
+  if [ "$DESKTOP_SERVER_UNANSWERED" = 1 ]; then
+    printf 'The Weavewing desktop app in %s is running but did not answer within ${REMOTE_DESKTOP_READY_TIMEOUT_MS / 1000} seconds.\\n${SSH_DESKTOP_SERVER_UNANSWERED_DIAGNOSTIC}\\n' "$DEFAULT_SERVER_HOME" >&2
+    return
+  fi
   printf 'No running Weavewing desktop app was found in %s to connect to instead. Open the app on this host and retry.\\n' "$DEFAULT_SERVER_HOME" >&2
 }
-# The client retries this line on a long backoff instead of every few seconds.
+# The client retries this line on a long backoff instead of every few seconds,
+# so a running app that is only slow does not report it.
 explain_runner_failure() {
   explain_no_desktop_server
-  if [ "$1" = @@WEAVE_RELEASE_NOT_FOUND_STATUS@@ ]; then
+  if [ "$1" = @@WEAVE_RELEASE_NOT_FOUND_STATUS@@ ] && [ "$DESKTOP_SERVER_UNANSWERED" = 0 ]; then
     printf '${SSH_RELEASE_NOT_FOUND_DIAGNOSTIC} %s\\n' @@WEAVE_ARCHIVE_VERSION@@ >&2
   fi
 }`;

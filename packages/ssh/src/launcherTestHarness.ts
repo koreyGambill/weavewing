@@ -93,6 +93,9 @@ export function runLauncher(
     readonly desktopApp?: "installed" | "running";
     // Where the app wrote that launcher: command/weavewing, or bin/t3 as older apps did.
     readonly desktopLauncher?: "command" | "legacy";
+    // The running app has published its record, but its server answers only from this time, as
+    // on a heavily loaded host.
+    readonly desktopAnswersAt?: number;
   },
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -138,7 +141,7 @@ case "\${2:-}" in
     fi
     NOW="$(cat "$HOME/clock")"
     printf 'runtime %s\\n' "$NOW" >> "$HOME/events"
-    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s' "$TEST_SERVER_PID" 4888
+    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ] || [ -n "$TEST_DESKTOP_ANSWERS_AT" ]; then printf '%s %s' "$TEST_SERVER_PID" 4888
     elif [ "$TEST_PUBLISH_AFTER_FIRST_READ" = 1 ]; then
       mkdir -p "\${2%/*}"
       printf '{}' > "$2"
@@ -153,6 +156,15 @@ case "\${2:-}" in
   [0-9]*)
     NOW="$(cat "$HOME/clock")"
     printf 'probe %s %s\\n' "$2" "$NOW" >> "$HOME/events"
+    # The desktop app's CLI keeps probing a slow app's server until its budget runs out.
+    if [ -n "$TEST_DESKTOP_ANSWERS_AT" ] && [ -n "\${TEST_DESKTOP_WAIT:-}" ] && [ "$2" = 4888 ]; then
+      if [ "$((NOW + $3))" -lt "$TEST_DESKTOP_ANSWERS_AT" ]; then
+        printf '%s' "$((NOW + $3))" > "$HOME/clock"
+        exit 1
+      fi
+      [ "$NOW" -ge "$TEST_DESKTOP_ANSWERS_AT" ] || printf '%s' "$TEST_DESKTOP_ANSWERS_AT" > "$HOME/clock"
+      exit 0
+    fi
     [ "$2" = 5999 ] || { [ "$2" = 4888 ] && { [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$HOME/.weave/userdata/server-runtime.json" ]; }; } ;;
   */desktop-update-in-progress)
     printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
@@ -236,7 +248,10 @@ fi
 case "$2" in
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
   home-owned) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
-  runtime-port | pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
+  runtime-port | pick-port) exec "$HOME/bin/test-node" - "$3" ;;
+  wait-ready)
+    case "$0" in */.weave/bin/t3 | */.weave/command/weavewing) export TEST_DESKTOP_WAIT=1 ;; esac
+    exec "$HOME/bin/test-node" - "$3" "$4" ;;
   *) exit 1 ;;
 esac
 `;
@@ -281,6 +296,8 @@ ${script}`,
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
         TEST_DESKTOP_SERVER: options.desktopApp === "running" ? "1" : "0",
+        TEST_DESKTOP_ANSWERS_AT:
+          options.desktopAnswersAt === undefined ? "" : String(options.desktopAnswersAt),
       },
     });
     if (result.error || (result.status !== 0 && !options.allowFailure))

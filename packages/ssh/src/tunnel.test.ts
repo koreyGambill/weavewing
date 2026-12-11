@@ -1746,6 +1746,42 @@ describe("SSH launch on a host running the desktop app", () => {
       }),
   );
 
+  it.effect("waits for a running app whose server answers slowly on a loaded host", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor(unpublished), {
+        archive: true,
+        archiveMissing: true,
+        desktopApp: "running",
+        desktopAnswersAt: 10_000,
+      });
+      assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
+      assert.equal(result.now, 10_000);
+      assert.notInclude(result.events, "download");
+    }),
+  );
+
+  it.effect.each([
+    ["launch", captureLauncherFor(unpublished)],
+    ["pairing", capturePairingFor(unpublished)],
+  ] as const)(
+    "reports that the running app did not answer, not that none runs, on %s",
+    ([, capture]) =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* capture, {
+          archive: true,
+          archiveMissing: true,
+          allowFailure: true,
+          desktopApp: "running",
+          desktopAnswersAt: 1_000_000,
+        });
+        assert.equal(result.status, 1);
+        assert.include(result.stderr, "is running but did not answer within 15 seconds");
+        assert.include(result.stderr, "\nweave-ssh: desktop-server-unanswered\n");
+        assert.notInclude(result.stderr, "No running Weavewing desktop app was found");
+        assert.notInclude(result.stderr, "release-not-found");
+      }),
+  );
+
   it.effect.each([
     ["is not running", { desktopApp: "installed" }],
     ["is not the app's but one an SSH launch started", { desktopApp: "installed", readyAt: 0 }],

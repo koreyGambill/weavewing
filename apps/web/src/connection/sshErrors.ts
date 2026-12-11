@@ -1,4 +1,7 @@
-import { SSH_RELEASE_NOT_FOUND_DIAGNOSTIC } from "@weave/contracts";
+import {
+  SSH_DESKTOP_SERVER_UNANSWERED_DIAGNOSTIC,
+  SSH_RELEASE_NOT_FOUND_DIAGNOSTIC,
+} from "@weave/contracts";
 
 // The remote setup script's message when it could not download this app's version.
 const MISSING_SERVER_RELEASE = /Could not download weave (\S+) from \S+/u;
@@ -20,6 +23,9 @@ export function formatDesktopSshConnectionError(error: unknown): string {
   const rawMessage = error instanceof Error ? error.message : fallback;
   const unpublished = unpublishedSshServerMessage(rawMessage);
   if (unpublished !== null) return unpublished;
+  if (rawMessage.includes(SSH_DESKTOP_SERVER_UNANSWERED_DIAGNOSTIC)) {
+    return "Weavewing is running on that computer but did not answer in time, so the computer may be busy. Retry in a moment.";
+  }
   const missingRelease = MISSING_SERVER_RELEASE.exec(rawMessage);
   if (missingRelease !== null) {
     return `That computer could not download Weavewing ${missingRelease[1]}, and no running Weavewing was found there. Open Weavewing there and retry, or connect with a link and code.`;
