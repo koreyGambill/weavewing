@@ -396,6 +396,8 @@ it("an interrupted image-only first send of a new thread says it may not have be
     .element()
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  // The tile shows while the image still compresses, and Enter then only says to send again.
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeEnabled();
   await userEvent.keyboard("{Enter}");
   await launch.called;
   expect(launch.calls).toHaveLength(1);
