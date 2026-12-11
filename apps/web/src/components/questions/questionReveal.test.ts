@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { toastManager } from "../ui/toast";
 
 import {
+  parseAnswerReveal,
   revealQuestionInChat,
   revealTaskInChat,
   servePendingQuestionReveal,
@@ -108,5 +109,19 @@ describe("revealQuestionInChat", () => {
     notFound?.();
     notFound?.();
     expect(openQuestions).toHaveBeenCalledOnce();
+  });
+});
+
+describe("parseAnswerReveal", () => {
+  it("parses page, tracked-message and answer targets", () => {
+    expect(parseAnswerReveal("page:att-1")).toEqual({ kind: "page", id: "att-1" });
+    expect(parseAnswerReveal("tracked-message:msg-1")).toEqual({ kind: "message", id: "msg-1" });
+    expect(parseAnswerReveal("answer:A2:3")).toEqual({ kind: "answer", id: "A2", n: 3 });
+  });
+
+  it("rejects page and tracked-message targets with an empty id", () => {
+    expect(parseAnswerReveal("page:")).toBeNull();
+    expect(parseAnswerReveal("tracked-message:")).toBeNull();
+    expect(parseAnswerReveal("answer:A2:")).toBeNull();
   });
 });

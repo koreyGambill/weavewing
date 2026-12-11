@@ -110,10 +110,10 @@ export function revealTaskInChat(threadKey: string, ref: string, openChecklist: 
 }
 
 export function parseAnswerReveal(target: string) {
-  if (target.startsWith("page:"))
-    return { kind: "page", id: target.slice("page:".length) } as const;
-  if (target.startsWith("tracked-message:"))
-    return { kind: "message", id: target.slice("tracked-message:".length) } as const;
+  const page = /^page:(.+)$/s.exec(target);
+  if (page) return { kind: "page", id: page[1]! } as const;
+  const message = /^tracked-message:(.+)$/s.exec(target);
+  if (message) return { kind: "message", id: message[1]! } as const;
   const answer = /^answer:(A[1-9][0-9]*):([1-9][0-9]*)$/.exec(target);
   return answer ? ({ kind: "answer", id: answer[1]!, n: Number(answer[2]) } as const) : null;
 }
