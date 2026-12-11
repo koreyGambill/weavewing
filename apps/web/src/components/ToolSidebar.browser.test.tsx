@@ -268,7 +268,9 @@ it("fills the workspace height and allows sending from the exposed composer whil
   await vi.waitFor(() => {
     const bounds = panel.element().getBoundingClientRect();
     const canvas = workspace.getBoundingClientRect();
-    expect(bounds.left).toBeLessThan(composer.getBoundingClientRect().right);
+    // The panel covers the chat column, and the composer pads itself clear of it.
+    expect(bounds.left).toBeLessThan(workspace.getBoundingClientRect().right);
+    expect(composer.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.left);
     expect(bounds.top).toBeCloseTo(canvas.top);
     expect(bounds.bottom).toBeCloseTo(canvas.bottom);
   });
