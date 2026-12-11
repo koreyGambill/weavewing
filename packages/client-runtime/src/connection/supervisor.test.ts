@@ -601,29 +601,55 @@ describe("EnvironmentSupervisor", () => {
     }),
   );
 
-  it.effect("waits out the host's Retry-After, even through retries and wakeups", () =>
-    Effect.gen(function* () {
-      const tooManyAttempts = new ConnectionTransientError({
-        reason: "too-many-attempts",
-        detail: "Too many failed attempts from this device or network. Try again in 120 seconds.",
-        retryAfterMs: 120_000,
-      });
-      const harness = yield* makeHarness({
-        prepare: (attempt) =>
-          attempt === 1 ? Effect.fail(tooManyAttempts) : Effect.succeed(PREPARED_CONNECTION),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  const tooManyAttempts = (retryAfterMs: number) =>
+    new ConnectionTransientError({
+      reason: "too-many-attempts",
+      detail: "Too many failed attempts from this device or network.",
+      retryAfterMs,
+    });
 
-      const waiting = yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
-      expect(waiting.retryAt! - (yield* Clock.currentTimeMillis)).toBe(120_000);
-      yield* supervisor.retryNow;
+  const heldOff = Effect.fn("TestConnectionHarness.heldOff")(function* (retryAfterMs: number) {
+    const harness = yield* makeHarness({
+      prepare: (attempt) =>
+        attempt === 1
+          ? Effect.fail(tooManyAttempts(retryAfterMs))
+          : Effect.succeed(PREPARED_CONNECTION),
+    });
+    const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(harness.dependencies));
+    const waiting = yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+    return { harness, supervisor, waitMs: waiting.retryAt! - (yield* Clock.currentTimeMillis) };
+  });
+
+  it.effect("waits out the host's Retry-After through wakeups, at most ten minutes", () =>
+    Effect.gen(function* () {
+      const { harness, supervisor, waitMs } = yield* heldOff(60 * 60_000);
+      expect(waitMs).toBe(10 * 60_000);
       yield* harness.wake("application-active");
-      yield* TestClock.adjust("119 seconds");
+      yield* TestClock.adjust("599 seconds");
       expect(yield* Ref.get(harness.prepareCount)).toBe(1);
 
       yield* TestClock.adjust("1 second");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("lets an explicit retry end a Retry-After wait early", () =>
+    Effect.gen(function* () {
+      const { harness, supervisor } = yield* heldOff(120_000);
+      yield* supervisor.retryNow;
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("lets a network change end a Retry-After wait early", () =>
+    Effect.gen(function* () {
+      const { harness, supervisor } = yield* heldOff(120_000);
+      yield* harness.setNetworkStatus("offline");
+      yield* harness.setNetworkStatus("online");
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       expect(yield* Ref.get(harness.prepareCount)).toBe(2);
     }).pipe(Effect.provide(TestClock.layer())),

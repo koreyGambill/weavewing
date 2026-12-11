@@ -163,6 +163,9 @@ export interface EnvironmentSupervisorOptions {
   }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
 }
 
+// A host's Retry-After is honoured up to this, so a wrong or hostile value cannot park a connection.
+const MAX_HOST_RETRY_AFTER_MS = 10 * 60_000;
+
 function retryDelayMs(
   failureCount: number,
   random: number,
@@ -1127,7 +1130,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return outcome;
   }, Effect.ensuring(keepOrClearLease));
 
-  // Before `notBeforeMs` only a disconnect ends the wait: the host asked for no sooner retry.
+  // Before `notBeforeMs` the host asked for no sooner retry, so wakeups and automatic signals
+  // wait. A user's retry, a network change or a disconnect still end the wait; the host refuses
+  // an attempt that comes too soon without extending it.
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number, notBeforeMs = 0) {
     yield* dropReplacement;
     // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - the sleep is the retry delay (false), not a timeout around the signal loop
@@ -1138,6 +1143,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const next = yield* Queue.take(signals);
           if (
             next._tag !== "DisconnectRequested" &&
+            next._tag !== "RetryRequested" &&
+            next._tag !== "NetworkChanged" &&
             (yield* Clock.currentTimeMillis) < notBeforeMs
           ) {
             continue;
@@ -1282,7 +1289,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       failureCount += 1;
       backoffFailures += 1;
       const retryAfterMs =
-        error._tag === "ConnectionTransientError" ? error.retryAfterMs : undefined;
+        error._tag === "ConnectionTransientError" && error.retryAfterMs !== undefined
+          ? Math.min(error.retryAfterMs, MAX_HOST_RETRY_AFTER_MS)
+          : undefined;
       const delayMs = Math.max(
         retryAfterMs ?? 0,
         firstLoss
