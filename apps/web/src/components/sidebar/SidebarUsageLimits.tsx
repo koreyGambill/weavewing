@@ -2,6 +2,7 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
   formatDuration,
   formatResetsIn,
+  limitsAgeNote,
   limitsNotice,
   type LimitAccount,
 } from "@weave/shared/usageLimits";
@@ -65,6 +66,10 @@ function LimitSummaryRow({
   const reading = sidebarLimitReading(account.limits);
   const stale = reading !== null && now >= reading.staleAt;
   const resets = reading ? formatResetsIn(reading.window, now) : null;
+  const failureNote =
+    account.limits.refreshFailure || account.limits.unavailable?.reason === "probeFailed"
+      ? limitsAgeNote(account.limits, now)
+      : null;
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5">
       <span className="truncate font-medium text-foreground">{limitAccountLabel(account)}</span>
@@ -82,6 +87,7 @@ function LimitSummaryRow({
               .join(" · ")
           : (limitsNotice(account.limits) ?? "No limits reported.")}
       </span>
+      {failureNote ? <span className="col-span-2 text-muted-foreground">{failureNote}</span> : null}
     </li>
   );
 }

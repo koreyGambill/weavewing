@@ -6,6 +6,7 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -21,6 +22,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  limitsAgeNote,
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
@@ -208,6 +210,34 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("limitsAgeNote", () => {
+  const at = (minutesAgo: number) =>
+    DateTime.formatIso(DateTime.makeUnsafe(now - minutesAgo * 60_000));
+  const refreshFailure = { message: "Usage service did not answer", retryAt: at(-12) };
+
+  it("shows a kept reading's age, the failure and the next check", () => {
+    expect(limitsAgeNote({ checkedAt: at(32), windows: [window], refreshFailure }, now)).toBe(
+      "As of 32m ago · Usage service did not answer · next check in 12m",
+    );
+    expect(
+      limitsAgeNote(
+        { checkedAt: at(1), windows: [{ ...window, observedAt: at(45) }, window] },
+        now,
+      ),
+    ).toBe("As of 45m ago");
+  });
+
+  it("stays quiet for a fresh reading and only names the next check without one", () => {
+    expect(limitsAgeNote({ checkedAt: at(3), windows: [window] }, now)).toBeNull();
+    expect(
+      limitsAgeNote(
+        { checkedAt: at(0), windows: [], unavailable: { reason: "probeFailed" }, refreshFailure },
+        now,
+      ),
+    ).toBe("Next check in 12m.");
+  });
 });
 
 describe("pace", () => {

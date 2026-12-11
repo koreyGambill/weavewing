@@ -9,6 +9,7 @@ import {
   type ServerProviderModel,
   type ServerProviderSlashCommand,
   type ServerProviderResetCredits,
+  type ServerProviderUsageLimits,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -333,6 +334,8 @@ export type ClaudeCapabilitiesProbe = {
   readonly usageCheckedAt?: string;
   /** Which step of the usage read failed, shown in place of the limits. */
   readonly usageError?: string;
+  /** Set when `usage` is an earlier reading because this probe could not read a fresh one. */
+  readonly usageRefreshFailure?: ServerProviderUsageLimits["refreshFailure"];
   /** Each settings source's `maxEffortLevel` caps; Claude Code clamps every higher effort. */
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
 };
@@ -579,6 +582,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus = true,
+  askUsage = includeStatus,
 ) => {
   const abort = new AbortController();
   const abortProbe = Effect.sync(() => {
@@ -632,7 +636,7 @@ const probeClaudeCapabilities = (
         const { getSettings } = q as ClaudeSettingsQuery;
         const [usageResult, settingsResult] = yield* Effect.all(
           [
-            includeStatus
+            askUsage
               ? Effect.tryPromise({
                   try: () =>
                     q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
@@ -1064,7 +1068,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       apiKeySource: capabilities.apiKeySource,
     });
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
-  const usageLimits = !capabilities.usage
+  const readLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -1079,6 +1083,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
+  const usageLimits =
+    capabilities.usageRefreshFailure && readLimits.unavailable?.reason !== "unsupported"
+      ? { ...readLimits, refreshFailure: capabilities.usageRefreshFailure }
+      : readLimits;
   const resetCredits =
     resolveResetCredits &&
     capabilities.subscriptionType &&

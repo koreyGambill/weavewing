@@ -107,6 +107,7 @@ export function applyUsageLimitsUpdate(input: {
     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(previous?.refreshFailure ? { refreshFailure: previous.refreshFailure } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
@@ -163,7 +164,7 @@ export function mergeProbedUsageLimits(input: {
     };
   }
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
-    return { limits: published, sequences };
+    return { limits: withRefreshFailure(published, probed.refreshFailure), sequences };
   }
   const nextSequences = new Map(
     (probed?.windows ?? []).map((window) => [window.id, probeSequence] as const),
@@ -177,11 +178,14 @@ export function mergeProbedUsageLimits(input: {
     return { limits: probed, sequences: nextSequences };
   }
   const newer = new Map<string, ServerProviderUsageWindow>();
+  // A probe whose read failed returns the reading it kept, which a runtime update may have overtaken.
+  const keptAt = probed.refreshFailure ? Date.parse(probed.checkedAt) : Infinity;
   for (const window of published.windows) {
     const sequence = sequences.get(window.id);
-    if (sequence !== undefined && sequence > probeSequence) {
+    const observedAt = Date.parse(window.observedAt ?? published.checkedAt);
+    if ((sequence !== undefined && sequence > probeSequence) || observedAt > keptAt) {
       newer.set(window.id, window);
-      nextSequences.set(window.id, sequence);
+      if (sequence !== undefined) nextSequences.set(window.id, sequence);
     }
   }
   if (newer.size === 0) {
@@ -200,6 +204,15 @@ export function mergeProbedUsageLimits(input: {
     limits: { ...probed, checkedAt: published.checkedAt, windows: sortWindows(windows) },
     sequences: nextSequences,
   };
+}
+
+function withRefreshFailure(
+  limits: ServerProviderUsageLimits,
+  refreshFailure: ServerProviderUsageLimits["refreshFailure"],
+): ServerProviderUsageLimits {
+  if (limits.refreshFailure === refreshFailure) return limits;
+  const { refreshFailure: _previous, ...rest } = limits;
+  return refreshFailure ? { ...rest, refreshFailure } : rest;
 }
 
 export function resolveUsageLimitsAfterProbe(input: {

@@ -14,6 +14,7 @@ import {
   type ResetCreditChoice,
   resetCreditChoices,
   formatResetsIn,
+  limitsAgeNote,
   limitsNotice,
   paceOf,
   paceRemainingPercent,
@@ -175,6 +176,7 @@ export function AccountLimits(props: {
   const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
   if (!limits) return null;
   const notice = limitsNotice(limits);
+  const ageNote = limitsAgeNote(limits, now);
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
@@ -207,6 +209,7 @@ export function AccountLimits(props: {
           ))}
         </View>
       )}
+      {ageNote ? <Text className="text-xs text-foreground-muted">{ageNote}</Text> : null}
       {externalUsage ? (
         <Pressable
           accessibilityRole="link"

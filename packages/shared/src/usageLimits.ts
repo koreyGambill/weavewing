@@ -734,6 +734,36 @@ export function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
+/** Limits younger than this read as current, so they show no age. */
+const FRESH_LIMITS_MS = 10 * MINUTE;
+
+/**
+ * How old shown limits are once they are not fresh, with why the server could not refresh them and
+ * when it asks again; for limits it has never read, only when it asks again.
+ */
+export function limitsAgeNote(limits: ServerProviderUsageLimits, now: number): string | null {
+  const failure = limits.refreshFailure;
+  const retryAt = Date.parse(failure?.retryAt ?? "");
+  const nextCheck =
+    Number.isFinite(retryAt) && retryAt > now
+      ? `next check in ${formatDuration(retryAt - now)}`
+      : null;
+  if (limitsNotice(limits) !== null) {
+    return limits.unavailable?.reason === "probeFailed" && nextCheck
+      ? `Next check in ${formatDuration(retryAt - now)}.`
+      : null;
+  }
+  const observations = limits.windows
+    .map((window) => Date.parse(window.observedAt ?? limits.checkedAt))
+    .filter(Number.isFinite);
+  if (observations.length === 0) return null;
+  const age = Math.max(0, now - Math.min(...observations));
+  if (!failure && age < FRESH_LIMITS_MS) return null;
+  return [`As of ${formatDuration(age)} ago`, failure?.message, nextCheck]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** Select the subscription window and its observation. Older reports use the snapshot time. */
 function subscriptionLimitReading(limits: ServerProviderUsageLimits) {
   if (limitsNotice(limits) !== null) return null;

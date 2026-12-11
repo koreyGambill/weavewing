@@ -59,6 +59,7 @@ import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
+import * as ClaudeUsageReadings from "./provider/claudeUsageReadings.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
 import * as ProviderLatestVersions from "@weave/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
@@ -749,6 +750,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       layerProviderEventLoggers.pipe(Layer.provide(layerServerSettings)),
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
+      ClaudeUsageReadings.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
     ),

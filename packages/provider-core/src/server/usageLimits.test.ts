@@ -140,6 +140,34 @@ it("preserves the observation of each window across a probe and a live update", 
   ).toBe(probed);
 });
 
+it("keeps live windows newer than a kept reading and carries the failed read's retry", () => {
+  const keptAt = "2026-09-03T11:00:00.000Z";
+  const refreshFailure = { message: "Usage service did not answer", retryAt: checkedAt };
+  const live = { checkedAt, windows: [{ ...weekly, usedPercent: 35 }] };
+  const kept = { checkedAt: keptAt, windows: [session, weekly], refreshFailure };
+  const input = { published: live, probed: kept, sequences: new Map(), probeSequence: 5 };
+  expect(mergeProbedUsageLimits(input).limits).toEqual({
+    ...kept,
+    checkedAt,
+    windows: [
+      { ...session, observedAt: keptAt },
+      { ...weekly, usedPercent: 35 },
+    ],
+  });
+
+  const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
+  expect(
+    mergeProbedUsageLimits({ ...input, published, probed: { ...failed, refreshFailure } }).limits,
+  ).toEqual({ ...published, refreshFailure });
+  expect(
+    applyUsageLimitsUpdate({
+      previous: { ...published, refreshFailure },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    })?.refreshFailure,
+  ).toEqual(refreshFailure);
+});
+
 describe("resolveUsageLimitsAfterProbe", () => {
   it("uses read order for windows while taking metadata from the successful probe", () => {
     const live = {

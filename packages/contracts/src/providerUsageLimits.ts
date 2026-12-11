@@ -67,6 +67,14 @@ export const ServerProviderUsageLimits = Schema.Struct({
       message: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
+  /** The latest read failed, so any windows are the last successful reading as of their own times. */
+  refreshFailure: Schema.optional(
+    Schema.Struct({
+      message: Schema.optional(TrimmedNonEmptyString),
+      /** The server asks the provider again no sooner than this. */
+      retryAt: Schema.optional(IsoDateTime),
+    }),
+  ),
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 

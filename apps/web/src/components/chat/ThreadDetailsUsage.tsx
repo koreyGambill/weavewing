@@ -9,6 +9,7 @@ import {
   collectProviderUsageLimits,
   formatDuration,
   type LimitPace,
+  limitsAgeNote,
   limitsNotice,
   paceOf,
   remainingPercent,
@@ -61,6 +62,7 @@ export function ThreadDetailsUsage({
     providers.find((provider) => provider.instanceId === providerInstanceId)?.usageLimits;
   if (!limits) return null;
   const notice = limitsNotice(limits);
+  const ageNote = limitsAgeNote(limits, now);
 
   return (
     <ThreadDetailsSection
@@ -80,6 +82,7 @@ export function ThreadDetailsUsage({
         ) : (
           limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />)
         )}
+        {ageNote ? <p className="col-span-3 text-muted-foreground">{ageNote}</p> : null}
       </div>
     </ThreadDetailsSection>
   );

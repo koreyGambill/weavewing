@@ -34,6 +34,7 @@ import {
   makeClaudeScopedLimitNames,
 } from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
+import * as ClaudeUsageReadings from "../claudeUsageReadings.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
@@ -245,45 +246,52 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
+    const usageReadings = yield* ClaudeUsageReadings.ClaudeUsageReadings;
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
-          Effect.flatMap((capabilities) =>
-            readOrganizationId.pipe(
-              Effect.map((workspaceId) => ({
-                _tag: "fresh" as const,
-                capabilities:
-                  workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-              })),
-            ),
-          ),
-          Effect.tap(({ capabilities }) =>
-            Ref.set(lastGoodCapabilities, capabilities).pipe(
-              Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
-            ),
-          ),
-          Effect.ensuring(modelRoutes.settle),
-          Effect.catch((error) =>
-            Ref.getAndSet(lastGoodCapabilities, undefined).pipe(
-              Effect.flatMap((capabilities) =>
-                capabilities === undefined
-                  ? Effect.fail(error)
-                  : readOrganizationId.pipe(
-                      Effect.flatMap((workspaceId) =>
-                        workspaceId === capabilities.workspaceId
-                          ? Effect.succeed({
-                              _tag: "fallback" as const,
-                              capabilities: withoutUsage(capabilities),
-                            })
-                          : Effect.fail(error),
-                      ),
-                    ),
+        usageReadings
+          .probe(configDir, (askUsage) =>
+            probeClaudeCapabilities(effectiveConfig, processEnv, stateDir, true, askUsage),
+          )
+          .pipe(
+            Effect.flatMap((capabilities) =>
+              readOrganizationId.pipe(
+                Effect.map((workspaceId) => ({
+                  _tag: "fresh" as const,
+                  capabilities:
+                    workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
+                })),
               ),
             ),
+            Effect.tap(({ capabilities }) =>
+              Ref.set(lastGoodCapabilities, capabilities).pipe(
+                Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
+              ),
+            ),
+            Effect.ensuring(modelRoutes.settle),
+            Effect.catch((error) =>
+              Ref.getAndSet(lastGoodCapabilities, undefined).pipe(
+                Effect.flatMap((capabilities) =>
+                  capabilities === undefined
+                    ? Effect.fail(error)
+                    : readOrganizationId.pipe(
+                        Effect.flatMap((workspaceId) =>
+                          workspaceId === capabilities.workspaceId
+                            ? usageReadings.fill(configDir, withoutUsage(capabilities)).pipe(
+                                Effect.map((filled) => ({
+                                  _tag: "fallback" as const,
+                                  capabilities: filled,
+                                })),
+                              )
+                            : Effect.fail(error),
+                        ),
+                      ),
+                ),
+              ),
+            ),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
           ),
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        ),
       {
         capacity: 1,
         timeToLive: (exit) => {
