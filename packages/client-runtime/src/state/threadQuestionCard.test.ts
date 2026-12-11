@@ -1,10 +1,12 @@
-import type { ThreadQuestion } from "@weave/contracts";
+import { threadQuestionSnoozeTurnsLeft, type ThreadQuestion } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   closedQuestionOutcome,
   closedQuestionShownAnswer,
   replacedQuestionNote,
+  threadQuestionSnoozeLabel,
   withCarriedNote,
 } from "./threadQuestionCard.ts";
 
@@ -140,5 +142,34 @@ describe("replacedQuestionNote", () => {
   it("puts the carried note after the card's own, or alone", () => {
     expect(withCarriedNote("", "why")).toBe("why");
     expect(withCarriedNote("mine \n", "why")).toBe("mine\n\nwhy");
+  });
+});
+
+describe("threadQuestionSnoozeLabel", () => {
+  it("counts down a turns snooze by the turns completed since it was set", () => {
+    const snooze = {
+      wake: { until: "turns" as const, turns: 5 },
+      since: "2026-12-01T12:00:00.000Z",
+    };
+    const run = (status: string, completedAt: string | null) => ({
+      status,
+      completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
+    });
+    const runs = [
+      run("completed", "2026-12-01T11:00:00.000Z"),
+      run("completed", "2026-12-01T12:05:00.000Z"),
+      run("failed", "2026-12-01T12:06:00.000Z"),
+      run("completed", "2026-12-01T12:10:00.000Z"),
+      run("running", null),
+    ];
+    const label = (turnsLeft: number | null) => threadQuestionSnoozeLabel(snooze.wake, turnsLeft);
+    expect(label(threadQuestionSnoozeTurnsLeft(snooze, runs))).toBe("Snoozed for 5 turns · 3 left");
+    expect(label(null)).toBe("Snoozed for 5 turns");
+    expect(
+      threadQuestionSnoozeTurnsLeft({ ...snooze, wake: { until: "turns", turns: 1 } }, runs),
+    ).toBe(0);
+    expect(threadQuestionSnoozeTurnsLeft({ ...snooze, wake: { until: "needed" } }, runs)).toBe(
+      null,
+    );
   });
 });

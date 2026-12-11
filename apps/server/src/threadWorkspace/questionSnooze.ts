@@ -1,10 +1,10 @@
-import type {
-  OrchestrationV2Run,
-  ThreadQuestion,
-  ThreadQuestionSnooze,
-  ThreadQuestionUpdateInput,
+import {
+  threadQuestionSnoozeTurnsLeft,
+  type OrchestrationV2Run,
+  type ThreadQuestion,
+  type ThreadQuestionSnooze,
+  type ThreadQuestionUpdateInput,
 } from "@weave/contracts";
-import * as DateTime from "effect/DateTime";
 
 /** The stored snooze for a user's deferral, timed from `now`; a blank note is dropped. */
 export const snoozeOf = (
@@ -55,15 +55,8 @@ export const dueSnoozedQuestionIds = (
     const { wake } = snooze;
     if (wake.until === "time") {
       if (Date.parse(wake.at) <= nowMs) due.add(question.id);
-    } else if (wake.until === "turns") {
-      const since = Date.parse(snooze.since);
-      const completed = runs.filter(
-        (run) =>
-          run.status === "completed" &&
-          run.completedAt !== null &&
-          DateTime.toEpochMillis(run.completedAt) > since,
-      ).length;
-      if (completed >= wake.turns) due.add(question.id);
+    } else if (threadQuestionSnoozeTurnsLeft(snooze, runs) === 0) {
+      due.add(question.id);
     }
   }
   return due;

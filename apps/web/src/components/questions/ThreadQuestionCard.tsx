@@ -33,6 +33,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionDraftNotSaved } from "./QuestionDraftNotSaved";
 import { QuestionNoteBox } from "./QuestionNoteBox";
+import { useThreadQuestionSnoozeTurnsLeft } from "../../state/entities";
 import { QuestionNoteField } from "./QuestionNoteField";
 import { QuestionOptions } from "./QuestionOptions";
 import { QuestionSentNotes } from "./QuestionSentNotes";
@@ -181,6 +182,8 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   const answerInComposer = useQuestionsInComposer(threadRef).get(question.id) === "answer";
   const discussing = useWaitingItemsInComposer(threadRef, "question").has(question.id);
   const editedFromComposer = useQuestionEditedFromComposer(threadRef, question.id);
+  const snooze = question.state === "deferred" ? question.snooze : undefined;
+  const snoozeTurnsLeft = useThreadQuestionSnoozeTurnsLeft(threadRef, snooze);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [descriptionsCollapsed, setDescriptionsCollapsed] = useState(false);
@@ -541,7 +544,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
               {agentWithdrew ? null : question.state === "deferred" ? (
                 <>
                   <span className="text-xs text-muted-foreground">
-                    {threadQuestionSnoozeLabel(question.snooze?.wake)}
+                    {threadQuestionSnoozeLabel(snooze?.wake, snoozeTurnsLeft)}
                   </span>
                   <HelpButton
                     help={editable ? HELP.reopen : HELP.sent}
@@ -606,6 +609,9 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           }
         />
       )}
+      {snooze?.note ? (
+        <p className="text-xs whitespace-pre-wrap text-muted-foreground">{snooze.note}</p>
+      ) : null}
       {!closed && noteImages.length > 0 ? (
         <ul aria-label={`Images for ${question.id}`} className="flex flex-wrap gap-1.5">
           {noteImages.map(({ image, number, marker }) => (

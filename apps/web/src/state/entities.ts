@@ -18,7 +18,12 @@ import {
   parseThreadKey,
   threadKey,
 } from "@weave/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@weave/contracts";
+import {
+  threadQuestionSnoozeTurnsLeft,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+  type ThreadQuestionSnooze,
+} from "@weave/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -300,6 +305,20 @@ export function useThreadWaitingQuestionIds(ref: ScopedThreadRef | null): string
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
     (shell) => waitingQuestionIds(shell?.waiting).join(","),
+  );
+}
+
+/** How many more turns a question's turns snooze waits for, or null when unknown or not one. */
+export function useThreadQuestionSnoozeTurnsLeft(
+  ref: ScopedThreadRef | null,
+  snooze: ThreadQuestionSnooze | undefined,
+): number | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+    (thread) =>
+      thread === null || snooze === undefined
+        ? null
+        : threadQuestionSnoozeTurnsLeft(snooze, thread.projection.runs),
   );
 }
 

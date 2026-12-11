@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ArtifactQuestion, ArtifactAnswer } from "./artifactQuestions.ts";
@@ -186,6 +187,27 @@ export const ThreadQuestionSnooze = Schema.Struct({
   since: IsoDateTime,
 });
 export type ThreadQuestionSnooze = typeof ThreadQuestionSnooze.Type;
+/**
+ * How many more of the thread's turns a turns snooze waits for: its count less the turns completed
+ * after it was set, never below zero. Null for any other snooze.
+ */
+export const threadQuestionSnoozeTurnsLeft = (
+  snooze: ThreadQuestionSnooze,
+  runs: ReadonlyArray<{
+    readonly status: string;
+    readonly completedAt: DateTime.Utc | null;
+  }>,
+): number | null => {
+  if (snooze.wake.until !== "turns") return null;
+  const since = Date.parse(snooze.since);
+  const completed = runs.filter(
+    (run) =>
+      run.status === "completed" &&
+      run.completedAt !== null &&
+      DateTime.toEpochMillis(run.completedAt) > since,
+  ).length;
+  return Math.max(0, snooze.wake.turns - completed);
+};
 export const ThreadQuestion = Schema.Struct({
   ...ArtifactQuestion.fields,
   kind: Schema.optional(ThreadQuestionKind),

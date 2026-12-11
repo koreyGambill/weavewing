@@ -788,14 +788,18 @@ it("snoozes an open question at once with each Snooze menu entry and the agent n
   expect(needed).toEqual({ wake: { until: "needed" }, note: "After the release" });
 });
 
-it("says how a snoozed question comes back, beside Reopen", async () => {
+it("says how a snoozed question comes back, beside Reopen, with the user's note", async () => {
   const snoozed: ThreadQuestion = {
     ...answered,
     state: "deferred",
     closedAt: null,
     answer: null,
     answeredBy: null,
-    snooze: { wake: { until: "turns", turns: 5 }, since: "2026-11-24T12:00:00.000Z" },
+    snooze: {
+      wake: { until: "turns", turns: 5 },
+      note: "Ask again once the release is out",
+      since: "2026-11-24T12:00:00.000Z",
+    },
   };
   // router: false because the card never navigates.
   await using screen = await render(
@@ -803,6 +807,7 @@ it("says how a snoozed question comes back, beside Reopen", async () => {
     { router: false },
   );
   await expect.element(screen.getByText("Snoozed for 5 turns")).toBeVisible();
+  await expect.element(screen.getByText("Ask again once the release is out")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Snooze" })).not.toBeInTheDocument();
 });

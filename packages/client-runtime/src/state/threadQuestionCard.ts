@@ -111,11 +111,13 @@ export function withCarriedNote(currentNote: string, carried: string): string {
 }
 
 /**
- * How a snoozed question comes back, for its card and the Waiting list: "Snoozed for 5 turns".
- * A deferred question with no snooze waits for the user, as one snoozed until reopened does.
+ * How a snoozed question comes back, for its card and the Waiting list: "Snoozed for 5 turns",
+ * with "· 3 left" when `turnsLeft` is known. A deferred question with no snooze waits for the
+ * user, as one snoozed until reopened does.
  */
 export function threadQuestionSnoozeLabel(
   wake: ThreadQuestionSnoozeWake | undefined,
+  turnsLeft: number | null = null,
   formatTime: (epochMs: number) => string = (epochMs) =>
     new Intl.DateTimeFormat(undefined, {
       weekday: "short",
@@ -125,7 +127,9 @@ export function threadQuestionSnoozeLabel(
 ): string {
   switch (wake?.until) {
     case "turns":
-      return `Snoozed for ${wake.turns} ${wake.turns === 1 ? "turn" : "turns"}`;
+      return `Snoozed for ${wake.turns} ${wake.turns === 1 ? "turn" : "turns"}${
+        turnsLeft === null ? "" : ` · ${turnsLeft} left`
+      }`;
     case "time":
       return `Snoozed until ${formatTime(Date.parse(wake.at))}`;
     case "needed":
