@@ -149,6 +149,16 @@ describe("ClaudeUsageReadings", () => {
         const readings = yield* ClaudeUsageReadings.ClaudeUsageReadings;
         const asks = yield* Ref.make(0);
         yield* readings.probe(KEY, probeAnswering(asks, fullUsage(40)));
+
+        // Inside the minimum interval, another login in the same directory must not get the cached limits.
+        const throttledOther = yield* readings.probe(KEY, (askUsage) =>
+          probeAnswering(
+            asks,
+            fullUsage(90),
+          )(askUsage).pipe(Effect.map((probe) => ({ ...probe, email: "other@example.com" }))),
+        );
+        assert.isUndefined(throttledOther.usage);
+
         yield* TestClock.adjust("6 minutes");
         const other = yield* readings.probe(KEY, (askUsage) =>
           probeAnswering(
@@ -157,6 +167,103 @@ describe("ClaudeUsageReadings", () => {
           )(askUsage).pipe(Effect.map((probe) => ({ ...probe, email: "other@example.com" }))),
         );
         assert.deepStrictEqual(other.usage, refusedUsage);
+      }).pipe(Effect.provide(readingsAt(stateDir))),
+    ),
+  );
+
+  it.effect("persists hashed keys and account identifiers and ignores corrupt files", () =>
+    withTempStateDir((baseDir) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+          Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+        );
+        const filePath = `${stateDir}/claude-usage-readings.json`;
+        yield* fileSystem.makeDirectory(stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(filePath, "{not valid json");
+
+        const asks = yield* Ref.make(0);
+        yield* Effect.flatMap(ClaudeUsageReadings.ClaudeUsageReadings, (readings) =>
+          readings.probe(KEY, probeAnswering(asks, fullUsage(40))),
+        ).pipe(Effect.provide(readingsAt(baseDir)));
+        assert.strictEqual(yield* Ref.get(asks), 1);
+
+        const raw = yield* fileSystem.readFileString(filePath);
+        assert.isFalse(raw.includes("user@example.com"));
+        assert.isFalse(raw.includes(KEY));
+        const parsed = JSON.parse(raw) as Record<string, { reading?: { account?: string } }>;
+        const [storageKey, entry] = Object.entries(parsed)[0] ?? [];
+        assert.match(storageKey ?? "", /^[0-9a-f]{64}$/);
+        assert.match(entry?.reading?.account ?? "", /^[0-9a-f]{64}$/);
+      }),
+    ),
+  );
+
+  it.effect("backs off exponentially up to 30 minutes and resets after a successful read", () =>
+    withTempStateDir((stateDir) =>
+      Effect.gen(function* () {
+        const readings = yield* ClaudeUsageReadings.ClaudeUsageReadings;
+        const asks = yield* Ref.make(0);
+        const failAndMeasure = Effect.gen(function* () {
+          const startedAt = Date.parse(yield* nowIso);
+          const result = yield* readings.probe(KEY, probeAnswering(asks, refusedUsage));
+          const retryAt = Date.parse(result.usageRefreshFailure?.retryAt ?? "");
+          return retryAt - startedAt;
+        });
+
+        const firstDelay = yield* failAndMeasure;
+        assert.isAtLeast(firstDelay, 5 * 60_000);
+        assert.isAtMost(firstDelay, 10 * 60_000);
+
+        yield* TestClock.adjust("10 minutes");
+        const secondDelay = yield* failAndMeasure;
+        assert.isAtLeast(secondDelay, 10 * 60_000);
+        assert.isAtMost(secondDelay, 20 * 60_000);
+
+        yield* TestClock.adjust("20 minutes");
+        const thirdDelay = yield* failAndMeasure;
+        assert.isAtLeast(thirdDelay, 15 * 60_000);
+        assert.isAtMost(thirdDelay, 30 * 60_000);
+
+        yield* TestClock.adjust("30 minutes");
+        const fourthDelay = yield* failAndMeasure;
+        assert.isAtLeast(fourthDelay, 15 * 60_000);
+        assert.isAtMost(fourthDelay, 30 * 60_000);
+
+        // Recovery resets backoff so a later failure starts at 5-10 minutes again.
+        yield* TestClock.adjust("30 minutes");
+        const recovered = yield* readings.probe(KEY, probeAnswering(asks, fullUsage(35)));
+        assert.isUndefined(recovered.usageRefreshFailure);
+
+        yield* TestClock.adjust("5 minutes");
+        const resetDelay = yield* failAndMeasure;
+        assert.isAtLeast(resetDelay, 5 * 60_000);
+        assert.isAtMost(resetDelay, 10 * 60_000);
+      }).pipe(Effect.provide(readingsAt(stateDir))),
+    ),
+  );
+
+  it.effect("releases the in-flight slot when a probe crashes or is interrupted", () =>
+    withTempStateDir((stateDir) =>
+      Effect.gen(function* () {
+        const readings = yield* ClaudeUsageReadings.ClaudeUsageReadings;
+        const asks = yield* Ref.make(0);
+
+        const failed = yield* readings
+          .probe(KEY, () => Effect.fail("probe crashed"))
+          .pipe(Effect.result);
+        assert.strictEqual(failed._tag, "Failure");
+
+        const started = yield* Deferred.make<void>();
+        const fiber = yield* readings
+          .probe(KEY, () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(fiber);
+
+        const next = yield* readings.probe(KEY, probeAnswering(asks, fullUsage(25)));
+        assert.strictEqual(yield* Ref.get(asks), 1);
+        assert.deepStrictEqual(next.usage, fullUsage(25));
       }).pipe(Effect.provide(readingsAt(stateDir))),
     ),
   );

@@ -14,6 +14,7 @@ import {
   type ResetCreditChoice,
   resetCreditChoices,
   formatResetsIn,
+  hasVisibleUsageWindows,
   limitsAgeNote,
   limitsNotice,
   paceOf,
@@ -175,6 +176,7 @@ export function AccountLimits(props: {
   const providerColor = useBarColor(props.driver);
   const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
   if (!limits) return null;
+  const showWindows = hasVisibleUsageWindows(limits);
   const notice = limitsNotice(limits);
   const ageNote = limitsAgeNote(limits, now);
   const externalUsage = limits.externalUsage;
@@ -200,15 +202,15 @@ export function AccountLimits(props: {
         </View>
         {props.trailing}
       </View>
-      {notice ? (
-        <Text className="text-sm text-foreground-muted">{notice}</Text>
-      ) : (
+      {showWindows ? (
         <View className="gap-3">
           {limits.windows.map((window) => (
             <WindowRow key={window.id} window={window} color={color} now={now} />
           ))}
         </View>
-      )}
+      ) : notice ? (
+        <Text className="text-sm text-foreground-muted">{notice}</Text>
+      ) : null}
       {ageNote ? <Text className="text-xs text-foreground-muted">{ageNote}</Text> : null}
       {externalUsage ? (
         <Pressable

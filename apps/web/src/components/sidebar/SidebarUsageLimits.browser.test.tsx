@@ -207,3 +207,48 @@ it("opens the Usage panel on click and on Enter", async () => {
   await userEvent.keyboard("{Enter}");
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "usage" });
 });
+
+it("shows live turn windows alongside the probe failure warning note", async () => {
+  setup();
+  using _timers = fakeTimers();
+  vi.setSystemTime(now);
+  const livePresentations: LimitPresentations = new Map([
+    [
+      EnvironmentId.make("fixture"),
+      {
+        entry: { target: { label: "Fixture" } },
+        serverConfig: {
+          providers: [
+            provider("claudeAgent", "Claude", {
+              checkedAt,
+              windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 20 }],
+              unavailable: {
+                reason: "probeFailed",
+                message: "Claude returned no limit values.",
+              },
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <RegistryProvider
+      initialValues={[[environmentPresentations.presentationsWithProvidersAtom, livePresentations]]}
+    >
+      <TooltipProvider>
+        <SidebarUsageLimits />
+      </TooltipProvider>
+    </RegistryProvider>,
+  );
+
+  const chart = screen.getByRole("button", {
+    name: "Usage limits: Claude Weekly 20% used. Open Usage",
+  });
+  await expect.element(chart).toBeVisible();
+  expect(bars(screen.container).map((bar) => bar.dataset.limitBar)).toEqual(["ok"]);
+  await userEvent.hover(chart);
+  vi.advanceTimersByTime(1_000);
+  await expect.element(page.getByText("20% used")).toBeVisible();
+  await expect.element(page.getByText(/Claude returned no limit values\./)).toBeVisible();
+});

@@ -163,8 +163,16 @@ export function mergeProbedUsageLimits(input: {
       sequences,
     };
   }
-  if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
-    return { limits: withRefreshFailure(published, probed.refreshFailure), sequences };
+  if (
+    probed?.unavailable?.reason === "probeFailed" &&
+    published &&
+    published.unavailable?.reason !== "unsupported" &&
+    (!published.unavailable || published.windows.length > 0)
+  ) {
+    const kept = published.unavailable
+      ? { ...published, unavailable: probed.unavailable }
+      : published;
+    return { limits: withRefreshFailure(kept, probed.refreshFailure), sequences };
   }
   const nextSequences = new Map(
     (probed?.windows ?? []).map((window) => [window.id, probeSequence] as const),

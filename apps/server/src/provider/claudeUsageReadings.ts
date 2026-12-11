@@ -3,6 +3,7 @@
  * login directory serves every instance on this server, at most every few minutes and with backoff
  * after failures, and the last good reading survives failures and restarts.
  */
+import * as NodeCrypto from "node:crypto";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -40,13 +41,18 @@ const Reading = Schema.Struct({
 });
 const Entry = Schema.Struct({
   reading: Schema.optional(Reading),
-  failures: Schema.Number,
+  failures: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   retryAt: Schema.Number,
 });
 type Entry = typeof Entry.Type;
 const decodeEntries = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Entry)),
 );
+
+interface ReadingsState {
+  readonly entries: ReadonlyMap<string, Entry>;
+  readonly asking: ReadonlySet<string>;
+}
 
 export class ClaudeUsageReadings extends Context.Reference<{
   /**
@@ -74,7 +80,14 @@ export class ClaudeUsageReadings extends Context.Reference<{
 const isComplete = (usage: ClaudeUsage | undefined): usage is ClaudeUsage =>
   usage !== undefined && !isIncompleteClaudeUsageResponse(usage);
 
-const accountOf = (capabilities: ClaudeCapabilitiesProbe) => capabilities.email?.toLowerCase();
+const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
+const storageKeyOf = (key: string) => sha256(`claude-config-dir\0${key}`);
+
+const accountOf = (capabilities: ClaudeCapabilitiesProbe) => {
+  const email = capabilities.email?.trim().toLowerCase();
+  return email ? sha256(`claude-account\0${email}`) : undefined;
+};
 
 /** Equal jitter keeps every retry at least half the ceiling away. */
 function backoffMs(failures: number, random: number): number {
@@ -93,15 +106,15 @@ const make = Effect.gen(function* () {
     Effect.map(decodeEntries),
     Effect.orElseSucceed(() => Option.none()),
   );
-  const entries = yield* Ref.make<ReadonlyMap<string, Entry>>(
-    new Map(Option.isSome(stored) ? Object.entries(stored.value) : []),
-  );
-  const asking = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const state = yield* Ref.make<ReadingsState>({
+    entries: new Map(Option.isSome(stored) ? Object.entries(stored.value) : []),
+    asking: new Set(),
+  });
 
-  const persist = Effect.flatMap(Ref.get(entries), (current) =>
+  const persist = Effect.flatMap(Ref.get(state), ({ entries }) =>
     writeFileStringAtomically({
       filePath,
-      contents: JSON.stringify(Object.fromEntries(current)),
+      contents: JSON.stringify(Object.fromEntries(entries)),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -109,30 +122,36 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const claim = Effect.fn("ClaudeUsageReadings.claim")(function* (key: string) {
+  // Check retryAt and claim the in-flight slot together so concurrent probes cannot both ask.
+  const claim = Effect.fn("ClaudeUsageReadings.claim")(function* (storageKey: string) {
     const now = yield* Clock.currentTimeMillis;
-    const due = ((yield* Ref.get(entries)).get(key)?.retryAt ?? 0) <= now;
-    return yield* Ref.modify(asking, (keys) =>
-      due && !keys.has(key) ? [true, new Set([...keys, key])] : [false, keys],
-    );
+    return yield* Ref.modify(state, (current) => {
+      const due = (current.entries.get(storageKey)?.retryAt ?? 0) <= now;
+      if (!due || current.asking.has(storageKey)) return [false, current];
+      return [true, { ...current, asking: new Set([...current.asking, storageKey]) }];
+    });
   });
-  const release = (key: string) =>
-    Ref.update(asking, (keys) => new Set([...keys].filter((asked) => asked !== key)));
+  const release = (storageKey: string) =>
+    Ref.update(state, (current) => ({
+      ...current,
+      asking: new Set([...current.asking].filter((asked) => asked !== storageKey)),
+    }));
 
   const settle = Effect.fn("ClaudeUsageReadings.settle")(function* (
-    key: string,
+    storageKey: string,
     capabilities: ClaudeCapabilitiesProbe,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const previous = (yield* Ref.get(entries)).get(key);
+    const previous = (yield* Ref.get(state)).entries.get(storageKey);
     let next: Entry;
     if (isComplete(capabilities.usage)) {
       const checkedAt = capabilities.usageCheckedAt ?? DateTime.formatIso(DateTime.makeUnsafe(now));
+      const checkedAtMs = Date.parse(checkedAt);
       const account = accountOf(capabilities);
       next = {
         reading: { checkedAt, usage: capabilities.usage, ...(account ? { account } : {}) },
         failures: 0,
-        retryAt: Date.parse(checkedAt) + MIN_READ_INTERVAL_MS,
+        retryAt: (Number.isFinite(checkedAtMs) ? checkedAtMs : now) + MIN_READ_INTERVAL_MS,
       };
     } else {
       const failures = (previous?.failures ?? 0) + 1;
@@ -146,24 +165,28 @@ const make = Effect.gen(function* () {
         retryInMs: next.retryAt - now,
       });
     }
-    yield* Ref.update(entries, (current) => new Map([...current, [key, next]]));
+    yield* Ref.update(state, (current) => ({
+      ...current,
+      entries: new Map([...current.entries, [storageKey, next]]),
+    }));
     yield* persist;
   });
 
-  const fill = Effect.fn("ClaudeUsageReadings.fill")(function* (
-    key: string,
+  const fillByStorageKey = Effect.fn("ClaudeUsageReadings.fill")(function* (
+    storageKey: string,
     capabilities: ClaudeCapabilitiesProbe,
   ) {
     if (isComplete(capabilities.usage)) return capabilities;
-    const entry = (yield* Ref.get(entries)).get(key);
+    const entry = (yield* Ref.get(state)).entries.get(storageKey);
     if (entry === undefined) return capabilities;
     // Between successful reads the reading is current, so only a failed read earns the note.
+    const retryAt = Option.map(DateTime.make(entry.retryAt), DateTime.formatIso);
     const failure =
       entry.failures > 0
         ? {
             usageRefreshFailure: {
               message: FAILED_READ_MESSAGE,
-              retryAt: DateTime.formatIso(DateTime.makeUnsafe(entry.retryAt)),
+              ...(Option.isSome(retryAt) ? { retryAt: retryAt.value } : {}),
             },
           }
         : {};
@@ -181,20 +204,30 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const fill = (key: string, capabilities: ClaudeCapabilitiesProbe) =>
+    fillByStorageKey(storageKeyOf(key), capabilities);
+
   const probe = Effect.fn("ClaudeUsageReadings.probe")(function* <E, R>(
     key: string,
     run: (askUsage: boolean) => Effect.Effect<ClaudeCapabilitiesProbe, E, R>,
   ) {
-    const askUsage = yield* claim(key);
-    if (!askUsage) return yield* fill(key, yield* run(false));
-    const capabilities = yield* run(true).pipe(
-      Effect.onExit((exit) =>
-        Exit.isSuccess(exit)
-          ? settle(key, exit.value).pipe(Effect.ensuring(release(key)))
-          : release(key),
+    const storageKey = storageKeyOf(key);
+    const capabilities = yield* Effect.uninterruptibleMask((restore) =>
+      claim(storageKey).pipe(
+        Effect.flatMap((askUsage) =>
+          askUsage
+            ? restore(run(true)).pipe(
+                Effect.onExit((exit) =>
+                  (Exit.isSuccess(exit) ? settle(storageKey, exit.value) : Effect.void).pipe(
+                    Effect.ensuring(release(storageKey)),
+                  ),
+                ),
+              )
+            : restore(run(false)),
+        ),
       ),
     );
-    return yield* fill(key, capabilities);
+    return yield* fillByStorageKey(storageKey, capabilities);
   });
 
   return { probe, fill } satisfies (typeof ClaudeUsageReadings)["Service"];

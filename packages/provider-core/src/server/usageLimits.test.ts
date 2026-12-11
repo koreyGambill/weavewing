@@ -159,6 +159,18 @@ it("keeps live windows newer than a kept reading and carries the failed read's r
   expect(
     mergeProbedUsageLimits({ ...input, published, probed: { ...failed, refreshFailure } }).limits,
   ).toEqual({ ...published, refreshFailure });
+  const liveAfterFailure = {
+    checkedAt,
+    windows: [{ ...weekly, usedPercent: 35 }],
+    unavailable: { reason: "probeFailed" as const },
+  };
+  expect(
+    mergeProbedUsageLimits({
+      ...input,
+      published: liveAfterFailure,
+      probed: { ...failed, refreshFailure },
+    }).limits,
+  ).toEqual({ ...liveAfterFailure, refreshFailure });
   expect(
     applyUsageLimitsUpdate({
       previous: { ...published, refreshFailure },

@@ -8,6 +8,7 @@ import type {
 import {
   collectProviderUsageLimits,
   formatDuration,
+  hasVisibleUsageWindows,
   type LimitPace,
   limitsAgeNote,
   limitsNotice,
@@ -61,6 +62,7 @@ export function ThreadDetailsUsage({
     report?.accounts.find((entry) => entry.instanceId === providerInstanceId)?.limits ??
     providers.find((provider) => provider.instanceId === providerInstanceId)?.usageLimits;
   if (!limits) return null;
+  const showWindows = hasVisibleUsageWindows(limits);
   const notice = limitsNotice(limits);
   const ageNote = limitsAgeNote(limits, now);
 
@@ -71,7 +73,9 @@ export function ThreadDetailsUsage({
       showHeading={false}
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        {notice ? (
+        {showWindows ? (
+          limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />)
+        ) : notice ? (
           <UsageRow
             label="Limits"
             fill={null}
@@ -79,9 +83,7 @@ export function ThreadDetailsUsage({
             value="Unavailable"
             tooltip={<span className="text-foreground">{notice}</span>}
           />
-        ) : (
-          limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />)
-        )}
+        ) : null}
         {ageNote ? <p className="col-span-3 text-muted-foreground">{ageNote}</p> : null}
       </div>
     </ThreadDetailsSection>

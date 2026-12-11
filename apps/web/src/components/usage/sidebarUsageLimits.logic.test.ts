@@ -49,12 +49,24 @@ it("reads the tightest account-wide window and levels it at 80% and 90% used", (
   ]);
 });
 
-it("withholds readings when their timestamp is invalid or the subscription is unreadable", () => {
+it("withholds readings when their timestamp is invalid or no windows can be shown", () => {
   expect(sidebarLimitReading({ checkedAt: "invalid", windows: [weekly] })).toBeNull();
   expect(sidebarLimitReading({ checkedAt, windows: [] })).toBeNull();
   expect(
-    sidebarLimitReading({ checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } }),
+    sidebarLimitReading({ checkedAt, windows: [], unavailable: { reason: "probeFailed" } }),
   ).toBeNull();
+  expect(
+    sidebarLimitReading({ checkedAt, windows: [weekly], unavailable: { reason: "unsupported" } }),
+  ).toBeNull();
+  expect(
+    sidebarLimitReading({ checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } }),
+  ).toEqual({
+    window: weekly,
+    usedPercent: 75,
+    level: "ok",
+    observedAt: Date.UTC(2026, 10, 19, 15),
+    staleAt: Date.UTC(2026, 10, 19, 16),
+  });
 });
 
 it("pins every account until the first choice, then only the chosen ones", () => {

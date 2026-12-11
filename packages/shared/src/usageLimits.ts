@@ -300,6 +300,7 @@ export function collectLimitAccounts(
   } = {},
 ): readonly LimitAccount[] {
   const include = (limits: ServerProviderUsageLimits) =>
+    hasVisibleUsageWindows(limits) ||
     limitsNotice(limits) === null ||
     (includeUnavailable && limits.unavailable?.reason !== "unsupported");
   const accounts = new Map<string, LimitAccount>();
@@ -734,6 +735,15 @@ export function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
+/** True when limits carry real window readings that clients should show, even alongside a probe failure. */
+export function hasVisibleUsageWindows(limits: ServerProviderUsageLimits): boolean {
+  return (
+    !limits.needsUsageAccess &&
+    limits.unavailable?.reason !== "unsupported" &&
+    limits.windows.length > 0
+  );
+}
+
 /** Limits younger than this read as current, so they show no age. */
 const FRESH_LIMITS_MS = 10 * MINUTE;
 
@@ -748,25 +758,28 @@ export function limitsAgeNote(limits: ServerProviderUsageLimits, now: number): s
     Number.isFinite(retryAt) && retryAt > now
       ? `next check in ${formatDuration(retryAt - now)}`
       : null;
-  if (limitsNotice(limits) !== null) {
+  if (!hasVisibleUsageWindows(limits)) {
     return limits.unavailable?.reason === "probeFailed" && nextCheck
       ? `Next check in ${formatDuration(retryAt - now)}.`
       : null;
   }
+  const warning =
+    failure?.message ??
+    (limits.unavailable?.reason === "probeFailed"
+      ? (limits.unavailable.message ?? "Could not read limits.")
+      : undefined);
   const observations = limits.windows
     .map((window) => Date.parse(window.observedAt ?? limits.checkedAt))
     .filter(Number.isFinite);
   if (observations.length === 0) return null;
   const age = Math.max(0, now - Math.min(...observations));
-  if (!failure && age < FRESH_LIMITS_MS) return null;
-  return [`As of ${formatDuration(age)} ago`, failure?.message, nextCheck]
-    .filter(Boolean)
-    .join(" · ");
+  if (!failure && !warning && age < FRESH_LIMITS_MS) return null;
+  return [`As of ${formatDuration(age)} ago`, warning, nextCheck].filter(Boolean).join(" · ");
 }
 
 /** Select the subscription window and its observation. Older reports use the snapshot time. */
 function subscriptionLimitReading(limits: ServerProviderUsageLimits) {
-  if (limitsNotice(limits) !== null) return null;
+  if (!hasVisibleUsageWindows(limits)) return null;
 
   const window =
     limits.windows.find(

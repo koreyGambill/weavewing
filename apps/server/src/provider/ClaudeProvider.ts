@@ -1091,6 +1091,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     resolveResetCredits &&
     capabilities.subscriptionType &&
     !usageLimits.unavailable &&
+    !usageLimits.refreshFailure &&
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;

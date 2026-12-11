@@ -4704,5 +4704,49 @@ it.layer(
         ),
       ),
     );
+
+    it.effect(
+      "skips reset credit fetches when returning a kept reading after a failed usage read",
+      () =>
+        Effect.gen(function* () {
+          let creditReads = 0;
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({
+              email: "user@example.com",
+              subscriptionType: "max",
+              usage: {
+                rate_limits_available: true,
+                rate_limits: { five_hour: { utilization: 40, resets_at: null } },
+              },
+              usageCheckedAt: "2026-09-03T11:30:00.000Z",
+              usageRefreshFailure: {
+                message: "Claude's usage service did not answer",
+                retryAt: "2026-09-03T12:10:00.000Z",
+              },
+            }),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            () =>
+              Effect.sync(() => {
+                creditReads += 1;
+                return undefined;
+              }),
+          );
+          assert.strictEqual(creditReads, 0);
+          assert.strictEqual(status.usageLimits?.windows[0]?.usedPercent, 40);
+          assert.isDefined(status.usageLimits?.refreshFailure);
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+    );
   });
 });

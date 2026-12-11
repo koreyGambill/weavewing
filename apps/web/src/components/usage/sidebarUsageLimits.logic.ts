@@ -1,5 +1,5 @@
 import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@weave/contracts";
-import { limitsNotice, type LimitAccount } from "@weave/shared/usageLimits";
+import { hasVisibleUsageWindows, type LimitAccount } from "@weave/shared/usageLimits";
 
 import { providerClients } from "../settings/providerDriverMeta";
 import { accountInitials } from "./usageProviders";
@@ -32,7 +32,7 @@ export function limitLevel(usedPercent: number): SidebarLimitLevel {
  * spent quota on a rarely used model does not paint the whole account red.
  */
 export function sidebarLimitReading(limits: ServerProviderUsageLimits): SidebarLimitReading | null {
-  if (limitsNotice(limits) !== null) return null;
+  if (!hasVisibleUsageWindows(limits)) return null;
   const general = limits.windows.filter(
     (window) => !window.modelIds?.length && !window.providerIds?.length,
   );

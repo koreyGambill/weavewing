@@ -1,6 +1,6 @@
 import type { EnvironmentId, UsageLimitsReport } from "@weave/contracts";
 import type { TimestampFormat } from "@weave/contracts/settings";
-import { limitsAgeNote, limitsNotice } from "@weave/shared/usageLimits";
+import { hasVisibleUsageWindows, limitsAgeNote, limitsNotice } from "@weave/shared/usageLimits";
 import { GaugeIcon } from "lucide-react";
 
 import { ensureLocalApi } from "../../localApi";
@@ -117,6 +117,7 @@ function UsageLimitsBannerBody({
           const resetCreditInput =
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
+          const showWindows = hasVisibleUsageWindows(account.limits);
           const notice = limitsNotice(account.limits);
           const ageNote = limitsAgeNote(account.limits, now);
           const externalUsage = account.limits.externalUsage;
@@ -127,9 +128,7 @@ function UsageLimitsBannerBody({
                   <AccountSummary account={account} />
                 </span>
               ) : null}
-              {notice ? (
-                <span className="text-xs text-muted-foreground">{notice}</span>
-              ) : (
+              {showWindows ? (
                 <LimitWindows
                   compact
                   driver={account.driver}
@@ -137,7 +136,9 @@ function UsageLimitsBannerBody({
                   windows={account.limits.windows}
                   now={now}
                 />
-              )}
+              ) : notice ? (
+                <span className="text-xs text-muted-foreground">{notice}</span>
+              ) : null}
               {ageNote ? <span className="text-xs text-muted-foreground">{ageNote}</span> : null}
               {externalUsage ? (
                 <Button

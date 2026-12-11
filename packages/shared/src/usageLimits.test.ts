@@ -22,6 +22,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  hasVisibleUsageWindows,
   limitsAgeNote,
   paceOf,
   paceRemainingPercent,
@@ -237,6 +238,29 @@ describe("limitsAgeNote", () => {
         now,
       ),
     ).toBe("Next check in 12m.");
+  });
+
+  it("shows live turn windows alongside the probe failure warning as a note", () => {
+    const liveWithFailure = {
+      checkedAt: at(2),
+      windows: [window],
+      unavailable: { reason: "probeFailed" as const, message: "Usage probe timed out." },
+    };
+    expect(hasVisibleUsageWindows(liveWithFailure)).toBe(true);
+    expect(limitsAgeNote(liveWithFailure, now)).toBe("As of 2m ago · Usage probe timed out.");
+    expect(limitsAgeNote({ ...liveWithFailure, refreshFailure }, now)).toBe(
+      "As of 2m ago · Usage service did not answer · next check in 12m",
+    );
+    expect(
+      hasVisibleUsageWindows({
+        checkedAt: at(2),
+        windows: [window],
+        unavailable: { reason: "unsupported" },
+      }),
+    ).toBe(false);
+    expect(
+      hasVisibleUsageWindows({ checkedAt: at(2), windows: [window], needsUsageAccess: true }),
+    ).toBe(false);
   });
 });
 
