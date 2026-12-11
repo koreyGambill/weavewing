@@ -114,7 +114,7 @@ export const releasePipeline = definePipeline({
         FS.mkdirSync(download, { recursive: true });
         await gh(ctx, co, "release", "download", tag, "--repo", RELEASE_REPOSITORY, "--dir", download, "--clobber");
         const appleSigningConfigured = (await Promise.all(APPLE_SIGNING_SECRETS.map((name) => ctx.secret(name)))).some(Boolean);
-        const signing = verifyPromotionAssets(download, names.filter((name) => name !== "SHA256SUMS"), draftEvidence, tag, commit, channel, { appleSigningConfigured });
+        const signing = await verifyPromotionAssets(download, names.filter((name) => name !== "SHA256SUMS"), draftEvidence, tag, commit, channel, { appleSigningConfigured });
         assertMacSigningNotes(release.body ?? "", signing);
         await assertNoTag(ctx, co);
         await gh(ctx, co, "release", "edit", tag, "--repo", RELEASE_REPOSITORY, "--draft=false", ...releaseFlags(channel, "promote"));
@@ -198,23 +198,23 @@ export const releasePipeline = definePipeline({
         const allowed = expectedAssets(version, PLATFORMS, channel);
         if (previousNames.some((name) => !allowed.includes(name))) throw new Error("Existing draft has unexpected assets");
         await gh(ctx, co, "release", "download", tag, "--repo", RELEASE_REPOSITORY, "--dir", previous, "--clobber");
-        verifyChecksums(previous, previousNames, FS.readFileSync(Path.join(previous, "SHA256SUMS"), "utf8"));
+        await verifyChecksums(previous, previousNames, FS.readFileSync(Path.join(previous, "SHA256SUMS"), "utf8"));
         for (const name of previousNames.filter((name) => !names.includes(name))) {
           FS.copyFileSync(Path.join(previous, name), Path.join(dir, name));
           names.push(name);
         }
         names.sort();
       }
-      const inventory = assetInventory(dir, names);
+      const inventory = await assetInventory(dir, names);
       FS.writeFileSync(Path.join(dir, "SHA256SUMS"), inventory.map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
       // The draft's Mac assets may come from this run or an earlier draft; their bytes select the signing.
-      const mac = draftMacSigning(dir, names);
+      const mac = await draftMacSigning(dir, names);
       const generated = releaseNotes(co.root, version, commit, { draftBody: release?.body, notesFile: ctx.args["notes-file"], macSigning: mac });
       const smokeNotice = "Smoke-tested build: full test suites run only before stable releases.";
       const notes = ci || buildOnly || generated.includes(smokeNotice) ? generated : `${smokeNotice}\n\n${generated}`;
       const notesFile = Path.join(co.evidence, "notes.md");
       FS.writeFileSync(notesFile, notes);
-      FS.writeFileSync(Path.join(co.evidence, "artifacts.json"), JSON.stringify(assetInventory(dir, [...names, "SHA256SUMS"]), null, 2));
+      FS.writeFileSync(Path.join(co.evidence, "artifacts.json"), JSON.stringify(await assetInventory(dir, [...names, "SHA256SUMS"]), null, 2));
       const ciEvidence = buildOnly ? undefined : ci ? await ctx.output(ci) : smokeCi(co, ctx.run.id, channel);
       FS.writeFileSync(Path.join(co.evidence, "release.json"), JSON.stringify({ repository: RELEASE_REPOSITORY, tag, target: commit, title: `Weavewing ${version}`, channel, prerelease: channel === "test", latest: false, draft: true, ci: buildOnly ? "skipped: build-only plan" : ci ? "passed" : `smoke: ${channel} channel`, ciEvidence, macSigning: mac ?? "no macOS assets", tree, assets: [...names, "SHA256SUMS"], notesFile }, null, 2));
       if (ctx.args.stage === "plan") {

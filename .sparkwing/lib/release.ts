@@ -168,16 +168,28 @@ export function normalizeArtifacts(dir: string, platform: Platform, version: str
   }
 }
 
-export function assetInventory(dir: string, names: readonly string[]) {
-  return names.map((name) => {
+/**
+ * Streams the file so the event loop keeps turning: a loop blocked past the Sparkwing routes server's idle timeout
+ * lets the SDK's next request reuse a connection the server already closed.
+ */
+async function sha256File(file: string): Promise<string> {
+  const hash = Crypto.createHash("sha256");
+  for await (const chunk of FS.createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+export async function assetInventory(dir: string, names: readonly string[]) {
+  const inventory = [];
+  for (const name of names) {
     const file = Path.join(dir, name);
     const stat = FS.lstatSync(file);
     if (!stat.isFile() || stat.size === 0) throw new Error(`Missing or empty release asset: ${name}`);
-    return { name, size: stat.size, sha256: Crypto.createHash("sha256").update(FS.readFileSync(file)).digest("hex") };
-  });
+    inventory.push({ name, size: stat.size, sha256: await sha256File(file) });
+  }
+  return inventory;
 }
 
-export function verifyChecksums(dir: string, names: readonly string[], checksums: string) {
+export async function verifyChecksums(dir: string, names: readonly string[], checksums: string) {
   const parsed = new Map<string, string>();
   for (const line of checksums.trim().split("\n")) {
     const match = /^([a-f0-9]{64})  ([^/\\]+)$/.exec(line);
@@ -186,23 +198,23 @@ export function verifyChecksums(dir: string, names: readonly string[], checksums
   }
   if (parsed.size !== names.length || names.some((name) => !parsed.has(name)))
     throw new Error("SHA256SUMS does not cover the exact expected asset set");
-  for (const asset of assetInventory(dir, names))
+  for (const asset of await assetInventory(dir, names))
     if (parsed.get(asset.name) !== asset.sha256) throw new Error(`Checksum mismatch: ${asset.name}`);
 }
 
 /** Verifies a draft's uploaded assets against its evidence and returns the recorded signing of its Mac assets. */
-export function verifyPromotionAssets(download: string, names: readonly string[], evidence: string, tag: string, commit: string, channel: ReleaseChannel = "stable", options: { appleSigningConfigured?: boolean; receipts?: string } = {}) {
+export async function verifyPromotionAssets(download: string, names: readonly string[], evidence: string, tag: string, commit: string, channel: ReleaseChannel = "stable", options: { appleSigningConfigured?: boolean; receipts?: string } = {}) {
   const release = JSON.parse(FS.readFileSync(Path.join(evidence, "release.json"), "utf8"));
   const ciVerified = release.ci === "passed" || (channel !== "stable" && release.ci === `smoke: ${channel} channel`);
   if (release.repository !== RELEASE_REPOSITORY || release.tag !== tag || release.target !== commit || (release.channel ?? "stable") !== channel || !ciVerified || release.draft !== true)
     throw new Error("Draft evidence does not match the release commit or a CI-verified draft");
   const local = Path.join(evidence, "assets");
   const checksums = FS.readFileSync(Path.join(local, "SHA256SUMS"), "utf8");
-  verifyChecksums(local, names, checksums);
-  verifyChecksums(download, names, checksums);
+  await verifyChecksums(local, names, checksums);
+  await verifyChecksums(download, names, checksums);
   if (FS.readFileSync(Path.join(download, "SHA256SUMS"), "utf8") !== checksums)
     throw new Error("Uploaded SHA256SUMS differs from local draft evidence");
-  const mac = draftMacSigning(download, names, options.receipts);
+  const mac = await draftMacSigning(download, names, options.receipts);
   if (channel === "stable" && options.appleSigningConfigured && mac !== "developer-id")
     throw new Error("Apple signing is configured, but this draft's macOS assets are not a proven Developer ID build. Rebuild the draft with mac before promoting.");
   return mac;
@@ -231,22 +243,24 @@ export function macSignedAssets(version: string): string[] {
 }
 
 /** Name and SHA-256 of each signed Mac asset among `names` in `dir`, sorted by name. */
-export function macAssetDigests(dir: string, names: readonly string[]) {
-  return names.filter((name) => MAC_SIGNED_ASSET.test(name)).sort()
-    .map((name) => ({ name, sha256: Crypto.createHash("sha256").update(FS.readFileSync(Path.join(dir, name))).digest("hex") }));
+export async function macAssetDigests(dir: string, names: readonly string[]) {
+  const digests = [];
+  for (const name of names.filter((name) => MAC_SIGNED_ASSET.test(name)).sort())
+    digests.push({ name, sha256: await sha256File(Path.join(dir, name)) });
+  return digests;
 }
 
-const receiptFile = (receipts: string, digests: ReturnType<typeof macAssetDigests>) =>
+const receiptFile = (receipts: string, digests: Awaited<ReturnType<typeof macAssetDigests>>) =>
   Path.join(receipts, `${Crypto.createHash("sha256").update(JSON.stringify(["mac-signing/v1", digests])).digest("hex")}.json`);
 
 /**
  * Checks that a Mac build's proof covers the exact assets beside it and stores its signing under their hashes,
  * so a later draft carrying the same bytes, and only those bytes, inherits it.
  */
-export function recordMacSigning(proofFile: string, assets: string, version: string, receipts = MAC_SIGNING_RECEIPTS): MacSigning {
+export async function recordMacSigning(proofFile: string, assets: string, version: string, receipts = MAC_SIGNING_RECEIPTS): Promise<MacSigning> {
   const proof = JSON.parse(FS.readFileSync(proofFile, "utf8"));
   const signedAssets = macSignedAssets(version);
-  const digests = macAssetDigests(assets, signedAssets);
+  const digests = await macAssetDigests(assets, signedAssets);
   if (digests.length !== signedAssets.length || JSON.stringify(proof.assets) !== JSON.stringify(digests))
     throw new Error("mac-proof.json does not cover the macOS assets copied from the build");
   if (proof.signed && proof.developerId?.failures?.length !== 0) throw new Error("mac-proof.json records an unproven Developer ID build");
@@ -259,8 +273,8 @@ export function recordMacSigning(proofFile: string, assets: string, version: str
 }
 
 /** The recorded signing of the Mac assets among `names` in `dir`, or undefined when there are none. */
-export function draftMacSigning(dir: string, names: readonly string[], receipts = MAC_SIGNING_RECEIPTS): MacSigning | undefined {
-  const digests = macAssetDigests(dir, names);
+export async function draftMacSigning(dir: string, names: readonly string[], receipts = MAC_SIGNING_RECEIPTS): Promise<MacSigning | undefined> {
+  const digests = await macAssetDigests(dir, names);
   if (!digests.length) return undefined;
   let receipt: { signing?: unknown; assets?: unknown } | undefined;
   try {

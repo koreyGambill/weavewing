@@ -309,22 +309,25 @@ test("the remote Mac helper discards source and scratch after a broken payload",
   }
 });
 
-test("promotion checksums reject missing assets, duplicates and modified bytes", () => {
+test("promotion checksums reject missing assets, duplicates and modified bytes", async () => {
   const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "weavewing-checksums-"));
   try {
     FS.writeFileSync(Path.join(root, "app.zip"), "release bytes");
     const line = `${Crypto.createHash("sha256").update("release bytes").digest("hex")}  app.zip\n`;
-    verifyChecksums(root, ["app.zip"], line);
-    assert.throws(() => verifyChecksums(root, ["app.zip", "missing.dmg"], line));
-    assert.throws(() => verifyChecksums(root, ["app.zip"], line + line));
+    let loopTurned = false;
+    setImmediate(() => (loopTurned = true));
+    await verifyChecksums(root, ["app.zip"], line);
+    assert.equal(loopTurned, true, "hashing must not block the event loop that holds the SDK's connections");
+    await assert.rejects(verifyChecksums(root, ["app.zip", "missing.dmg"], line));
+    await assert.rejects(verifyChecksums(root, ["app.zip"], line + line));
     FS.writeFileSync(Path.join(root, "app.zip"), "tampered");
-    assert.throws(() => verifyChecksums(root, ["app.zip"], line), /Checksum mismatch/);
+    await assert.rejects(verifyChecksums(root, ["app.zip"], line), /Checksum mismatch/);
   } finally {
     FS.rmSync(root, { recursive: true });
   }
 });
 
-test("promotion enforces channel CI policy and commit-bound checksums", () => {
+test("promotion enforces channel CI policy and commit-bound checksums", async () => {
   const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "weavewing-promote-"));
   try {
     const local = Path.join(root, "draft");
@@ -337,93 +340,93 @@ test("promotion enforces channel CI policy and commit-bound checksums", () => {
     FS.writeFileSync(Path.join(local, "assets/SHA256SUMS"), sums("original"));
     FS.writeFileSync(Path.join(downloaded, "app.zip"), "replaced");
     FS.writeFileSync(Path.join(downloaded, "SHA256SUMS"), sums("replaced"));
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123"), /Checksum|SHA256SUMS/);
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123"), /Checksum|SHA256SUMS/);
     FS.writeFileSync(Path.join(downloaded, "app.zip"), "original");
     FS.writeFileSync(Path.join(downloaded, "SHA256SUMS"), sums("original"));
-    Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123");
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "wrong-sha"), /evidence/);
+    await Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123");
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "wrong-sha"), /evidence/);
     FS.writeFileSync(Path.join(local, "release.json"), JSON.stringify({ repository: "koreyGambill/weavewing", tag: "weavewing-v1.0.0", target: "abc123", ci: "skipped: build-only plan", draft: true }));
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123"), /CI-verified/);
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123"), /CI-verified/);
     const writeEvidence = (channel: string, ci: string) => FS.writeFileSync(Path.join(local, "release.json"), JSON.stringify({ repository: "koreyGambill/weavewing", tag: "weavewing-v1.0.0", target: "abc123", channel, ci, draft: true }));
     writeEvidence("test", "smoke: test channel");
-    Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "test");
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable"), /evidence/);
+    await Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "test");
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable"), /evidence/);
     writeEvidence("stable", "smoke: test channel");
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable"), /CI-verified/);
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable"), /CI-verified/);
     writeEvidence("test", "passed");
-    Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "test");
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable"), /evidence/);
+    await Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "test");
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable"), /evidence/);
     for (const ci of ["skipped: build-only plan", "smoke: stable channel", "smoke: nightly channel", "failed"]) {
       writeEvidence("test", ci);
-      assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "test"), /CI-verified/);
+      await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "test"), /CI-verified/);
     }
     writeEvidence("stable", "passed");
-    assert.throws(() => Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable", { appleSigningConfigured: true }), /not a proven Developer ID build/);
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123", "stable", { appleSigningConfigured: true }), /not a proven Developer ID build/);
   } finally {
     FS.rmSync(root, { recursive: true });
   }
 });
 
-test("stable promotion with Apple signing configured needs a Developer ID receipt for the uploaded Mac bytes", () => {
+test("stable promotion with Apple signing configured needs a Developer ID receipt for the uploaded Mac bytes", async () => {
   const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "weavewing-promote-mac-"));
   try {
     const receipts = Path.join(root, "receipts");
     const names = Release.macSignedAssets("1.0.0");
-    const draft = (name: string, bytes: string, signed: boolean, channel = "stable") => {
-      const evidence = macBuild(root, name, bytes, signed, "1.0.0");
-      Release.recordMacSigning(Path.join(evidence, "mac-proof.json"), Path.join(evidence, "assets"), "1.0.0", receipts);
-      FS.writeFileSync(Path.join(evidence, "assets/SHA256SUMS"), Release.assetInventory(Path.join(evidence, "assets"), names).map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
+    const draft = async (name: string, bytes: string, signed: boolean, channel = "stable") => {
+      const evidence = await macBuild(root, name, bytes, signed, "1.0.0");
+      await Release.recordMacSigning(Path.join(evidence, "mac-proof.json"), Path.join(evidence, "assets"), "1.0.0", receipts);
+      FS.writeFileSync(Path.join(evidence, "assets/SHA256SUMS"), (await Release.assetInventory(Path.join(evidence, "assets"), names)).map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
       FS.writeFileSync(Path.join(evidence, "release.json"), JSON.stringify({ repository: "koreyGambill/weavewing", tag: "weavewing-v1.0.0", target: "abc123", channel, ci: "passed", draft: true }));
       return evidence;
     };
     const promote = (evidence: string, options: { appleSigningConfigured?: boolean }, channel: "stable" | "test" = "stable") =>
       Release.verifyPromotionAssets(Path.join(evidence, "assets"), names, evidence, "weavewing-v1.0.0", "abc123", channel, { ...options, receipts });
-    const adHoc = draft("ad-hoc", "ad-hoc", false);
-    assert.throws(() => promote(adHoc, { appleSigningConfigured: true }), /not a proven Developer ID build/);
-    assert.equal(promote(adHoc, {}), "ad-hoc");
-    assert.equal(promote(draft("ad-hoc-test", "ad-hoc test", false, "test"), { appleSigningConfigured: true }, "test"), "ad-hoc");
-    assert.equal(promote(draft("signed", "signed", true), { appleSigningConfigured: true }), "developer-id");
-    const unrecorded = draft("unrecorded", "unrecorded", true);
+    const adHoc = await draft("ad-hoc", "ad-hoc", false);
+    await assert.rejects(promote(adHoc, { appleSigningConfigured: true }), /not a proven Developer ID build/);
+    assert.equal(await promote(adHoc, {}), "ad-hoc");
+    assert.equal(await promote(await draft("ad-hoc-test", "ad-hoc test", false, "test"), { appleSigningConfigured: true }, "test"), "ad-hoc");
+    assert.equal(await promote(await draft("signed", "signed", true), { appleSigningConfigured: true }), "developer-id");
+    const unrecorded = await draft("unrecorded", "unrecorded", true);
     FS.rmSync(receipts, { recursive: true });
-    assert.throws(() => promote(unrecorded, {}), /No Mac build receipt/);
+    await assert.rejects(promote(unrecorded, {}), /No Mac build receipt/);
   } finally {
     FS.rmSync(root, { recursive: true });
   }
 });
 
-function macBuild(root: string, name: string, bytes: string, signed: boolean, version = "0.1.0") {
+async function macBuild(root: string, name: string, bytes: string, signed: boolean, version = "0.1.0") {
   const dir = Path.join(root, name);
   FS.mkdirSync(Path.join(dir, "assets"), { recursive: true });
   for (const asset of Release.macSignedAssets(version)) FS.writeFileSync(Path.join(dir, "assets", asset), `${bytes} ${asset}`);
-  const proof = { signed, ...(signed ? { developerId: { failures: [] } } : {}), assets: Release.macAssetDigests(Path.join(dir, "assets"), Release.macSignedAssets(version)) };
+  const proof = { signed, ...(signed ? { developerId: { failures: [] } } : {}), assets: await Release.macAssetDigests(Path.join(dir, "assets"), Release.macSignedAssets(version)) };
   FS.writeFileSync(Path.join(dir, "mac-proof.json"), JSON.stringify(proof));
   return dir;
 }
 
-test("a draft's macOS signing comes from a receipt for its exact Mac asset bytes, wherever those assets were built", () => {
+test("a draft's macOS signing comes from a receipt for its exact Mac asset bytes, wherever those assets were built", async () => {
   const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "weavewing-mac-receipts-"));
   try {
     const receipts = Path.join(root, "receipts");
     const names = Release.expectedAssets("0.1.0", ["linux", "mac"]);
-    const signed = macBuild(root, "signed-run", "signed", true);
-    assert.equal(Release.recordMacSigning(Path.join(signed, "mac-proof.json"), Path.join(signed, "assets"), "0.1.0", receipts), "developer-id");
+    const signed = await macBuild(root, "signed-run", "signed", true);
+    assert.equal(await Release.recordMacSigning(Path.join(signed, "mac-proof.json"), Path.join(signed, "assets"), "0.1.0", receipts), "developer-id");
     for (const name of FS.readdirSync(receipts)) assert.equal(FS.statSync(Path.join(receipts, name)).mode & 0o777, 0o600);
     // A Linux-only rerun carries the signed Mac assets forward from the draft.
-    assert.equal(Release.draftMacSigning(Path.join(signed, "assets"), names, receipts), "developer-id");
+    assert.equal(await Release.draftMacSigning(Path.join(signed, "assets"), names, receipts), "developer-id");
     // Reused evidence whose Mac assets were replaced with an ad-hoc build keeps the old proof but not its result.
-    const adHoc = macBuild(root, "ad-hoc-run", "ad-hoc", false);
+    const adHoc = await macBuild(root, "ad-hoc-run", "ad-hoc", false);
     FS.copyFileSync(Path.join(signed, "mac-proof.json"), Path.join(adHoc, "mac-proof.json"));
-    assert.throws(() => Release.draftMacSigning(Path.join(adHoc, "assets"), names, receipts), /No Mac build receipt/);
-    assert.throws(() => Release.recordMacSigning(Path.join(adHoc, "mac-proof.json"), Path.join(adHoc, "assets"), "0.1.0", receipts), /does not cover/);
-    const proven = macBuild(root, "ad-hoc-proven", "ad-hoc", false);
-    assert.equal(Release.recordMacSigning(Path.join(proven, "mac-proof.json"), Path.join(proven, "assets"), "0.1.0", receipts), "ad-hoc");
-    assert.equal(Release.draftMacSigning(Path.join(adHoc, "assets"), names, receipts), "ad-hoc");
-    assert.equal(Release.draftMacSigning(Path.join(adHoc, "assets"), Release.expectedAssets("0.1.0", ["linux"]), receipts), undefined);
-    const unproven = macBuild(root, "unproven", "unproven", true);
-    FS.writeFileSync(Path.join(unproven, "mac-proof.json"), JSON.stringify({ signed: true, developerId: { failures: ["no ticket"] }, assets: Release.macAssetDigests(Path.join(unproven, "assets"), names) }));
-    assert.throws(() => Release.recordMacSigning(Path.join(unproven, "mac-proof.json"), Path.join(unproven, "assets"), "0.1.0", receipts), /unproven Developer ID/);
+    await assert.rejects(Release.draftMacSigning(Path.join(adHoc, "assets"), names, receipts), /No Mac build receipt/);
+    await assert.rejects(Release.recordMacSigning(Path.join(adHoc, "mac-proof.json"), Path.join(adHoc, "assets"), "0.1.0", receipts), /does not cover/);
+    const proven = await macBuild(root, "ad-hoc-proven", "ad-hoc", false);
+    assert.equal(await Release.recordMacSigning(Path.join(proven, "mac-proof.json"), Path.join(proven, "assets"), "0.1.0", receipts), "ad-hoc");
+    assert.equal(await Release.draftMacSigning(Path.join(adHoc, "assets"), names, receipts), "ad-hoc");
+    assert.equal(await Release.draftMacSigning(Path.join(adHoc, "assets"), Release.expectedAssets("0.1.0", ["linux"]), receipts), undefined);
+    const unproven = await macBuild(root, "unproven", "unproven", true);
+    FS.writeFileSync(Path.join(unproven, "mac-proof.json"), JSON.stringify({ signed: true, developerId: { failures: ["no ticket"] }, assets: await Release.macAssetDigests(Path.join(unproven, "assets"), names) }));
+    await assert.rejects(Release.recordMacSigning(Path.join(unproven, "mac-proof.json"), Path.join(unproven, "assets"), "0.1.0", receipts), /unproven Developer ID/);
     FS.rmSync(Path.join(unproven, "mac-proof.json"));
-    assert.throws(() => Release.recordMacSigning(Path.join(unproven, "mac-proof.json"), Path.join(unproven, "assets"), "0.1.0", receipts), /ENOENT/);
+    await assert.rejects(Release.recordMacSigning(Path.join(unproven, "mac-proof.json"), Path.join(unproven, "assets"), "0.1.0", receipts), /ENOENT/);
   } finally {
     FS.rmSync(root, { recursive: true });
   }

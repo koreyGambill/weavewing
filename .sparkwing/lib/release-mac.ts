@@ -69,7 +69,7 @@ try {
     if (CP.spawnSync("ssh", [...ssh, `test -f ~/${remote}/${file}`], { stdio: "ignore" }).status === 0)
       run("scp", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", `${host}:${remote}/${file}`, Path.join(evidence, file)]);
   // A successful build must leave a proof covering the copied bytes; drafts look its result up by their hashes.
-  if (!failure) console.log(`macOS signing: ${recordMacSigning(Path.join(evidence, "mac-proof.json"), Path.join(evidence, "assets"), version)}`);
+  if (!failure) console.log(`macOS signing: ${await recordMacSigning(Path.join(evidence, "mac-proof.json"), Path.join(evidence, "assets"), version)}`);
 } catch (error) {
   failure ??= error;
 }

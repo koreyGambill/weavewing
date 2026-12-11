@@ -151,7 +151,7 @@ try {
       if (developerId.failures.length) throw new Error(`The macOS build is not a notarized Developer ID build: ${developerId.failures.join("; ")}`);
     }
     // Binds this proof to the exact bytes the controller copies and later publishes.
-    proof.assets = macAssetDigests(assets, macSignedAssets(version));
+    proof.assets = await macAssetDigests(assets, macSignedAssets(version));
   } catch (error) {
     proof.codesign = "failed";
     throw error;
