@@ -2,6 +2,7 @@ import type { ThreadApprovalStatus } from "@weave/client-runtime/state/thread-re
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { ApprovalCard } from "./ApprovalCard";
+import { useDockedToolClearanceRef } from "../dockedToolClearance";
 import { TimelineRowCtx } from "./timelineRowContext";
 
 /** A waiting approval, or the discussed one while the agent explains it, as its card. */
@@ -13,8 +14,13 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   status: ThreadApprovalStatus;
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const dockedToolClearanceRef = useDockedToolClearanceRef();
   return (
-    <div className="py-1" data-v2-item-type="approval_request">
+    <div
+      ref={dockedToolClearanceRef}
+      className="docked-tool-clearance py-1"
+      data-v2-item-type="approval_request"
+    >
       <ApprovalCard
         approval={approval}
         status={status}

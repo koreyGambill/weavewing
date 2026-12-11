@@ -155,6 +155,10 @@ for views with updates, and settings shows a dot when a hidden view needs
 attention. The browser remembers which views you hide and whether the strip
 is visible.
 
+The docked panel covers the right edge of the chat, but the composer and the
+cards you act on, such as questions, decisions and approvals, stay clear of it
+and wrap to fit. Message text keeps its width and runs under the panel.
+
 To keep a view open without the panel covering the chat, make it a tile: choose
 **Open as tile** in the panel's header, or drag its icon from the strip
 onto a tile. Dropping on a tile's edge splits it; dropping on its tab strip adds

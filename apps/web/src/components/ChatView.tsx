@@ -4080,22 +4080,31 @@ export default function ChatView(props: ChatViewProps) {
 
           <div
             {...workspaceAreaProps("composer", 2, showProviderSubagentBar ? "Subagent" : undefined)}
-            ref={(overlay: HTMLDivElement | null) => {
-              if (inlineSideChat) return;
-              setComposerOverlayElement(overlay);
-              attachFollowComposerOverlay(overlay);
+            ref={(overlay: HTMLDivElement) => {
+              const releaseClearance = dockedToolClearanceRef(overlay);
+              if (!inlineSideChat) {
+                setComposerOverlayElement(overlay);
+                attachFollowComposerOverlay(overlay);
+              }
+              return () => {
+                releaseClearance?.();
+                if (inlineSideChat) return;
+                setComposerOverlayElement(null);
+                attachFollowComposerOverlay(null);
+              };
             }}
             // A rewind with a summary waits on a running turn, so Stop must stay reachable;
             // the send-disabled reason still blocks sending.
             inert={isRevertingCheckpoint && phase !== "running"}
             data-chat-composer-overlay="true"
-            className={
+            className={cn(
+              "docked-tool-clearance",
               inlineSideChat
                 ? "relative py-1"
                 : isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-            }
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+            )}
           >
             <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
               <div
@@ -4164,13 +4173,7 @@ export default function ChatView(props: ChatViewProps) {
                             />
                           ) : null}
                           {composerMounted && isServerThread && (
-                            <div
-                              ref={dockedToolClearanceRef}
-                              data-docked-tool-clearance
-                              className="docked-tool-clearance"
-                            >
-                              <GoalsStrip environmentId={environmentId} threadId={threadId} />
-                            </div>
+                            <GoalsStrip environmentId={environmentId} threadId={threadId} />
                           )}
                           {!composerMounted ? null : (
                             <ChatComposer

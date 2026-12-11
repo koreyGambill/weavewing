@@ -1,0 +1,139 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { threadQuestionAnswerRecord } from "@weave/client-runtime/state/thread-questions";
+import { type ThreadQuestion, type ThreadWorkspace, WS_METHODS } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+// The thread route loads ChatView lazily; its first transform would eat the test's timeout.
+import "~/components/ChatView";
+// What the docked panel covers comes from measured layout, which needs the app's styles.
+import "~/index.css";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import { useToolSidebarStore } from "../toolSidebarStore";
+import {
+  ENVIRONMENT_ID,
+  answerRpc,
+  installFakeEnvironment,
+  setFakeServerSettings,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+
+// The socket is the only fake layer; see test/appScenarios.renders.tsx.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+it("keeps the question card and composer clear of a docked side panel but leaves message text in place", async () => {
+  // A thread waiting on Q1, whose answer is already in the composer, so the card shows Cancel.
+  const thread = {
+    ...threadWithHistory("docked-panel", 1),
+    shell: {
+      waitingCounts: { question: 1, task: 0 },
+      waiting: [
+        {
+          kind: "question" as const,
+          ref: "Q1",
+          key: "Q1",
+          title: "Checks",
+          state: "open" as const,
+        },
+      ],
+    },
+  };
+  const question: ThreadQuestion = {
+    id: "Q1",
+    prompt: "Which checks should run before a landing?",
+    options: ["Format and lint", "Typecheck", "Focused tests", "Full suite"].map(
+      (label, index) => ({ id: `check-${index + 1}`, label, description: "" }),
+    ),
+    recommendedOptionIds: [],
+    multiSelect: true,
+    state: "open",
+    createdAt: "2026-03-17T19:12:28.000Z",
+    closedAt: null,
+    answer: { chosenOptionIds: ["check-2"], notes: "", submittedAt: null, draftRevision: 1 },
+    answeredBy: null,
+    replacedBy: null,
+  };
+  const workspace = {
+    threadId: thread.id,
+    revision: 1,
+    items: [],
+    artifacts: [],
+    questions: [question],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: null,
+  } as ThreadWorkspace;
+  using _environment = installFakeEnvironment([thread]);
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
+  setFakeServerSettings({ waitingCardsEnabled: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const drafts = useComposerDraftStore.getState();
+  drafts.setPrompt(threadRef, "Here is my answer ");
+  drafts.setArtifactAnswers(threadRef, [threadQuestionAnswerRecord(thread.id, question)!]);
+  useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false });
+  await page.viewport(1280, 800);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const cancel = page
+    .getByRole("region", { name: /^Q1: Which checks/ })
+    .getByRole("button", { name: "Cancel", exact: true });
+  const submit = page.getByRole("button", { name: "Submit message", exact: true });
+  const messageText = page.getByText(`Answer 0 for ${thread.id}.`);
+  await expect.element(cancel).toBeVisible();
+  await expect.element(submit).toBeVisible();
+  await expect.element(messageText).toBeVisible();
+  const message = messageText.element();
+  const messageWidth = message.getBoundingClientRect().width;
+
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "calendar" });
+    dispatch({ type: "pin" });
+  });
+  await using _panel = {
+    [Symbol.asyncDispose]: () =>
+      act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
+  };
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel).toBeVisible();
+  await vi.waitFor(() => {
+    const edge = panel.element().getBoundingClientRect().left;
+    // The panel does cover the chat column here.
+    expect(edge).toBeLessThan(message.getBoundingClientRect().right);
+    expect(cancel.element().getBoundingClientRect().right).toBeLessThanOrEqual(edge);
+    expect(submit.element().getBoundingClientRect().right).toBeLessThanOrEqual(edge);
+  });
+  expect(message.getBoundingClientRect().width).toBe(messageWidth);
+});

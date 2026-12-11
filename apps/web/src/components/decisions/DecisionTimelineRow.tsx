@@ -48,6 +48,7 @@ import {
   decisionsList,
   decisionsWithdraw,
 } from "./decisionState";
+import { useDockedToolClearanceRef } from "../dockedToolClearance";
 
 const decisionElementId = (id: string) => `decision-${id}`;
 
@@ -65,36 +66,39 @@ export function DecisionTimelineRow({
     canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
   const decision = query.data?.decisions.find((entry) => entry.id === decisionId);
+  const dockedToolClearanceRef = useDockedToolClearanceRef();
   return (
-    <div className="flex min-w-0 flex-col px-1 py-0.5">
-      {decision && query.data ? (
-        decision.state === "awaiting" ? (
-          <AwaitingDecisionCard
-            key={decision.updatedAt}
-            decision={decision}
-            scopes={query.data.scopes}
-            replaces={query.data.replaced.find(({ id }) => id === decision.replaces)}
-            threadRef={threadRef}
-            onChanged={query.refresh}
-          />
+    <div ref={dockedToolClearanceRef} className="docked-tool-clearance">
+      <div className="flex min-w-0 flex-col px-1 py-0.5">
+        {decision && query.data ? (
+          decision.state === "awaiting" ? (
+            <AwaitingDecisionCard
+              key={decision.updatedAt}
+              decision={decision}
+              scopes={query.data.scopes}
+              replaces={query.data.replaced.find(({ id }) => id === decision.replaces)}
+              threadRef={threadRef}
+              onChanged={query.refresh}
+            />
+          ) : (
+            <SettledDecisionLine
+              decision={decision}
+              threadRef={threadRef}
+              onChanged={query.refresh}
+            />
+          )
         ) : (
-          <SettledDecisionLine
-            decision={decision}
-            threadRef={threadRef}
-            onChanged={query.refresh}
-          />
-        )
-      ) : (
-        <p
-          id={decisionElementId(decisionId)}
-          role="status"
-          className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
-        >
-          {query.data
-            ? `${decisionId} is no longer available.`
-            : (query.error ?? `Loading ${decisionId}…`)}
-        </p>
-      )}
+          <p
+            id={decisionElementId(decisionId)}
+            role="status"
+            className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
+          >
+            {query.data
+              ? `${decisionId} is no longer available.`
+              : (query.error ?? `Loading ${decisionId}…`)}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

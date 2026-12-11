@@ -6,6 +6,7 @@ import { DesignGroupCard } from "./DesignGroupCard";
 import { questionRowUnits } from "@weave/client-runtime/design-groups";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { threadQuestionElementId } from "./questionReveal";
+import { useDockedToolClearanceRef } from "../dockedToolClearance";
 
 /**
  * The cards of the questions one `question_ask` or `design_ask` call created, where the agent
@@ -19,41 +20,44 @@ export function ThreadQuestionsTimelineRow({
   readonly questionIds: ReadonlyArray<string>;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(threadRef, true);
+  const dockedToolClearanceRef = useDockedToolClearanceRef();
   return (
-    <div className="flex min-w-0 flex-col gap-2 px-1 py-0.5">
-      {questionRowUnits(questionIds, workspace ?? null).map((unit) =>
-        unit.kind === "design" && workspace != null ? (
-          <DesignGroupCard
-            key={`group:${unit.id}`}
-            threadRef={threadRef}
-            workspace={workspace}
-            group={unit.group}
-            questions={unit.questions}
-            sentNotes={sentNotes}
-            inTimeline
-          />
-        ) : unit.kind === "question" ? (
-          <ThreadQuestionCard
-            key={unit.id}
-            question={unit.question}
-            threadRef={threadRef}
-            replaces={threadQuestionReplaced(workspace?.questions ?? [], unit.id)}
-            sentNotes={sentNotes.filter((entry) => entry.questionId === unit.id)}
-            inTimeline
-          />
-        ) : (
-          <p
-            key={unit.id}
-            id={threadQuestionElementId(unit.id)}
-            role="status"
-            className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
-          >
-            {workspace == null
-              ? (error ?? `Loading ${unit.id}…`)
-              : `${unit.id} is no longer available.`}
-          </p>
-        ),
-      )}
+    <div ref={dockedToolClearanceRef} className="docked-tool-clearance">
+      <div className="flex min-w-0 flex-col gap-2 px-1 py-0.5">
+        {questionRowUnits(questionIds, workspace ?? null).map((unit) =>
+          unit.kind === "design" && workspace != null ? (
+            <DesignGroupCard
+              key={`group:${unit.id}`}
+              threadRef={threadRef}
+              workspace={workspace}
+              group={unit.group}
+              questions={unit.questions}
+              sentNotes={sentNotes}
+              inTimeline
+            />
+          ) : unit.kind === "question" ? (
+            <ThreadQuestionCard
+              key={unit.id}
+              question={unit.question}
+              threadRef={threadRef}
+              replaces={threadQuestionReplaced(workspace?.questions ?? [], unit.id)}
+              sentNotes={sentNotes.filter((entry) => entry.questionId === unit.id)}
+              inTimeline
+            />
+          ) : (
+            <p
+              key={unit.id}
+              id={threadQuestionElementId(unit.id)}
+              role="status"
+              className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground"
+            >
+              {workspace == null
+                ? (error ?? `Loading ${unit.id}…`)
+                : `${unit.id} is no longer available.`}
+            </p>
+          ),
+        )}
+      </div>
     </div>
   );
 }
