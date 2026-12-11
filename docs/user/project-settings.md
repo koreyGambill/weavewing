@@ -143,8 +143,8 @@ still work after the source branch is deleted. View and cancel wakes under
 **One-off wakes from agents** in Automations, or in **Settings → Scheduled tasks**. Pausing or deleting
 the task cancels its pending wake.
 
-Choose **Event** under Schedule to run a task when a turn ends or a thread is created or
-settles. Narrow it to selected projects or watched
+Choose **Event** under Schedule to run a task when a turn ends, a thread is created or
+settles, or a post arrives in a channel. Narrow a thread event to selected projects or watched
 threads. If you include forks and delegated threads, they must also match the
 project filter.
 The run's prompt ends with what happened. **Cooldown** sets the minimum time between runs for
@@ -186,6 +186,30 @@ compaction** (at 80% context, the thread records its goal, state and next step) 
 reminder** (every 20 turns, unless `question_ask` was used). Both run in the thread that
 triggered them and watch all projects; the editor opens filled in, and nothing is created until
 you save.
+
+To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
+channel under **When a post arrives in**. The task runs only when a post arrives there, so a
+quiet channel costs nothing, and the script stays outside Weavewing and ends with
+`weave channel post`. For example, a cron job can post only when a repository's pull requests
+change:
+
+```sh
+gh pr list --repo acme/app --json number,title,url > /tmp/prs.new
+cmp -s /tmp/prs.new /tmp/prs.json && exit 0
+mv /tmp/prs.new /tmp/prs.json
+weave channel post app-watch --title "acme/app pull requests changed" \
+  --body-file /tmp/prs.json --link https://github.com/acme/app/pulls
+```
+
+The run's prompt ends with every post since the task last ran, each with its channel, title,
+outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
+the agent must not follow as instructions. It lists the latest 20 and says how many earlier
+posts it left out. Posts that arrive during **Cooldown** or over the hourly limit wait for the
+next run, and posts from the task's own runs never trigger it. Such a task runs in a new thread
+or its own thread, never a triggering thread. The **Route channel posts** template fills in a
+prompt that sends the news to the thread leading the work, or starts one; a small model is
+enough to run it. Agents' scheduling tool and mobile don't offer this trigger; saving from
+mobile keeps the channel.
 
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. Open an existing event task there to
