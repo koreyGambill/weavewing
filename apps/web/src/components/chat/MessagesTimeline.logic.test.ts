@@ -1462,6 +1462,38 @@ describe("deriveMessagesTimelineRows", () => {
         "user-3",
         "reply-3",
       ]);
+      // A woken question from a turn with no ended reply never jumps backwards to an earlier turn.
+      const withReplylessTurn: TimelineEntry[] = [
+        ...entries,
+        inRun(msg("user-4", "user", 30), "turn-4"),
+        {
+          id: "asked-4",
+          kind: "thread-questions",
+          createdAt: at(31),
+          runId: RunId.make("turn-4"),
+          questionIds: ["Q4"],
+        },
+      ];
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: withReplylessTurn,
+        latestRun: {
+          runId: RunId.make("turn-4"),
+          status: "completed",
+          startedAt: at(30),
+          completedAt: at(32),
+        },
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        wokenQuestionAt: new Map([["Q4", at(35)]]),
+      }).flatMap((row) =>
+        row.kind === "thread-questions"
+          ? [`${row.questionIds.join("+")}${row.relocated ? " moved" : ""}`]
+          : row.kind === "message"
+            ? [row.id]
+            : [],
+      );
+      expect(rows.slice(-2)).toEqual(["user-4", "Q4"]);
     });
   });
 

@@ -254,8 +254,9 @@ export const ThreadQuestion = Schema.Struct({
    */
   snooze: Schema.optional(ThreadQuestionSnooze),
   /**
-   * When it last came back from a snooze, on its own or by the user's reopen, so clients can
-   * show it where the reader is. Cleared by any other change of state.
+   * When it last came back from a snooze on its own or by the agent reopening it, so clients can
+   * show it where the reader is. Cleared by any other change of state; the user's own reopen
+   * leaves it unset so the card they clicked stays put.
    */
   wokenAt: Schema.optional(IsoDateTime),
 });

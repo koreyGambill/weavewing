@@ -703,7 +703,12 @@ const make = Effect.gen(function* () {
       const delivery = deliveries.get(question.id);
       if (delivery?.received && question.answer) {
         changed = true;
-        const { discussedInMessageId: _ended, snooze: _snooze, ...answered } = question;
+        const {
+          discussedInMessageId: _ended,
+          snooze: _snooze,
+          wokenAt: _woken,
+          ...answered
+        } = question;
         return {
           ...answered,
           state: "answered",
@@ -1798,7 +1803,12 @@ const make = Effect.gen(function* () {
             return yield* invalid(
               `${old.id} is ${old.state}; only an open or deferred question can be replaced.`,
             );
-          const { discussedInMessageId: _discussed, snooze: _snooze, ...replaced } = old;
+          const {
+            discussedInMessageId: _discussed,
+            snooze: _snooze,
+            wokenAt: _woken,
+            ...replaced
+          } = old;
           questions[index] = {
             ...replaced,
             state: "replaced",
@@ -1966,9 +1976,10 @@ const make = Effect.gen(function* () {
         wokenAt: _woken,
         ...stateChanged
       } = input.state === "deferred" ? next : withoutSnooze(next);
-      // Reopening a snoozed question wakes it; every other change of state ends a wake.
+      // The agent reopening a snoozed question wakes it; the user's own reopen keeps its card in
+      // place, and every other change of state ends a wake.
       const changed =
-        input.state === "open" && question.state === "deferred"
+        by === "agent" && input.state === "open" && question.state === "deferred"
           ? { ...stateChanged, wokenAt: now }
           : stateChanged;
       // The agent reopening the user's answer is answering back, so the answer's message starts

@@ -2711,11 +2711,12 @@ function placeQuestionCardsAfterReply(
       row.kind === "assistant-meta" ? replyRunIdByMessageId.get(row.message.id) : undefined;
     if (metaRunId !== undefined) replyEndByRunId.set(metaRunId, index);
   }
-  const replyEndBefore = (wokenAt: number) => {
+  const replyEndBefore = (wokenAt: number, afterIndex: number) => {
     let end: number | null = null;
     for (const [runId, index] of replyEndByRunId) {
       const at = replyAtByRunId.get(runId) ?? Number.NaN;
-      if (runEnded(runId) && at <= wokenAt && (end === null || index > end)) end = index;
+      if (runEnded(runId) && index > afterIndex && at <= wokenAt && (end === null || index > end))
+        end = index;
     }
     return end;
   };
@@ -2740,7 +2741,7 @@ function placeQuestionCardsAfterReply(
     const askedAt = Date.parse(row.createdAt);
     const woken = row.questionIds.flatMap((id) => {
       const at = Date.parse(wokenQuestionAt.get(id) ?? "");
-      const replyEnd = at > askedAt ? replyEndBefore(at) : null;
+      const replyEnd = at > askedAt ? replyEndBefore(at, index) : null;
       return replyEnd === null ? [] : [{ id, at, replyEnd }];
     });
     if (woken.length === 0) {
