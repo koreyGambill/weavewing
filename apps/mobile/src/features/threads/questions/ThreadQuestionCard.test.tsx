@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
+import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -240,7 +241,11 @@ it("drops a saved reference to a closed question when the draft loads after its 
 
 it.each([
   { outcome: "takes", result: AsyncResult.success(undefined), setAside: 1 },
-  { outcome: "refuses", result: AsyncResult.failure(new Error("offline")), setAside: 0 },
+  {
+    outcome: "refuses",
+    result: AsyncResult.failure(Cause.fail(new Error("offline"))),
+    setAside: 0,
+  },
 ])("lets a frame defer the question, moving on only when the server $outcome it", async (input) => {
   setup({ canAct: true, draftText: null });
   harness.update.mockReset();
@@ -263,6 +268,8 @@ it.each([
     deferred = await actions?.defer();
   });
   expect(deferred).toBe(input.setAside === 1);
-  expect(harness.update.mock.calls[0]?.[0]).toMatchObject({ input: { id: "Q1", state: "deferred" } });
+  expect(harness.update.mock.calls[0]?.[0]).toMatchObject({
+    input: { id: "Q1", state: "deferred" },
+  });
   expect(onSetAside).toHaveBeenCalledTimes(input.setAside);
 });
