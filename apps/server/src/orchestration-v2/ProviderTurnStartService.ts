@@ -83,6 +83,7 @@ import {
 } from "@weave/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  previewContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
   withInlineContext,
@@ -1929,34 +1930,28 @@ export const layer: Layer.Layer<
           // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
           const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
             measuredPrompt({ target, compact, resume: false, refresh: undefined });
-          const fits = yield* deliverContextHandoffs({
+          const fits = yield* previewContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budgetFor(preflightPrompt(resumed.success)),
             readSources,
             deferInline: compact || goalCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
-            persist: () => Effect.void,
-          }).pipe(
-            Effect.as(true),
-            Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
-          );
-          if (fits) return resumed.success;
+            route: "inline",
+          });
+          if (fits.type !== "insufficient") return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = yield* handoffContextForThread(freshThread);
           const { handoff } = yield* recoveryHandoff;
-          const fitsFresh = yield* deliverContextHandoffs({
+          const fitsFresh = yield* previewContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
             budget: freshContext.budgetFor(preflightPrompt(freshThread)),
             readSources,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            persist: () => Effect.void,
-          }).pipe(
-            Effect.as(true),
-            Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
-          );
-          if (!fitsFresh) return resumed.success;
+            route: "inline",
+          });
+          if (fitsFresh.type === "insufficient") return resumed.success;
           const hasPendingWork = yield* (
             session.hasPendingBackgroundWorkForThread?.(resumed.success, {
               includeSubagents: true,
