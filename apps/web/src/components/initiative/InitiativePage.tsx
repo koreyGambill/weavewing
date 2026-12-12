@@ -167,9 +167,14 @@ export function InitiativeTool({ thread }: { thread: ScopedThreadRef | null }) {
                 </Select>
               </div>
             ) : (
-              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={group.name}>
-                {group.name}
-              </h2>
+              <Tooltip>
+                <TooltipTrigger
+                  render={<h2 className="min-w-0 flex-1 truncate text-sm font-semibold" />}
+                >
+                  {group.name}
+                </TooltipTrigger>
+                <TooltipPopup>{group.name}</TooltipPopup>
+              </Tooltip>
             )}
             <Button
               size="xs"
@@ -487,8 +492,8 @@ function InitiativeContent({
       )}
       <div
         className={cn(
-          "min-h-0 flex-1 overflow-auto",
-          !panel && "@container/initiative scrollbar-gutter-both",
+          "min-h-0 flex-1 overflow-auto scrollbar-gutter-both",
+          !panel && "@container/initiative",
         )}
       >
         <div className="mx-auto max-w-[600px] @3xl/initiative:max-w-6xl">
