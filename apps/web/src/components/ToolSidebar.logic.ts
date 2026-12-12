@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 const THREAD_VIEW_IDS = [
   "checklist",
   "thread-record",
+  "initiative",
   "decisions",
   "artifacts",
   "links",
@@ -390,6 +391,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Waiting",
   "thread-record": "Thread record",
+  initiative: "Initiative",
   decisions: "Decisions",
   artifacts: "Artifacts",
   links: "Links",
@@ -661,6 +663,7 @@ export function workTab(value: unknown): WorkTab | undefined {
 
 /** A section of a merged view, named `<view>:<section>`. */
 export type ViewSectionId =
+  | `initiative:${string}`
   | "checklist:answers"
   | "links:links"
   | "links:threads"

@@ -40,6 +40,10 @@ export type ViewHost = "panel" | "tile" | "page";
 /** Where a global view opens full size: the shared view page or a route of its own. */
 export type ViewPage = "/view/$viewId";
 
+const InitiativeTool = lazy(async () => ({
+  default: (await import("../components/initiative/InitiativePage")).InitiativeTool,
+}));
+
 const UsageTool = lazy(async () => ({
   default: (await import("../components/usage/UsagePage")).UsageTool,
 }));
@@ -50,7 +54,7 @@ const ShortcutReference = lazy(async () => ({
   default: (await import("../components/sidebar/ShortcutReferenceDialog")).ShortcutReference,
 }));
 // A view's code loads on first open; say so rather than show an empty pane meanwhile.
-const lazyView = (view: ComponentType) =>
+const lazyView = (view: ReactNode) =>
   createElement(
     Suspense,
     {
@@ -60,7 +64,7 @@ const lazyView = (view: ComponentType) =>
         "Loading…",
       ),
     },
-    createElement(view),
+    view,
   );
 /** A draft that has no thread yet; Inspect previews its starting context. */
 export interface ViewDraft {
@@ -155,6 +159,16 @@ function threadView<Id extends ThreadViewId>(
 }
 
 const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { readonly id: Id } } = {
+  initiative: {
+    id: "initiative",
+    title: VIEW_TITLES.initiative,
+    icon: VIEW_ICONS.initiative,
+    about: "The initiative’s objective, threads, goals, and open questions.",
+    scope: "thread",
+    hosts: ["panel"],
+    minWidthPx: 280,
+    render: ({ target }) => lazyView(createElement(InitiativeTool, { thread: target.threadRef })),
+  },
   checklist: threadView(
     "checklist",
     "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
@@ -309,7 +323,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     hosts: ["panel", "tile"],
     minWidthPx: 0,
-    render: () => lazyView(UsageTool),
+    render: () => lazyView(createElement(UsageTool)),
   },
   "tool-settings": {
     id: "tool-settings",
@@ -319,7 +333,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     hosts: ["panel", "tile"],
     minWidthPx: 0,
-    render: () => lazyView(ToolSettingsView),
+    render: () => lazyView(createElement(ToolSettingsView)),
   },
   "shortcut-reference": {
     id: "shortcut-reference",
@@ -329,7 +343,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     hosts: ["panel", "tile"],
     minWidthPx: 0,
-    render: () => lazyView(ShortcutReference),
+    render: () => lazyView(createElement(ShortcutReference)),
   },
 };
 

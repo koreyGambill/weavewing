@@ -1,7 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId, Group, GroupId, ThreadId, GroupCommand } from "@weave/contracts";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import type {
+  EnvironmentId,
+  Group,
+  GroupId,
+  ThreadId,
+  GroupCommand,
+  ScopedThreadRef,
+} from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { openInitiative } from "./openInitiative";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ChevronRightIcon,
@@ -14,9 +23,14 @@ import { useId, useRef, useState } from "react";
 import { isElectron } from "../../env";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
-import { connectedGroupReadStatesAtom, groupReadStateAtom } from "../../state/groups";
+import {
+  connectedGroupReadStatesAtom,
+  groupReadStateAtom,
+  groupProjectionsAtom,
+} from "../../state/groups";
 import { useProjects, useThreadShells } from "../../state/entities";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
+import { SideToolStrip } from "../SideToolFrame";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -44,7 +58,7 @@ import { GoalList } from "./GoalsStrip";
 import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
-import { goalLinkedThreads, initiativeGoals } from "./goals";
+import { goalLinkedThreads, initiativeGoals, sameThread } from "./goals";
 import {
   initiativeProjects,
   initiativeQuestions,
@@ -68,16 +82,175 @@ const initiativeStatuses = [
 
 const noConnections = Atom.make<never[]>([]);
 
+export function InitiativeTool({ thread }: { thread: ScopedThreadRef | null }) {
+  const projections = useAtomValue(groupProjectionsAtom);
+  const enabled = useInitiativesEnabled();
+  const origin = resolveThreadRouteRef(useParams({ strict: false }));
+  const section = useToolSidebarStore((state) => state.revealSection);
+  const [kind, encodedEnvironment, encodedGroup, add] = section?.split(":") ?? [];
+  const choices = [...projections].flatMap(([environmentId, projection]) => {
+    const memberships = new Set(
+      projection.memberships
+        .filter(
+          ({ thread: member, relation }) =>
+            thread && relation === "member" && sameThread(member, thread),
+        )
+        .map(({ groupId }) => groupId),
+    );
+    return projection.groups
+      .filter(
+        (group) =>
+          group.kind === "initiative" &&
+          (memberships.has(group.id) || (thread && sameThread(group.leadThread, thread))),
+      )
+      .map((group) => ({ environmentId, group, value: JSON.stringify([environmentId, group.id]) }));
+  });
+  const requested =
+    kind === "initiative" && encodedEnvironment && encodedGroup
+      ? [...projections].flatMap(([environmentId, projection]) =>
+          encodeURIComponent(environmentId) === encodedEnvironment
+            ? projection.groups
+                .filter(
+                  (group) =>
+                    group.kind === "initiative" && encodeURIComponent(group.id) === encodedGroup,
+                )
+                .map((group) => ({
+                  environmentId,
+                  group,
+                  value: JSON.stringify([environmentId, group.id]),
+                }))
+            : [],
+        )[0]
+      : undefined;
+  const selected = requested ?? choices[0];
+  if (!enabled || !selected) {
+    return (
+      <p role="status" className="p-3 text-sm text-muted-foreground">
+        {enabled ? "This thread has no initiatives." : "Initiatives are turned off."}
+      </p>
+    );
+  }
+  const items = choices.some(({ value }) => value === selected.value)
+    ? choices
+    : [selected, ...choices];
+  const { environmentId, group } = selected;
+  return (
+    <section aria-label="Initiative" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <SideToolStrip
+        name="Initiative"
+        search={null}
+        filter={null}
+        actions={null}
+        overflowActions={null}
+        views={
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+            {items.length > 1 ? (
+              <div className="grid min-w-0 flex-1">
+                <Select<string>
+                  items={items.map(({ value, group }) => ({ value, label: group.name }))}
+                  value={selected.value}
+                  onValueChange={(value) => {
+                    const next = items.find((item) => item.value === value);
+                    if (next) openInitiative(next.environmentId, next.group.id);
+                  }}
+                >
+                  <SelectTrigger size="xs" variant="ghost" aria-label="Choose initiative">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {items.map(({ value, group }) => (
+                      <SelectItem key={value} value={value}>
+                        {group.name}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : (
+              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={group.name}>
+                {group.name}
+              </h2>
+            )}
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              render={
+                <Link
+                  to="/initiatives/$groupId"
+                  params={{ groupId: group.id }}
+                  search={{
+                    initiativeEnvironment: environmentId,
+                    ...(origin
+                      ? { returnEnvironment: origin.environmentId, returnThread: origin.threadId }
+                      : {}),
+                  }}
+                />
+              }
+            >
+              Open as page
+            </Button>
+          </div>
+        }
+      />
+      <InitiativeDetails
+        groupId={group.id}
+        environmentId={environmentId}
+        add={requested !== undefined && add === "true"}
+        onCloseAdd={() => openInitiative(environmentId, group.id)}
+        panel
+      />
+    </section>
+  );
+}
+
 export function InitiativePage({
   groupId,
   environmentId,
-  add,
-  onCloseAdd,
+  returnTo,
 }: {
   groupId: GroupId | null;
   environmentId: EnvironmentId | undefined;
-  add: boolean;
-  onCloseAdd: () => void;
+  returnTo: ScopedThreadRef | null;
+}) {
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <InitiativeDetails groupId={groupId} environmentId={environmentId} returnTo={returnTo} />
+    </SidebarInset>
+  );
+}
+
+function InitiativeBack({ thread }: { thread: ScopedThreadRef | null }) {
+  return (
+    <Button
+      size="xs"
+      variant="ghost-muted"
+      render={
+        thread ? (
+          <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(thread)} />
+        ) : (
+          <Link to="/" />
+        )
+      }
+    >
+      Back
+    </Button>
+  );
+}
+
+function InitiativeDetails({
+  groupId,
+  environmentId,
+  add = false,
+  onCloseAdd,
+  panel = false,
+  returnTo = null,
+}: {
+  groupId: GroupId | null;
+  environmentId: EnvironmentId | undefined;
+  add?: boolean;
+  onCloseAdd?: () => void;
+  panel?: boolean;
+  returnTo?: ScopedThreadRef | null;
 }) {
   const enabled = useInitiativesEnabled();
   const explicit = useAtomValue(
@@ -118,24 +291,27 @@ export function InitiativePage({
             : "Initiative not found.";
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+    <>
       {match ? (
         <InitiativeContent
           key={`${match.environmentId}:${match.initiative.id}`}
           {...match}
-          {...{ add, onCloseAdd }}
+          {...{ add, onCloseAdd, panel, returnTo }}
         />
       ) : (
         <>
-          <WorkspacePageHeader electron={isElectron}>
-            <h1 className="min-w-0 truncate text-sm font-semibold">Initiative</h1>
-          </WorkspacePageHeader>
+          {!panel && (
+            <WorkspacePageHeader electron={isElectron}>
+              <InitiativeBack thread={returnTo} />
+              <h1 className="min-w-0 truncate text-sm font-semibold">Initiative</h1>
+            </WorkspacePageHeader>
+          )}
           <p role="status" className="mx-auto max-w-4xl px-4 py-6 text-sm text-muted-foreground">
             {message}
           </p>
         </>
       )}
-    </SidebarInset>
+    </>
   );
 }
 
@@ -145,12 +321,16 @@ function InitiativeContent({
   projection,
   add,
   onCloseAdd,
+  panel,
+  returnTo,
 }: {
   environmentId: EnvironmentId;
   initiative: Parameters<typeof initiativeGoals>[1];
   projection: Parameters<typeof initiativeGoals>[0];
   add: boolean;
-  onCloseAdd: () => void;
+  onCloseAdd: (() => void) | undefined;
+  panel: boolean;
+  returnTo: ScopedThreadRef | null;
 }) {
   const threads = useThreadShells();
   const projects = useProjects();
@@ -186,16 +366,27 @@ function InitiativeContent({
     void handleNewThread(initiative.homeProject, { groupSource: { groupId: initiative.id } });
   const shown = showSettled ? all : rows.active;
 
+  const Header = panel ? "header" : WorkspacePageHeader;
   return (
     <>
-      <WorkspacePageHeader electron={isElectron} className="gap-1.5">
-        <FlagIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <Tooltip>
-          <TooltipTrigger render={<h1 className="min-w-0 truncate text-sm font-semibold" />}>
-            {initiative.name}
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">{initiative.name}</TooltipPopup>
-        </Tooltip>
+      <Header
+        {...(panel ? {} : { electron: isElectron })}
+        className={
+          panel ? "flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-2" : "gap-1.5"
+        }
+      >
+        {!panel && <InitiativeBack thread={returnTo} />}
+        {!panel && (
+          <>
+            <FlagIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <Tooltip>
+              <TooltipTrigger render={<h1 className="min-w-0 truncate text-sm font-semibold" />}>
+                {initiative.name}
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{initiative.name}</TooltipPopup>
+            </Tooltip>
+          </>
+        )}
         {(!canEdit || status === "done") && (
           <Badge variant="outline" size="sm">
             {initiativeStatuses.find(({ value }) => value === status)?.label ?? "Dropped"}
@@ -232,7 +423,11 @@ function InitiativeContent({
                     });
                 }}
               >
-                <SelectTrigger size="xs" aria-label="Initiative status">
+                <SelectTrigger
+                  size="xs"
+                  variant={panel ? "ghost" : "default"}
+                  aria-label="Initiative status"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -247,7 +442,10 @@ function InitiativeContent({
           ))}
         <ul
           aria-label="Projects"
-          className="hidden min-w-0 items-center gap-1 overflow-hidden md:flex"
+          className={cn(
+            "min-w-0 items-center gap-1 overflow-hidden",
+            panel ? "flex" : "hidden md:flex",
+          )}
         >
           {chips.map((project) => (
             <li key={`${project.environmentId}:${project.id}`} className="min-w-0 max-w-40">
@@ -281,13 +479,18 @@ function InitiativeContent({
             </MenuPopup>
           </Menu>
         )}
-      </WorkspacePageHeader>
+      </Header>
       {mutation.error && (
         <p role="alert" className="px-4 py-1 text-sm text-destructive-foreground">
           {mutation.error}
         </p>
       )}
-      <div className="@container/initiative min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
+      <div
+        className={cn(
+          "min-h-0 flex-1 overflow-auto",
+          !panel && "@container/initiative scrollbar-gutter-both",
+        )}
+      >
         <div className="mx-auto max-w-[600px] @3xl/initiative:max-w-6xl">
           <InitiativeCloseBanner
             environmentId={environmentId}
@@ -460,14 +663,13 @@ function InitiativeContent({
                   {related.map(({ group, shared }) => (
                     <li key={group.id} className="flex items-center gap-2">
                       <FlagIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                      <Link
-                        to="/initiatives/$groupId"
-                        params={{ groupId: group.id }}
-                        search={{ initiativeEnvironment: environmentId }}
-                        className="min-w-0 flex-1 truncate hover:underline"
+                      <button
+                        type="button"
+                        onClick={() => openInitiative(environmentId, group.id)}
+                        className="min-w-0 flex-1 truncate text-left hover:underline"
                       >
                         {group.name}
-                      </Link>
+                      </button>
                       <span className="shrink-0 text-xs text-muted-foreground">
                         shares {shared} {shared === 1 ? "thread" : "threads"}
                       </span>
@@ -501,7 +703,7 @@ function InitiativeContent({
           initiative={initiative}
           onClose={() => {
             setAdding(false);
-            if (add) onCloseAdd();
+            if (add) onCloseAdd?.();
           }}
         />
       )}

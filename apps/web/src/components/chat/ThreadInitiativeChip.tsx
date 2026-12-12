@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { openInitiative } from "../initiative/openInitiative";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { CommandId, type GroupId, type ScopedThreadRef } from "@weave/contracts";
@@ -96,16 +96,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
                 <div key={group.id} className="group/membership flex min-w-0 items-center">
                   <MenuItem
                     className="min-w-0 flex-1"
-                    render={
-                      group.kind === "initiative" && enabled ? (
-                        <Link
-                          to="/initiatives/$groupId"
-                          params={{ groupId: group.id }}
-                          search={{ initiativeEnvironment: thread.environmentId }}
-                        />
-                      ) : undefined
-                    }
-                    nativeButton={false}
+                    onClick={() => openInitiative(thread.environmentId, group.id)}
                     disabled={group.kind !== "initiative" || !enabled}
                   >
                     <MenuItemLabel title={path}>{path}</MenuItemLabel>

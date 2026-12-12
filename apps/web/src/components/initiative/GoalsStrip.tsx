@@ -1,3 +1,4 @@
+import { openInitiative } from "./openInitiative";
 import { Link, useSearch } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronUpIcon, HistoryIcon, PlusIcon } from "lucide-react";
 import {
@@ -214,14 +215,13 @@ function InitiativeGoals({
   return (
     <section aria-label={initiative.name} className="pb-1">
       <div className="flex h-7 items-center gap-1 ps-2.5 pe-1">
-        <Link
-          className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"
-          to="/initiatives/$groupId"
-          params={{ groupId: initiative.id }}
-          search={{ initiativeEnvironment: environmentId }}
+        <button
+          type="button"
+          className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+          onClick={() => openInitiative(environmentId, initiative.id)}
         >
           {initiative.name}
-        </Link>
+        </button>
         {canEdit && (
           <Tooltip>
             <TooltipTrigger

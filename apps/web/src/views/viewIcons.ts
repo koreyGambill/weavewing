@@ -1,5 +1,6 @@
 import {
   BellIcon,
+  FlagIcon,
   NotebookPenIcon,
   CalendarIcon,
   ChartNoAxesColumnIcon,
@@ -23,6 +24,7 @@ import type { ViewId } from "../components/ToolSidebar.logic";
 
 /** Each view's icon, for places that label a view without loading its code, such as a tab. */
 export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
+  initiative: FlagIcon,
   checklist: ListChecksIcon,
   questions: HourglassIcon,
   "thread-record": NotebookPenIcon,

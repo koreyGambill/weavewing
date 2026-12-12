@@ -1,3 +1,4 @@
+import { openInitiative } from "./initiative/openInitiative";
 import { useCanEditGoals, useGroupProjection } from "./initiative/state";
 import { sameThread } from "./initiative/goals";
 import {
@@ -1458,16 +1459,12 @@ function OpenCommandPaletteDialog(props: {
             label: "Initiatives",
             items: open.map((group) => ({
               kind: "action" as const,
-              value: `action:open-initiative-page:${group.id}`,
+              value: `action:open-initiative:${group.id}`,
               title: group.name,
               searchTerms: [group.name],
               icon: <FolderIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
-                await navigate({
-                  to: "/initiatives/$groupId",
-                  params: { groupId: group.id },
-                  search: { initiativeEnvironment: group.homeProject.environmentId },
-                });
+                openInitiative(group.homeProject.environmentId, group.id);
               },
             })),
           },
@@ -1496,11 +1493,7 @@ function OpenCommandPaletteDialog(props: {
               searchTerms: [group.name],
               icon: <FolderIcon className={ITEM_ICON_CLASS} />,
               run: async () => {
-                await navigate({
-                  to: "/initiatives/$groupId",
-                  params: { groupId: group.id },
-                  search: { initiativeEnvironment: group.homeProject.environmentId },
-                });
+                openInitiative(group.homeProject.environmentId, group.id);
               },
             },
             ...(writableGroupEnvironments.has(group.homeProject.environmentId)
@@ -1906,14 +1899,7 @@ function OpenCommandPaletteDialog(props: {
         searchTerms: [activeInitiative.name, "initiative", "goal"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          await navigate({
-            to: "/initiatives/$groupId",
-            params: { groupId: activeInitiative.id },
-            search: {
-              initiativeEnvironment: initiativeEnvironmentId,
-              ...(add ? { addGoal: true } : {}),
-            },
-          });
+          openInitiative(initiativeEnvironmentId, activeInitiative.id, add);
         },
       });
     }

@@ -507,6 +507,38 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
   }),
 );
 
+it.effect("opens initiatives beside the mounted timeline and returns from the page", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true, active: true });
+    yield* Effect.promise(async () => {
+      const threadUrl = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
+      await using app = await openApp(threadUrl);
+      const goals = page.getByRole("region", { name: "Initiative goals" });
+      await goals.getByRole("button", { name: /^Goals/ }).click();
+      const timeline = document.querySelector("[data-timeline-root]");
+      expect(timeline).not.toBeNull();
+      await goals.getByRole("button", { name: "Improve navigation", exact: true }).click();
+
+      const tool = page.getByRole("region", { name: "Initiative", exact: true });
+      const picker = tool.getByRole("combobox", { name: "Choose initiative" });
+      await expect.element(picker).toHaveTextContent("Improve navigation");
+      expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
+      expect(app.appRouter.state.location.pathname).toBe(threadUrl);
+
+      await picker.click();
+      await page.getByRole("option", { name: "Related work", exact: true }).click();
+      await expect.element(tool.getByText("Third goal", { exact: true })).toBeVisible();
+      await tool.getByRole("link", { name: "Open as page" }).click();
+      await expect
+        .element(page.getByRole("heading", { name: "Related work", level: 1 }))
+        .toBeVisible();
+      await page.getByRole("link", { name: "Back", exact: true }).click();
+      await expect.element(page.getByRole("region", { name: "Initiative goals" })).toBeVisible();
+      expect(app.appRouter.state.location.pathname).toBe(threadUrl);
+    });
+  }),
+);
+
 it.effect("shows no goals strip for a lead whose initiatives have no goals", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ bare: true });
@@ -740,7 +772,7 @@ it.effect("shows threads, the lead, questions waiting on you and related initiat
       const lead = page.getByRole("region", { name: "Lead" });
       await expect.element(lead.getByRole("link", { name: /Lead thread/ })).toBeVisible();
       const related = page.getByRole("region", { name: "Related" });
-      await expect.element(related.getByRole("link", { name: "Related work" })).toBeVisible();
+      await expect.element(related.getByRole("button", { name: "Related work" })).toBeVisible();
       await expect.element(related.getByText("shares 1 thread")).toBeVisible();
 
       const needsYou = page.getByRole("region", { name: "Needs you" });
