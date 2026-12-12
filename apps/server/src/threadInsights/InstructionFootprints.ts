@@ -78,14 +78,14 @@ export class InstructionFootprints extends Context.Service<
 >()("weave/threadInsights/InstructionFootprints") {}
 
 const sectionLabel = (text: string) =>
-  text.includes("`list_read`")
-    ? "Thread list and artifacts"
-    : text.includes("### Visuals and preview")
-      ? "Visuals and preview"
-      : text.includes("## Weavewing QA")
-        ? "QA"
-        : text.includes("## Weavewing orchestration")
-          ? "Delegation"
+  text.includes("## Weavewing orchestration")
+    ? "Delegation"
+    : text.includes("`list_read`")
+      ? "Thread list and artifacts"
+      : text.includes("### Visuals and preview")
+        ? "Visuals and preview"
+        : text.includes("## Weavewing QA")
+          ? "QA"
           : "Threads and environments";
 const knownParts = [
   ...WEAVE_ORCHESTRATION_SECTIONS.map((text) => ({

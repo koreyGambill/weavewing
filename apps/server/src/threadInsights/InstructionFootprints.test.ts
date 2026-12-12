@@ -25,6 +25,13 @@ it("extracts complete child preambles and ignores an unclosed remainder", () => 
 
 it("files a section under its label and counts an update notice as its own part", () => {
   const orchestration = WEAVE_ORCHESTRATION_SECTIONS.join("\n\n");
+  const delegation = WEAVE_ORCHESTRATION_SECTIONS.find((section) =>
+    section.startsWith("## Weavewing orchestration"),
+  )!;
+  const threadList = WEAVE_ORCHESTRATION_SECTIONS.find(
+    (section) =>
+      !section.startsWith("## Weavewing orchestration") && section.includes("`list_read`"),
+  )!;
   const visuals = WEAVE_ORCHESTRATION_SECTIONS.find((section) =>
     section.startsWith("### Visuals and preview"),
   )!;
@@ -33,6 +40,15 @@ it("files a section under its label and counts an update notice as its own part"
     { key: "weave_orchestration", text: orchestration },
     { key: "weave_update_notice", text: notice },
   ]);
+  expect(parts.find((part) => part.label === "Delegation")?.bytes).toBe(
+    Buffer.byteLength(delegation),
+  );
+  expect(parts.find((part) => part.label === "Thread list and artifacts")?.bytes).toBe(
+    Buffer.byteLength(threadList),
+  );
+  expect(parts.find((part) => part.label === "Thread list and artifacts")?.text).not.toContain(
+    "## Weavewing orchestration",
+  );
   expect(parts.find((part) => part.label === "Visuals and preview")?.bytes).toBe(
     Buffer.byteLength(visuals),
   );
