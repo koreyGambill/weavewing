@@ -1409,6 +1409,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
       "checklist",
       "questions",
       "thread-record",
+      "initiative",
       "decisions",
       "artifacts",
       "links",

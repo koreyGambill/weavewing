@@ -637,12 +637,14 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   );
   expect(scanned).toEqual([]);
   await chip.click();
+  const threadPath = router.state.location.pathname;
+  await page.getByRole("menuitem", { name: "Also here" }).click();
+  const initiative = page.getByRole("region", { name: "Initiative", exact: true });
   await expect
-    .element(page.getByRole("menuitem", { name: "Also here" }))
-    .toHaveAttribute(
-      "href",
-      `/initiatives/${secondGroupId}?initiativeEnvironment=${ENVIRONMENT_ID}`,
-    );
+    .element(initiative.getByRole("link", { name: "Open as page" }))
+    .toHaveAttribute("href", expect.stringContaining(`/initiatives/${secondGroupId}?`));
+  expect(router.state.location.pathname).toBe(threadPath);
+  await chip.click();
 
   const remove = page.getByRole("menuitem", { name: "Remove from Also here" });
   await expect.element(remove).toBeVisible();
