@@ -66,7 +66,7 @@ describe("useExpiredLinkBanner", () => {
     );
 
     await expect.element(screen.getByText("Alpha's link to Beta expired")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Renew" }));
+    await userEvent.click(screen.getByRole("button", { name: "Renew in Settings" }));
     expect(screen.router?.state.location.pathname).toBe("/settings/connections");
 
     await userEvent.click(screen.getByRole("button", { name: "Dismiss expired link notice" }));

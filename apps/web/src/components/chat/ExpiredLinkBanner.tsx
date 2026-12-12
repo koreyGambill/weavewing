@@ -67,7 +67,7 @@ export function useExpiredLinkBanner(environmentId: EnvironmentId): ComposerBann
         variant="outline"
         onClick={() => void navigate({ to: "/settings/connections" })}
       >
-        Renew
+        Renew in Settings
       </Button>
     ),
     dismissLabel: "Dismiss expired link notice",
