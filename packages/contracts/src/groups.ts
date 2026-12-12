@@ -14,8 +14,10 @@ export const GroupId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("G
 export type GroupId = typeof GroupId.Type;
 
 export const GroupKind = Schema.Literals(["group", "initiative", "goal"]);
-export const GroupStatus = Schema.Literals(["active", "paused", "done", "dropped"]);
-export const GoalStatus = Schema.NullOr(Schema.Literals(["done", "dropped"]));
+export const GroupStatus = Schema.Literals(["active", "paused", "needs_you", "done", "dropped"]);
+export const GoalStatus = Schema.NullOr(
+  Schema.Literals(["active", "needs_you", "done", "dropped"]),
+);
 export const GroupMembershipRelation = Schema.Literals(["member", "watches"]);
 export type GroupMembershipRelation = typeof GroupMembershipRelation.Type;
 export const GroupNotes = Schema.String.check(Schema.isMaxLength(2_000));
@@ -349,7 +351,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "cycle":
         return "A group cannot move inside itself or one of its descendants.";
       case "invalid-status":
-        return "Initiatives use active, paused, or done. Goals use done, dropped, or a derived status.";
+        return "Initiatives use active, paused, or done. Goals use active, needs_you, done, dropped, or a derived status.";
       case "goal-requires-initiative":
         return "A goal must belong directly to an initiative.";
       case "command-id-conflict":

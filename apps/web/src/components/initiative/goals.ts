@@ -46,6 +46,8 @@ export function goalStatus(
   links: ReadonlyArray<{ relation: GroupMembership["relation"]; shell: GoalThread | undefined }>,
 ) {
   if (goal.status === "done" || goal.status === "dropped") return { kind: goal.status, count: 0 };
+  if (goal.status === "active") return { kind: "active" as const, count: 0 };
+  if (goal.status === "needs_you") return { kind: "on you" as const, count: 0 };
   const helpers = links.filter((link) => link.relation === "member").map((link) => link.shell);
   if (needsUser(lead) || helpers.some(needsUser)) return { kind: "on you" as const, count: 0 };
   if (links.some((link) => link.relation === "watches" && needsUser(link.shell))) {

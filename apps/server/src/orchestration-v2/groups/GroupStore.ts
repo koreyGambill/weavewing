@@ -138,7 +138,7 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       AND initiative.lead_thread_id = ${lead.threadId}
       AND initiative.lead_environment_id = ${lead.environmentId}
       AND goal.kind = 'goal'
-      AND json_extract(goal.payload_json, '$.status') IS NULL
+      AND COALESCE(json_extract(goal.payload_json, '$.status'), 'active') IN ('active', 'needs_you')
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${lead.threadId}
@@ -156,7 +156,8 @@ export const requireOpenGoal = Effect.fn("GroupStore.requireOpenGoal")(function*
 ) {
   const rows = yield* sql`
     SELECT 1 FROM orchestration_group_projection
-    WHERE group_id = ${goalId} AND kind = 'goal' AND json_extract(payload_json, '$.status') IS NULL
+    WHERE group_id = ${goalId} AND kind = 'goal'
+      AND COALESCE(json_extract(payload_json, '$.status'), 'active') IN ('active', 'needs_you')
   `.pipe(NodeSqliteClient.readOnly);
   if (rows.length === 0) return yield* new GroupError({ reason: "goal-not-open" });
 });

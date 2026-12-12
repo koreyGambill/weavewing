@@ -1,4 +1,5 @@
 import {
+  GoalStatus,
   GroupError,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
@@ -13,6 +14,10 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
+
+import * as Schema from "effect/Schema";
+
+const isGoalStatus = Schema.is(GoalStatus);
 
 function groupsInOrder<A extends { readonly id: string; readonly order: number }>(
   records: Iterable<A>,
@@ -264,8 +269,7 @@ export class GroupDecision {
         const valid =
           current.kind === "initiative"
             ? status === "active" || status === "paused" || status === "done"
-            : current.kind === "goal" &&
-              (status === null || status === "done" || status === "dropped");
+            : current.kind === "goal" && isGoalStatus(status);
         if (!valid) return new GroupError({ reason: "invalid-status" });
         if (current.status !== status) update({ status, statusChangedAt: this.now });
         break;

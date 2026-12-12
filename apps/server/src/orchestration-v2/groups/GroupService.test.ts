@@ -811,6 +811,18 @@ it.effect(
           (change) => change.entity === "group" && change.after?.id === second,
         ),
       );
+      for (const status of ["active", "needs_you", "done"] as const) {
+        yield* groups.dispatch({
+          commandId: CommandId.make(`goal-status-${status}`),
+          commands: [{ type: "group.set-status", groupId: goalId, status }],
+        });
+        const goal = (yield* groups.list()).groups.find(({ id }) => id === goalId);
+        assert.equal(goal?.status, status);
+        assert.deepEqual(
+          (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.id),
+          status === "done" ? [] : [goalId],
+        );
+      }
       yield* groups.dispatch({
         commandId: CommandId.make("reopen-goal"),
         commands: [{ type: "group.set-status", groupId: goalId, status: null }],
