@@ -587,7 +587,7 @@ function InitiativeRow({ row, targeted }: { row: InitiativeRowModel; targeted: b
               pressed={showFinished}
               onPressedChange={setShowFinished}
             >
-              {finishedCount} finished
+              {finishedCount} {finishedCount === 1 ? "finished goal" : "finished goals"}
             </Toggle>
           </div>
         ) : null}

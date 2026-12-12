@@ -148,9 +148,9 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   expect(goal("Verify upgrade").getByRole("img").elements()).toHaveLength(0);
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
-  await userEvent.click(release.getByRole("button", { name: "1 finished" }));
+  await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
   await expect.element(finished).toBeVisible();
-  await userEvent.click(release.getByRole("button", { name: "1 finished" }));
+  await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
   expect(finished.elements()).toHaveLength(0);
 
   await userEvent.click(screen.getByRole("button", { name: "Project: All projects" }));
