@@ -16,7 +16,7 @@ import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -224,6 +224,7 @@ export function GoalRow({
             size="icon-xs"
             variant="ghost-muted"
             aria-label={`Actions for ${goal.name}`}
+            title="Goal actions"
             disabled={mutation.pending}
           />
         }
@@ -231,52 +232,55 @@ export function GoalRow({
         <MoreHorizontalIcon />
       </MenuTrigger>
       <MenuPopup align="end">
-        <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
-        <MenuItem onClick={() => setLinking(true)}>Link thread</MenuItem>
-        <MenuItem
-          onClick={() =>
-            void mutation.change({
-              type: "group.set-status",
-              groupId,
-              status: closed ? null : "done",
-            })
-          }
-        >
-          {closed ? "Reopen" : "Mark done"}
-        </MenuItem>
-        {!closed && (
+        <MenuGroup>
+          <MenuGroupLabel className="max-w-64 break-words">{goal.name}</MenuGroupLabel>
+          <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
+          <MenuItem onClick={() => setLinking(true)}>Link thread</MenuItem>
           <MenuItem
             onClick={() =>
               void mutation.change({
                 type: "group.set-status",
                 groupId,
-                status: "dropped",
+                status: closed ? null : "done",
               })
             }
           >
-            Drop
+            {closed ? "Reopen" : "Mark done"}
           </MenuItem>
-        )}
-        {[
-          { label: "Move up", order: previousOrder },
-          { label: "Move down", order: nextOrder },
-        ].map(({ label, order }) => (
-          <MenuItem
-            key={label}
-            disabled={order === undefined}
-            onClick={() => {
-              if (order !== undefined)
+          {!closed && (
+            <MenuItem
+              onClick={() =>
                 void mutation.change({
-                  type: "group.move",
+                  type: "group.set-status",
                   groupId,
-                  parentId: initiative.id,
-                  order,
-                });
-            }}
-          >
-            {label}
-          </MenuItem>
-        ))}
+                  status: "dropped",
+                })
+              }
+            >
+              Drop
+            </MenuItem>
+          )}
+          {[
+            { label: "Move up", order: previousOrder },
+            { label: "Move down", order: nextOrder },
+          ].map(({ label, order }) => (
+            <MenuItem
+              key={label}
+              disabled={order === undefined}
+              onClick={() => {
+                if (order !== undefined)
+                  void mutation.change({
+                    type: "group.move",
+                    groupId,
+                    parentId: initiative.id,
+                    order,
+                  });
+              }}
+            >
+              {label}
+            </MenuItem>
+          ))}
+        </MenuGroup>
       </MenuPopup>
     </Menu>
   );

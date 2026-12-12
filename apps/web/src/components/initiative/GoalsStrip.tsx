@@ -252,7 +252,7 @@ function InitiativeGoals({
                 pressed={showFinished}
                 onPressedChange={setShowFinished}
               >
-                {finished.length} finished
+                {finished.length} {finished.length === 1 ? "finished goal" : "finished goals"}
               </Toggle>
             </div>
           )}

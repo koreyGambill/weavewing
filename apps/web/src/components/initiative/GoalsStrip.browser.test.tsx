@@ -410,12 +410,14 @@ it.effect(
         await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
         await expect.element(strip.getByText("The first draft is ready.")).toBeVisible();
         expect(fixture.subscribe).toHaveBeenCalledTimes(1);
-        await goalAction("First goal", "Mark done");
+        await page.getByRole("button", { name: "Actions for First goal" }).click();
+        const actions = page.getByRole("group", { name: "First goal" });
+        await actions.getByRole("menuitem", { name: "Mark done", exact: true }).click();
         await expect.element(goalLine("First goal")).not.toBeInTheDocument();
         await expect
           .element(strip.getByRole("button", { name: "Goals 1 open", exact: true }))
           .toBeVisible();
-        const finished = strip.getByRole("button", { name: "1 finished" });
+        const finished = strip.getByRole("button", { name: "1 finished goal" });
         await expect.element(finished).toHaveAttribute("aria-pressed", "false");
         await finished.click();
         await vi.waitFor(() =>
