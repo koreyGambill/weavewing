@@ -31,7 +31,7 @@ import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
-import { Toggle } from "../ui/toggle";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { cn } from "~/lib/utils";
 import { ComposerControl } from "./ComposerControl";
@@ -469,16 +469,15 @@ function McpServersSection({
       {sections.servers.length === 0 ? null : (
         <ul className="divide-y" aria-label="MCP servers">
           {sections.servers.map((row) => (
-            <McpServerSwitchRow
+            <McpServerModeRow
               key={row.name}
               row={row}
               measuredTokens={measuredTokens.get(row.name)}
-              onChange={(on) => onStage(withMcpServerSwitched(staged, row.name, on, group))}
-              onRequestChange={(onRequest) =>
+              onModeChange={(mode) =>
                 onStage(
-                  onRequest
+                  mode === "request"
                     ? withMcpServerOnRequest(staged, row.name, group)
-                    : withMcpServerSwitched(staged, row.name, false, group),
+                    : withMcpServerSwitched(staged, row.name, mode === "on", group),
                 )
               }
             />
@@ -499,17 +498,16 @@ function McpServersSection({
       {sections.connectors.length === 0 ? null : (
         <ul aria-label="claude.ai connectors" className="pb-1">
           {sections.connectors.map((row) => (
-            <McpServerSwitchRow
+            <McpServerModeRow
               key={row.name}
               row={row}
               nested
               measuredTokens={measuredTokens.get(row.name)}
-              onChange={(on) => onStage(withMcpServerSwitched(staged, row.name, on, group))}
-              onRequestChange={(onRequest) =>
+              onModeChange={(mode) =>
                 onStage(
-                  onRequest
+                  mode === "request"
                     ? withMcpServerOnRequest(staged, row.name, group)
-                    : withMcpServerSwitched(staged, row.name, false, group),
+                    : withMcpServerSwitched(staged, row.name, mode === "on", group),
                 )
               }
             />
@@ -558,49 +556,46 @@ function ConnectorsMaster({
   );
 }
 
-function McpServerSwitchRow({
+function McpServerModeRow({
   row,
   nested = false,
   measuredTokens,
-  onChange,
-  onRequestChange,
+  onModeChange,
 }: {
   row: McpServerRow;
   nested?: boolean;
   measuredTokens: number | undefined;
-  onChange: (on: boolean) => void;
-  onRequestChange: (onRequest: boolean) => void;
+  onModeChange: (mode: "off" | "on" | "request") => void;
 }) {
-  const name = (
-    <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
-      {row.name}
-      {row.active ? null : (
-        <span className="text-muted-foreground text-xs"> · not loaded in this session</span>
-      )}
-    </span>
-  );
-  const padding = nested ? "pl-9" : "pl-3";
+  const mode = row.onRequest ? "request" : row.on ? "on" : "off";
   return (
-    <li className="flex items-center gap-2 pr-3 hover:bg-accent/50">
-      <label
-        className={cn(
-          "grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-2.5 py-1.5",
-          padding,
-        )}
+    <li
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5 pr-3 hover:bg-accent/50",
+        nested ? "pl-9" : "pl-3",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 basis-28 items-center gap-2">
+        <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
+          {row.name}
+          {row.active ? null : (
+            <span className="text-muted-foreground text-xs"> · not loaded in this session</span>
+          )}
+        </span>
+        {measuredTokens === undefined ? null : <MeasuredTokens tokens={measuredTokens} />}
+      </div>
+      <ToggleGroup
+        aria-label={row.name}
+        size="segmented-compact"
+        value={[mode]}
+        onValueChange={([next]) => {
+          if (next === "off" || next === "on" || next === "request") onModeChange(next);
+        }}
       >
-        <Switch size="sm" checked={row.on} onCheckedChange={onChange} />
-        {name}
-        {measuredTokens === undefined ? <span /> : <MeasuredTokens tokens={measuredTokens} />}
-      </label>
-      <Toggle
-        size="segmented"
-        variant="outline"
-        pressed={row.onRequest}
-        onPressedChange={onRequestChange}
-        aria-label={`Put ${row.name} on request`}
-      >
-        On request
-      </Toggle>
+        <ToggleGroupItem value="off">Off</ToggleGroupItem>
+        <ToggleGroupItem value="on">On</ToggleGroupItem>
+        <ToggleGroupItem value="request">On request</ToggleGroupItem>
+      </ToggleGroup>
     </li>
   );
 }

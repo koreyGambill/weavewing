@@ -175,7 +175,11 @@ it("saves and closes, with no pending state, and reads all on when nothing is le
   using toast = vi.spyOn(toastManager, "add");
   await userEvent.click(screen.getByRole("button", { name: /Tools all on/ }));
   const dialog = dialogOf();
-  await userEvent.click(dialog.getByRole("switch").first());
+  await userEvent.click(
+    dialog
+      .getByRole("group", { name: "fixture-notes" })
+      .getByRole("button", { name: "Off", exact: true }),
+  );
   await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   await expect.element(dialog).not.toBeInTheDocument();
   expect(toast).toHaveBeenCalledWith(
@@ -294,8 +298,19 @@ it("lists MCP servers only once open, and picks one connector in a single step",
   });
   const dialog = dialogOf();
   const connectors = page.getByRole("list", { name: "claude.ai connectors" });
+  const modes = connectors.getByRole("group", { name: "claude.ai Fixture Board" });
+  const off = modes.getByRole("button", { name: "Off", exact: true });
+  const onRequest = modes.getByRole("button", { name: "On request" });
+  await expect.element(off).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(off);
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}{Space}");
+  await expect.element(onRequest).toHaveAttribute("aria-pressed", "true");
   // With the provider keeping them out, picking one connector turns the group on for it alone.
-  await userEvent.click(connectors.getByRole("switch").first());
+  await userEvent.click(
+    connectors
+      .getByRole("group", { name: "claude.ai Fixture Board" })
+      .getByRole("button", { name: "On", exact: true }),
+  );
   await expect.element(dialog.getByText("1 switched on, 1 MCP server off")).toBeVisible();
   await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
   expect(state.run).toHaveBeenCalledWith({
@@ -341,7 +356,11 @@ it("counts a partial connector selection and says switching the group off resets
     .element(dialog.getByText("All 2 connectors on; follows the provider default"))
     .toBeVisible();
   const connectors = page.getByRole("list", { name: "claude.ai connectors" });
-  await userEvent.click(connectors.getByRole("switch").first());
+  await userEvent.click(
+    connectors
+      .getByRole("group", { name: "claude.ai Fixture Board" })
+      .getByRole("button", { name: "Off", exact: true }),
+  );
   await expect
     .element(dialog.getByText("1 of 2 connectors on; follows the provider default"))
     .toBeVisible();
@@ -360,12 +379,24 @@ it("follows an On default, turns the connectors off for the thread, and back cle
   await expect.element(group).toBeChecked();
   await expect.element(dialog.getByText(/follows the provider default/)).toBeVisible();
   const connectors = page.getByRole("list", { name: "claude.ai connectors" });
-  await expect.element(connectors.getByRole("switch").first()).toBeChecked();
+  await expect
+    .element(
+      connectors
+        .getByRole("group", { name: "claude.ai Fixture Board" })
+        .getByRole("button", { name: "On", exact: true }),
+    )
+    .toHaveAttribute("aria-pressed", "true");
 
   await userEvent.click(group);
   await expect.element(group).not.toBeChecked();
   await expect.element(dialog.getByText(/set for this thread/)).toBeVisible();
-  await expect.element(connectors.getByRole("switch").first()).not.toBeChecked();
+  await expect
+    .element(
+      connectors
+        .getByRole("group", { name: "claude.ai Fixture Board" })
+        .getByRole("button", { name: "Off", exact: true }),
+    )
+    .toHaveAttribute("aria-pressed", "true");
   // Back to the default stores no setting of the thread's own, so nothing has changed.
   await userEvent.click(group);
   await expect.element(dialog.getByText("Nothing changed")).toBeVisible();
