@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-window";
 import {
-  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+  AuthOrchestrationOperateScope,
+  type ProviderCompactionOverride,
   ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderTurnContextBreakdown,
@@ -19,6 +21,8 @@ import * as Schema from "effect/Schema";
 import { useState } from "react";
 
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { threadEnvironment } from "../../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
@@ -33,7 +37,9 @@ export function ComposerCompaction({
   measured,
   compactDisabledReason,
   providerInstanceId,
+  reportingInstanceId,
   settings,
+  threadOverride,
   onCompact,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -44,20 +50,23 @@ export function ComposerCompaction({
   readonly measured: ProviderTurnContextBreakdown | null;
   readonly compactDisabledReason: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly reportingInstanceId: ProviderInstanceId | null;
   readonly settings: UnifiedSettings;
+  readonly threadOverride: ProviderCompactionOverride | undefined;
   readonly onCompact: () => void;
 }) {
   const claude =
-    providerInstanceId === null
+    reportingInstanceId === null
       ? Option.none()
-      : claudeInstanceSettings(settings, providerInstanceId);
+      : claudeInstanceSettings(settings, reportingInstanceId);
   const idleMode =
-    providerInstanceId === null || Option.isNone(claude)
+    reportingInstanceId === null || Option.isNone(claude)
       ? null
-      : resolveIdleCompaction(settings, providerInstanceId);
+      : resolveIdleCompaction(settings, reportingInstanceId);
+  const reportsSelectedConnection = reportingInstanceId === providerInstanceId;
   const codexConfig = usage.codexCompactionConfig;
   const claudeConfig = usage.claudeCompactionConfig;
-  const sessionStartedAt = (codexConfig ?? claudeConfig)?.sessionStartedAt;
+  const startedAt = codexConfig?.threadLoadedAt ?? (codexConfig ?? claudeConfig)?.sessionStartedAt;
   const tokensUntilCompaction =
     measured?.autoCompactThreshold === undefined || measured.autoCompactEnabled === false
       ? null
@@ -98,10 +107,12 @@ export function ComposerCompaction({
               : "Codex hasn’t reported what counts toward this limit."}
         </p>
       ) : null}
-      {sessionStartedAt === undefined ? null : (
+      {startedAt === undefined ? null : (
         <p className="text-muted-foreground">
-          Reporting session started{" "}
-          {formatFullTimestamp(sessionStartedAt, settings.timestampFormat)}.
+          {codexConfig?.threadLoadedAt === undefined
+            ? "Reporting session started"
+            : "Thread last loaded"}{" "}
+          {formatFullTimestamp(startedAt, settings.timestampFormat)}.
         </p>
       )}
       {Option.isNone(claude) ? null : (
@@ -120,13 +131,15 @@ export function ComposerCompaction({
         </div>
       )}
       {providerInstanceId === null ? null : (
-        <ConnectionCompactionControls
+        <CompactionControls
           key={`${threadRef.environmentId}:${providerInstanceId}`}
-          environmentId={threadRef.environmentId}
+          threadRef={threadRef}
           instanceId={providerInstanceId}
           settings={settings}
-          codexReport={codexConfig}
-          claudeReport={claudeConfig}
+          threadOverride={threadOverride}
+          codexReport={reportsSelectedConnection ? codexConfig : undefined}
+          claudeReport={reportsSelectedConnection ? claudeConfig : undefined}
+          reportsSelectedConnection={reportsSelectedConnection}
         />
       )}
       {providerInstanceId !== null ? (
@@ -158,21 +171,29 @@ const CODEX_SCOPE_LABELS = {
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
-function ConnectionCompactionControls({
-  environmentId,
+function CompactionControls({
+  threadRef,
   instanceId,
   settings,
+  threadOverride,
   codexReport,
   claudeReport,
+  reportsSelectedConnection,
 }: {
-  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly threadRef: ScopedThreadRef;
   readonly instanceId: ProviderInstanceId;
   readonly settings: UnifiedSettings;
+  readonly threadOverride: ProviderCompactionOverride | undefined;
   readonly codexReport: ContextWindowSnapshot["codexCompactionConfig"];
   readonly claudeReport: ContextWindowSnapshot["claudeCompactionConfig"];
+  readonly reportsSelectedConnection: boolean;
 }) {
-  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const persist = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const { environmentId, threadId } = threadRef;
+  const canWriteConnection = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canWriteThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const persistConnection = usePersistEnvironmentProviderInstanceMutation(environmentId);
+  const persistThread = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
+  const [target, setTarget] = useState<"thread" | "connection">("thread");
   const [draft, setDraft] = useState<string | null>(null);
   const [scopeDraft, setScopeDraft] = useState<"total" | "body_after_prefix" | null>(null);
   const [saving, setSaving] = useState(false);
@@ -185,43 +206,81 @@ function ConnectionCompactionControls({
   const claude = driver === "claudeAgent" ? decodeClaudeSettings(currentConfig) : Option.none();
   const codex = driver === "codex" ? decodeCodexSettings(currentConfig) : Option.none();
   if (Option.isNone(claude) && Option.isNone(codex)) return null;
-  const codexSetting = Option.getOrUndefined(codex)?.autoCompaction;
-  if (driver === "codex" && codexReport === undefined && codexSetting === undefined) return null;
-  const saved =
-    Option.getOrUndefined(claude)?.autoCompactWindow ?? String(codexSetting?.limit ?? "");
-  const scope = scopeDraft ?? codexSetting?.scope ?? codexReport?.scope ?? "total";
+  const codexConnection = Option.getOrUndefined(codex)?.autoCompaction;
+  const claudeConnection = Option.getOrUndefined(claude)?.autoCompactWindow;
+  const codexThread = threadOverride?.driver === "codex" ? threadOverride : undefined;
+  const claudeThread = threadOverride?.driver === "claudeAgent" ? threadOverride.window : undefined;
+  if (
+    driver === "codex" &&
+    codexReport === undefined &&
+    codexConnection === undefined &&
+    codexThread === undefined
+  )
+    return null;
+  const supportsThread =
+    codexReport?.threadOverride !== undefined ||
+    claudeReport?.threadOverride !== undefined ||
+    threadOverride !== undefined;
+  const isThread = supportsThread && target === "thread";
+  const canWrite = isThread ? canWriteThread : canWriteConnection;
+  const codexSetting = isThread ? codexThread : codexConnection;
+  const saved = isThread
+    ? String(claudeThread ?? codexThread?.limit ?? "")
+    : (claudeConnection ?? String(codexConnection?.limit ?? ""));
+  const scope =
+    scopeDraft ?? codexSetting?.scope ?? codexConnection?.scope ?? codexReport?.scope ?? "total";
   const value = draft ?? saved;
   const limit = Number(value);
   const valid =
     /^[1-9]\d*$/.test(value) &&
     Number.isSafeInteger(limit) &&
     (driver === "codex" ? limit > 0 : limit >= 100_000 && limit <= 1_000_000);
-  const pending =
+
+  const pendingThread =
     driver === "codex"
-      ? codexSetting?.limit !== codexReport?.launchOverride?.limit ||
-        codexSetting?.scope !== codexReport?.launchOverride?.scope ||
-        (codexSetting !== undefined &&
-          (codexSetting.limit !== codexReport?.limit || codexSetting.scope !== codexReport?.scope))
-      : (Number(saved) || null) !== (claudeReport?.launchWindow ?? null);
+      ? codexThread?.limit !== codexReport?.threadOverride?.limit ||
+        codexThread?.scope !== codexReport?.threadOverride?.scope
+      : claudeThread !== (claudeReport?.threadOverride ?? undefined);
+  const pendingConnection =
+    driver === "codex"
+      ? codexConnection?.limit !== codexReport?.launchOverride?.limit ||
+        codexConnection?.scope !== codexReport?.launchOverride?.scope
+      : claudeThread === undefined &&
+        (Number(claudeConnection) || null) !== (claudeReport?.launchWindow ?? null);
+  const unconfirmedCodexConnection =
+    !pendingConnection &&
+    codexConnection !== undefined &&
+    codexReport !== undefined &&
+    codexReport.threadOverride == null &&
+    (codexConnection.limit !== codexReport.limit || codexConnection.scope !== codexReport.scope);
   const save = async (reset: boolean) => {
-    if (saving || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
-    if (!reset && !valid) return;
-    const config = { ...currentConfig };
-    if (driver === "claudeAgent") {
-      Object.assign(config, { autoCompactWindow: reset ? "" : value });
-    } else if (reset) {
-      Reflect.deleteProperty(config, "autoCompaction");
-    } else {
-      Object.assign(config, { autoCompaction: { limit, scope } });
-    }
+    const authScope = isThread ? AuthOrchestrationOperateScope : AuthProvidersManageScope;
+    if (saving || !readEnvironmentScope(environmentId, authScope) || (!reset && !valid)) return;
     setSaving(true);
     setError(false);
     try {
-      const result = await persist({
-        operation: "upsert",
-        instanceId,
-        instance: { ...instance, driver: ProviderDriverKind.make(driver), config },
-      });
+      const next: ProviderCompactionOverride | null = reset
+        ? null
+        : driver === "codex"
+          ? { driver: "codex", limit, scope }
+          : { driver: "claudeAgent", window: limit };
+      const result = isThread
+        ? await persistThread({
+            environmentId,
+            input: {
+              threadId,
+              compactionOverride: {
+                instanceId,
+                value: next,
+              },
+            },
+          })
+        : await persistConnection({
+            operation: "setCompaction",
+            instanceId,
+            driver: ProviderDriverKind.make(driver),
+            value: next,
+          });
       if (result._tag === "Failure") {
         setError(true);
         return;
@@ -234,14 +293,49 @@ function ConnectionCompactionControls({
   };
   return (
     <div className="space-y-2">
-      {pending ? (
+      {!reportsSelectedConnection ? (
         <p className="text-muted-foreground">
-          This session hasn’t reported the saved connection setting yet.
+          Editing {instance?.displayName ?? instanceId}. The latest usage comes from another
+          connection.
         </p>
+      ) : null}
+      {pendingThread ? (
+        <p className="text-muted-foreground">
+          The saved thread setting is waiting for a safe reload.
+        </p>
+      ) : null}
+      {pendingConnection ? (
+        <p className="text-muted-foreground">
+          The saved connection setting is waiting for a new session.
+        </p>
+      ) : null}
+      {unconfirmedCodexConnection ? (
+        <p className="text-muted-foreground">Codex hasn’t confirmed the saved connection limit.</p>
+      ) : null}
+      {supportsThread ? (
+        <Select
+          value={target}
+          disabled={saving}
+          onValueChange={(next) => {
+            if (next !== "thread" && next !== "connection") return;
+            setTarget(next);
+            setDraft(null);
+            setScopeDraft(null);
+            setError(false);
+          }}
+        >
+          <SelectTrigger aria-label="Apply compaction setting to" size="compact">
+            <SelectValue>{isThread ? "This thread" : "All threads on this connection"}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="thread">This thread</SelectItem>
+            <SelectItem value="connection">All threads on this connection</SelectItem>
+          </SelectPopup>
+        </Select>
       ) : null}
       <label className="block">
         <span>
-          {driver === "claudeAgent" ? "Connection window (tokens)" : "Connection limit (tokens)"}
+          {driver === "claudeAgent" ? "Compaction window (tokens)" : "Compaction limit (tokens)"}
         </span>
         <Input
           size="compact"
@@ -255,8 +349,8 @@ function ConnectionCompactionControls({
         <Select
           value={scope}
           disabled={!canWrite || saving}
-          onValueChange={(value) => {
-            if (value === "total" || value === "body_after_prefix") setScopeDraft(value);
+          onValueChange={(next) => {
+            if (next === "total" || next === "body_after_prefix") setScopeDraft(next);
           }}
         >
           <SelectTrigger aria-label="Count toward the limit" size="compact">
@@ -271,7 +365,9 @@ function ConnectionCompactionControls({
         </Select>
       ) : null}
       <p className="text-muted-foreground">
-        Applies to threads using this connection when their provider session next starts.
+        {isThread
+          ? "This thread remembers its override for this connection. It applies when the provider can reload the thread safely."
+          : "This changes the default for new and existing threads on this connection when their session next starts. Saved thread overrides take precedence."}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
@@ -285,7 +381,7 @@ function ConnectionCompactionControls({
           }
           onClick={() => void save(false)}
         >
-          Apply to all threads on this connection
+          {isThread ? "Apply to this thread" : "Apply to all threads on this connection"}
         </Button>
         <Button
           size="xs"
@@ -293,13 +389,21 @@ function ConnectionCompactionControls({
           disabled={!canWrite || saving || saved === ""}
           onClick={() => void save(true)}
         >
-          Reset connection override
+          {isThread ? "Reset thread override" : "Reset connection override"}
         </Button>
       </div>
       {!canWrite ? (
-        <p className="text-muted-foreground">Settings write permission is required.</p>
+        <p className="text-muted-foreground">
+          {isThread
+            ? "Thread operation permission is required."
+            : "Provider management permission is required."}
+        </p>
       ) : null}
-      {error ? <p role="alert">Couldn’t save the connection setting.</p> : null}
+      {error ? (
+        <p role="alert">
+          Couldn’t save the compaction setting. Check the provider connection and server version.
+        </p>
+      ) : null}
     </div>
   );
 }

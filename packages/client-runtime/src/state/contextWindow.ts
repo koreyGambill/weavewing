@@ -50,17 +50,23 @@ export function latestProviderTurnTokenUsage(
   if (latest !== null || projection == null || providerThread?.contextUsage != null) return latest;
   const forkedFrom = projection.thread.forkedFrom;
   if (forkedFrom?.type !== "run") return null;
-  return (
-    projection.contextTransfers.find(
-      (transfer) =>
-        transfer.type === "fork" &&
-        transfer.targetThreadId === projection.thread.id &&
-        transfer.sourceThreadId === forkedFrom.threadId &&
-        transfer.sourcePoint.runId === forkedFrom.runId &&
-        transfer.sourceProviderInstanceId === projection.thread.modelSelection.instanceId &&
-        (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
-    )?.sourceTokenUsage ?? null
-  );
+  const inheritedUsage = projection.contextTransfers.find(
+    (transfer) =>
+      transfer.type === "fork" &&
+      transfer.targetThreadId === projection.thread.id &&
+      transfer.sourceThreadId === forkedFrom.threadId &&
+      transfer.sourcePoint.runId === forkedFrom.runId &&
+      transfer.sourceProviderInstanceId === projection.thread.modelSelection.instanceId &&
+      (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
+  )?.sourceTokenUsage;
+  if (inheritedUsage === undefined) return null;
+  // A fork can inherit a usage estimate, but its own provider session has not loaded yet.
+  const {
+    claudeCompactionConfig: _claude,
+    codexCompactionConfig: _codex,
+    ...usage
+  } = inheritedUsage;
+  return usage;
 }
 
 /**

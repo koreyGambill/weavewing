@@ -3964,6 +3964,88 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  it.effect("keeps compaction overrides for each connection on one thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("compaction-settings-thread");
+      const siblingId = ThreadId.make("compaction-settings-sibling");
+      const projectId = ProjectId.make("compaction-settings-project");
+      yield* seedProject({
+        projectId,
+        title: "Compaction settings",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      for (const id of [threadId, siblingId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`create:${id}`),
+          threadId: id,
+          projectId,
+          title: "Compaction settings",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      const first = { driver: "codex", limit: 90_000, scope: "total" } as const;
+      const second = { driver: "codex", limit: 120_000, scope: "body_after_prefix" } as const;
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("set-first-compaction"),
+        threadId,
+        compactionOverride: { instanceId: modelSelection.instanceId, value: first },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("switch-to-second-compaction-connection"),
+        threadId,
+        modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("set-second-compaction"),
+        threadId,
+        compactionOverride: { instanceId: alternateInstanceId, value: second },
+      });
+      const onSecond = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.deepEqual(onSecond.compactionOverrides?.[onSecond.modelSelection.instanceId], second);
+
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("restore-first-compaction-connection"),
+        threadId,
+        modelSelection,
+      });
+      const backOnFirst = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.deepEqual(
+        backOnFirst.compactionOverrides?.[backOnFirst.modelSelection.instanceId],
+        first,
+      );
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("reset-first-compaction"),
+        threadId,
+        compactionOverride: { instanceId: modelSelection.instanceId, value: null },
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.compactionOverrides,
+        {
+          [alternateInstanceId]: second,
+        },
+      );
+      assert.isUndefined(
+        (yield* orchestrator.getThreadProjection(siblingId)).thread.compactionOverrides,
+      );
+    }),
+  );
+
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

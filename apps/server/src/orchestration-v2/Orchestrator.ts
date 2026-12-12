@@ -5084,6 +5084,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    if (command.type === "thread.metadata.update" && command.compactionOverride?.value != null) {
+      const { instanceId, value } = command.compactionOverride;
+      const adapter = yield* providerAdapters.get(instanceId).pipe(mapDispatchError(command));
+      if (adapter.driver !== value.driver) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This compaction override does not match the provider connection.",
+        });
+      }
+    }
     const projectChanged =
       command.type === "thread.workspace.select" &&
       command.projectId !== undefined &&
@@ -5868,6 +5879,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.metadata.update": {
+          const update = command.compactionOverride;
+          const compactionOverrides = { ...thread.compactionOverrides };
+          if (update !== undefined) {
+            if (update.value === null)
+              Reflect.deleteProperty(compactionOverrides, update.instanceId);
+            else compactionOverrides[update.instanceId] = update.value;
+          }
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
@@ -5887,6 +5905,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(update === undefined ? {} : { compactionOverrides }),
             ...(command.title === undefined ? {} : { title: command.title }),
             ...(command.glyphSeed === undefined ? {} : { glyphSeed: command.glyphSeed }),
             ...(command.linkDevelopmentEnvironments === undefined

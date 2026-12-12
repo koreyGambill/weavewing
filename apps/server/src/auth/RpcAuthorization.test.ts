@@ -559,9 +559,11 @@ describe("settings mutation authorization", () => {
     ),
   );
   const providerInstanceMutation = {
-    operation: "remove" as const,
+    operation: "setCompaction",
     instanceId: ProviderInstanceId.make("codex_work"),
-  };
+    driver: ProviderDriverKind.make("codex"),
+    value: { driver: "codex", limit: 90_000, scope: "total" },
+  } as const;
 
   it.effect("allows provider-only mutations while denying mixed settings without their grant", () =>
     Effect.gen(function* () {

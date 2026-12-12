@@ -145,6 +145,7 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+  readonly compactionOverride?: import("@weave/contracts").ThreadCompactionOverrideUpdate;
   readonly limitRecovery?: import("@weave/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly glyphSeed?: number;
@@ -710,11 +711,15 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
-      input.limitRecovery !== undefined
+      input.limitRecovery !== undefined ||
+      input.compactionOverride !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
         ...(input.limitRecovery === undefined ? {} : { limitRecovery: input.limitRecovery }),
+        ...(input.compactionOverride === undefined
+          ? {}
+          : { compactionOverride: input.compactionOverride }),
         commandId,
         threadId: input.threadId,
         ...(input.title === undefined ? {} : { title: input.title }),

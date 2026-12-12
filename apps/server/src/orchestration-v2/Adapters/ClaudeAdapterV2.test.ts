@@ -4231,6 +4231,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly subagentLaunchToolUseId?: string;
     readonly subagentModel?: string;
     readonly nativeSessionId?: string;
+    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly settings?: ClaudeSettings;
     readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
     readonly freshQueueOnReopen?: boolean;
@@ -4428,13 +4429,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-claude-wake"),
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        runtimePolicy: options?.runtimePolicy ?? CLAUDE_TEST_RUNTIME_POLICY,
         promptSuggestions: Effect.succeed(options?.promptSuggestions === true),
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        runtimePolicy: options?.runtimePolicy ?? CLAUDE_TEST_RUNTIME_POLICY,
       });
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       yield* runtime.events.pipe(
@@ -11852,6 +11853,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
+    {
+      autoCompactWindow: "400000",
+      threadWindow: 300_000,
+      model: "claude-opus-5-5",
+      threshold: 267_000,
+    },
     { autoCompactWindow: "", model: "claude-sonnet-4-6", threshold: undefined },
     { autoCompactWindow: "150000", model: "claude-sonnet-4-6", threshold: 117_000 },
     { autoCompactWindow: "200000", model: "claude-sonnet-4-6", threshold: undefined },
@@ -11975,6 +11982,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       userSettings,
       projectSettings,
       launchArgs,
+      threadWindow,
       environment,
     }) =>
       Effect.gen(function* () {
@@ -12002,6 +12010,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             launchArgs: launchArgs ?? "",
           },
           ...(environment === undefined ? {} : { environment }),
+          ...(threadWindow === undefined
+            ? {}
+            : {
+                runtimePolicy: {
+                  ...CLAUDE_TEST_RUNTIME_POLICY,
+                  threadCompaction: { driver: "claudeAgent", window: threadWindow },
+                },
+              }),
         });
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -12041,6 +12057,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const terminal = yield* Queue.take(harness.terminalReceipts);
         assert.equal(terminal.status, "completed");
         assert.deepEqual(reportedContextTokens(harness.events), [1_075, 400, 460]);
+        if (threadWindow !== undefined) {
+          const options = harness.getOpenedOptions();
+          const sdkSettings = options?.settings as { env?: Record<string, string> } | undefined;
+          assert.equal(sdkSettings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW, String(threadWindow));
+          assert.deepEqual(
+            harness.events.flatMap((event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
+                ? [event.providerTurn.tokenUsage.claudeCompactionConfig?.threadOverride]
+                : [],
+            ),
+            [threadWindow, threadWindow, threadWindow],
+          );
+        }
         assert.deepEqual(
           harness.events.flatMap((event) =>
             event.type === "provider_turn.updated" && event.providerTurn.tokenUsage

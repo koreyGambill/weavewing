@@ -173,7 +173,23 @@ describe("latestProviderTurnTokenUsage", () => {
   }
 
   it("keeps fork-point context and its cache expiry before the fork reports usage", () => {
-    const usage = latestProviderTurnTokenUsage([], forkProjection());
+    const projection = forkProjection();
+    const usage = latestProviderTurnTokenUsage([], {
+      ...projection,
+      contextTransfers: projection.contextTransfers.map((transfer) => ({
+        ...transfer,
+        sourceTokenUsage: {
+          ...sourceUsage,
+          codexCompactionConfig: {
+            limit: 80_000,
+            scope: "total",
+            launchOverride: null,
+            threadOverride: { limit: 80_000, scope: "total" },
+            sessionStartedAt: sourceUsage.updatedAt,
+          },
+        },
+      })),
+    });
     expect(usage).toEqual(sourceUsage);
     const snapshot = deriveLatestContextWindowSnapshot([], usage);
     expect(snapshot?.usedTokens).toBe(513_000);

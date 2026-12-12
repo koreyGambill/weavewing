@@ -255,6 +255,24 @@ export function applyProviderInstanceMutation(
       ...(providerInstances[mutation.instanceId] ?? { driver: mutation.driver }),
       usageAccess: mutation.usageAccess,
     };
+  } else if (mutation.operation === "setCompaction") {
+    const current = providerInstances[mutation.instanceId];
+    if (current === undefined && mutation.value === null) return settings;
+    const config =
+      typeof current?.config === "object" && current.config !== null ? { ...current.config } : {};
+    const { driver, value } = mutation;
+    if (driver === "codex") {
+      if (value?.driver === "codex") {
+        Object.assign(config, { autoCompaction: { limit: value.limit, scope: value.scope } });
+      } else {
+        Reflect.deleteProperty(config, "autoCompaction");
+      }
+    } else if (value?.driver === "claudeAgent") {
+      Object.assign(config, { autoCompactWindow: String(value.window) });
+    } else {
+      Reflect.deleteProperty(config, "autoCompactWindow");
+    }
+    providerInstances[mutation.instanceId] = { ...current, driver, config };
   } else if (mutation.operation === "upsert" || mutation.operation === "create") {
     const current = providerInstances[mutation.instanceId];
     const { usageAccess: _usageAccess, ...next } = mutation.instance;
@@ -307,12 +325,16 @@ function ensureProviderInstanceMutationAllowed(
   mutation: ProviderInstanceMutation,
   settingsPath: string,
 ): Effect.Effect<void, ServerSettingsError> {
-  if (mutation.operation === "setUsageAccess") {
+  if (mutation.operation === "setUsageAccess" || mutation.operation === "setCompaction") {
     const current = settings.providerInstances[mutation.instanceId];
     const isDefault =
       isUnconfiguredDefaultInstanceEnabled(mutation.instanceId) &&
       mutation.instanceId === defaultInstanceIdForDriver(mutation.driver);
-    if (current ? current.driver !== mutation.driver : !isDefault) {
+    const invalidCompaction =
+      mutation.operation === "setCompaction" &&
+      ((mutation.driver !== "codex" && mutation.driver !== "claudeAgent") ||
+        (mutation.value !== null && mutation.value.driver !== mutation.driver));
+    if (invalidCompaction || (current ? current.driver !== mutation.driver : !isDefault)) {
       return Effect.fail(
         new ServerSettingsError({
           settingsPath,
@@ -456,8 +478,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* authorize?.(currentSettings) ?? Effect.void;
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
           const patched = applyServerSettingsPatch(currentSettings, patch);
+          yield* ensureProviderInstanceMutationAllowed(
+            mutation.operation === "setCompaction" ? patched : currentSettings,
+            mutation,
+            "test settings",
+          );
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -1576,8 +1602,12 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* authorize?.(current) ?? Effect.void;
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
           const patched = applyServerSettingsPatch(current, patch);
+          yield* ensureProviderInstanceMutationAllowed(
+            mutation.operation === "setCompaction" ? patched : current,
+            mutation,
+            settingsPath,
+          );
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),

@@ -4,6 +4,7 @@ import {
 } from "@weave/client-runtime/state/context-window";
 import type {
   ProviderInstanceId,
+  OrchestrationV2AppThread,
   ProviderTurnContextBreakdown,
   ScopedThreadRef,
 } from "@weave/contracts";
@@ -30,7 +31,9 @@ export function ComposerContextRing({
   cost,
   compactDisabledReason,
   providerInstanceId,
+  reportingInstanceId = providerInstanceId,
   settings,
+  compactionOverrides,
   onCompact,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -40,7 +43,9 @@ export function ComposerContextRing({
   readonly cost: ThreadApiCost | null;
   readonly compactDisabledReason: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
+  readonly reportingInstanceId?: ProviderInstanceId | null;
   readonly settings: UnifiedSettings;
+  readonly compactionOverrides?: OrchestrationV2AppThread["compactionOverrides"];
   readonly onCompact: () => void;
 }) {
   // A draft with nothing reported yet shows nothing rather than an empty meter.
@@ -169,7 +174,11 @@ export function ComposerContextRing({
           measured={measured}
           compactDisabledReason={compactDisabledReason}
           providerInstanceId={providerInstanceId}
+          reportingInstanceId={reportingInstanceId}
           settings={settings}
+          threadOverride={
+            providerInstanceId === null ? undefined : compactionOverrides?.[providerInstanceId]
+          }
           onCompact={onCompact}
         />
       </PopoverPopup>

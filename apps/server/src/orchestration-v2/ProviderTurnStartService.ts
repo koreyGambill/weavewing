@@ -952,8 +952,13 @@ export const layer: Layer.Layer<
         sandboxKind === undefined
           ? resolvedPolicy.success.runtimeMode !== "full-access"
           : !["dangerFullAccess", "externalSandbox"].includes(sandboxKind);
+      const compactionOverrides = projection.thread.compactionOverrides ?? {};
+      const threadCompaction = Object.hasOwn(compactionOverrides, run.modelSelection.instanceId)
+        ? compactionOverrides[run.modelSelection.instanceId]
+        : undefined;
       const resolvedRuntimePolicy = {
         ...resolvedPolicy.success,
+        ...(threadCompaction === undefined ? {} : { threadCompaction }),
         ...(isScratch && sandboxed && Option.isSome(managedFolders)
           ? {
               readOnlyRoots: Option.toArray(yield* managedFolders.value.scratchRoot),

@@ -6277,6 +6277,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     cwd: string | null,
     modelSelection: ModelSelection,
     launchArgSettings: ClaudeSdkSettings | undefined,
+    configuredWindow: string,
   ) {
     // With auto-compaction off Claude never compacts, so there is no threshold to report.
     for (const name of ["DISABLE_COMPACT", "DISABLE_AUTO_COMPACT"]) {
@@ -6296,8 +6297,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       }
     }
     if (autoCompactEnabled === false) return "";
-    if (adapterOptions.settings.autoCompactWindow !== "")
-      return adapterOptions.settings.autoCompactWindow;
+    if (configuredWindow !== "") return configuredWindow;
     const validWindow = (value: unknown) => {
       const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
       return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000
@@ -6372,6 +6372,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       : { probeMcpServers: adapterOptions.probeMcpServers }),
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+        const threadCompaction = input.runtimePolicy.threadCompaction;
+        const threadWindow =
+          threadCompaction?.driver === "claudeAgent" ? threadCompaction.window : null;
+        const launchSettings =
+          threadWindow === null
+            ? adapterOptions.settings
+            : { ...adapterOptions.settings, autoCompactWindow: String(threadWindow) };
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
@@ -6993,7 +7000,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               tokenUsage: {
                 ...tokenUsage,
                 claudeCompactionConfig: {
-                  launchWindow: Number(adapterOptions.settings.autoCompactWindow) || null,
+                  launchWindow: Number(launchSettings.autoCompactWindow) || null,
+                  threadOverride: threadWindow,
                   sessionStartedAt: DateTime.formatIso(session.createdAt),
                 },
               },
@@ -13422,7 +13430,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping;
           const readLaunchSettings = readClaudeLaunchArgSettings({
-            settings: adapterOptions.settings,
+            settings: launchSettings,
             cwd: turnInput.runtimePolicy.cwd,
             fileSystem,
             path,
@@ -13503,7 +13511,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const [appendSystemPromptFileText, toolSearchOverride] = yield* Effect.all(
             [
               readClaudeAppendSystemPromptFile({
-                settings: adapterOptions.settings,
+                settings: launchSettings,
                 cwd: turnInput.runtimePolicy.cwd,
                 fileSystem,
                 path,
@@ -13542,7 +13550,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(queryPolicy.additionalDirectories === undefined
               ? {}
               : { additionalDirectories: queryPolicy.additionalDirectories }),
-            settings: adapterOptions.settings,
+            settings: launchSettings,
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
@@ -14093,6 +14101,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               querySession.settingsCwd,
               turnInput.modelSelection,
               querySession.launchArgSettings,
+              launchSettings.autoCompactWindow,
             );
             const context: ActiveClaudeTurnContext = {
               input: turnInput,
@@ -14943,7 +14952,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           driver: CLAUDE_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
-          openedCompactionSettings: adapterOptions.settings.autoCompactWindow,
+          openedCompactionSettings: launchSettings.autoCompactWindow,
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,

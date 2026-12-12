@@ -34,6 +34,7 @@ import {
   WorktreeSubmodules,
 } from "./environment.ts";
 import { OrchestrationV2ForkHistoryPolicy } from "./orchestrationV2.ts";
+import { CodexCompactionOverride } from "./compactionSettings.ts";
 import {
   CLAUDE_REMOVABLE_BUILTIN_TOOLS,
   ClaudeRemovableBuiltinTool,
@@ -971,15 +972,9 @@ export const CodexSettings = makeProviderSettingsSchema(
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
     ),
-    autoCompaction: Schema.optionalKey(
-      Schema.Struct({
-        limit: Schema.Int.check(
-          Schema.isGreaterThan(0),
-          Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-        ),
-        scope: Schema.Literals(["total", "body_after_prefix"]),
-      }),
-    ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
+    autoCompaction: Schema.optionalKey(CodexCompactionOverride).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),

@@ -2406,33 +2406,38 @@ export const layerWithOptions = (
       );
 
       /** A shared runtime reloads only this idle thread so the others keep their processes. */
-      const unloadForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.unloadForLinkedEnvironments",
+      const refreshSharedThreadLaunchSettings = Effect.fn(
+        "ProviderSessionManager.refreshSharedThreadLaunchSettings",
       )(function* (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThread: OrchestrationV2ProviderThread;
+        readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
       }) {
         const key = sessionKey(input.providerSessionId);
         const entry = (yield* Ref.get(sessions)).get(key);
-        const loadedWith = entry?.linkedEnvironmentsByThread.get(input.threadId);
         const unloadThread = entry?.runtime.unloadThread;
         if (
           entry === undefined ||
           !entry.supportsMultipleProviderThreads ||
           unloadThread === undefined ||
-          loadedWith === undefined ||
           input.providerThread.nativeThreadRef === null
-        ) {
-          return;
-        }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (typeof linkedEnvironments !== "boolean" || linkedEnvironments === loadedWith) return;
-        yield* threadAttachment.withLock(
+        )
+          return false;
+        const loadedWith = entry.linkedEnvironmentsByThread.get(input.threadId);
+        const compactionChanged =
+          entry.runtime.threadCompactionChanged?.(input.providerThread, input.runtimePolicy) ===
+          true;
+        const linkedEnvironments =
+          loadedWith === undefined ? undefined : yield* readLinkedEnvironments;
+        const linksChanged =
+          typeof linkedEnvironments === "boolean" && linkedEnvironments !== loadedWith;
+        if (!compactionChanged && !linksChanged) return false;
+
+        return yield* threadAttachment.withLock(
           threadAttachmentKey(input),
           Effect.gen(function* () {
-            if (hasBusyTurn(entry, input.providerThread.id)) return;
-            // Unloading ends the thread's background work; a failed probe keeps it loaded too.
+            if (hasBusyTurn(entry, input.providerThread.id)) return compactionChanged;
             const hasPendingWork =
               entry.runtime.hasPendingBackgroundWorkForThread === undefined
                 ? false
@@ -2441,8 +2446,30 @@ export const layerWithOptions = (
                       includeSubagents: true,
                     })
                     .pipe(Effect.catchCause(() => Effect.succeed(true)));
-            if (hasPendingWork) return;
-            // Forget the load first so a timed-out unload still resumes natively next turn.
+            if (hasPendingWork) return compactionChanged;
+            if (compactionChanged) {
+              const hasPendingRecords = yield* projectionStore
+                .getThreadRecords(input.threadId, ["runtimeRequests", "providerThreads"], {
+                  runtimeRequestStatuses: ["pending"],
+                })
+                .pipe(
+                  Effect.map(
+                    ({ runtimeRequests, providerThreads }) =>
+                      runtimeRequests.some(
+                        (request) =>
+                          request.responseCapability.type === "live" &&
+                          request.responseCapability.providerSessionId === input.providerSessionId,
+                      ) ||
+                      providerThreads.some(
+                        (thread) =>
+                          thread.id === input.providerThread.id &&
+                          (thread.pendingBackgroundTasks ?? []).length > 0,
+                      ),
+                  ),
+                  Effect.orElseSucceed(() => true),
+                );
+              if (hasPendingRecords) return true;
+            }
             const unloading = yield* Ref.modify(sessions, (current) => {
               const latest = current.get(key);
               if (
@@ -2461,8 +2488,11 @@ export const layerWithOptions = (
                 new Map(current).set(key, { ...latest, loadedProviderThreadKeyByThread }),
               ] as const;
             });
-            if (!unloading) return;
-            yield* unloadThread({ providerThread: input.providerThread }).pipe(
+            if (!unloading) return compactionChanged;
+            const unloaded = yield* unloadThread({
+              providerThread: input.providerThread,
+              ...(compactionChanged ? { waitForClose: true } : {}),
+            }).pipe(
               Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
               Effect.tap(() =>
                 Ref.update(sessions, (current) => {
@@ -2473,14 +2503,19 @@ export const layerWithOptions = (
                   return new Map(current).set(key, { ...latest, linkedEnvironmentsByThread });
                 }),
               ),
+              Effect.as(true),
               Effect.catchCause((cause) =>
-                Effect.logWarning("orchestration-v2.driver-session.links-unload-failed", {
-                  providerSessionId: input.providerSessionId,
-                  threadId: input.threadId,
-                  cause,
-                }),
+                Effect.logWarning(
+                  "orchestration-v2.driver-session.refresh-thread-launch-settings-failed",
+                  {
+                    providerSessionId: input.providerSessionId,
+                    threadId: input.threadId,
+                    cause,
+                  },
+                ).pipe(Effect.as(false)),
               ),
             );
+            return compactionChanged && !unloaded;
           }),
         );
       });
@@ -2723,41 +2758,50 @@ export const layerWithOptions = (
                 }),
               ),
               Effect.andThen(
-                unloadForLinkedEnvironments({
+                refreshSharedThreadLaunchSettings({
                   providerSessionId,
                   threadId,
                   providerThread: input.providerThread,
+                  ...(input.runtimePolicy === undefined
+                    ? {}
+                    : { runtimePolicy: input.runtimePolicy }),
                 }),
               ),
-              Effect.andThen(
-                isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
-              ),
-              Effect.flatMap((loaded) =>
-                loaded
-                  ? Effect.succeed({
-                      loaded: input.providerThread,
-                      linkedEnvironments: undefined,
-                    })
-                  : loadNatively(runtime.resumeThread(input)),
-              ),
-              Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
-                markProviderThreadLoaded({
+              Effect.flatMap((keepLoaded) => {
+                if (keepLoaded) return Effect.succeed(input.providerThread);
+                return isProviderThreadLoaded({
                   providerSessionId,
                   threadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    runtime,
-                    providerThread,
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
-                    ...(input.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: input.runtimePolicy }),
-                  }),
-                  linkedEnvironments,
-                }),
-              ),
-              Effect.map(({ loaded }) => loaded),
+                  providerThreadKey,
+                }).pipe(
+                  Effect.flatMap((loaded) =>
+                    loaded
+                      ? Effect.succeed({
+                          loaded: input.providerThread,
+                          linkedEnvironments: undefined,
+                        })
+                      : loadNatively(runtime.resumeThread(input)),
+                  ),
+                  Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
+                    markProviderThreadLoaded({
+                      providerSessionId,
+                      threadId,
+                      providerThreadKey: providerThreadLoadKey({
+                        runtime,
+                        providerThread,
+                        ...(input.modelSelection === undefined
+                          ? {}
+                          : { modelSelection: input.modelSelection }),
+                        ...(input.runtimePolicy === undefined
+                          ? {}
+                          : { runtimePolicy: input.runtimePolicy }),
+                      }),
+                      linkedEnvironments,
+                    }),
+                  ),
+                  Effect.map(({ loaded }) => loaded),
+                );
+              }),
             );
           },
           forkThread: (input) =>
@@ -3354,9 +3398,11 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const compactionSettings = yield* readCompactionSettings(
-                input.modelSelection.instanceId,
-              );
+              const threadCompaction = input.runtimePolicy.threadCompaction;
+              const compactionSettings =
+                threadCompaction?.driver === "claudeAgent"
+                  ? String(threadCompaction.window)
+                  : yield* readCompactionSettings(input.modelSelection.instanceId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {
                 yield* releaseStaleSession(

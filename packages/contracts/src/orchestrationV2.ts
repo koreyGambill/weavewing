@@ -1,4 +1,5 @@
 import { SideChatAnchor } from "./assistantCitations.ts";
+import { CodexCompactionOverride, ProviderCompactionOverride } from "./compactionSettings.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
@@ -340,6 +341,13 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
 export type OrchestrationV2ContextTransferResolution =
   typeof OrchestrationV2ContextTransferResolution.Type;
 
+const ThreadCompactionOverrides = Schema.Record(ProviderInstanceId, ProviderCompactionOverride);
+const ThreadCompactionOverrideUpdate = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  value: Schema.NullOr(ProviderCompactionOverride),
+});
+export type ThreadCompactionOverrideUpdate = typeof ThreadCompactionOverrideUpdate.Type;
+
 export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   usedTokens: NonNegativeInt,
   maxTokens: Schema.optional(Schema.NullOr(NonNegativeInt)),
@@ -351,6 +359,7 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   claudeCompactionConfig: Schema.optional(
     Schema.Struct({
       launchWindow: Schema.NullOr(PositiveInt),
+      threadOverride: Schema.optional(Schema.NullOr(PositiveInt)),
       sessionStartedAt: Schema.String,
     }),
   ),
@@ -359,12 +368,9 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
       limit: Schema.NullOr(PositiveInt),
       scope: Schema.NullOr(Schema.Literals(["total", "body_after_prefix"])),
       sessionStartedAt: Schema.String,
-      launchOverride: Schema.NullOr(
-        Schema.Struct({
-          limit: PositiveInt,
-          scope: Schema.Literals(["total", "body_after_prefix"]),
-        }),
-      ),
+      threadLoadedAt: Schema.optional(Schema.String),
+      launchOverride: Schema.NullOr(CodexCompactionOverride),
+      threadOverride: Schema.optional(Schema.NullOr(CodexCompactionOverride)),
     }),
   ),
   autoCompactThreshold: Schema.optional(PositiveInt),
@@ -783,6 +789,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  compactionOverrides: Schema.optional(ThreadCompactionOverrides),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2833,6 +2840,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  compactionOverrides: Schema.optional(ThreadCompactionOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -3898,6 +3906,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),
+    compactionOverride: Schema.optional(ThreadCompactionOverrideUpdate),
     glyphSeed: Schema.optional(NonNegativeInt.check(Schema.isLessThanOrEqualTo(4_294_967_295))),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),

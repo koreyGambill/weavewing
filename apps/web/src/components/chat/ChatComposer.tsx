@@ -4157,8 +4157,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       measured={contextBreakdown}
                       cost={threadCost}
                       settings={settings}
+                      compactionOverrides={activeThread?.compactionOverrides}
                       compactDisabledReason={compactUnavailableReason}
                       providerInstanceId={
+                        activeThreadModelSelection?.instanceId ??
+                        activeThread?.runtime?.providerInstanceId ??
+                        null
+                      }
+                      reportingInstanceId={
                         activeThread?.runtime?.providerInstanceId ??
                         activeThreadModelSelection?.instanceId ??
                         null

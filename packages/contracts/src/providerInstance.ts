@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProviderCompactionOverride } from "./compactionSettings.ts";
 import { SecretReference } from "./secretReference.ts";
 
 const PROVIDER_SLUG_MAX_CHARS = 64;
@@ -93,6 +94,12 @@ export const ProviderInstanceMutation = Schema.Union([
     instanceId: ProviderInstanceId,
     driver: ProviderDriverKind,
     usageAccess: ProviderUsageAccess,
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("setCompaction"),
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind,
+    value: Schema.NullOr(ProviderCompactionOverride),
   }),
   Schema.Struct({
     operation: Schema.Literal("create"),

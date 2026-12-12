@@ -121,6 +121,79 @@ const recordProviderUsage = (provider: string, instanceId: string | null = provi
   });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("merges connection compaction changes against the latest serialized settings", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const driver = ProviderDriverKind.make("codex");
+      const instanceId = ProviderInstanceId.make("codex_compaction_work");
+      const save = {
+        operation: "setCompaction",
+        instanceId,
+        driver,
+        value: { driver: "codex", limit: 90_000, scope: "body_after_prefix" },
+      } as const;
+      const reset = { ...save, value: null } as const;
+      yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: { driver, displayName: "Before", config: { launchArgs: "--profile before" } },
+      });
+      yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: { driver, displayName: "Updated", config: { launchArgs: "--profile updated" } },
+      });
+      const saved = (yield* service.updateProviderInstance(save)).providerInstances[instanceId];
+      assert.equal(saved?.displayName, "Updated");
+      assert.propertyVal(saved?.config, "launchArgs", "--profile updated");
+      assert.deepPropertyVal(saved?.config, "autoCompaction", {
+        limit: 90_000,
+        scope: "body_after_prefix",
+      });
+
+      yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: {
+          driver,
+          displayName: "Updated again",
+          config: {
+            launchArgs: "--profile latest",
+            autoCompaction: { limit: save.value.limit, scope: save.value.scope },
+          },
+        },
+      });
+      const cleared = (yield* service.updateProviderInstance(reset)).providerInstances[instanceId];
+      assert.equal(cleared?.displayName, "Updated again");
+      assert.propertyVal(cleared?.config, "launchArgs", "--profile latest");
+      assert.notProperty(cleared?.config, "autoCompaction");
+      yield* service.updateProviderInstance({ operation: "remove", instanceId });
+      yield* service.updateProviderInstance(save).pipe(Effect.flip);
+      assert.isUndefined((yield* service.getSettings).providerInstances[instanceId]);
+
+      const defaultCodex = { ...save, instanceId: ProviderInstanceId.make("codex") };
+      const defaultReset = { ...defaultCodex, value: null };
+      assert.isUndefined(
+        (yield* service.updateProviderInstance(defaultReset)).providerInstances[
+          defaultCodex.instanceId
+        ],
+      );
+      assert.propertyVal(
+        (yield* service.updateProviderInstance(defaultCodex)).providerInstances[
+          defaultCodex.instanceId
+        ],
+        "driver",
+        driver,
+      );
+      yield* service
+        .updateProviderInstance({
+          ...defaultCodex,
+          value: { driver: "claudeAgent", window: 300_000 },
+        })
+        .pipe(Effect.flip);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect(
     "keeps MCP server secrets in the secret store for the environment and each project",
     () => {

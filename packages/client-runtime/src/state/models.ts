@@ -224,6 +224,7 @@ export interface EnvironmentThreadShell {
   readonly sidebarGroup?: string | null;
   /** Claude only: tools switched on, and MCP servers left out, for this thread. */
   readonly toolOverrides?: import("@weave/contracts").ThreadToolOverrides;
+  readonly compactionOverrides?: import("@weave/contracts").OrchestrationV2AppThread["compactionOverrides"];
   readonly pullRequests: ReadonlyArray<import("@weave/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -406,6 +407,9 @@ export function presentThreadShell(
     ...(thread.tags === undefined ? {} : { tags: thread.tags }),
     ...(thread.sidebarGroup === undefined ? {} : { sidebarGroup: thread.sidebarGroup }),
     ...(thread.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
+    ...(thread.compactionOverrides === undefined
+      ? {}
+      : { compactionOverrides: thread.compactionOverrides }),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),

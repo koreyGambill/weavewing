@@ -485,6 +485,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+    readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -610,6 +611,11 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
+          ...(options.threadCompactionChanged === undefined
+            ? {}
+            : {
+                threadCompactionChanged: options.threadCompactionChanged,
+              }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -680,6 +686,7 @@ function layerTest(input: {
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+  readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -729,6 +736,11 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.threadCompactionChanged === undefined
+        ? {}
+        : {
+            threadCompactionChanged: input.threadCompactionChanged,
+          }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -6165,6 +6177,75 @@ it.effect(
             idleTimeoutMs: 1000,
             capabilities: ExclusiveCapabilities,
             serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "applies a Codex thread override after pending work settles without unloading its sibling",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pending = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-compaction-reload-a");
+        const sibling = ThreadId.make("thread-compaction-reload-b");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+          ],
+        });
+        const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(open);
+        yield* manager.open({ ...open, threadId: sibling });
+        const resume = (id: ThreadId, policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
+          runtime.resumeThread({
+            threadId: id,
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId: id,
+              providerSessionId,
+              now,
+              nativeThreadId: `native-${id}`,
+            }),
+            modelSelection,
+            runtimePolicy: policy,
+          });
+        const original = yield* resume(threadId, runtimePolicy);
+        yield* resume(sibling, runtimePolicy);
+        const override = {
+          ...runtimePolicy,
+          threadCompaction: { driver: "codex", limit: 120_000, scope: "body_after_prefix" },
+        } as const;
+        yield* Ref.set(pending, true);
+        yield* resume(threadId, override);
+        assert.equal((yield* Ref.get(state)).resumeCount, 2);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+
+        yield* Ref.set(pending, false);
+        const reloaded = yield* resume(threadId, override);
+        yield* resume(sibling, runtimePolicy);
+        assert.deepEqual(reloaded.nativeThreadRef, original.nativeThreadRef);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [`native-${threadId}`]);
+        assert.equal((yield* Ref.get(state)).resumeCount, 3);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            hasPendingBackgroundWorkForThread: Ref.get(pending),
+            threadCompactionChanged: (_thread, policy) => policy?.threadCompaction !== undefined,
           }),
         ),
       );

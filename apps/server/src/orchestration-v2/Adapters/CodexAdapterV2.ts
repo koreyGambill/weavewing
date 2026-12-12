@@ -1674,6 +1674,10 @@ function recordCodexRewindItem(
   record.toolOutputChars += codexToolOutputChars(item);
 }
 
+const codexThreadCompaction = (
+  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+) => (policy?.threadCompaction?.driver === "codex" ? policy.threadCompaction : null);
+
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -1686,6 +1690,7 @@ export function codexThreadRuntimeParams(input: {
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
+  const compaction = codexThreadCompaction(input.runtimePolicy);
   const { mcpSession } = input;
   const weaveServer =
     mcpSession === undefined
@@ -1701,6 +1706,12 @@ export function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...(compaction === null
+        ? {}
+        : {
+            model_auto_compact_token_limit: compaction.limit,
+            model_auto_compact_token_limit_scope: compaction.scope,
+          }),
       // delegate_task replaces Codex's multi-agent tool unless the user asked for native subagents;
       // without Weave's tools Codex keeps it. An automation's limits remove it either way.
       ...(input.runtimePolicy?.disableNativeSubagents ||
@@ -5317,6 +5328,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ),
         );
 
+        const openedThreadCompaction = new Map<
+          string,
+          {
+            readonly override: ReturnType<typeof codexThreadCompaction>;
+            readonly loadedAt: string;
+          }
+        >();
+        const recordThreadCompaction = Effect.fnUntraced(function* (
+          nativeId: string,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        ) {
+          openedThreadCompaction.set(nativeId, {
+            override: codexThreadCompaction(runtimePolicy),
+            loadedAt: DateTime.formatIso(yield* DateTime.now),
+          });
+        });
         const compactionConfigByThread = new Map<
           string,
           NonNullable<OrchestrationV2ProviderTurnTokenUsage["codexCompactionConfig"]>
@@ -5673,6 +5700,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
             instructionSourcesByThread.delete(payload.threadId);
+            openedThreadCompaction.delete(payload.threadId);
+            compactionConfigByThread.delete(payload.threadId);
             injectedToolsByThread.delete(payload.threadId);
             computerUseCallEnds.delete(payload.threadId);
             const closing = threadClosings.get(payload.threadId);
@@ -8109,14 +8138,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ) {
               compactionConfigByThread.delete(threadId);
             } else {
-              const limit = config.model_auto_compact_token_limit;
+              const loadedCompaction = openedThreadCompaction.get(threadId);
+              const threadOverride = loadedCompaction?.override ?? null;
+              const limit = threadOverride?.limit ?? config.model_auto_compact_token_limit;
               compactionConfigByThread.set(threadId, {
                 limit:
                   typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0
                     ? limit
                     : null,
-                scope: config.model_auto_compact_token_limit_scope ?? null,
+                scope: threadOverride?.scope ?? config.model_auto_compact_token_limit_scope ?? null,
                 sessionStartedAt: DateTime.formatIso(session.createdAt),
+                threadOverride,
+                ...(loadedCompaction === undefined
+                  ? {}
+                  : { threadLoadedAt: loadedCompaction.loadedAt }),
                 launchOverride: launchSettings.autoCompaction ?? null,
               });
             }
@@ -8636,6 +8671,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           providerSessionId: input.providerSessionId,
           providerSession: session,
           openedCompactionSettings: codexCompactionSettingsKey(launchSettings),
+          threadCompactionChanged: (providerThread, runtimePolicy) => {
+            if (runtimePolicy === undefined) return false;
+            const nativeId = providerThread.nativeThreadRef?.nativeId;
+            if (nativeId == null || !openedThreadCompaction.has(nativeId)) return false;
+            const loaded = openedThreadCompaction.get(nativeId)?.override;
+            const requested = codexThreadCompaction(runtimePolicy);
+            return loaded?.limit !== requested?.limit || loaded?.scope !== requested?.scope;
+          },
           events: Stream.fromEffectRepeat(Queue.take(events)),
           canReuseContextUsage: canReuseCodexContextUsage,
           // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
@@ -8707,10 +8750,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
               Effect.tap((response) =>
-                Effect.sync(() =>
-                  instructionSourcesByThread.set(
-                    response.thread.id,
-                    response.instructionSources ?? [],
+                recordThreadCompaction(response.thread.id, threadInput.runtimePolicy).pipe(
+                  Effect.andThen(
+                    Effect.sync(() =>
+                      instructionSourcesByThread.set(
+                        response.thread.id,
+                        response.instructionSources ?? [],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -8759,6 +8806,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.andThen(resume),
                 Effect.flatMap(decodeCodexResumeMetadata),
               );
+              if (threadInput.runtimePolicy !== undefined) {
+                yield* recordThreadCompaction(response.thread.id, threadInput.runtimePolicy);
+              }
               instructionSourcesByThread.set(response.thread.id, response.instructionSources ?? []);
               return {
                 ...threadInput.providerThread,
@@ -8989,10 +9039,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
               } else {
                 // A resume may already wait on the pending entry; replacing it would strand that wait.
-                if (!threadClosings.has(nativeThreadId)) {
-                  threadClosings.set(nativeThreadId, yield* Deferred.make<void>());
+                const closing =
+                  threadClosings.get(nativeThreadId) ?? (yield* Deferred.make<void>());
+                threadClosings.set(nativeThreadId, closing);
+                const { status } = yield* client.request("thread/unsubscribe", {
+                  threadId: nativeThreadId,
+                });
+                if (unloadInput.waitForClose === true) {
+                  if (status === "notSubscribed") {
+                    return yield* toProtocolError("Codex hasn't released this thread yet.");
+                  }
+                  if (status === "notLoaded") {
+                    threadClosings.delete(nativeThreadId);
+                    openedThreadCompaction.delete(nativeThreadId);
+                    compactionConfigByThread.delete(nativeThreadId);
+                    yield* Deferred.succeed(closing, undefined);
+                  } else {
+                    yield* Deferred.await(closing);
+                  }
                 }
-                yield* client.request("thread/unsubscribe", { threadId: nativeThreadId });
               }
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
