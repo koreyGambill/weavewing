@@ -367,7 +367,6 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       // Read for the lines naming what waits on the user ahead of a turn.
       layerThreadWorkspaceProvided,
       layerTextGenerationProvided,
-      layerGroupServiceProvided,
     ),
   ),
 );
@@ -512,7 +511,6 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
-  layerGroupServiceProvided,
   layerMessageSummaryProvided,
   layerMonitoringDialogueProvided,
   WorktreeBranchSync.layer.pipe(
@@ -573,6 +571,7 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provideMerge(layerGroupServiceProvided),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
