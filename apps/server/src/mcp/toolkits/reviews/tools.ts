@@ -3,7 +3,7 @@ import {
   ThreadId,
   ThreadWorkspace,
   ThreadBrief,
-  ThreadBriefEdit,
+  ThreadBriefUpdateInput,
   ThreadListEntry,
   ListItem,
   ThreadListReadInput,
@@ -45,7 +45,6 @@ const listMutationResult = Schema.Struct({
   filedTasks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 const briefResult = Schema.Struct({
-  revision: ThreadWorkspace.fields.revision,
   brief: Schema.NullOr(ThreadBrief),
 });
 const artifactWriteResult = Schema.Struct({
@@ -65,11 +64,11 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("thread_brief_write", {
     ...common,
     description:
-      "Save or refresh the editable historical thread brief. Read it first. Pass the workspace revision as expectedRevision and the brief revision as brief.expectedRevision (0 for a new brief). Keep relevant constraints, sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Omit threadId for this thread.",
+      "Save or refresh the editable historical thread brief. Read it first. Pass the brief revision as expectedRevision (0 for a new brief). Keep relevant constraints, sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Omit threadId for this thread.",
     parameters: Schema.Struct({
       ...optionalThread,
-      expectedRevision: ThreadListUpdateInput.fields.expectedRevision,
-      brief: ThreadBriefEdit,
+      expectedRevision: ThreadBriefUpdateInput.fields.expectedRevision,
+      text: ThreadBriefUpdateInput.fields.text,
     }),
     success: briefResult,
   }).annotate(Tool.Readonly, true),

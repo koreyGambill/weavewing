@@ -137,6 +137,20 @@ const call = (
         Layer.provide(
           Layer.mock(ThreadWorkspace)({
             get: () => Effect.succeed(workspace),
+            updateBrief: ({ expectedRevision, text }, caller) =>
+              expectedRevision === 0
+                ? Effect.succeed({
+                    text,
+                    revision: 1,
+                    author: caller.by,
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                    sourceThreadId: threadId,
+                    sourceRunId: null,
+                    sourceRunAt: null,
+                  })
+                : Effect.fail(
+                    new ThreadWorkspaceError({ code: "conflict", message: "Read again." }),
+                  ),
             listRead: ({ allThreads }) =>
               Effect.succeed([
                 {
@@ -216,6 +230,31 @@ it.effect("reads and updates the calling thread and reports revision conflicts",
     );
   }),
 );
+it.effect("reads and writes a brief and rejects stale, cross-thread, and read-only writes", () =>
+  Effect.gen(function* () {
+    const input = { expectedRevision: 0, text: "Historical decision." };
+    const reader: Invocation.McpInvocationScope = {
+      ...scope,
+      thread: undefined,
+      client: { sessionId: "reader", label: "Reader", access: "read-only" },
+    };
+    expect(
+      (yield* call("thread_brief_read", { threadId }, reader)).structuredContent,
+    ).toMatchObject({ brief: null, hasNewerRun: false });
+    expect((yield* call("thread_brief_write", input)).structuredContent).toMatchObject({
+      brief: { text: input.text, revision: 1, author: "agent" },
+    });
+    expect(failureCode(yield* call("thread_brief_write", { ...input, expectedRevision: 2 }))).toBe(
+      "invalid_request",
+    );
+    expect(failureCode(yield* call("thread_brief_write", { ...input, threadId: targetId }))).toBe(
+      "runtime_mode_escalation_denied",
+    );
+    expect(failureCode(yield* call("thread_brief_write", { ...input, threadId }, reader))).toBe(
+      "capability_denied",
+    );
+  }),
+);
 it.effect("checks every thread in an all-threads read", () =>
   Effect.gen(function* () {
     const read = yield* call("list_read", { allThreads: true }, scope, true);
@@ -271,6 +310,9 @@ it.effect("exposes the list, brief and artifact schemas", () =>
     expect(
       tools.find((tool) => tool.name === "artifact_write")?.inputSchema.properties,
     ).toHaveProperty("format");
+    expect(
+      tools.find((tool) => tool.name === "list_update")?.inputSchema.properties,
+    ).not.toHaveProperty("brief");
   }).pipe(
     Effect.provide(
       McpHttpServer.layerReviewToolkit.pipe(

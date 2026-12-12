@@ -54,6 +54,8 @@ import {
   LIST_MAX_DEPTH,
   type ThreadWorkspaceGetInput,
   type ThreadListUpdateInput,
+  type ThreadBriefUpdateInput,
+  type ThreadBrief,
   type ThreadListRewriteInput,
   type ThreadListReadInput,
   type ThreadListEntry,
@@ -128,6 +130,10 @@ export class ThreadWorkspace extends Context.Service<
     readonly get: (
       input: ThreadWorkspaceGetInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    readonly updateBrief: (
+      input: ThreadBriefUpdateInput,
+      caller: ListCaller,
+    ) => Effect.Effect<ThreadBrief, ThreadWorkspaceError>;
     readonly readBrief: (
       threadId: ThreadId,
     ) => Effect.Effect<NonNullable<Workspace["brief"]> | null, ThreadWorkspaceError>;
@@ -1129,11 +1135,11 @@ const make = Effect.gen(function* () {
     }
     return stored;
   });
-  const completedRuns = Effect.fn("ThreadWorkspace.completedRuns")(function* (threadId: ThreadId) {
+  const briefRuns = Effect.fn("ThreadWorkspace.briefRuns")(function* (threadId: ThreadId) {
     const { runs } = yield* orchestrator
       .getThreadRecords(threadId, ["runs"])
       .pipe(Effect.mapError(storage));
-    return runs.filter((run) => run.status === "completed");
+    return runs;
   });
   // Only the client's fetch lists sent notes, so no other read scans the thread's messages for
   // them; the one read serves answer delivery too.
@@ -1141,17 +1147,34 @@ const make = Effect.gen(function* () {
     yield* requireThread(input.threadId);
     const stored = yield* load(input.threadId);
     const brief = stored.brief;
-    const freshness =
-      brief === undefined
+    const runs =
+      brief === undefined && !input.includeBriefSource ? [] : yield* briefRuns(input.threadId);
+    const completed = runs.filter((run) => run.status === "completed");
+    const latest = completed.reduce<(typeof completed)[number] | undefined>(
+      (prior, run) => (prior === undefined || run.ordinal > prior.ordinal ? run : prior),
+      undefined,
+    );
+    const source =
+      brief?.sourceThreadId === input.threadId
+        ? runs.find((run) => run.id === brief.sourceRunId)
+        : undefined;
+    const sourceMs = Date.parse(brief?.sourceRunAt ?? "");
+    const freshness = {
+      ...(latest === undefined ? {} : { briefSourceRunId: latest.id }),
+      ...(brief === undefined
         ? {}
         : {
-            briefHasNewerRun: (yield* completedRuns(input.threadId)).some(
-              (run) =>
-                run.completedAt !== null &&
-                (brief.sourceRunAt === null ||
-                  DateTime.formatIso(run.completedAt) > brief.sourceRunAt),
-            ),
-          };
+            briefHasNewerRun:
+              source?.status === "rolled_back" ||
+              completed.some((run) =>
+                source !== undefined
+                  ? run.ordinal > source.ordinal
+                  : run.completedAt !== null &&
+                    DateTime.toEpochMillis(run.completedAt) >
+                      (Number.isFinite(sourceMs) ? sourceMs : -Infinity),
+              ),
+          }),
+    };
     if (stored.questions.length === 0) {
       const workspace = yield* enrich(yield* deliverAnswers(stored, "drafts"));
       return { ...workspace, ...freshness };
@@ -1294,6 +1317,38 @@ const make = Effect.gen(function* () {
   }, lock.withPermit);
   return ThreadWorkspace.of({
     get,
+    updateBrief: Effect.fn("ThreadWorkspace.updateBrief")(function* (input, caller) {
+      yield* requireThread(input.threadId);
+      const current = yield* load(input.threadId);
+      const previous = current.brief;
+      const revision = previous?.revision ?? 0;
+      if (input.expectedRevision !== revision)
+        return yield* new ThreadWorkspaceError({
+          code: "conflict",
+          message: "The brief changed. Review the latest version before saving.",
+          currentRevision: revision,
+        });
+      const runs = yield* briefRuns(input.threadId);
+      const source =
+        caller.by === "agent" && caller.threadId === input.threadId
+          ? runs.findLast((run) => run.status === "running" || run.status === "waiting")
+          : caller.by === "user" && previous === undefined && input.sourceRunId !== undefined
+            ? runs.find((run) => run.id === input.sourceRunId && run.status === "completed")
+            : undefined;
+      const sourceAt = source?.completedAt ?? source?.startedAt ?? source?.requestedAt;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const brief = {
+        text: input.text,
+        revision: revision + 1,
+        author: caller.by,
+        updatedAt: now,
+        sourceThreadId: source ? input.threadId : (previous?.sourceThreadId ?? input.threadId),
+        sourceRunId: source?.id ?? previous?.sourceRunId ?? null,
+        sourceRunAt: sourceAt ? DateTime.formatIso(sourceAt) : (previous?.sourceRunAt ?? null),
+      };
+      yield* write({ ...current, brief, revision: current.revision + 1, updatedAt: now });
+      return brief;
+    }, lock.withPermit),
     readBrief: Effect.fn("ThreadWorkspace.readBrief")(function* (threadId) {
       return (yield* load(threadId)).brief ?? null;
     }, lock.withPermit),
@@ -1524,35 +1579,12 @@ const make = Effect.gen(function* () {
       }
       if (filedCount(current, items, applied.changedIds) > LIST_FILED_TASKS_LIMIT)
         return yield* invalid(TOO_MANY_FILED);
-      let brief = current.brief;
-      if (input.brief !== undefined) {
-        const revision = brief?.revision ?? 0;
-        if (input.brief.expectedRevision !== revision)
-          return yield* new ThreadWorkspaceError({
-            code: "conflict",
-            message: "The brief changed. Reload it before saving.",
-            currentRevision: revision,
-          });
-        const source = (yield* completedRuns(input.threadId)).toSorted(
-          (left, right) => right.ordinal - left.ordinal,
-        )[0];
-        brief = {
-          text: input.brief.text,
-          revision: revision + 1,
-          author: caller.by,
-          updatedAt: DateTime.formatIso(yield* DateTime.now),
-          sourceThreadId: input.threadId,
-          sourceRunId: source?.id ?? null,
-          sourceRunAt: source?.completedAt ? DateTime.formatIso(source.completedAt) : null,
-        };
-      }
       const workspace = yield* commit(
         current,
         {
           ...current,
           items,
           summaryNotes: input.summaryNotes ?? current.summaryNotes,
-          ...(brief === undefined ? {} : { brief }),
           childPreamble: input.childPreamble ?? current.childPreamble,
         },
         input.expectedRevision,

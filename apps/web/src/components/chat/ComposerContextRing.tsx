@@ -143,7 +143,7 @@ export function ComposerContextRing({
         ) : null}
         <div className="mt-2">
           <PopoverClose
-            render={<Button size="xs" variant="ghost" />}
+            render={<Button size="xs" variant="outline" />}
             onClick={() =>
               useThreadContextSidebarStore.getState().show("details", {
                 thread: threadRef,

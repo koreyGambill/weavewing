@@ -47,7 +47,6 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
         .get({ threadId: projection.thread.id })
         .pipe(Effect.mapError(failure));
       return {
-        revision: saved.revision,
         brief: saved.brief ?? null,
         hasNewerRun: saved.briefHasNewerRun ?? false,
       };
@@ -59,10 +58,10 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       Effect.gen(function* () {
         const { projection } = yield* readThread(input.threadId);
         const workspace = yield* ThreadWorkspace;
-        const { workspace: saved } = yield* workspace
-          .update({ ...input, threadId: projection.thread.id, changes: [] }, yield* agentCaller)
+        const brief = yield* workspace
+          .updateBrief({ ...input, threadId: projection.thread.id }, yield* agentCaller)
           .pipe(Effect.mapError(failure));
-        return { revision: saved.revision, brief: saved.brief ?? null };
+        return { brief };
       }),
   ),
   list_read: McpToolAccess.reads((input) =>

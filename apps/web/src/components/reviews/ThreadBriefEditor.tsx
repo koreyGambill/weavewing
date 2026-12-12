@@ -3,14 +3,15 @@ import {
   AuthOrchestrationReadScope,
   THREAD_BRIEF_MAX_LENGTH,
   type ScopedThreadRef,
-  type ThreadWorkspace,
+  type ThreadBrief,
+  type RunId,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { threadListUpdate, threadWorkspaceGet } from "../../state/threadWorkspace";
+import { threadBriefUpdate, threadWorkspaceGet } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { Button } from "../ui/button";
@@ -21,36 +22,45 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
   const timeZone = useSideToolPreferences((state) => (state.utc ? "UTC" : undefined));
   const readable = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
-    readable ? threadWorkspaceGet({ environmentId, input: { threadId } }) : null,
+    readable
+      ? threadWorkspaceGet({ environmentId, input: { threadId, includeBriefSource: true } })
+      : null,
   );
-  const canWrite = useAtomValue(threadListUpdate.permissionAtom(environmentId));
-  const update = useAtomCommand(threadListUpdate, { reportFailure: false });
-  const [draft, setDraft] = useState<{ text: string; revision: number } | null>(null);
-  const [saved, setSaved] = useState<ThreadWorkspace | null>(null);
+  const canWrite = useAtomValue(threadBriefUpdate.permissionAtom(environmentId));
+  const update = useAtomCommand(threadBriefUpdate, { reportFailure: false });
+  const [draft, setDraft] = useState<{
+    text: string;
+    revision: number;
+    sourceRunId?: RunId;
+  } | null>(null);
+  const [saved, setSaved] = useState<ThreadBrief | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const workspace = saved && saved.revision > (query.data?.revision ?? 0) ? saved : query.data;
+  const workspace = query.data;
   if (!readable || !workspace) {
     return (
       <p role="status">{query.error ?? (readable ? "Loading brief…" : "Brief unavailable.")}</p>
     );
   }
-  const brief = workspace.brief;
+  const brief =
+    saved && saved.revision > (workspace.brief?.revision ?? 0) ? saved : workspace.brief;
+  const revision = brief?.revision ?? 0;
+  const conflicted = draft !== null && draft.revision !== revision;
   const save = async () => {
-    if (!draft || busy || !canWrite) return;
+    if (!draft || conflicted || busy || !canWrite) return;
     setBusy(true);
     const result = await update({
       environmentId,
       input: {
         threadId,
-        expectedRevision: workspace.revision,
-        changes: [],
-        brief: { expectedRevision: draft.revision, text: draft.text },
+        expectedRevision: draft.revision,
+        text: draft.text,
+        ...(draft.sourceRunId === undefined ? {} : { sourceRunId: draft.sourceRunId }),
       },
     });
     setBusy(false);
     if (result._tag === "Success") {
-      if (result.value.brief?.revision === draft.revision + 1) {
+      if (result.value?.revision === draft.revision + 1) {
         setSaved(result.value);
         setDraft(null);
         setNotice("Brief saved.");
@@ -59,7 +69,12 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
       }
     } else {
       const error = squashAtomCommandFailure(result);
-      setNotice(error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      setNotice(
+        reason.includes("Unknown request tag")
+          ? "This environment does not support brief edits yet. Your draft is still here."
+          : reason,
+      );
     }
     query.refresh();
   };
@@ -79,15 +94,19 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
         Record constraints and sources, decisions and reasons, rejected options, ideas, next steps,
         and evidence.
       </p>
-      {brief ? (
+      {conflicted ? (
+        <p role="status">
+          Your draft is based on revision {draft.revision}. Review the latest saved version below.
+        </p>
+      ) : brief ? (
         <p className="text-muted-foreground">
           Revision {brief.revision} · {brief.author === "user" ? "Human" : "Agent"} edit ·{" "}
           {new Date(brief.updatedAt).toLocaleString(undefined, { timeZone })}
         </p>
       ) : null}
-      {brief?.sourceRunAt ? (
+      {!conflicted && brief?.sourceRunAt ? (
         <p className="text-muted-foreground">
-          Source run completed {new Date(brief.sourceRunAt).toLocaleString(undefined, { timeZone })}
+          Source run {new Date(brief.sourceRunAt).toLocaleString(undefined, { timeZone })}
         </p>
       ) : null}
       {workspace.briefHasNewerRun ? (
@@ -99,13 +118,44 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
         maxLength={THREAD_BRIEF_MAX_LENGTH}
         readOnly={!canWrite}
         disabled={busy}
-        onChange={(event) =>
-          setDraft({ text: event.target.value, revision: draft?.revision ?? brief?.revision ?? 0 })
-        }
+        onChange={(event) => {
+          const text = event.target.value;
+          setDraft(
+            !conflicted && text === (brief?.text ?? "")
+              ? null
+              : draft
+                ? { ...draft, text }
+                : {
+                    text,
+                    revision,
+                    ...(workspace.briefSourceRunId === undefined
+                      ? {}
+                      : { sourceRunId: workspace.briefSourceRunId }),
+                  },
+          );
+        }}
       />
+      {conflicted ? (
+        <div className="space-y-2">
+          <p>Latest saved brief · revision {revision}</p>
+          <Textarea aria-label="Latest saved brief" value={brief?.text ?? ""} readOnly />
+          {canWrite ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDraft(draft.text === (brief?.text ?? "") ? null : { ...draft, revision });
+                setNotice("Draft kept. Save when your edits are ready.");
+              }}
+            >
+              Keep draft on revision {revision}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         {canWrite ? (
-          <Button size="sm" onClick={() => void save()} disabled={!draft || busy}>
+          <Button size="sm" onClick={() => void save()} disabled={!draft || conflicted || busy}>
             Save brief
           </Button>
         ) : null}
@@ -126,7 +176,15 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
           </Button>
         ) : null}
         {draft ? (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setDraft(null);
+              setNotice("");
+            }}
+          >
             Discard edits
           </Button>
         ) : null}
