@@ -628,11 +628,21 @@ describe("handoff delivery", () => {
           },
         ],
       });
-      const modelContextWindow = codexHandoffWindow(metadata, "fixture-model", 1_000_000, null);
+      const modelContextWindow = codexHandoffWindow(metadata, "fixture-model", {
+        model_context_window: 1_000_000,
+      });
       assert.equal(modelContextWindow, 828_000);
-      assert.equal(codexHandoffWindow(metadata, "fixture-model", null, null), 184_000);
-      assert.equal(codexHandoffWindow(metadata, "fixture-model", 100_000, 80_000), 80_000);
-      assert.isUndefined(codexHandoffWindow(metadata, "unknown-model", 1_000_000, null));
+      assert.equal(codexHandoffWindow(metadata, "fixture-model", {}), 184_000);
+      assert.equal(
+        codexHandoffWindow(metadata, "fixture-model", {
+          model_context_window: 100_000,
+          model_auto_compact_token_limit: 80_000,
+        }),
+        80_000,
+      );
+      assert.isUndefined(
+        codexHandoffWindow(metadata, "unknown-model", { model_context_window: 1_000_000 }),
+      );
 
       const reported: OrchestrationV2HandoffCarry[] = [];
       yield* deliverLongThread({

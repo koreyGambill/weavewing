@@ -72,6 +72,7 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
   handoffBudget,
+  DEFAULT_HANDOFF_CONTEXT_WINDOW,
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
@@ -1389,7 +1390,10 @@ export const layer: Layer.Layer<
             sameNativeThread,
             sameSelection,
             reuseTelemetry,
-            previousUsage,
+            previousUsage:
+              previousUsage == null || reuseTelemetry || knownModelWindow !== undefined
+                ? previousUsage
+                : { usedTokens: previousUsage.usedTokens },
             knownModelWindow,
           });
           const settledHandoffs = projection.contextHandoffs.filter(
@@ -1475,26 +1479,23 @@ export const layer: Layer.Layer<
           );
           const modelContextWindow = yield* Effect.cached(
             Effect.gen(function* () {
-              if (reuseTelemetry && handoffUsage?.maxTokens != null) {
-                return knownModelWindow ?? handoffUsage.maxTokens;
-              }
-              return (
+              const configured =
                 knownModelWindow ??
                 (yield* (
                   session.readModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
                     Effect.undefined
-                )) ??
-                (reuseTelemetry ? previousUsage?.maxTokens : undefined)
-              );
+                ));
+              const previousMax = previousUsage?.maxTokens;
+              const reported =
+                reuseTelemetry && previousMax != null && previousMax > 0 ? previousMax : undefined;
+              if (configured !== undefined) return Math.min(configured, reported ?? Infinity);
+              if (reported !== undefined) return reported;
+              return previousMax != null && previousMax > 0
+                ? Math.min(DEFAULT_HANDOFF_CONTEXT_WINDOW, previousMax)
+                : undefined;
             }),
           );
-          const budgetProviderThread = {
-            ...loadedProviderThread,
-            contextUsage:
-              handoffUsage === null || reuseTelemetry
-                ? handoffUsage
-                : { usedTokens: handoffUsage.usedTokens },
-          };
+          const budgetProviderThread = { ...loadedProviderThread, contextUsage: handoffUsage };
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
           const missedRuns = projection.runs.filter(

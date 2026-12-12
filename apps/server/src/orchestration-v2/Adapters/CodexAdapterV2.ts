@@ -20,6 +20,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  routesToNativeOpenai,
 } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
@@ -8609,36 +8610,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           canReuseContextUsage: canReuseCodexContextUsage,
           readModelContextWindow: Effect.fn("CodexAdapterV2.readModelContextWindow")(
             function* (selection, cwd) {
-              const config = yield* client.request("config/read", {
+              if (selection.instanceId !== adapterOptions.instanceId) return undefined;
+              yield* ensureInitialized;
+              const { config } = yield* client.request("config/read", {
                 ...(cwd === null ? {} : { cwd }),
                 includeLayers: false,
               });
-              const catalogPath = config.config.model_catalog_json;
+              const catalogPath = config.model_catalog_json;
+              const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
+              const baseUrl = environment.OPENAI_BASE_URL?.trim();
+              const customCatalog = typeof catalogPath === "string" && path.isAbsolute(catalogPath);
+              const nativeCatalog =
+                catalogPath == null &&
+                (config.model_provider == null ||
+                  config.model_provider === "openai" ||
+                  config.model_provider === "openai_token_sharing") &&
+                routesToNativeOpenai(config) &&
+                (!baseUrl || routesToNativeOpenai({ openai_base_url: baseUrl }));
+              if (!customCatalog && !nativeCatalog) {
+                return codexHandoffWindow(undefined, selection.model, config);
+              }
               const settings = withEnvironmentCodexHome(
                 resolvedRuntime?.config ?? adapterOptions.settings,
-                resolvedRuntime?.environment ?? adapterOptions.environment,
+                environment,
               );
               const home = yield* resolveCodexHomeLayout(settings);
               const codexHome = home.effectiveHomePath ?? home.sharedHomePath;
-              const customCatalog = typeof catalogPath === "string" && path.isAbsolute(catalogPath);
-              if (
-                !customCatalog &&
-                (catalogPath != null ||
-                  (config.config.model_provider != null &&
-                    config.config.model_provider !== "openai" &&
-                    config.config.model_provider !== "openai_token_sharing"))
-              ) {
-                return undefined;
-              }
-              const text = yield* fileSystem.readFileString(
-                customCatalog ? catalogPath : path.join(codexHome, "models_cache.json"),
-              );
-              return codexHandoffWindow(
-                text,
-                selection.model,
-                config.config.model_context_window,
-                config.config.model_auto_compact_token_limit,
-              );
+              const text = yield* fileSystem
+                .readFileString(
+                  customCatalog ? catalogPath : path.join(codexHome, "models_cache.json"),
+                )
+                .pipe(Effect.orElseSucceed(() => undefined));
+              return codexHandoffWindow(text, selection.model, config);
             },
             (effect) =>
               effect.pipe(

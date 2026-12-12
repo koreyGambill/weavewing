@@ -1,3 +1,5 @@
+import { DEFAULT_HANDOFF_CONTEXT_WINDOW } from "@weave/provider-core/server/handoffBudget";
+import type { V2ConfigReadResponse__Config } from "effect-codex-app-server/schema";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -21,23 +23,35 @@ function positiveInteger(value: number | null | undefined): number | undefined {
 
 /** Apply Codex's configured override, model cap and usable percentage in native order. */
 export function codexHandoffWindow(
-  catalogText: string,
+  catalogText: string | undefined,
   slug: string,
-  configuredWindow: number | null | undefined,
-  configuredCompactLimit: number | null | undefined,
+  config: Pick<
+    V2ConfigReadResponse__Config,
+    | "model_context_window"
+    | "model_auto_compact_token_limit"
+    | "model_auto_compact_token_limit_scope"
+  >,
 ): number | undefined {
-  const model = Option.getOrUndefined(decodeCatalog(catalogText))?.models.find(
-    (entry) => entry.slug === slug,
-  );
+  const override = positiveInteger(config.model_context_window);
+  const scope = config.model_auto_compact_token_limit_scope;
+  const compactLimit =
+    scope == null || scope === "total"
+      ? positiveInteger(config.model_auto_compact_token_limit)
+      : undefined;
+  const model =
+    catalogText === undefined
+      ? undefined
+      : Option.getOrUndefined(decodeCatalog(catalogText))?.models.find(
+          (entry) => entry.slug === slug,
+        );
   const percent = positiveInteger(model?.effective_context_window_percent);
-  if (percent === undefined || percent > 100) return undefined;
   const defaultWindow = positiveInteger(model?.context_window);
   const maximum = positiveInteger(model?.max_context_window);
-  const override = positiveInteger(configuredWindow);
   const rawWindow =
-    override === undefined ? (defaultWindow ?? maximum) : Math.min(override, maximum ?? Infinity);
-  if (rawWindow === undefined) return undefined;
-  const usable = positiveInteger(Math.floor((rawWindow * percent) / 100));
-  if (usable === undefined) return undefined;
-  return Math.min(usable, positiveInteger(configuredCompactLimit) ?? Infinity);
+    override === undefined ? defaultWindow : Math.min(override, maximum ?? Infinity);
+  if (rawWindow === undefined || percent === undefined || percent > 100) {
+    const configuredCap = Math.min(override ?? Infinity, compactLimit ?? Infinity);
+    return configuredCap < DEFAULT_HANDOFF_CONTEXT_WINDOW ? configuredCap : undefined;
+  }
+  return Math.min(Math.floor((rawWindow * percent) / 100), compactLimit ?? Infinity);
 }
