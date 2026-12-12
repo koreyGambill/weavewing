@@ -15,6 +15,8 @@ import type {
 // identifiers, JSON escaping and non-Latin text, and the work reserve absorbs the rest.
 const BYTES_PER_TOKEN = 3;
 
+export const DEFAULT_HANDOFF_CONTEXT_WINDOW = 128_000;
+
 // Only accepted roots with matching native identity count; row reuse must not revive old usage.
 export function latestNativeContextUsage(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
@@ -109,7 +111,7 @@ export function handoffBudget(input: {
 }): number {
   const usage = input.providerThread.contextUsage;
   const window = Math.min(
-    input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
+    input.modelContextWindow ?? usage?.maxTokens ?? DEFAULT_HANDOFF_CONTEXT_WINDOW,
     usage?.maxTokens ?? Infinity,
     usage?.autoCompactThreshold ?? Infinity,
   );

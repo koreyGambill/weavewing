@@ -70,72 +70,74 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
   },
 );
 
-/** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
-export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
-  function* <
-    InjectError = never,
-    PersistError = never,
-    BudgetError = never,
-    ReadError = never,
-    ActiveError = never,
-  >(input: {
+interface ContextHandoffPlanningInput<BudgetError, ReadError> {
+  readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly budget: number | Effect.Effect<number, BudgetError>;
+  /** Reads the items records name; records from older servers carry their messages instead. */
+  readonly readSources: (
+    sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
+  /** UTF-16 code units inline history may take in a provider prompt of limited length. */
+  readonly maxInlineChars?: number | undefined;
+  readonly deferInline?: boolean;
+  readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+  /**
+   * The delivering run's carry when that run created a pending switch record; omit it on
+   * follow-ups so an earlier deferred switch record keeps its stored `history.carry`. Without any
+   * switch record, delivery keeps messages first.
+   */
+  readonly carry?: OrchestrationV2ContextCarry | undefined;
+}
+
+interface ContextHandoffSummaryInput<ActiveError> {
+  /** Writes the Markdown summary when `carry.mode === "summary"`; returns null to fall back. */
+  readonly summarize?: (input: {
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly budget: number | Effect.Effect<number, BudgetError>;
-    /** Reads the items records name; records from older servers carry their messages instead. */
-    readonly readSources: (
-      sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
-    ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
-    /** UTF-16 code units inline history may take in a provider prompt of limited length. */
-    readonly maxInlineChars?: number | undefined;
-    readonly deferInline?: boolean;
-    readonly alreadyDeliveredItemIds: ReadonlySet<string>;
-    readonly inject?: (
-      history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
-    ) => Effect.Effect<boolean, InjectError>;
-    readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
-    /**
-     * The delivering run's carry when that run created a pending switch record; omit it on
-     * follow-ups so an earlier deferred switch record keeps its stored `history.carry`. Without any
-     * switch record, delivery keeps messages first.
-     */
-    readonly carry?: OrchestrationV2ContextCarry | undefined;
-    /**
-     * What the delivering run carried for its provider switch records, or why it stopped, reported
-     * once against the newest of them for that run's own handoff row.
-     */
-    readonly reportCarry?: (
-      handoff: OrchestrationV2ContextHandoff,
-      carry: OrchestrationV2HandoffCarry,
-    ) => Effect.Effect<void, PersistError>;
-    /** Writes the Markdown summary when `carry.mode === "summary"`; returns null to fall back. */
-    readonly summarize?: (input: {
-      readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
-      readonly switchHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
-      readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
-      readonly coverage: string;
-      readonly priorOmittedIds: ReadonlySet<string>;
-      readonly unlistedOmissions: number;
-      readonly coveredItems: number;
-    }) => Effect.Effect<string | null>;
-    /** Checked after async summary generation so an interrupted run does not inject or overwrite. */
-    readonly isActive?: () => Effect.Effect<boolean, ActiveError>;
-  }) {
+    readonly switchHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+    readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
+    readonly coverage: string;
+    readonly priorOmittedIds: ReadonlySet<string>;
+    readonly unlistedOmissions: number;
+    readonly coveredItems: number;
+  }) => Effect.Effect<string | null>;
+  /** Checked after async summary generation so an interrupted run does not inject or overwrite. */
+  readonly isActive?: () => Effect.Effect<boolean, ActiveError>;
+}
+
+type ContextHandoffRoute = "native" | "inline";
+
+export interface ContextHandoffProposal {
+  readonly route: ContextHandoffRoute;
+  readonly carriedItemIds: ReadonlyArray<OrchestrationV2HistoricalMessage["itemId"]>;
+  readonly carry: OrchestrationV2HandoffCarry;
+  readonly historyBudgetTokens: number;
+  readonly inlineLimitApplied: boolean;
+  readonly coverage: {
+    readonly carriedMessages: number;
+    readonly carriedToolItems: number;
+    readonly omittedMessages: number;
+    readonly omittedToolItems: number;
+    readonly unavailableItems: number;
+  };
+}
+
+const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContextHandoffSelection")(
+  function* <BudgetError, ReadError, ActiveError>(
+    input: ContextHandoffPlanningInput<BudgetError, ReadError> &
+      ContextHandoffSummaryInput<ActiveError>,
+    route: ContextHandoffRoute,
+  ) {
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
-    const inject = nativeThreadId === undefined ? undefined : input.inject;
     const pending = input.handoffs.filter(
       (handoff) =>
         nativeThreadId === undefined ||
         handoff.delivery?.nativeThreadId !== nativeThreadId ||
         handoff.delivery.status === "pending",
     );
-    if (pending.length === 0 || (input.deferInline && inject === undefined))
-      return {
-        context: "",
-        delivered: Effect.void,
-        unsent: Effect.void,
-        deferred: pending.length > 0,
-      };
+    if (pending.length === 0 || (input.deferInline && route === "inline")) {
+      return { type: "skip" as const, deferred: pending.length > 0 };
+    }
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     const named = (handoff: OrchestrationV2ContextHandoff) =>
       handoff.history?.messages === undefined ? (handoff.history?.sources ?? []) : [];
@@ -249,7 +251,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         coveredItems: switchCoveredItems,
       });
       if (input.isActive !== undefined && !(yield* input.isActive())) {
-        return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
+        return { type: "skip" as const, deferred: false };
       }
       const trimmed = generated?.trim() ?? "";
       if (trimmed.length > 0) {
@@ -313,32 +315,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       (carry.mode === "whole" &&
         (switchCarry(selected).omittedItems > 0 ||
           (oldContext !== "" && fullCoverage === coverage)));
-    const report = (reported: OrchestrationV2HandoffCarry): Effect.Effect<void, PersistError> =>
-      input.reportCarry === undefined || canonicalSwitchIndex === undefined
-        ? Effect.void
-        : input.reportCarry(pending[canonicalSwitchIndex]!, reported);
-    const fail = input.deferInline
-      ? Effect.succeed({
-          context: "",
-          delivered: Effect.void,
-          unsent: Effect.void,
-          deferred: true,
-        })
-      : Effect.fail(new ContextHandoffBudgetError());
-    const reportDelivered = (selected: Selected) =>
-      report(
-        selected.summarized
-          ? {
-              mode: "summary",
-              coveredItems: switchCoveredItems,
-              estimatedTokens: historyCost([], selected.context),
-            }
-          : {
-              ...switchCarry(selected),
-              estimatedTokens: historyCost(selected.messages, selected.context),
-              ...(fellBack(selected) ? { fellBack: true as const } : {}),
-            },
-      );
+    const describe = (selected: Selected): OrchestrationV2HandoffCarry =>
+      selected.summarized
+        ? {
+            mode: "summary",
+            coveredItems: switchCoveredItems,
+            estimatedTokens: historyCost([], selected.context),
+          }
+        : {
+            ...switchCarry(selected),
+            estimatedTokens: historyCost(selected.messages, selected.context),
+            ...(fellBack(selected) ? { fellBack: true } : {}),
+          };
     const persistedOmittedItemIds = (selected: Selected, index: number) =>
       selected.summarized || selected.messages.length === 0
         ? [
@@ -348,6 +336,125 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             ]),
           ]
         : omittedOf(selected, index);
+    const limitFor = (route: ContextHandoffRoute) =>
+      route === "inline" && input.maxInlineChars !== undefined
+        ? Math.min(budget, inlineHistoryBudget(input.maxInlineChars))
+        : budget;
+    return {
+      type: "ready" as const,
+      nativeThreadId,
+      pending,
+      histories,
+      carry,
+      canonicalSwitchIndex,
+      persistedOmittedItemIds,
+      describe,
+      select: (route: ContextHandoffRoute) => select(limitFor(route)),
+      proposal: (selected: Selected, route: ContextHandoffRoute): ContextHandoffProposal => {
+        const omitted = new Set(selected.omittedItemIds);
+        const omittedMessages = messages.filter((message) => omitted.has(message.itemId));
+        const carriedToolItems = selected.messages.filter((message) =>
+          isToolOutputKind(message.kind),
+        ).length;
+        const omittedToolItems = omittedMessages.filter((message) =>
+          isToolOutputKind(message.kind),
+        ).length;
+        return {
+          route,
+          carriedItemIds: selected.messages.map((message) => message.itemId),
+          carry: describe(selected),
+          historyBudgetTokens: limitFor(route),
+          inlineLimitApplied: limitFor(route) < budget,
+          coverage: {
+            carriedMessages: selected.messages.length - carriedToolItems,
+            carriedToolItems,
+            omittedMessages: omittedMessages.length - omittedToolItems,
+            omittedToolItems,
+            unavailableItems: selected.summarized
+              ? 0
+              : selected.omittedItems - omittedMessages.length,
+          },
+        };
+      },
+    };
+  },
+);
+
+export const previewContextHandoffs = Effect.fn("orchestrationV2.previewContextHandoffs")(
+  function* <BudgetError = never, ReadError = never>(
+    input: ContextHandoffPlanningInput<BudgetError, ReadError> & {
+      readonly route: ContextHandoffRoute;
+    },
+  ) {
+    const plan = yield* prepareContextHandoffSelection<BudgetError, ReadError, never>(
+      input,
+      input.route,
+    );
+    if (plan.type === "skip") return plan;
+    const selected = plan.select(input.route);
+    if (selected === undefined) return { type: "insufficient" as const };
+    return { type: "ready" as const, ...plan.proposal(selected, input.route) };
+  },
+);
+
+/** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
+export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
+  function* <
+    InjectError = never,
+    PersistError = never,
+    BudgetError = never,
+    ReadError = never,
+    ActiveError = never,
+    AuthorizationError = never,
+  >(
+    input: ContextHandoffPlanningInput<BudgetError, ReadError> &
+      ContextHandoffSummaryInput<ActiveError> & {
+        readonly inject?: (
+          history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
+        ) => Effect.Effect<boolean, InjectError>;
+        readonly persist: (
+          handoff: OrchestrationV2ContextHandoff,
+        ) => Effect.Effect<void, PersistError>;
+        /** Authorizes the exact selection before each route can write history. */
+        readonly authorize?: (
+          proposal: ContextHandoffProposal,
+        ) => Effect.Effect<void, AuthorizationError>;
+        readonly reportCarry?: (
+          handoff: OrchestrationV2ContextHandoff,
+          carry: OrchestrationV2HandoffCarry,
+        ) => Effect.Effect<void, PersistError>;
+      },
+  ) {
+    const inject =
+      input.providerThread.nativeThreadRef?.nativeId == null ? undefined : input.inject;
+    const plan = yield* prepareContextHandoffSelection(
+      input,
+      inject === undefined ? "inline" : "native",
+    );
+    if (plan.type === "skip") {
+      return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: plan.deferred };
+    }
+    const {
+      nativeThreadId,
+      pending,
+      histories,
+      carry,
+      canonicalSwitchIndex,
+      persistedOmittedItemIds,
+    } = plan;
+    type Selected = NonNullable<ReturnType<typeof plan.select>>;
+    const fail = input.deferInline
+      ? Effect.succeed({
+          context: "",
+          delivered: Effect.void,
+          unsent: Effect.void,
+          deferred: true,
+        })
+      : Effect.fail(new ContextHandoffBudgetError());
+    const reportDelivered = (selected: Selected) =>
+      input.reportCarry === undefined || canonicalSwitchIndex === undefined
+        ? Effect.void
+        : input.reportCarry(pending[canonicalSwitchIndex]!, plan.describe(selected));
     const envelopeOwnerIndex = canonicalSwitchIndex ?? pending.length - 1;
     const persist = (status: "pending" | "injected" | "inline", selected: Selected) => {
       const selectedItemIds = new Set(selected.messages.map((message) => message.itemId));
@@ -388,42 +495,39 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       );
     };
     const unsent = Effect.forEach(pending, input.persist, { discard: true });
-    const injecting = inject !== undefined;
-    if (injecting) {
-      const selected = select(budget);
+    // Legacy inline attempts share the pending status. Staged delivery must reject it on either route.
+    if (
+      (inject !== undefined || input.authorize !== undefined) &&
+      pending.some(
+        (handoff) =>
+          handoff.delivery?.nativeThreadId === nativeThreadId &&
+          handoff.delivery?.status === "pending",
+      )
+    ) {
+      return yield* new ContextHandoffDeliveryUncertainError();
+    }
+    const authorize = (selected: Selected, route: ContextHandoffRoute) =>
+      input.authorize?.(plan.proposal(selected, route)) ?? Effect.void;
+    if (inject !== undefined) {
+      const selected = plan.select("native");
       if (selected === undefined) return yield* fail;
-      if (
-        pending.some(
-          (handoff) =>
-            handoff.delivery?.nativeThreadId === nativeThreadId &&
-            handoff.delivery?.status === "pending",
-        )
-      ) {
-        return yield* new ContextHandoffDeliveryUncertainError();
-      }
+      yield* authorize(selected, "native");
       yield* persist("pending", selected);
       if (yield* inject({ messages: selected.messages, context: selected.context })) {
         yield* persist("injected", selected);
         yield* reportDelivered(selected);
         return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
       }
+      // Only a definitive refusal makes it safe to clear the native attempt before re-planning.
+      yield* unsent;
     }
     if (input.deferInline) {
-      // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
-      if (injecting) yield* unsent;
       return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: true };
     }
-    // Only inline history shares the prompt's length limit; injection travels in its own request.
-    const selected = select(
-      input.maxInlineChars === undefined
-        ? budget
-        : Math.min(budget, inlineHistoryBudget(input.maxInlineChars)),
-    );
-    if (selected === undefined) {
-      if (injecting) yield* unsent;
-      return yield* fail;
-    }
-    if (!injecting) yield* persist("pending", selected);
+    const selected = plan.select("inline");
+    if (selected === undefined) return yield* fail;
+    yield* authorize(selected, "inline");
+    yield* persist("pending", selected);
     return {
       context: renderHistory(selected.messages, selected.context),
       delivered: persist("inline", selected).pipe(Effect.andThen(reportDelivered(selected))),

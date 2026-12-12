@@ -20,6 +20,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  routesToNativeOpenai,
 } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
@@ -124,6 +125,7 @@ import {
   contextRewindTurnModelText,
   isContextRewindContinuation,
 } from "../contextRewind.ts";
+import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -134,6 +136,7 @@ import {
 import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withEnvironmentCodexHome,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
   boundProviderEventForLogging,
@@ -2154,6 +2157,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -8681,6 +8685,48 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
           canReuseContextUsage: canReuseCodexContextUsage,
+          readModelContextWindow: Effect.fn("CodexAdapterV2.readModelContextWindow")(
+            function* (selection, cwd) {
+              if (selection.instanceId !== adapterOptions.instanceId) return undefined;
+              yield* ensureInitialized;
+              const { config } = yield* client.request("config/read", {
+                ...(cwd === null ? {} : { cwd }),
+                includeLayers: false,
+              });
+              const catalogPath = config.model_catalog_json;
+              const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
+              const baseUrl = environment.OPENAI_BASE_URL?.trim();
+              const customCatalog = typeof catalogPath === "string" && path.isAbsolute(catalogPath);
+              const nativeCatalog =
+                catalogPath == null &&
+                (config.model_provider == null ||
+                  config.model_provider === "openai" ||
+                  config.model_provider === "openai_token_sharing") &&
+                routesToNativeOpenai(config) &&
+                (!baseUrl || routesToNativeOpenai({ openai_base_url: baseUrl }));
+              if (!customCatalog && !nativeCatalog) {
+                return codexHandoffWindow(undefined, selection.model, config);
+              }
+              const settings = withEnvironmentCodexHome(
+                resolvedRuntime?.config ?? adapterOptions.settings,
+                environment,
+              );
+              const home = yield* resolveCodexHomeLayout(settings);
+              const codexHome = home.effectiveHomePath ?? home.sharedHomePath;
+              const text = yield* fileSystem
+                .readFileString(
+                  customCatalog ? catalogPath : path.join(codexHome, "models_cache.json"),
+                )
+                .pipe(Effect.orElseSucceed(() => undefined));
+              return codexHandoffWindow(text, selection.model, config);
+            },
+            (effect) =>
+              effect.pipe(
+                Effect.provideService(Path.Path, path),
+                Effect.timeout("2 seconds"),
+                Effect.orElseSucceed(() => undefined),
+              ),
+          ),
           // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
           promptCharsLeft: (message) =>
             toCodexText(message).pipe(Effect.map((text) => 1_048_576 - text.length)),

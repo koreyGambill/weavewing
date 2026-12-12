@@ -35,11 +35,14 @@ import {
   historicalMessage,
 } from "@weave/provider-core/server/handoffBudget";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { codexHandoffWindow } from "../provider/CodexHandoffWindow.ts";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import {
   deliverContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds,
+  previewContextHandoffs,
+  type ContextHandoffProposal,
 } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 
@@ -564,7 +567,7 @@ describe("handoff delivery", () => {
     },
   });
   const deliverLongThread = (input: {
-    readonly modelContextWindow: number;
+    readonly modelContextWindow?: number | undefined;
     readonly storedItems: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly carry?: OrchestrationV2ContextCarry;
     readonly reported?: Array<OrchestrationV2HandoffCarry>;
@@ -614,6 +617,45 @@ describe("handoff delivery", () => {
       yield* delivery.delivered;
       return { prepared, context: delivery.context };
     }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer))));
+
+  it.effect("carries the whole cold history when Codex's configured window fits it", () =>
+    Effect.gen(function* () {
+      const metadata = JSON.stringify({
+        models: [
+          {
+            slug: "fixture-model",
+            context_window: 200_000,
+            max_context_window: 900_000,
+            effective_context_window_percent: 92,
+          },
+        ],
+      });
+      const modelContextWindow = codexHandoffWindow(metadata, "fixture-model", {
+        model_context_window: 1_000_000,
+      });
+      assert.equal(modelContextWindow, 828_000);
+      assert.equal(codexHandoffWindow(metadata, "fixture-model", {}), 184_000);
+      assert.equal(
+        codexHandoffWindow(metadata, "fixture-model", {
+          model_context_window: 100_000,
+          model_auto_compact_token_limit: 80_000,
+        }),
+        80_000,
+      );
+      assert.isUndefined(
+        codexHandoffWindow(metadata, "unknown-model", { model_context_window: 1_000_000 }),
+      );
+
+      const reported: OrchestrationV2HandoffCarry[] = [];
+      yield* deliverLongThread({
+        modelContextWindow,
+        storedItems: longThread,
+        carry: { mode: "whole" },
+        reported,
+      });
+      assert.equal(reported[0]?.omittedItems, 0);
+    }),
+  );
 
   it.effect("delivers a long thread whole, in order, when the target window holds it", () =>
     Effect.gen(function* () {
@@ -828,29 +870,82 @@ describe("handoff delivery", () => {
     }),
   );
 
-  it.effect(
-    "uses the same selection on explicit native fallback, marking only accepted input",
-    () =>
-      Effect.gen(function* () {
-        let durable = handoff;
-        const result = yield* deliverContextHandoffs({
-          handoffs: [handoff],
-          providerThread,
-          budget: 16_000,
-          alreadyDeliveredItemIds: new Set(),
-          readSources,
-          inject: () => Effect.succeed(false),
-          persist: (value) =>
-            Effect.sync(() => {
-              durable = value;
-            }),
+  it.effect("previews the smaller selection on explicit native fallback", () =>
+    Effect.gen(function* () {
+      const tool = {
+        ...message("item:tool", "assistant", "Tool output ".repeat(1_000)),
+        kind: "command_execution" as const,
+      };
+      let durable: OrchestrationV2ContextHandoff = {
+        ...handoff,
+        history: { ...handoff.history!, carry: { mode: "whole" }, messages: [...messages, tool] },
+      };
+      const input = {
+        handoffs: [durable],
+        providerThread,
+        budget: 16_000,
+        maxInlineChars: 6_000,
+        alreadyDeliveredItemIds: new Set<string>(),
+        readSources,
+      };
+      const native = yield* previewContextHandoffs({ ...input, route: "native" });
+      const inline = yield* previewContextHandoffs({ ...input, route: "inline" });
+      assert.equal(native.type, "ready");
+      assert.equal(inline.type, "ready");
+      if (native.type !== "ready" || inline.type !== "ready") return;
+      assert.deepEqual(
+        native.carriedItemIds,
+        [...messages, tool].map((item) => item.itemId),
+      );
+      assert.deepEqual(inline.coverage, {
+        carriedMessages: 2,
+        carriedToolItems: 0,
+        omittedMessages: 0,
+        omittedToolItems: 1,
+        unavailableItems: 0,
+      });
+      assert.isUndefined((() => durable.delivery)());
+
+      const persist = (value: OrchestrationV2ContextHandoff) =>
+        Effect.sync(() => {
+          durable = value;
         });
-        assert.include(result.context, messages[0]!.text);
-        assert.include(result.context, messages[1]!.text);
-        assert.equal(durable.delivery?.status, "pending");
-        yield* result.delivered;
-        assert.equal(durable.delivery?.status, "inline");
-      }),
+      const authorize = (approved: ReadonlyArray<string>) => (proposal: ContextHandoffProposal) =>
+        approved.every((id) => proposal.carriedItemIds.some((item) => item === id))
+          ? Effect.void
+          : Effect.fail("revised coverage");
+      let injectionRequests = 0;
+      const paused = yield* deliverContextHandoffs({
+        ...input,
+        authorize: authorize(native.carriedItemIds),
+        inject: (history) => {
+          injectionRequests++;
+          assert.deepEqual(
+            history.messages.map((item) => item.itemId),
+            native.carriedItemIds,
+          );
+          return Effect.succeed(false);
+        },
+        persist,
+      }).pipe(Effect.result);
+      assert.deepEqual(paused, Result.fail("revised coverage"));
+      assert.isUndefined((() => durable.delivery)());
+
+      const result = yield* deliverContextHandoffs({
+        ...input,
+        handoffs: [durable],
+        authorize: authorize(inline.carriedItemIds),
+        persist,
+      });
+      assert.equal(injectionRequests, 1);
+      assert.include(result.context, messages[0]!.text);
+      assert.include(result.context, messages[1]!.text);
+      assert.notInclude(result.context, tool.text);
+      assert.equal(durable.delivery?.status, "pending");
+      yield* result.delivered;
+      assert.equal(durable.delivery?.status, "inline");
+      assert.deepEqual(deliveredItemIds(durable), inline.carriedItemIds);
+    }),
   );
 
   it.effect(
@@ -949,6 +1044,16 @@ describe("handoff delivery", () => {
         Effect.result,
       );
       assert.equal(retry._tag, "Failure");
+      const inlineRetry = yield* deliverContextHandoffs({
+        handoffs: [durable],
+        providerThread,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        readSources,
+        authorize: () => Effect.void,
+        persist: input.persist,
+      }).pipe(Effect.result);
+      assert.equal(inlineRetry._tag, "Failure");
       assert.equal(calls, 1);
     }),
   );

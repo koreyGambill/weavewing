@@ -1311,6 +1311,8 @@ describe("CodexAdapterV2 session initialize", () => {
     transcript: CodexReplay.CodexAppServerReplayTranscript,
     beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
     compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"],
+    settings = DEFAULT_CODEX_SETTINGS,
+    environment: NodeJS.ProcessEnv = {},
   ) =>
     Effect.gen(function* () {
       const driver = yield* CodexReplay.makeReplayDriver(
@@ -1320,8 +1322,8 @@ describe("CodexAdapterV2 session initialize", () => {
       let initializeRequests = 0;
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
-        environment: {},
+        settings,
+        environment,
         ...(compatibility === undefined ? {} : { compatibility }),
         clientFactory: {
           open: (openInput) =>
@@ -1369,6 +1371,7 @@ describe("CodexAdapterV2 session initialize", () => {
             modelSelection: CODEX_TEST_MODEL_SELECTION,
             runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
           }),
+        readModelContextWindow: runtime.readModelContextWindow,
         initializeRequests: () => initializeRequests,
         events: runtime.events,
       };
@@ -1376,6 +1379,121 @@ describe("CodexAdapterV2 session initialize", () => {
 
   const replayPreamble = (nativeThreadId: string) =>
     codexReplayPreamble({ nativeThreadId, nativeTurnId: "unused", prompt: "unused" });
+
+  it.effect.each([
+    { name: "before initialization", config: {}, expected: 184_000 },
+    { name: "direct home", config: {}, expected: 184_000 },
+    { name: "shadow home", config: {}, expected: 184_000 },
+    { name: "environment home", config: {}, expected: 184_000 },
+    { name: "override", config: { model_context_window: 1_000_000 }, expected: 828_000 },
+    {
+      name: "total compaction",
+      config: {
+        model_auto_compact_token_limit: 70_000,
+        model_auto_compact_token_limit_scope: "total",
+      },
+      expected: 70_000,
+    },
+    {
+      name: "body compaction",
+      config: {
+        model_auto_compact_token_limit: 70_000,
+        model_auto_compact_token_limit_scope: "body_after_prefix",
+      },
+      expected: 184_000,
+    },
+    { name: "custom catalog", config: {}, expected: 184_000 },
+    { name: "custom provider", config: { model_provider: "proxy" }, expected: undefined },
+    {
+      name: "config proxy",
+      config: { openai_base_url: "https://proxy.example/v1" },
+      expected: undefined,
+    },
+    { name: "environment proxy", config: {}, expected: undefined },
+    { name: "maximum only", config: {}, expected: undefined },
+    { name: "missing file", config: {}, expected: undefined },
+    { name: "missing file with cap", config: { model_context_window: 32_000 }, expected: 32_000 },
+    {
+      name: "missing file with expanding override",
+      config: { model_context_window: 500_000 },
+      expected: undefined,
+    },
+    {
+      name: "custom provider with cap",
+      config: { model_provider: "proxy", model_auto_compact_token_limit: 21_000 },
+      expected: 21_000,
+    },
+  ])("reads the handoff window from $name", ({ name, config, expected }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const catalogPath =
+        name === "custom catalog" ? `${home}/custom.json` : `${home}/models_cache.json`;
+      const decodedConfig =
+        name === "custom catalog" ? { ...config, model_catalog_json: catalogPath } : config;
+      if (!name.startsWith("missing file")) {
+        yield* fs.writeFileString(
+          catalogPath,
+          JSON.stringify({
+            models: [
+              {
+                slug: CODEX_TEST_MODEL_SELECTION.model,
+                ...(name === "maximum only" ? {} : { context_window: 200_000 }),
+                max_context_window: 900_000,
+                effective_context_window_percent: 92,
+              },
+            ],
+          }),
+        );
+      }
+      const cold = name === "before initialization";
+      const requestId = cold ? 2 : 3;
+      const session = yield* openReplaySession(
+        makeCodexReplayTranscript({
+          scenario: `handoff-window-${name.replaceAll(" ", "-")}`,
+          entries: [
+            ...replayPreamble("handoff-window").slice(0, cold ? 3 : 5),
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: { id: requestId, method: "config/read", params: { includeLayers: false } },
+            },
+            {
+              type: "emit_inbound",
+              label: "config/read",
+              frame: { id: requestId, result: { config: decodedConfig, origins: {} } },
+            },
+          ],
+        }),
+        undefined,
+        undefined,
+        {
+          ...DEFAULT_CODEX_SETTINGS,
+          ...(name === "environment home" ? {} : { homePath: home }),
+          ...(name === "shadow home" ? { homePath: `${home}/unused`, shadowHomePath: home } : {}),
+        },
+        {
+          ...(name === "environment home" ? { CODEX_HOME: home } : {}),
+          ...(name === "environment proxy" ? { OPENAI_BASE_URL: "https://proxy.example/v1" } : {}),
+        },
+      );
+      if (!cold) yield* session.ensureThread("handoff-window");
+      assert.equal(
+        yield* session.readModelContextWindow!(CODEX_TEST_MODEL_SELECTION, null),
+        expected,
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect("sends one initialize when two threads start on a fresh session at once", () =>
     Effect.gen(function* () {

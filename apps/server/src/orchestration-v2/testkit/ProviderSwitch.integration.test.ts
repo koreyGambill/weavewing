@@ -135,6 +135,7 @@ function makeTestAdapter(input: {
   readonly failResumeOnce?: Ref.Ref<boolean>;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
+  readonly readModelContextWindow?: ProviderAdapter.ProviderAdapterV2SessionRuntime["readModelContextWindow"];
   readonly maxPromptChars?: number;
   readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
   readonly tokenUsageByRunOrdinal?: Readonly<
@@ -224,6 +225,9 @@ function makeTestAdapter(input: {
           ...(input.getModelContextWindow === undefined
             ? {}
             : { getModelContextWindow: input.getModelContextWindow }),
+          ...(input.readModelContextWindow === undefined
+            ? {}
+            : { readModelContextWindow: input.readModelContextWindow }),
           ...(input.maxPromptChars === undefined
             ? {}
             : {
@@ -1091,7 +1095,7 @@ describe("context carry on a provider switch", () => {
         modelSelection: CODEX_MODEL_SELECTION,
         responseByRunOrdinal: {},
         capturedTurns,
-        getModelContextWindow: () => input.codexWindow,
+        readModelContextWindow: () => Effect.succeed(input.codexWindow),
       }),
     ]);
     return yield* Effect.gen(function* () {
@@ -3941,6 +3945,8 @@ describe("orchestration v2 provider switching", () => {
     "screenshot-exhausted-target-background-native",
     "screenshot-exhausted-target-subagent-native",
     "prior-images-reasoning-change-replacement-small-native",
+    "prior-images-reasoning-change-small-config-native",
+    "prior-images-model-change-unknown-window-native",
     "imported-prior-images-fallback",
     "prior-images-telemetry-native",
     "prior-images-unsent-native",
@@ -4011,6 +4017,12 @@ describe("orchestration v2 provider switching", () => {
           ...(turnUsageScenario
             ? {
                 canReuseContextUsage: canReuseCodexContextUsage,
+                ...(scenario.includes("small-config")
+                  ? {
+                      readModelContextWindow: (selection: ModelSelection) =>
+                        Effect.succeed(selection.options?.length ? 32_000 : 258_400),
+                    }
+                  : {}),
                 tokenUsageByRunOrdinal: {
                   2: {
                     usedTokens: replaceNative ? 30_000 : 37_321,
@@ -4025,12 +4037,14 @@ describe("orchestration v2 provider switching", () => {
             : modelScenario
               ? {
                   getModelContextWindow: (selection: ModelSelection) =>
-                    selection.model.endsWith("-large") ||
-                    selection.options?.some(
-                      (option) => option.id === "contextWindow" && option.value === "1m",
-                    )
-                      ? 1_000_000
-                      : 32_000,
+                    scenario.includes("unknown-window")
+                      ? undefined
+                      : selection.model.endsWith("-large") ||
+                          selection.options?.some(
+                            (option) => option.id === "contextWindow" && option.value === "1m",
+                          )
+                        ? 1_000_000
+                        : 32_000,
                 }
               : scenario === "large-current-input" || priorImages || exhaustedTarget
                 ? {
@@ -4279,6 +4293,18 @@ describe("orchestration v2 provider switching", () => {
           }
           yield* dispatch(targetOrdinal + 1, current, targetSelection);
           yield* wait(targetOrdinal + 1);
+        }
+        if (scenario.includes("small-config") || scenario.includes("unknown-window")) {
+          const bounded = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(bounded.runs.at(-1)?.status, "failed");
+          assert.equal((yield* Ref.get(capturedTurns)).at(-1)?.driver, CODEX_DRIVER);
+          if (scenario.includes("unknown-window")) {
+            const target = bounded.providerThreads.find(
+              (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
+            );
+            assert.deepEqual(target?.contextUsage, { usedTokens: 30_000 });
+          }
+          return;
         }
         if (reasoningScenario && replaceNative) {
           const replaced = yield* orchestrator.getThreadProjection(threadId);

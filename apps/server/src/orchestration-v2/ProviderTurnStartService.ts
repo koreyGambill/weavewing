@@ -74,6 +74,7 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
   handoffBudget,
+  DEFAULT_HANDOFF_CONTEXT_WINDOW,
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
@@ -84,6 +85,7 @@ import {
 } from "@weave/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  previewContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
   withInlineContext,
@@ -1405,7 +1407,10 @@ export const layer: Layer.Layer<
             sameNativeThread,
             sameSelection,
             reuseTelemetry,
-            previousUsage,
+            previousUsage:
+              previousUsage == null || reuseTelemetry || knownModelWindow !== undefined
+                ? previousUsage
+                : { usedTokens: previousUsage.usedTokens },
             knownModelWindow,
           });
           const settledHandoffs = projection.contextHandoffs.filter(
@@ -1489,13 +1494,25 @@ export const layer: Layer.Layer<
               );
             }),
           );
-          const modelContextWindow =
-            knownModelWindow ??
-            (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
-          const budgetProviderThread = {
-            ...loadedProviderThread,
-            contextUsage: handoffUsage,
-          };
+          const modelContextWindow = yield* Effect.cached(
+            Effect.gen(function* () {
+              const configured =
+                knownModelWindow ??
+                (yield* (
+                  session.readModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
+                    Effect.undefined
+                ));
+              const previousMax = previousUsage?.maxTokens;
+              const reported =
+                reuseTelemetry && previousMax != null && previousMax > 0 ? previousMax : undefined;
+              if (configured !== undefined) return Math.min(configured, reported ?? Infinity);
+              if (reported !== undefined) return reported;
+              return previousMax != null && previousMax > 0
+                ? Math.min(DEFAULT_HANDOFF_CONTEXT_WINDOW, previousMax)
+                : undefined;
+            }),
+          );
+          const budgetProviderThread = { ...loadedProviderThread, contextUsage: handoffUsage };
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
           const missedRuns = projection.runs.filter(
@@ -1522,7 +1539,7 @@ export const layer: Layer.Layer<
             missedRunIds,
             budgetFor: Effect.fn("ProviderTurnStartService.budgetFor")(function* (prompt: string) {
               return handoffBudget({
-                modelContextWindow,
+                modelContextWindow: yield* modelContextWindow,
                 prompt,
                 attachments: providerMessage.attachments,
                 providerThread: budgetProviderThread,
@@ -1929,34 +1946,28 @@ export const layer: Layer.Layer<
           // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
           const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
             measuredPrompt({ target, compact, resume: false, refresh: undefined });
-          const fits = yield* deliverContextHandoffs({
+          const fits = yield* previewContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budgetFor(preflightPrompt(resumed.success)),
             readSources,
             deferInline: compact || goalCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
-            persist: () => Effect.void,
-          }).pipe(
-            Effect.as(true),
-            Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
-          );
-          if (fits) return resumed.success;
+            route: "inline",
+          });
+          if (fits.type !== "insufficient") return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = yield* handoffContextForThread(freshThread);
           const { handoff } = yield* recoveryHandoff;
-          const fitsFresh = yield* deliverContextHandoffs({
+          const fitsFresh = yield* previewContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
             budget: freshContext.budgetFor(preflightPrompt(freshThread)),
             readSources,
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
-            persist: () => Effect.void,
-          }).pipe(
-            Effect.as(true),
-            Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
-          );
-          if (!fitsFresh) return resumed.success;
+            route: "inline",
+          });
+          if (fitsFresh.type === "insufficient") return resumed.success;
           const hasPendingWork = yield* (
             session.hasPendingBackgroundWorkForThread?.(resumed.success, {
               includeSubagents: true,

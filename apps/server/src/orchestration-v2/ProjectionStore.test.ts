@@ -5407,6 +5407,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         using copy = new NodeSqlite.DatabaseSync(copyPath);
         yield* sql`VACUUM INTO ${copyPath}`;
         assert.isNotEmpty(windowStatements);
+        using json = new NodeSqlite.DatabaseSync(":memory:");
+        const extract = json.prepare("SELECT json_extract(?, ?) AS value");
+        let nonUserIntentReads = 0;
+        copy.function("json_extract", { deterministic: true }, (payload, path) => {
+          if (
+            path === "$.inputIntent" &&
+            extract.get(payload, "$.type")?.value !== "user_message"
+          ) {
+            nonUserIntentReads += 1;
+          }
+          return extract.get(payload, path)?.value ?? null;
+        });
         const windowSteps = () =>
           windowStatements.reduce((steps, [query, params]) => {
             const statement = copy.prepare(query);
@@ -5414,6 +5426,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             return steps + statement.stat("vmStep");
           }, 0);
         const fullSteps = windowSteps();
+        assert.strictEqual(nonUserIntentReads, 0);
         assert.isAbove(fullSteps, 0);
         copy.exec(
           "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 498",

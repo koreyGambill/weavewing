@@ -3606,31 +3606,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       OR run.status IS NULL
                       OR run.status <> 'rolled_back'
                     )
-                    AND NOT (
-                      item.type = 'user_message'
-                      AND (
-                        COALESCE(
-                          run.status = 'queued'
+                    AND CASE WHEN item.type = 'user_message'
+                      AND COALESCE(
+                        run.status = 'queued'
+                        OR (
+                          json_extract(run.payload_json, '$.startedAt') IS NULL
+                          AND (
+                            run.status = 'cancelled'
                             OR (
-                              json_extract(run.payload_json, '$.startedAt') IS NULL
-                              AND (
-                                run.status = 'cancelled'
-                                OR (
-                                  run.status = 'rolled_back'
-                                  AND EXISTS (
-                                    SELECT 1
-                                    FROM orchestration_v2_projection_run_attempts AS attempt
-                                    WHERE attempt.run_id = run.run_id
-                                      AND attempt.status = 'cancelled'
-                                  )
-                                )
+                              run.status = 'rolled_back'
+                              AND EXISTS (
+                                SELECT 1
+                                FROM orchestration_v2_projection_run_attempts AS attempt
+                                WHERE attempt.run_id = run.run_id
+                                  AND attempt.status = 'cancelled'
                               )
-                            ),
-                          0
-                        )
+                            )
+                          )
+                        ),
+                        0
                       )
-                      AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
-                    )
+                      THEN json_extract(item.payload_json, '$.inputIntent') <> 'queued_turn'
+                      ELSE 1
+                    END
                     AND (
                       ${window.requiredRunId ?? null} IS NULL
                       OR (
