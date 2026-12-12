@@ -28,6 +28,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
@@ -2564,14 +2565,15 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   }));
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, () => Effect.void);
-  const firstOlderPage = Promise.withResolvers<void>();
+  const firstOlderPage = Deferred.makeUnsafe<void>();
   using _posts = answerRpc(WS_METHODS.channelsPosts, ({ before, limit = 50 }: ChannelPostsInput) =>
-    Effect.promise(async () => {
-      if (before === 11) await firstOlderPage.promise;
-      const eligible = rows.filter((post) => before === undefined || post.id < before);
-      const posts = eligible.slice(0, limit);
-      return { posts, nextCursor: eligible.length > limit ? posts.at(-1)!.id : null };
-    }),
+    (before === 11 ? Deferred.await(firstOlderPage) : Effect.void).pipe(
+      Effect.map(() => {
+        const eligible = rows.filter((post) => before === undefined || post.id < before);
+        const posts = eligible.slice(0, limit);
+        return { posts, nextCursor: eligible.length > limit ? posts.at(-1)!.id : null };
+      }),
+    ),
   );
   const { stack, screen } = await mountApp([threadWithHistory("scroll-history", 1)], 1280);
   await using _app = stack;
@@ -2597,7 +2599,7 @@ it("anchors prepended history and keeps one continuous list as the live page cha
   await act(() => {
     viewport.dispatchEvent(new Event("scroll"));
   });
-  firstOlderPage.resolve();
+  Deferred.doneUnsafe(firstOlderPage, Effect.void);
   await expect
     .element(screen.getByRole("button", { name: "Actions for History post 1", exact: true }))
     .toBeInTheDocument();
