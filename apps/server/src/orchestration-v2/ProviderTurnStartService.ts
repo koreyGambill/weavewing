@@ -1602,20 +1602,30 @@ export const layer: Layer.Layer<
           );
           const modelContextWindow = yield* Effect.cached(
             Effect.gen(function* () {
+              const codexCompaction =
+                threadCompaction?.driver === "codex" ? threadCompaction : undefined;
               const configured =
                 knownModelWindow ??
                 (yield* (
-                  session.readModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
-                    Effect.undefined
+                  session.readModelContextWindow?.(
+                    run.modelSelection,
+                    resolvedRuntimePolicy.cwd,
+                    codexCompaction,
+                  ) ?? Effect.undefined
                 ));
               const previousMax = previousUsage?.maxTokens;
               const reported =
                 reuseTelemetry && previousMax != null && previousMax > 0 ? previousMax : undefined;
-              if (configured !== undefined) return Math.min(configured, reported ?? Infinity);
-              if (reported !== undefined) return reported;
-              return previousMax != null && previousMax > 0
-                ? Math.min(DEFAULT_HANDOFF_CONTEXT_WINDOW, previousMax)
-                : undefined;
+              const window =
+                configured === undefined
+                  ? (reported ??
+                    (previousMax != null && previousMax > 0
+                      ? Math.min(DEFAULT_HANDOFF_CONTEXT_WINDOW, previousMax)
+                      : undefined))
+                  : Math.min(configured, reported ?? Infinity);
+              return codexCompaction?.scope === "total"
+                ? Math.min(window ?? DEFAULT_HANDOFF_CONTEXT_WINDOW, codexCompaction.limit)
+                : window;
             }),
           );
           const budgetProviderThread = { ...loadedProviderThread, contextUsage: handoffUsage };

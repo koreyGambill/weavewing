@@ -1,3 +1,4 @@
+import type { CodexCompactionOverride } from "@weave/contracts";
 import type { OrchestrationV2HistoricalMessage } from "@weave/contracts";
 import {
   ChatAttachment,
@@ -823,6 +824,7 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly readModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd: string | null,
+    threadCompaction?: CodexCompactionOverride,
   ) => Effect.Effect<number | undefined>;
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
   /**

@@ -91,6 +91,7 @@ describe("RPC authorization scopes", () => {
 
   it("requires operate scope on both the client and server for thread record and decision edits", () => {
     for (const method of [
+      WS_METHODS.threadSetCompactionOverride,
       WS_METHODS.threadRecordAdd,
       WS_METHODS.threadRecordRevise,
       WS_METHODS.threadRecordRetire,

@@ -1,3 +1,4 @@
+import { claudeCompactionSessionKey } from "@weave/contracts";
 import { AgentScope } from "@weave/shared/AgentScope";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
@@ -592,7 +593,8 @@ export const layerWithOptions = (
             if (driver === "claudeAgent") {
               return Option.map(
                 claudeInstanceSettings(settings, instanceId),
-                ({ autoCompactWindow }) => `connection:${autoCompactWindow ?? ""}`,
+                ({ autoCompactWindow }) =>
+                  claudeCompactionSessionKey(autoCompactWindow, "connection"),
               ).pipe(Option.getOrUndefined);
             }
             if (driver !== "codex") return undefined;
@@ -3401,7 +3403,7 @@ export const layerWithOptions = (
               const threadCompaction = input.runtimePolicy.threadCompaction;
               const compactionSettings =
                 threadCompaction?.driver === "claudeAgent"
-                  ? `thread:${threadCompaction.window}`
+                  ? claudeCompactionSessionKey(String(threadCompaction.window), "thread")
                   : yield* readCompactionSettings(input.modelSelection.instanceId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {

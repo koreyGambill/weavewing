@@ -166,7 +166,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -368,6 +368,7 @@ import {
   OrchestrationV2PrepareSummaryHandoffError,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ThreadLaunchError,
+  ThreadCompactionOverrideUpdate,
 } from "./orchestrationV2.ts";
 import {
   ProjectCreateNewInput,
@@ -803,6 +804,7 @@ export const WS_METHODS = {
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   serverUpdateSettings: "server.updateSettings",
   serverPreviewCompactionReplacement: "server.previewCompactionReplacement",
+  threadSetCompactionOverride: "thread.setCompactionOverride",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1162,6 +1164,16 @@ const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadSetCompactionOverrideRpc = Rpc.make(WS_METHODS.threadSetCompactionOverride, {
+  payload: Schema.Struct({
+    commandId: CommandId,
+    threadId: ThreadId,
+    compactionOverride: ThreadCompactionOverrideUpdate,
+  }),
+  success: Schema.Struct({ sequence: NonNegativeInt }),
+  error: Schema.Union([OrchestrationV2DispatchCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsServerPreviewCompactionReplacementRpc = Rpc.make(
@@ -2997,6 +3009,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,
+  WsThreadSetCompactionOverrideRpc,
   WsPeerLinksListRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,

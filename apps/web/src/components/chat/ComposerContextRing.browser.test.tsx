@@ -30,7 +30,9 @@ const mocks = vi.hoisted(() => ({
   preview: vi.fn(async () => AsyncResult.success({ count: 2, fingerprint: "preview-fingerprint" })),
   canWrite: false,
   canOperate: false,
-  persistThread: vi.fn(async () => AsyncResult.success({ sequence: 1 })),
+  persistThread: vi.fn(async (): Promise<AsyncResult.AsyncResult<{ sequence: number }>> =>
+    AsyncResult.success({ sequence: 1 }),
+  ),
 }));
 
 vi.mock(import("../../state/session"), async (original) => ({
@@ -96,9 +98,13 @@ it("guards the connection setting separately from Compact and resets only the ov
     },
   });
   const onCompact = vi.fn();
-  const popup = (target = instanceId, compactionOverrides = remembered) => (
+  const popup = (
+    target = instanceId,
+    compactionOverrides = remembered,
+    threadId = scope.threadId,
+  ) => (
     <ComposerContextRing
-      threadRef={scope}
+      threadRef={{ ...scope, threadId }}
       usage={usage}
       cost={null}
       providerInstanceId={target}
@@ -163,7 +169,13 @@ it("guards the connection setting separately from Compact and resets only the ov
   });
   legacy.reject = false;
   await userEvent.click(page.getByRole("button", { name: "Apply to all threads…" }));
-  await expect.element(page.getByText(/This replaces 2 saved thread overrides/)).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        /Set the connection default to 120,000 tokens \(new context only\) and clear 2 thread overrides/,
+      ),
+    )
+    .toBeVisible();
   expect(mocks.persist).toHaveBeenCalledTimes(2);
   const confirm = page.getByRole("button", { name: "Confirm apply to all threads" });
   mocks.persist.mockResolvedValueOnce(
@@ -177,7 +189,11 @@ it("guards the connection setting separately from Compact and resets only the ov
     .element(page.getByText("Couldn’t apply to all threads. Review the affected threads again."))
     .toBeVisible();
   await expect.element(confirm).not.toBeInTheDocument();
+  mocks.preview.mockResolvedValueOnce(
+    AsyncResult.success({ count: 0, fingerprint: "fresh-preview" }),
+  );
   await userEvent.click(page.getByRole("button", { name: "Apply to all threads…" }));
+  await expect.element(page.getByText(/clear 0 thread overrides/)).toBeVisible();
   await userEvent.click(confirm);
   expect(mocks.preview).toHaveBeenCalledTimes(2);
   expect(mocks.persist).toHaveBeenLastCalledWith({
@@ -185,7 +201,7 @@ it("guards the connection setting separately from Compact and resets only the ov
     instanceId,
     driver: ProviderDriverKind.make("codex"),
     value: { driver: "codex", limit: 120_000, scope: "body_after_prefix" },
-    fingerprint: "preview-fingerprint",
+    fingerprint: "fresh-preview",
   });
   mocks.canWrite = false;
   mocks.canOperate = true;
@@ -201,6 +217,12 @@ it("guards the connection setting separately from Compact and resets only the ov
   await expect.element(page.getByText(/Editing Codex alternate/)).toBeVisible();
   await screen.rerender(popup());
   await expect.element(page.getByRole("textbox", { name: "Limit (tokens)" })).toHaveValue("90000");
+  const limitInput = page.getByRole("textbox", { name: "Limit (tokens)" });
+  await userEvent.fill(limitInput, "110000");
+  await screen.rerender(popup(instanceId, remembered, ThreadId.make("another-compaction-thread")));
+  await expect.element(limitInput).toHaveValue("90000");
+  await screen.rerender(popup());
+  await expect.element(limitInput).toHaveValue("90000");
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _restoreViewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -225,5 +247,12 @@ it("guards the connection setting separately from Compact and resets only the ov
       },
     },
   });
+  mocks.persistThread.mockResolvedValueOnce(
+    AsyncResult.failure<{ sequence: number }>(
+      Cause.die(new Error("Unknown RPC thread.setCompactionOverride")),
+    ),
+  );
+  await userEvent.click(resetThread);
+  await expect.element(page.getByText(/check the server version/)).toBeVisible();
   expect(onCompact).not.toHaveBeenCalled();
 });

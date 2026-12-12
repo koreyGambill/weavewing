@@ -112,6 +112,7 @@ import {
   formatClaudeResumeCompactionQuestion,
 } from "@weave/shared/claudeCompaction";
 import {
+  claudeCompactionSessionKey,
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
@@ -14953,7 +14954,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           driver: CLAUDE_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
-          openedCompactionSettings: launchSettings.autoCompactWindow,
+          openedCompactionSettings: claudeCompactionSessionKey(
+            launchSettings.autoCompactWindow,
+            threadWindow === null ? "connection" : "thread",
+          ),
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,

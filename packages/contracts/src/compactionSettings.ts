@@ -5,6 +5,8 @@ export const CodexCompactionOverride = Schema.Struct({
   limit: PositiveInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
   scope: Schema.Literals(["total", "body_after_prefix"]),
 });
+export type CodexCompactionOverride = typeof CodexCompactionOverride.Type;
+
 export const ProviderCompactionOverride = Schema.Union([
   Schema.Struct({ driver: Schema.Literal("codex"), ...CodexCompactionOverride.fields }),
   Schema.Struct({
@@ -36,4 +38,11 @@ export function compactionOverrideAtGeneration(
   if ("revision" in entry) return entry.generation === generation ? entry : undefined;
   if (generation === null) return { value: entry, generation, revision: null };
   return undefined;
+}
+
+export function claudeCompactionSessionKey(
+  window: string,
+  source: "connection" | "thread",
+): string {
+  return `${source}:${window}`;
 }

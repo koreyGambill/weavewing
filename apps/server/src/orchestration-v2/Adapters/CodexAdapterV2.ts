@@ -8686,7 +8686,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           events: Stream.fromEffectRepeat(Queue.take(events)),
           canReuseContextUsage: canReuseCodexContextUsage,
           readModelContextWindow: Effect.fn("CodexAdapterV2.readModelContextWindow")(
-            function* (selection, cwd) {
+            function* (selection, cwd, threadCompaction) {
               if (selection.instanceId !== adapterOptions.instanceId) return undefined;
               yield* ensureInitialized;
               const { config } = yield* client.request("config/read", {
@@ -8705,7 +8705,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 routesToNativeOpenai(config) &&
                 (!baseUrl || routesToNativeOpenai({ openai_base_url: baseUrl }));
               if (!customCatalog && !nativeCatalog) {
-                return codexHandoffWindow(undefined, selection.model, config);
+                return codexHandoffWindow(undefined, selection.model, config, threadCompaction);
               }
               const settings = withEnvironmentCodexHome(
                 resolvedRuntime?.config ?? adapterOptions.settings,
@@ -8718,7 +8718,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   customCatalog ? catalogPath : path.join(codexHome, "models_cache.json"),
                 )
                 .pipe(Effect.orElseSucceed(() => undefined));
-              return codexHandoffWindow(text, selection.model, config);
+              return codexHandoffWindow(text, selection.model, config, threadCompaction);
             },
             (effect) =>
               effect.pipe(

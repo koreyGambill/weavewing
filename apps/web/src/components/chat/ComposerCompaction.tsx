@@ -116,7 +116,7 @@ export function ComposerCompaction({
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
         {configuredLimit === null ? null : (
           <>
-            <dt className="text-muted-foreground">Configured</dt>
+            <dt className="text-muted-foreground">Loaded for thread</dt>
             <dd>
               {startedAt === undefined ? (
                 configuredLimit
@@ -151,7 +151,7 @@ export function ComposerCompaction({
       )}
       {providerInstanceId === null ? null : (
         <CompactionControls
-          key={`${threadRef.environmentId}:${providerInstanceId}`}
+          key={`${threadRef.environmentId}:${threadRef.threadId}:${providerInstanceId}`}
           threadRef={threadRef}
           instanceId={providerInstanceId}
           settings={settings}
@@ -169,6 +169,13 @@ const CODEX_SCOPE_LABELS = {
   total: "Full active context",
   body_after_prefix: "New context only",
 };
+
+function replacementDefaultLabel(value: ProviderCompactionOverride | null) {
+  if (value === null) return "the provider default";
+  if (value.driver === "claudeAgent")
+    return `a ${value.window.toLocaleString("en-US")}-token window`;
+  return `${value.limit.toLocaleString("en-US")} tokens (${CODEX_SCOPE_LABELS[value.scope].toLowerCase()})`;
+}
 
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
@@ -194,7 +201,9 @@ function CompactionControls({
   const canWriteConnection = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canWriteThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const persistConnection = usePersistEnvironmentProviderInstanceMutation(environmentId);
-  const persistThread = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
+  const persistThread = useAtomCommand(threadEnvironment.setCompactionOverride, {
+    reportFailure: false,
+  });
   const previewReplacement = useAtomCommand(serverEnvironment.previewCompactionReplacement, {
     reportFailure: false,
   });
@@ -321,7 +330,7 @@ function CompactionControls({
         clearDraft();
         setError(
           isThread
-            ? "Couldn’t save the thread override. Review the current value and try again."
+            ? "Couldn’t save the thread override. Review the current value and check the server version."
             : "Couldn’t save the connection setting. Check the provider connection and server version.",
         );
       } else {
@@ -408,81 +417,83 @@ function CompactionControls({
       {!isThread && unconfirmedCodexConnection ? (
         <p className="text-muted-foreground">Codex hasn’t confirmed the saved connection limit.</p>
       ) : null}
-      <div
-        className={
-          supportsThread ? "grid grid-cols-[minmax(10.5rem,1fr)_minmax(0,1fr)] gap-2" : undefined
-        }
-      >
-        {supportsThread ? (
-          <div className="space-y-0.5">
-            <span>Apply setting to</span>
-            <Select
-              value={target}
-              disabled={saving}
-              onValueChange={(next) => {
-                if (next !== "thread" && next !== "connection") return;
-                setTarget(next);
-                clearDraft();
-                setError(null);
-              }}
-            >
-              <SelectTrigger aria-label="Apply compaction setting to" size="compact">
-                <SelectValue>{isThread ? "This thread" : "Connection default"}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="thread">This thread</SelectItem>
-                <SelectItem value="connection">Connection default</SelectItem>
-              </SelectPopup>
-            </Select>
-          </div>
-        ) : null}
-        <label className="block space-y-0.5">
-          <span>{driver === "claudeAgent" ? "Window (tokens)" : "Limit (tokens)"}</span>
-          <Input
-            size="compact"
-            inputMode="numeric"
-            placeholder={isThread ? "Connection default" : "Provider default"}
-            value={value}
-            disabled={!canWrite || saving}
-            onChange={(event) => {
-              rememberDraftVersion();
-              setDraft(event.target.value);
-            }}
-          />
-        </label>
-      </div>
-      {driver === "codex" ? (
-        <div className="space-y-0.5">
-          <span>Tokens counted</span>
-          <Select
-            value={scope}
-            disabled={!canWrite || saving}
-            onValueChange={(next) => {
-              if (next === "total" || next === "body_after_prefix") {
-                rememberDraftVersion();
-                setScopeDraft(next);
-              }
-            }}
-          >
-            <SelectTrigger aria-label="Tokens counted" size="compact">
-              <SelectValue>{CODEX_SCOPE_LABELS[scope]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="total">{CODEX_SCOPE_LABELS.total}</SelectItem>
-              <SelectItem value="body_after_prefix">
-                {CODEX_SCOPE_LABELS.body_after_prefix}
-              </SelectItem>
-            </SelectPopup>
-          </Select>
-          {scope === "body_after_prefix" ? (
-            <p className="text-muted-foreground">
-              Excludes context carried forward from before this window.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
       {preview === null ? (
         <>
+          <div
+            className={
+              supportsThread
+                ? "grid grid-cols-[minmax(10.5rem,1fr)_minmax(0,1fr)] gap-2"
+                : undefined
+            }
+          >
+            {supportsThread ? (
+              <div className="space-y-0.5">
+                <span>Apply setting to</span>
+                <Select
+                  value={target}
+                  disabled={saving}
+                  onValueChange={(next) => {
+                    if (next !== "thread" && next !== "connection") return;
+                    setTarget(next);
+                    clearDraft();
+                    setError(null);
+                  }}
+                >
+                  <SelectTrigger aria-label="Apply compaction setting to" size="compact">
+                    <SelectValue>{isThread ? "This thread" : "Connection default"}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value="thread">This thread</SelectItem>
+                    <SelectItem value="connection">Connection default</SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
+            <label className="block space-y-0.5">
+              <span>{driver === "claudeAgent" ? "Window (tokens)" : "Limit (tokens)"}</span>
+              <Input
+                size="compact"
+                inputMode="numeric"
+                placeholder={isThread ? "Connection default" : "Provider default"}
+                value={value}
+                disabled={!canWrite || saving}
+                onChange={(event) => {
+                  rememberDraftVersion();
+                  setDraft(event.target.value);
+                }}
+              />
+            </label>
+          </div>
+          {driver === "codex" ? (
+            <div className="space-y-0.5">
+              <span>Tokens counted</span>
+              <Select
+                value={scope}
+                disabled={!canWrite || saving}
+                onValueChange={(next) => {
+                  if (next === "total" || next === "body_after_prefix") {
+                    rememberDraftVersion();
+                    setScopeDraft(next);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="Tokens counted" size="compact">
+                  <SelectValue>{CODEX_SCOPE_LABELS[scope]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="total">{CODEX_SCOPE_LABELS.total}</SelectItem>
+                  <SelectItem value="body_after_prefix">
+                    {CODEX_SCOPE_LABELS.body_after_prefix}
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+              {scope === "body_after_prefix" ? (
+                <p className="text-muted-foreground">
+                  Excludes context carried forward from before this window.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <p className="text-muted-foreground">
             {isThread
               ? "Applies when this thread can safely reload."
@@ -526,11 +537,9 @@ function CompactionControls({
         ) : (
           <div className="space-y-1.5" aria-live="polite">
             <p>
-              {preview.count === 0
-                ? "There are no saved thread overrides."
-                : `This replaces ${preview.count} saved thread ${preview.count === 1 ? "override" : "overrides"}.`}{" "}
-              {preview.input.value === null ? "Every thread will use the provider default. " : ""}
-              Existing sessions keep their current setting until they can safely reload.
+              Set the connection default to {replacementDefaultLabel(preview.input.value)} and clear{" "}
+              {preview.count} thread {preview.count === 1 ? "override" : "overrides"}. Sessions
+              change when they can safely reload.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button size="xs" disabled={saving} onClick={() => void replace()}>

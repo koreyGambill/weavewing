@@ -11770,6 +11770,36 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect.each([
+    { window: "", override: undefined, key: "connection:" },
+    { window: "200000", override: undefined, key: "connection:200000" },
+    { window: "200000", override: 200_000, key: "thread:200000" },
+  ])(
+    "reports Claude session reuse key $key from the launched settings",
+    ({ window, override, key }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: window },
+          runtimePolicy: {
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            ...(override === undefined
+              ? {}
+              : { threadCompaction: { driver: "claudeAgent", window: override } }),
+          },
+        });
+        assert.equal(harness.runtime.openedCompactionSettings, key);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("merges cumulative stream usage into the message_start counts", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({

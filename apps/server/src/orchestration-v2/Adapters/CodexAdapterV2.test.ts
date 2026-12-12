@@ -1402,6 +1402,14 @@ describe("CodexAdapterV2 session initialize", () => {
       },
       expected: 184_000,
     },
+    {
+      name: "independent thread compaction overrides",
+      config: {
+        model_auto_compact_token_limit: 70_000,
+        model_auto_compact_token_limit_scope: "total",
+      },
+      expected: 70_000,
+    },
     { name: "custom catalog", config: {}, expected: 184_000 },
     { name: "custom provider", config: { model_provider: "proxy" }, expected: undefined },
     {
@@ -1448,6 +1456,14 @@ describe("CodexAdapterV2 session initialize", () => {
       }
       const cold = name === "before initialization";
       const requestId = cold ? 2 : 3;
+      const threadLimits =
+        name === "independent thread compaction overrides"
+          ? ([
+              { limit: 25_000, scope: "total", expected: 25_000 },
+              { limit: 130_000, scope: "total", expected: 130_000 },
+              { limit: 25_000, scope: "body_after_prefix", expected: 184_000 },
+            ] as const)
+          : [];
       const session = yield* openReplaySession(
         makeCodexReplayTranscript({
           scenario: `handoff-window-${name.replaceAll(" ", "-")}`,
@@ -1463,6 +1479,27 @@ describe("CodexAdapterV2 session initialize", () => {
               label: "config/read",
               frame: { id: requestId, result: { config: decodedConfig, origins: {} } },
             },
+            ...(threadLimits.length === 0 ? [] : [...threadLimits, undefined]).flatMap(
+              (_, index) => [
+                {
+                  type: "expect_outbound" as const,
+                  label: "config/read",
+                  frame: {
+                    id: requestId + index + 1,
+                    method: "config/read",
+                    params: { includeLayers: false },
+                  },
+                },
+                {
+                  type: "emit_inbound" as const,
+                  label: "config/read",
+                  frame: {
+                    id: requestId + index + 1,
+                    result: { config: decodedConfig, origins: {} },
+                  },
+                },
+              ],
+            ),
           ],
         }),
         undefined,
@@ -1482,6 +1519,21 @@ describe("CodexAdapterV2 session initialize", () => {
         yield* session.readModelContextWindow!(CODEX_TEST_MODEL_SELECTION, null),
         expected,
       );
+      for (const { limit, scope, expected: window } of threadLimits) {
+        assert.equal(
+          yield* session.readModelContextWindow!(CODEX_TEST_MODEL_SELECTION, null, {
+            limit,
+            scope,
+          }),
+          window,
+        );
+      }
+      if (threadLimits.length > 0) {
+        assert.equal(
+          yield* session.readModelContextWindow!(CODEX_TEST_MODEL_SELECTION, null),
+          expected,
+        );
+      }
     }).pipe(
       Effect.scoped,
       Effect.provide(

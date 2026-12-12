@@ -15,6 +15,7 @@ import {
   type OrchestrationV2TurnItem,
   type Project,
   ProjectId,
+  claudeCompactionSessionKey,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
@@ -486,6 +487,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
+    readonly openedCompactionSettings?: (
+      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    ) => Effect.Effect<string>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -579,6 +583,11 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           instanceId: ProviderInstanceId.make("codex"),
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
+          ...(options.openedCompactionSettings === undefined
+            ? {}
+            : {
+                openedCompactionSettings: yield* options.openedCompactionSettings(input),
+              }),
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: options.normalizeThreadLoadModelSelection }),
@@ -687,6 +696,9 @@ function layerTest(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
+  readonly openedCompactionSettings?: (
+    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+  ) => Effect.Effect<string>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -736,6 +748,11 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.openedCompactionSettings === undefined
+        ? {}
+        : {
+            openedCompactionSettings: input.openedCompactionSettings,
+          }),
       ...(input.threadCompactionChanged === undefined
         ? {}
         : {
@@ -6250,6 +6267,83 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("reuses matching Claude compaction keys and defers a changed key while pending", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pending = yield* Ref.make(false);
+    const launchWindow = yield* Ref.make("");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [modelSelection.instanceId]: { driver, config: { autoCompactWindow: "" } },
+          },
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("claude-compaction-reuse");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const first = yield* manager.open(open);
+      assert.strictEqual(yield* manager.open(open), first);
+      yield* settings.updateSettings({
+        providerInstances: {
+          [modelSelection.instanceId]: { driver, config: { autoCompactWindow: "200000" } },
+        },
+      });
+      yield* Ref.set(launchWindow, "200000");
+      yield* Ref.set(pending, true);
+      assert.strictEqual(yield* manager.open(open), first);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      yield* Ref.set(pending, false);
+      const configured = yield* manager.open(open);
+      assert.notStrictEqual(configured, first);
+      assert.strictEqual(yield* manager.open(open), configured);
+      const override = {
+        ...open,
+        runtimePolicy: {
+          ...runtimePolicy,
+          threadCompaction: { driver: "claudeAgent", window: 200_000 } as const,
+        },
+      };
+      const overridden = yield* manager.open(override);
+      assert.notStrictEqual(overridden, configured);
+      assert.strictEqual(yield* manager.open(override), overridden);
+      assert.equal((yield* Ref.get(state)).openCount, 3);
+      assert.equal((yield* Ref.get(state)).closeCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          capabilities: ExclusiveCapabilities,
+          hasPendingBackgroundWork: Ref.get(pending),
+          serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          openedCompactionSettings: (input) => {
+            const override = input.runtimePolicy.threadCompaction;
+            return override?.driver === "claudeAgent"
+              ? Effect.succeed(claudeCompactionSessionKey(String(override.window), "thread"))
+              : Ref.get(launchWindow).pipe(
+                  Effect.map((window) => claudeCompactionSessionKey(window, "connection")),
+                );
+          },
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect("reopens an idle shared Codex session after a connection compaction change", () =>

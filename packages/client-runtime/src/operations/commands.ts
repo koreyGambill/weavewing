@@ -51,6 +51,7 @@ import {
   getInitialServerConfig,
   isRpcClientError,
   request,
+  requestGuarded,
 } from "../rpc/client.ts";
 import { ConnectionBlockedError } from "../connection/model.ts";
 
@@ -144,8 +145,11 @@ export interface VisitThreadInput extends ThreadCommandInput {
 
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
+export interface SetThreadCompactionOverrideInput extends ThreadCommandInput {
+  readonly compactionOverride: import("@weave/contracts").ThreadCompactionOverrideUpdate;
+}
+
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
-  readonly compactionOverride?: import("@weave/contracts").ThreadCompactionOverrideUpdate;
   readonly limitRecovery?: import("@weave/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly glyphSeed?: number;
@@ -700,6 +704,16 @@ export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread"
   });
 });
 
+export const setThreadCompactionOverride = Effect.fn(
+  "EnvironmentCommands.setThreadCompactionOverride",
+)(function* (input: SetThreadCompactionOverrideInput) {
+  return yield* requestGuarded(WS_METHODS.threadSetCompactionOverride, {
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    compactionOverride: input.compactionOverride,
+  });
+});
+
 export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadMetadata")(
   function* (input: UpdateThreadMetadataInput) {
     const commandId = yield* allocateCommandId(input);
@@ -711,15 +725,11 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
-      input.limitRecovery !== undefined ||
-      input.compactionOverride !== undefined
+      input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
         ...(input.limitRecovery === undefined ? {} : { limitRecovery: input.limitRecovery }),
-        ...(input.compactionOverride === undefined
-          ? {}
-          : { compactionOverride: input.compactionOverride }),
         commandId,
         threadId: input.threadId,
         ...(input.title === undefined ? {} : { title: input.title }),

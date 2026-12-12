@@ -14,7 +14,8 @@ import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { cn } from "../../lib/utils";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Button } from "../ui/button";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerCompaction } from "./ComposerCompaction";
 import { ComposerControl } from "./ComposerControl";
 import { ComposerContextSources } from "./ComposerContextSources";

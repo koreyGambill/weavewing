@@ -346,7 +346,7 @@ export type OrchestrationV2ContextTransferResolution =
   typeof OrchestrationV2ContextTransferResolution.Type;
 
 const ThreadCompactionOverrides = Schema.Record(ProviderInstanceId, StoredThreadCompaction);
-const ThreadCompactionOverrideUpdate = Schema.Struct({
+export const ThreadCompactionOverrideUpdate = Schema.Struct({
   instanceId: ProviderInstanceId,
   value: Schema.NullOr(ProviderCompactionOverride),
   expectedGeneration: Schema.optionalKey(Schema.NullOr(Schema.String)),

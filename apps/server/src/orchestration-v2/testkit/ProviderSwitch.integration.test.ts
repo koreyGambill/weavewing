@@ -1,3 +1,5 @@
+import type { CodexCompactionOverride } from "@weave/contracts";
+import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, vi } from "vite-plus/test";
 import { providerMessageTextWithAttachmentPaths } from "@weave/provider-core/server/attachmentPrompt";
@@ -1053,6 +1055,8 @@ describe("context carry on a provider switch", () => {
   const runCarry = Effect.fn("ContextCarryTest.run")(function* (input: {
     readonly name: string;
     readonly codexWindow: number;
+    readonly codexCompaction?: CodexCompactionOverride;
+    readonly connectionCompactionLimit?: number;
     readonly sends: ReadonlyArray<OrchestrationV2ContextCarry | undefined>;
     readonly queueFirstSwitch?: boolean;
     /** The provider the sends after the first one pick; the new one by default. */
@@ -1095,7 +1099,21 @@ describe("context carry on a provider switch", () => {
         modelSelection: CODEX_MODEL_SELECTION,
         responseByRunOrdinal: {},
         capturedTurns,
-        readModelContextWindow: () => Effect.succeed(input.codexWindow),
+        readModelContextWindow: (selection, _cwd, threadCompaction) =>
+          Effect.succeed(
+            input.connectionCompactionLimit === undefined
+              ? input.codexWindow
+              : codexHandoffWindow(
+                  undefined,
+                  selection.model,
+                  {
+                    model_context_window: input.codexWindow,
+                    model_auto_compact_token_limit: input.connectionCompactionLimit,
+                    model_auto_compact_token_limit_scope: "total",
+                  },
+                  threadCompaction,
+                ),
+          ),
       }),
     ]);
     return yield* Effect.gen(function* () {
@@ -1139,6 +1157,17 @@ describe("context carry on a provider switch", () => {
         createdBy: "user",
         creationSource: "web",
       });
+      if (input.codexCompaction !== undefined) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("context-carry-compaction"),
+          threadId: carryThreadId,
+          compactionOverride: {
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            value: { driver: "codex", ...input.codexCompaction },
+          },
+        });
+      }
       for (const run of [1, 2, 3, 4, 5]) {
         yield* dispatch(`Request ${run}`, CLAUDE_MODEL_SELECTION);
         yield* settle;
@@ -1365,6 +1394,36 @@ describe("context carry on a provider switch", () => {
           assert.isAbove(delivered.omittedItems ?? 0, 0);
         }
       }),
+  );
+
+  it.live.each([
+    { label: "lower total cap", connection: 32_000, limit: 300, scope: "total", fits: false },
+    { label: "higher total cap", connection: 300, limit: 64_000, scope: "total", fits: true },
+    {
+      label: "new context only",
+      connection: 300,
+      limit: 300,
+      scope: "body_after_prefix",
+      fits: true,
+    },
+  ] as const)("uses the thread compaction policy for provider-switch handoff $label", (scenario) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: scenario.label.replaceAll(" ", "-"),
+        codexWindow: 64_000,
+        connectionCompactionLimit: scenario.connection,
+        codexCompaction: { limit: scenario.limit, scope: scenario.scope },
+        sends: [{ mode: "whole" }],
+      });
+      assert.equal(latestRunOf(result.projection).status, scenario.fits ? "completed" : "failed");
+      if (scenario.fits) {
+        assert.equal(handoffOf(result.projection).carry?.omittedItems, 0);
+        assert.lengthOf(result.codexTurns, 1);
+        for (const marker of historyMarkers) assert.include(result.codexTurns[0]!.text, marker);
+      } else {
+        assert.lengthOf(result.codexTurns, 0);
+      }
+    }),
   );
 
   it.live("keeps a queued switch's carry until it starts", () =>

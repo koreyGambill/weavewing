@@ -22,6 +22,7 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverPreviewCompactionReplacement]: AuthProvidersManageScope,
+  [WS_METHODS.threadSetCompactionOverride]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,

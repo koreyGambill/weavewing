@@ -4,6 +4,7 @@ import { EnvironmentId, ThreadId, type ThreadBrief, type ThreadWorkspace } from 
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
+import { DEFAULT_UNIFIED_SETTINGS } from "@weave/contracts/settings";
 import { render } from "../../../test/render";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { ComposerContextRing } from "../chat/ComposerContextRing";
@@ -139,7 +140,9 @@ it("opens the brief from the context popup", async () => {
       threadRef={threadRef}
       usage={usage}
       cost={null}
-      compactDisabled={false}
+      compactDisabledReason={null}
+      providerInstanceId={null}
+      settings={DEFAULT_UNIFIED_SETTINGS}
       onCompact={() => {}}
     />,
   );

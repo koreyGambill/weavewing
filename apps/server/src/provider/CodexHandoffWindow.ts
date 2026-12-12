@@ -1,3 +1,4 @@
+import type { CodexCompactionOverride } from "@weave/contracts";
 import { DEFAULT_HANDOFF_CONTEXT_WINDOW } from "@weave/provider-core/server/handoffBudget";
 import type { V2ConfigReadResponse__Config } from "effect-codex-app-server/schema";
 import * as Option from "effect/Option";
@@ -31,12 +32,13 @@ export function codexHandoffWindow(
     | "model_auto_compact_token_limit"
     | "model_auto_compact_token_limit_scope"
   >,
+  threadCompaction?: CodexCompactionOverride,
 ): number | undefined {
   const override = positiveInteger(config.model_context_window);
-  const scope = config.model_auto_compact_token_limit_scope;
+  const scope = threadCompaction?.scope ?? config.model_auto_compact_token_limit_scope;
   const compactLimit =
     scope == null || scope === "total"
-      ? positiveInteger(config.model_auto_compact_token_limit)
+      ? positiveInteger(threadCompaction?.limit ?? config.model_auto_compact_token_limit)
       : undefined;
   const model =
     catalogText === undefined

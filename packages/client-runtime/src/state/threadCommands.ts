@@ -62,6 +62,7 @@ import {
   unsettleThread,
   unsnoozeThread,
   updateThreadMetadata,
+  setThreadCompactionOverride,
   visitThread,
   watchThreadPullRequest,
 } from "../operations/commands.ts";
@@ -255,6 +256,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     markUnread: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:mark-unread",
       execute: markThreadUnread,
+      scheduler,
+      concurrency,
+    }),
+    setCompactionOverride: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-compaction-override",
+      execute: setThreadCompactionOverride,
       scheduler,
       concurrency,
     }),

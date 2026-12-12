@@ -2858,6 +2858,23 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.threadSetCompactionOverride]: (input) =>
+          startup
+            .enqueueCommand(threadManagement.dispatch({ type: "thread.metadata.update", ...input }))
+            .pipe(
+              Effect.map(({ sequence }) => ({ sequence })),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2DispatchCommandError({
+                    commandId: input.commandId,
+                    commandType: "thread.metadata.update",
+                    message:
+                      userFacingDispatchErrorMessage(cause) ??
+                      "Failed to update compaction settings.",
+                    cause,
+                  }),
+              ),
+            ),
         [WS_METHODS.serverPreviewCompactionReplacement]: (input) =>
           serverSettings.withSettingsSnapshot((current) =>
             readCompactionReplacementPreview(sql, current, input),

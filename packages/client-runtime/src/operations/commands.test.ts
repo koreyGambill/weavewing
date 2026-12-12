@@ -43,6 +43,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
+import { RpcPermissionGuard } from "../rpc/client.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
@@ -52,6 +53,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  setThreadCompactionOverride,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -90,6 +92,15 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         input.commands.push(command);
         return { sequence: input.commands.length };
       }),
+    [WS_METHODS.threadSetCompactionOverride]: () =>
+      Effect.fail(
+        new RpcClientError.RpcClientError({
+          reason: new RpcClientError.RpcClientDefect({
+            message: "Unknown RPC thread.setCompactionOverride",
+            cause: new Error("Method unavailable"),
+          }),
+        }),
+      ),
     [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: {
       readonly threadId: ThreadId;
     }) =>
@@ -179,6 +190,26 @@ describe("V2 environment commands", () => {
         { type: "queue.resume", commandId: "resume-queue", threadId },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "reports an old server's compaction rejection without dispatching thread metadata",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [] });
+        const error = yield* setThreadCompactionOverride({
+          commandId: CommandId.make("old-server-compaction"),
+          threadId: v2ThreadId,
+          compactionOverride: { instanceId: ProviderInstanceId.make("codex"), value: null },
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+          Effect.flip,
+        );
+        expect(error).toMatchObject({ _tag: "RpcClientError" });
+        expect(commands).toEqual([]);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("preserves caller command ids for idempotent V2 commands", () =>
