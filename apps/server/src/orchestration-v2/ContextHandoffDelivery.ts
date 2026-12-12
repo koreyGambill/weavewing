@@ -70,7 +70,7 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
   },
 );
 
-interface ContextHandoffPlanningInput<BudgetError, ReadError, ActiveError> {
+interface ContextHandoffPlanningInput<BudgetError, ReadError> {
   readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly budget: number | Effect.Effect<number, BudgetError>;
@@ -88,6 +88,9 @@ interface ContextHandoffPlanningInput<BudgetError, ReadError, ActiveError> {
    * switch record, delivery keeps messages first.
    */
   readonly carry?: OrchestrationV2ContextCarry | undefined;
+}
+
+interface ContextHandoffSummaryInput<ActiveError> {
   /** Writes the Markdown summary when `carry.mode === "summary"`; returns null to fall back. */
   readonly summarize?: (input: {
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
@@ -121,7 +124,8 @@ export interface ContextHandoffProposal {
 
 const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContextHandoffSelection")(
   function* <BudgetError, ReadError, ActiveError>(
-    input: ContextHandoffPlanningInput<BudgetError, ReadError, ActiveError>,
+    input: ContextHandoffPlanningInput<BudgetError, ReadError> &
+      ContextHandoffSummaryInput<ActiveError>,
     route: ContextHandoffRoute,
   ) {
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
@@ -378,14 +382,14 @@ const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContext
 
 export const previewContextHandoffs = Effect.fn("orchestrationV2.previewContextHandoffs")(
   function* <BudgetError = never, ReadError = never>(
-    input: Omit<
-      ContextHandoffPlanningInput<BudgetError, ReadError, never>,
-      "summarize" | "isActive"
-    > & {
+    input: ContextHandoffPlanningInput<BudgetError, ReadError> & {
       readonly route: ContextHandoffRoute;
     },
   ) {
-    const plan = yield* prepareContextHandoffSelection(input, input.route);
+    const plan = yield* prepareContextHandoffSelection<BudgetError, ReadError, never>(
+      input,
+      input.route,
+    );
     if (plan.type === "skip") return plan;
     const selected = plan.select(input.route);
     if (selected === undefined) return { type: "insufficient" as const };
@@ -403,22 +407,23 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     ActiveError = never,
     AuthorizationError = never,
   >(
-    input: ContextHandoffPlanningInput<BudgetError, ReadError, ActiveError> & {
-      readonly inject?: (
-        history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
-      ) => Effect.Effect<boolean, InjectError>;
-      readonly persist: (
-        handoff: OrchestrationV2ContextHandoff,
-      ) => Effect.Effect<void, PersistError>;
-      /** Authorizes the exact selection before each route can write history. */
-      readonly authorize?: (
-        proposal: ContextHandoffProposal,
-      ) => Effect.Effect<void, AuthorizationError>;
-      readonly reportCarry?: (
-        handoff: OrchestrationV2ContextHandoff,
-        carry: OrchestrationV2HandoffCarry,
-      ) => Effect.Effect<void, PersistError>;
-    },
+    input: ContextHandoffPlanningInput<BudgetError, ReadError> &
+      ContextHandoffSummaryInput<ActiveError> & {
+        readonly inject?: (
+          history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
+        ) => Effect.Effect<boolean, InjectError>;
+        readonly persist: (
+          handoff: OrchestrationV2ContextHandoff,
+        ) => Effect.Effect<void, PersistError>;
+        /** Authorizes the exact selection before each route can write history. */
+        readonly authorize?: (
+          proposal: ContextHandoffProposal,
+        ) => Effect.Effect<void, AuthorizationError>;
+        readonly reportCarry?: (
+          handoff: OrchestrationV2ContextHandoff,
+          carry: OrchestrationV2HandoffCarry,
+        ) => Effect.Effect<void, PersistError>;
+      },
   ) {
     const inject =
       input.providerThread.nativeThreadRef?.nativeId == null ? undefined : input.inject;
