@@ -97,11 +97,14 @@ describe("live provider-turn usage (#8144)", () => {
     expect(formatContextWindowCompactionMessage(150_000, { autoCompactThreshold: 917_000 })).toBe(
       "Claude compacts this thread itself at about 917,000 tokens.",
     );
-    expect(formatContextWindowCompactionMessage(null, { autoCompactEnabled: false })).toBe(
-      "Claude won't compact this thread on its own.",
-    );
+    expect(
+      formatContextWindowCompactionMessage(150_000, {
+        autoCompactEnabled: false,
+        autoCompactThreshold: 917_000,
+      }),
+    ).toBe("Claude won't compact this thread on its own.");
     expect(formatContextWindowCompactionMessage(null, { autoCompactEnabled: true })).toBe(
-      "The provider decides when to compact. Weave doesn't know the point unless one is set in Settings.",
+      "The provider hasn’t reported when it will compact.",
     );
     expect(formatContextWindowCompactionMessage(150_000, {})).toBe(
       "Compacts automatically at about 150,000 tokens.",
@@ -110,7 +113,7 @@ describe("live provider-turn usage (#8144)", () => {
 
   it("admits it does not know the compaction point without a measurement or setting", () => {
     expect(formatContextWindowCompactionMessage(null, null)).toBe(
-      "The provider decides when to compact. Weave doesn't know the point unless one is set in Settings.",
+      "The provider hasn’t reported when it will compact.",
     );
   });
 });

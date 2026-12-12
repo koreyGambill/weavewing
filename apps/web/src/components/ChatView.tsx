@@ -2692,22 +2692,26 @@ export default function ChatView(props: ChatViewProps) {
   const onContextCarryChange = (carry: OrchestrationV2ContextCarry) =>
     setComposerContextCarry(composerDraftTarget, carry);
   const onContextCarryChangeStable = useStableCallback(onContextCarryChange);
-  const compactThreadUnavailable =
-    !canOperateThread ||
-    !activeThread ||
-    !activeThreadHasCompactableConversation ||
-    !activeProject ||
-    !isServerThread ||
-    !manualCompactionProviderAvailable ||
-    isWorking ||
-    isRevertingCheckpoint ||
-    threadDetailLoading ||
-    isPreparingWorktree ||
-    activeEnvironmentUnavailable ||
-    feedbackUploading ||
-    pendingApprovals.length > 0 ||
-    pendingUserInputs.length > 0;
-  const compactDisabled = compactThreadUnavailable;
+  const compactDisabledReason = (() => {
+    if (!canOperateThread) return "You don’t have permission to compact this thread.";
+    if (activeEnvironmentUnavailable) return "Reconnect the thread’s environment to compact.";
+    if (pendingApprovals.length > 0 || pendingUserInputs.length > 0)
+      return "Respond to the pending request before compacting.";
+    if (isWorking || feedbackUploading) return "Wait for the current work to finish.";
+    if (isRevertingCheckpoint || threadDetailLoading || isPreparingWorktree)
+      return "Wait for the thread to finish preparing.";
+    if (
+      !activeThread ||
+      !activeProject ||
+      !isServerThread ||
+      !activeThreadHasCompactableConversation
+    )
+      return "There is no conversation to compact yet.";
+    if (!manualCompactionProviderAvailable)
+      return "Manual compaction is unavailable for this provider.";
+    return null;
+  })();
+  const compactThreadUnavailable = compactDisabledReason !== null;
   const freshSessionAvailable =
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
   // While a question or approval owns the composer, its text answers that, not the agent.
@@ -3106,7 +3110,7 @@ export default function ChatView(props: ChatViewProps) {
     },
   );
   const onCompactContext = () => {
-    if (compactDisabled) return;
+    if (compactThreadUnavailable) return;
     void sendStandaloneCommand("/compact", "Failed to compact context.");
   };
 
@@ -4361,7 +4365,7 @@ export default function ChatView(props: ChatViewProps) {
                               projectName={activeProject?.title}
 
                               compactThreadUnavailable={compactThreadUnavailable}
-                              compactDisabled={compactDisabled}
+                              compactDisabledReason={compactDisabledReason}
                               contextWindow={activeContextWindow}
                               contextBreakdown={activeContextBreakdown}
                               threadCost={activeThreadApiCost}

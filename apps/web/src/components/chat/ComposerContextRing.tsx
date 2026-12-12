@@ -2,17 +2,21 @@ import {
   contextBreakdown,
   type ContextWindowSnapshot,
 } from "@weave/client-runtime/state/context-window";
-import type { ProviderTurnContextBreakdown, ScopedThreadRef } from "@weave/contracts";
+import type {
+  ProviderInstanceId,
+  ProviderTurnContextBreakdown,
+  ScopedThreadRef,
+} from "@weave/contracts";
+import type { UnifiedSettings } from "@weave/contracts/settings";
 import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
+import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
-import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { ComposerCompaction } from "./ComposerCompaction";
 import { ComposerControl } from "./ComposerControl";
-import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ComposerContextSources } from "./ComposerContextSources";
 import { ComposerMeasuredContext } from "./ComposerMeasuredContext";
-import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 import { ThreadCostDetails } from "./ThreadDetailsUsage";
 
 const RING_RADIUS = 6;
@@ -24,7 +28,9 @@ export function ComposerContextRing({
   usage,
   measured = null,
   cost,
-  compactDisabled,
+  compactDisabledReason,
+  providerInstanceId,
+  settings,
   onCompact,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -32,7 +38,9 @@ export function ComposerContextRing({
   /** Claude's own measurement; without it the popup shows Weave's estimate. */
   readonly measured?: ProviderTurnContextBreakdown | null;
   readonly cost: ThreadApiCost | null;
-  readonly compactDisabled: boolean;
+  readonly compactDisabledReason: string | null;
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly settings: UnifiedSettings;
   readonly onCompact: () => void;
 }) {
   // A draft with nothing reported yet shows nothing rather than an empty meter.
@@ -110,14 +118,16 @@ export function ComposerContextRing({
           </div>
         ) : null}
         <dl className="mt-2 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 text-xs">
-          {meter.rows.map((row) => (
-            <BreakdownRow
-              key={row.label}
-              label={row.label}
-              tokens={row.tokens}
-              percent={row.percent}
-            />
-          ))}
+          {meter.rows
+            .filter((row) => row.label !== "Free")
+            .map((row) => (
+              <BreakdownRow
+                key={row.label}
+                label={row.label}
+                tokens={row.tokens}
+                percent={row.percent}
+              />
+            ))}
         </dl>
         {measured === null ? null : <ComposerMeasuredContext breakdown={measured} />}
         <ComposerContextSources
@@ -153,18 +163,15 @@ export function ComposerContextRing({
             </div>
           </div>
         ) : null}
-        <div className="mt-3 flex items-center gap-2 border-t pt-2">
-          <PopoverClose
-            render={<Button size="xs" variant="outline" />}
-            disabled={compactDisabled}
-            onClick={onCompact}
-          >
-            Compact
-          </PopoverClose>
-          <span className="min-w-0 text-muted-foreground text-xs">
-            {formatContextWindowCompactionMessage(usage.autoCompactThreshold, measured)}
-          </span>
-        </div>
+        <ComposerCompaction
+          threadRef={threadRef}
+          usage={usage}
+          measured={measured}
+          compactDisabledReason={compactDisabledReason}
+          providerInstanceId={providerInstanceId}
+          settings={settings}
+          onCompact={onCompact}
+        />
       </PopoverPopup>
     </Popover>
   );

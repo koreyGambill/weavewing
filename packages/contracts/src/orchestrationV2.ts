@@ -348,6 +348,25 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   outputTokens: Schema.optional(NonNegativeInt),
   reasoningOutputTokens: Schema.optional(NonNegativeInt),
   promptCacheTtlMs: Schema.optional(PositiveInt),
+  claudeCompactionConfig: Schema.optional(
+    Schema.Struct({
+      launchWindow: Schema.NullOr(PositiveInt),
+      sessionStartedAt: Schema.String,
+    }),
+  ),
+  codexCompactionConfig: Schema.optional(
+    Schema.Struct({
+      limit: Schema.NullOr(PositiveInt),
+      scope: Schema.NullOr(Schema.Literals(["total", "body_after_prefix"])),
+      sessionStartedAt: Schema.String,
+      launchOverride: Schema.NullOr(
+        Schema.Struct({
+          limit: PositiveInt,
+          scope: Schema.Literals(["total", "body_after_prefix"]),
+        }),
+      ),
+    }),
+  ),
   autoCompactThreshold: Schema.optional(PositiveInt),
   promptCacheExpiresAt: Schema.optional(Schema.String),
   /** The input count of the turn's first usage report, kept when later reports replace the rest. */

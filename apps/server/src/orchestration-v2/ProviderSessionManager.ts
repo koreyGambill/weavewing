@@ -3,6 +3,8 @@ import * as KeyedLock from "@weave/shared/KeyedLock";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
   claudeOnRequestMcpServerDefaults,
+  claudeInstanceSettings,
+  CodexSettings,
   isOrchestrationV2WorkActive,
   ModelSelection,
   onRequestMcpServerNames,
@@ -52,6 +54,7 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { codexCompactionSettingsKey } from "../provider/codexLaunchArgs.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
@@ -78,6 +81,8 @@ const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
+
+const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
 const busyTurnKey = (providerThreadId: ProviderThreadId, runOrdinal: number) =>
@@ -318,6 +323,7 @@ interface LiveSessionEntry {
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
   readonly openedWithLinkedEnvironments: boolean | null | undefined;
+  readonly openedCompactionSettings: string | undefined;
   /** A session that cannot switch modes in place keeps this one until it is reopened. */
   readonly openedRuntimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
   readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
@@ -575,6 +581,27 @@ export const layerWithOptions = (
         return yield* serverSettings.value.getSettings.pipe(
           Effect.map((settings) => settings.linkedEnvironmentsEnabled),
           Effect.orElseSucceed(() => null),
+        );
+      });
+      const readCompactionSettings = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+        if (Option.isNone(serverSettings)) return undefined;
+        return yield* serverSettings.value.getSettings.pipe(
+          Effect.map((settings) => {
+            const instance = settings.providerInstances[instanceId];
+            const driver = instance?.driver ?? instanceId;
+            if (driver === "claudeAgent") {
+              return Option.map(
+                claudeInstanceSettings(settings, instanceId),
+                ({ autoCompactWindow }) => autoCompactWindow,
+              ).pipe(Option.getOrUndefined);
+            }
+            if (driver !== "codex") return undefined;
+            return Option.map(
+              decodeCodexSettings(instance?.config ?? {}),
+              codexCompactionSettingsKey,
+            ).pipe(Option.getOrUndefined);
+          }),
+          Effect.orElseSucceed(() => undefined),
         );
       });
       const layerScope = yield* Effect.scope;
@@ -2458,25 +2485,33 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      /** Releases an idle session whose launch settings no longer match, so the next open starts a fresh one. */
+      /** Reopen only after checking all attached threads and work held by the provider. */
       const releaseStaleSession = Effect.fn("ProviderSessionManager.releaseStaleSession")(
-        function* (entry: LiveSessionEntry, runtimeMode: LiveSessionEntry["openedRuntimeMode"]) {
-          if (
-            entry.supportsMultipleProviderThreads ||
-            entry.runtime.canResumeAfterRestart === false ||
-            entry.busyTurns.size > 0
-          ) {
-            return;
-          }
+        function* (
+          entry: LiveSessionEntry,
+          threadId: ThreadId,
+          runtimeMode: LiveSessionEntry["openedRuntimeMode"],
+          compactionSettings: string | undefined,
+        ) {
+          if (entry.runtime.canResumeAfterRestart === false || entry.busyTurns.size > 0) return;
+          const compactionChanged =
+            compactionSettings !== undefined &&
+            entry.openedCompactionSettings !== undefined &&
+            compactionSettings !== entry.openedCompactionSettings;
+          if (entry.supportsMultipleProviderThreads && !compactionChanged) return;
           const runtimeModeChanged =
+            !entry.supportsMultipleProviderThreads &&
             !entry.runtime.providerSession.capabilities.sessions
-              .supportsRuntimeModeSwitchInSession && entry.openedRuntimeMode !== runtimeMode;
+              .supportsRuntimeModeSwitchInSession &&
+            entry.openedRuntimeMode !== runtimeMode;
           const linkedEnvironments =
-            runtimeModeChanged || entry.openedWithLinkedEnvironments === undefined
+            entry.supportsMultipleProviderThreads ||
+            runtimeModeChanged ||
+            entry.openedWithLinkedEnvironments === undefined
               ? undefined
               : yield* readLinkedEnvironments;
           if (
+            !compactionChanged &&
             !runtimeModeChanged &&
             (typeof linkedEnvironments !== "boolean" ||
               linkedEnvironments === entry.openedWithLinkedEnvironments)
@@ -2495,13 +2530,21 @@ export const layerWithOptions = (
           if (hasPendingWork) return;
           // Checked under the request permit so a runless request mid-persist is not cancelled.
           const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-            projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
-              runtimeRequestStatuses: ["pending"],
-            }),
+            projectionStore.getThreadRecords(
+              threadId,
+              ["runtimeRequests", "providerThreads", "runs"],
+              {
+                runtimeRequestStatuses: ["pending"],
+                runStatuses: ["starting", "running"],
+              },
+            ),
           ).pipe(
             Effect.map((projections) =>
               projections.some(
                 (projection) =>
+                  (compactionChanged &&
+                    projection.thread.id !== threadId &&
+                    projection.runs.length > 0) ||
                   projection.runtimeRequests.some(
                     (request) =>
                       request.responseCapability.type === "live" &&
@@ -2521,7 +2564,9 @@ export const layerWithOptions = (
             reason: "idle_timeout",
             detail: runtimeModeChanged
               ? "Runtime mode changed; reopening the provider session."
-              : "Linked environments changed; reopening the provider session.",
+              : compactionChanged
+                ? "Compaction settings changed; reopening the provider session."
+                : "Linked environments changed; reopening the provider session.",
             onlyIfIdleGeneration: generation,
             keepIf: hasUnfinishedRecords,
           }).pipe(logReleaseFailure(providerSessionId));
@@ -3309,9 +3354,17 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
+              const compactionSettings = yield* readCompactionSettings(
+                input.modelSelection.instanceId,
+              );
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {
-                yield* releaseStaleSession(live, input.runtimePolicy.runtimeMode);
+                yield* releaseStaleSession(
+                  live,
+                  input.threadId,
+                  input.runtimePolicy.runtimeMode,
+                  compactionSettings,
+                );
               }
               const existing = (yield* Ref.get(sessions)).get(key);
               if (
@@ -3443,6 +3496,7 @@ export const layerWithOptions = (
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
+                openedCompactionSettings: runtime.openedCompactionSettings ?? compactionSettings,
                 openedRuntimeMode: input.runtimePolicy.runtimeMode,
                 linkedEnvironmentsByThread: new Map(),
                 mcpCredentialIdByThread:

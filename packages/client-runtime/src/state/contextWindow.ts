@@ -21,6 +21,8 @@ type NullableContextWindowUsage = {
 };
 
 export type ContextWindowSnapshot = NullableContextWindowUsage & {
+  readonly claudeCompactionConfig?: OrchestrationV2ProviderTurnTokenUsage["claudeCompactionConfig"];
+  readonly codexCompactionConfig?: OrchestrationV2ProviderTurnTokenUsage["codexCompactionConfig"];
   readonly remainingTokens: number | null;
   readonly usedPercentage: number | null;
   readonly remainingPercentage: number | null;
@@ -120,6 +122,12 @@ export function deriveLatestContextWindowSnapshot(
       durationMs: null,
       compactsAutomatically: true,
       autoCompactThreshold: liveUsage.autoCompactThreshold ?? null,
+      ...(liveUsage.claudeCompactionConfig === undefined
+        ? {}
+        : { claudeCompactionConfig: liveUsage.claudeCompactionConfig }),
+      ...(liveUsage.codexCompactionConfig === undefined
+        ? {}
+        : { codexCompactionConfig: liveUsage.codexCompactionConfig }),
       cost: null,
       updatedAt: liveUsage.updatedAt,
     };

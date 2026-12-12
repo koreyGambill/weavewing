@@ -2022,6 +2022,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const settings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.provide(ServerSettings.layerTest()),
+      );
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2087,6 +2090,24 @@ it.effect(
             reason: "manual_shutdown",
           });
 
+        yield* settings.updateSettings({
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: "codex",
+              config: { autoCompaction: { limit: 120_000, scope: "body_after_prefix" } },
+            },
+          },
+        });
+        assert.strictEqual(
+          yield* manager.open({
+            threadId: stopping,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          }),
+          runtime,
+        );
+        assert.equal((yield* Ref.get(state)).openCount, 1);
         assert.isFalse(yield* release(stopping));
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.isTrue(yield* release(sibling));
@@ -2128,7 +2149,15 @@ it.effect(
         });
         assert.equal((yield* startOnReleasedRuntime)._tag, "ProviderAdapterTurnStartError");
         assert.isTrue(yield* release(sibling));
-      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60 * 60_000 })));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          }),
+        ),
+      );
     }),
 );
 
@@ -6140,6 +6169,64 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("reopens an idle shared Codex session after a connection compaction change", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pending = yield* Ref.make(false);
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(ServerSettings.layerTest()),
+    );
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-compaction-connection-a");
+      const sibling = ThreadId.make("thread-compaction-connection-b");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+        ],
+      });
+      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      yield* manager.open(open);
+      yield* manager.open({ ...open, threadId: sibling });
+
+      const update = (config: unknown) =>
+        settings.updateSettings({
+          providerInstances: { [modelSelection.instanceId]: { driver: "codex", config } },
+        });
+      yield* Ref.set(pending, true);
+      yield* update({ autoCompaction: { limit: 120_000, scope: "body_after_prefix" } });
+      yield* manager.open(open);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+
+      yield* Ref.set(pending, false);
+      yield* manager.open(open);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+
+      yield* update({});
+      yield* manager.open(open);
+      assert.equal((yield* Ref.get(state)).openCount, 3);
+      assert.equal((yield* Ref.get(state)).closeCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60 * 60_000,
+          hasPendingBackgroundWork: Ref.get(pending),
+          serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect.each(["missing", "file"] as const)(

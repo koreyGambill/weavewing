@@ -472,7 +472,7 @@ export interface ChatComposerProps {
   projectName?: string | undefined;
 
   compactThreadUnavailable: boolean;
-  compactDisabled: boolean;
+  compactDisabledReason: string | null;
   contextWindow: ContextWindowSnapshot | null;
   contextBreakdown: ProviderTurnContextBreakdown | null;
   threadCost: ThreadApiCost | null;
@@ -594,7 +594,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeProjectId,
     projectName,
     compactThreadUnavailable,
-    compactDisabled,
+    compactDisabledReason,
     contextWindow,
     contextBreakdown,
     threadCost,
@@ -2555,15 +2555,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setPrompt(savedValue);
   };
   const saveCitationDraftToPromptStable = useStableCallback(saveCitationDraftToPrompt);
+  const compactUnavailableReason =
+    compactDisabledReason ??
+    (activePendingApproval !== null || pendingUserInputs.length > 0
+      ? "Respond to the pending request before compacting."
+      : noProviderAvailable
+        ? "The provider is unavailable."
+        : phase === "running" || isSendBusy
+          ? "Wait for the current work to finish."
+          : null);
   const compactThreadContext = () => {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      compactDisabled ||
-      noProviderAvailable ||
-      activePendingApproval !== null ||
-      pendingUserInputs.length > 0 ||
-      phase === "running" ||
-      isSendBusy ||
+      compactUnavailableReason !== null ||
       !activeThreadId
     ) {
       return;
@@ -4152,7 +4156,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       usage={contextWindow}
                       measured={contextBreakdown}
                       cost={threadCost}
-                      compactDisabled={compactDisabled}
+                      settings={settings}
+                      compactDisabledReason={compactUnavailableReason}
+                      providerInstanceId={
+                        activeThread?.runtime?.providerInstanceId ??
+                        activeThreadModelSelection?.instanceId ??
+                        null
+                      }
                       onCompact={compactThreadContextStable}
                     />
                   ) : null}

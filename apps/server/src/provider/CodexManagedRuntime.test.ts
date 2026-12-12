@@ -109,7 +109,11 @@ it.live.each(
         const runtime = yield* makeCodexManagedRuntime({
           instanceId,
           enabled: true,
-          config: decodeSettings({ setupMode: "managed", homePath: sharedHome }),
+          config: decodeSettings({
+            setupMode: "managed",
+            homePath: sharedHome,
+            autoCompaction: { limit: 120_000, scope: "body_after_prefix" },
+          }),
           environment: ambient,
         });
         yield* Effect.gen(function* () {
@@ -139,7 +143,16 @@ it.live.each(
           assert.isUndefined(effective.environment.OPENAI_API_KEY);
           assert.isUndefined(effective.environment.OPENAI_BASE_URL);
           assert.isUndefined(effective.environment.WEAVE_CODEX_LAUNCH_ARGS);
-          const args = codexAppServerArgs(effective.config.launchArgs);
+          const args = codexAppServerArgs(
+            effective.config.launchArgs,
+            effective.config.autoCompaction,
+          );
+          assert.deepEqual(args.slice(-4), [
+            "-c",
+            "model_auto_compact_token_limit=120000",
+            "-c",
+            'model_auto_compact_token_limit_scope="body_after_prefix"',
+          ]);
           assert.include(args, 'model_provider="openai_token_sharing"');
           const provider = args.find((arg) =>
             arg.startsWith("model_providers.openai_token_sharing="),

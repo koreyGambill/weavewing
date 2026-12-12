@@ -1033,7 +1033,16 @@ function withConfigReadBeforeTurnStart(
           {
             type: "emit_inbound",
             label: "config/read",
-            frame: { id, result: { config: {}, origins: {} } },
+            frame: {
+              id,
+              result: {
+                config: {
+                  model_auto_compact_token_limit: null,
+                  model_auto_compact_token_limit_scope: null,
+                },
+                origins: {},
+              },
+            },
           },
         );
         offset += 1;
@@ -4027,6 +4036,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(contextReport.providerTurn.providerThreadId, harness.providerThread.id);
         assert.equal(contextReport.providerTurn.tokenUsage?.usedTokens, 15);
         assert.equal(contextReport.providerTurn.tokenUsage?.maxTokens, 200_000);
+        assert.isNull(contextReport.providerTurn.tokenUsage?.codexCompactionConfig?.limit);
+        assert.isNull(contextReport.providerTurn.tokenUsage?.codexCompactionConfig?.scope);
       }
       const completed = harness.events.find(
         (event) =>

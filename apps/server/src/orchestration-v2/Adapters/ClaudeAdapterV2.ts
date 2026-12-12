@@ -6990,7 +6990,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               status: "running",
               startedAt: context.startedAt,
               completedAt: null,
-              tokenUsage,
+              tokenUsage: {
+                ...tokenUsage,
+                claudeCompactionConfig: {
+                  launchWindow: Number(adapterOptions.settings.autoCompactWindow) || null,
+                  sessionStartedAt: DateTime.formatIso(session.createdAt),
+                },
+              },
               ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
             },
           });
@@ -14937,6 +14943,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           driver: CLAUDE_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
+          openedCompactionSettings: adapterOptions.settings.autoCompactWindow,
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,

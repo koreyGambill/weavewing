@@ -914,17 +914,21 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.notProperty(options, "disallowedTools");
   });
 
-  it("sends the auto-compact window as the env var Claude Code prefers", () => {
+  it.each([
+    { window: "400000", expected: "400000" },
+    { window: "", expected: undefined },
+  ])("delivers Claude’s launch compaction window $window", ({ window, expected }) => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-auto-compact",
       resume: false,
       cwd: "/workspace",
-      settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "400000" },
+      settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: window },
     });
     assert.equal(
-      (options.settings as { env?: Record<string, string> }).env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
-      "400000",
+      (options.settings as { env?: Record<string, string> } | undefined)?.env
+        ?.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+      expected,
     );
   });
 

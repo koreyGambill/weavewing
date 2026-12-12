@@ -33,6 +33,7 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
   OrchestrationV2ProviderGoal,
@@ -139,7 +140,11 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
-import { codexAppServerArgs, resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import {
+  codexAppServerArgs,
+  codexCompactionSettingsKey,
+  resolveCodexLaunchArgs,
+} from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@weave/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@weave/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
@@ -1999,6 +2004,7 @@ export const layerAppServerClientFactory: Layer.Layer<
           command: input.settings.binaryPath || "codex",
           args: codexAppServerArgs(
             resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+            input.settings.autoCompaction,
           ),
           env: environment,
           threadId: input.threadId,
@@ -2165,12 +2171,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+        const launchSettings = resolvedRuntime?.config ?? adapterOptions.settings;
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          settings: launchSettings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const instructionSourcesByThread = new Map<string, ReadonlyArray<string>>();
@@ -5310,6 +5317,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ),
         );
 
+        const compactionConfigByThread = new Map<
+          string,
+          NonNullable<OrchestrationV2ProviderTurnTokenUsage["codexCompactionConfig"]>
+        >();
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
             accumulateCodexTurnTokenUsage(
@@ -5321,6 +5332,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context === undefined) {
               return;
             }
+            const compactionConfig = compactionConfigByThread.get(payload.threadId);
             const now = yield* DateTime.now;
             yield* emitProviderEvent({
               type: "provider_turn.updated",
@@ -5340,10 +5352,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 status: "running",
                 startedAt: context.startedAt,
                 completedAt: null,
-                tokenUsage: codexProviderTurnTokenUsage(
-                  payload.tokenUsage,
-                  DateTime.formatIso(now),
-                ),
+                tokenUsage: {
+                  ...codexProviderTurnTokenUsage(payload.tokenUsage, DateTime.formatIso(now)),
+                  ...(compactionConfig === undefined
+                    ? {}
+                    : { codexCompactionConfig: compactionConfig }),
+                },
               },
             });
           }).pipe(Effect.orDie),
@@ -8080,14 +8094,33 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (restored !== undefined) yield* Deferred.await(restored);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const configuredReasoningSummary = yield* client
+            const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
               .pipe(
-                Effect.map((response) => response.config.model_reasoning_summary ?? undefined),
+                Effect.map((response) => response.config),
                 Effect.catch(() =>
                   Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
                 ),
               );
+            if (
+              config === undefined ||
+              !Object.hasOwn(config, "model_auto_compact_token_limit") ||
+              !Object.hasOwn(config, "model_auto_compact_token_limit_scope")
+            ) {
+              compactionConfigByThread.delete(threadId);
+            } else {
+              const limit = config.model_auto_compact_token_limit;
+              compactionConfigByThread.set(threadId, {
+                limit:
+                  typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0
+                    ? limit
+                    : null,
+                scope: config.model_auto_compact_token_limit_scope ?? null,
+                sessionStartedAt: DateTime.formatIso(session.createdAt),
+                launchOverride: launchSettings.autoCompaction ?? null,
+              });
+            }
+            const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               nativeThreadId: threadId,
@@ -8602,6 +8635,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           driver: CODEX_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
+          openedCompactionSettings: codexCompactionSettingsKey(launchSettings),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           canReuseContextUsage: canReuseCodexContextUsage,
           // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.

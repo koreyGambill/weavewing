@@ -1,3 +1,4 @@
+import type { CodexSettings } from "@weave/contracts/settings";
 import { tokenizeCliArgs } from "@weave/shared/cliArgs";
 
 const WEAVE_CODEX_LAUNCH_ARGS_ENV = "WEAVE_CODEX_LAUNCH_ARGS";
@@ -7,14 +8,30 @@ export const resolveCodexLaunchArgs = (
   environment: NodeJS.ProcessEnv = process.env,
 ) => environment[WEAVE_CODEX_LAUNCH_ARGS_ENV]?.trim() || launchArgs?.trim() || "";
 
+export const codexCompactionSettingsKey = (settings: CodexSettings) =>
+  settings.autoCompaction === undefined
+    ? ""
+    : `${settings.autoCompaction.scope}:${settings.autoCompaction.limit}`;
+
 const codexLaunchArgv = (launchArgs?: string): ReadonlyArray<string> => tokenizeCliArgs(launchArgs);
 
 // Weave unsubscribes only when it unloads a thread; Codex's own unload delay would stack on that.
-export const codexAppServerArgs = (launchArgs?: string) => [
+export const codexAppServerArgs = (
+  launchArgs?: string,
+  autoCompaction?: CodexSettings["autoCompaction"],
+) => [
   "app-server",
   "-c",
   "thread_unload_delay_secs=0",
   ...codexLaunchArgv(launchArgs),
+  ...(autoCompaction === undefined
+    ? []
+    : [
+        "-c",
+        `model_auto_compact_token_limit=${autoCompaction.limit}`,
+        "-c",
+        `model_auto_compact_token_limit_scope=${JSON.stringify(autoCompaction.scope)}`,
+      ]),
 ];
 
 interface LaunchArgFilter {

@@ -50,13 +50,13 @@ Weavewing uses the Claude configuration on the connected server.
 
 ## Compact long conversations
 
-Set **Auto-compact after** in the Claude provider settings to an integer between
-`100000` and `1000000`. For example, `300000` asks Claude to summarize at about
-300,000 tokens. This changes when compaction happens, not the model's context
-window. Leave it empty for Claude Code's default. Claude still decides when to
-compact: it compacts about 33,000 tokens before the number you set, and a number
-at or above the model's context limit has no effect. A smaller number keeps the
-conversation shorter, but older detail is replaced by Claude's summary sooner.
+In the composer’s **Compaction** section, set the connection window to an
+integer between `100000` and `1000000` tokens. The same setting is called
+**Auto-compact after** in Claude provider settings. Claude reserves about
+33,000 tokens for compaction, so a 300,000-token window targets around
+267,000 tokens. A value at or above the model’s context limit takes no effect.
+**Reset connection override** lets Claude use its own settings on the next
+provider session.
 
 You can also send `/compact` in an existing conversation. Claude Code also
 compacts automatically; after each turn the context popup shows the point Claude

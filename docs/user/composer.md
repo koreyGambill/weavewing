@@ -337,9 +337,16 @@ session, the popup says so along with Claude's reason when reported, because eve
 tool's full definition then loads at the start. Threads from before this, and other
 providers, show Weavewing's estimate instead, labelled as an estimate.
 
-The last line says when the thread compacts. For Claude it is the point Claude reports.
-Without a measurement or an **Auto-compact after** setting, the provider decides and
-Weavewing doesn't know the point. See
+Open **Compaction** in the meter popup to see the provider’s latest report,
+change the connection’s automatic compaction setting, or compact the current
+thread. A connection change applies when a provider session can reopen safely.
+Active work can keep the current setting in use until a later turn.
+
+For Codex, the popup shows the configured limit and whether it counts the full
+active context or growth after the carried prefix. Codex can adjust the final
+trigger for the model, so the configured limit alone cannot tell you how many
+tokens are left before compaction. **Reset connection override** restores the
+provider’s own configuration. For Claude, see
 [compact long conversations](./providers-claude.md#compact-long-conversations).
 
 ## Goals

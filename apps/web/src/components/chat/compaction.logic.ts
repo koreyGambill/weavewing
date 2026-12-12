@@ -49,14 +49,14 @@ export function formatContextWindowCompactionMessage(
     "autoCompactThreshold" | "autoCompactEnabled"
   > | null,
 ): string {
-  if (measured?.autoCompactThreshold !== undefined) {
-    return `Claude compacts this thread itself at about ${measured.autoCompactThreshold.toLocaleString("en-US")} tokens.`;
-  }
   if (measured?.autoCompactEnabled === false) {
     return "Claude won't compact this thread on its own.";
+  }
+  if (measured?.autoCompactThreshold !== undefined) {
+    return `Claude compacts this thread itself at about ${measured.autoCompactThreshold.toLocaleString("en-US")} tokens.`;
   }
   if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
     return `Compacts automatically at about ${autoCompactThreshold.toLocaleString("en-US")} tokens.`;
   }
-  return "The provider decides when to compact. Weave doesn't know the point unless one is set in Settings.";
+  return "The provider hasn’t reported when it will compact.";
 }
