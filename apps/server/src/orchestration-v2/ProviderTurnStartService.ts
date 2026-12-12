@@ -114,9 +114,9 @@ export const SCRATCH_FOLDER_CONTEXT = {
 };
 
 /** Record restore signals available to the turn starter for each built-in driver. */
-export const encodeBrief = Schema.encodeSync(Schema.fromJsonString(ThreadBrief));
+const encodeBrief = Schema.encodeSync(Schema.fromJsonString(ThreadBrief));
 
-const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
+export const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
   Partial<Record<string, "native" | "compaction-item" | "explicit-compact">>
 > = {
   claudeAgent: "native",
