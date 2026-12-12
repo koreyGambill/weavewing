@@ -2289,6 +2289,16 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         pullRequests: [linkedPullRequest],
       });
       yield* seedRecords(laptopSide);
+      const source = yield* laptopSide.workspace.get({ threadId: sourceThreadId });
+      const { workspace: updated } = yield* laptopSide.workspace.update(
+        {
+          threadId: sourceThreadId,
+          expectedRevision: source.revision,
+          changes: [],
+          brief: { expectedRevision: 0, text: "Decision: carry all linked environments." },
+        },
+        { by: "user" },
+      );
 
       yield* laptopSide.move().pipe(Effect.flip);
       const moved = yield* laptopSide.move();
@@ -2302,6 +2312,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
         ["Q1", "Q2"],
       );
       assert.strictEqual(arrived.items.length, 2);
+      assert.isDefined(updated.brief);
+      assert.deepStrictEqual(arrived.brief, updated.brief);
       assert.strictEqual(arrived.artifacts[0]?.versions.length, 2);
       assert.strictEqual(
         boxDispatched.filter((command) => command.type === "thread.pull-request.link").length,

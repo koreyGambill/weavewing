@@ -128,6 +128,9 @@ export class ThreadWorkspace extends Context.Service<
     readonly get: (
       input: ThreadWorkspaceGetInput,
     ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    readonly readBrief: (
+      threadId: ThreadId,
+    ) => Effect.Effect<NonNullable<Workspace["brief"]> | null, ThreadWorkspaceError>;
     /**
      * Gives a thread whose workspace was never written the questions, checklist and artifacts
      * another machine carried for it, keeping their ids, so Q-numbers and task refs continue.
@@ -457,7 +460,7 @@ function listStructureProblem(workspace: Pick<Workspace, "items" | "artifacts">)
 /** The records another machine carried for a thread, as `adopt` takes them. */
 export type CarriedRecords = Pick<
   Workspace,
-  "questions" | "items" | "artifacts" | "summaryNotes" | "childPreamble" | "lastTaskRef"
+  "questions" | "items" | "artifacts" | "brief" | "summaryNotes" | "childPreamble" | "lastTaskRef"
 >;
 
 /**
@@ -1126,13 +1129,33 @@ const make = Effect.gen(function* () {
     }
     return stored;
   });
+  const completedRuns = Effect.fn("ThreadWorkspace.completedRuns")(function* (threadId: ThreadId) {
+    const { runs } = yield* orchestrator
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(Effect.mapError(storage));
+    return runs.filter((run) => run.status === "completed");
+  });
   // Only the client's fetch lists sent notes, so no other read scans the thread's messages for
   // them; the one read serves answer delivery too.
   const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
     yield* requireThread(input.threadId);
     const stored = yield* load(input.threadId);
-    if (stored.questions.length === 0)
-      return yield* enrich(yield* deliverAnswers(stored, "drafts"));
+    const brief = stored.brief;
+    const freshness =
+      brief === undefined
+        ? {}
+        : {
+            briefHasNewerRun: (yield* completedRuns(input.threadId)).some(
+              (run) =>
+                run.completedAt !== null &&
+                (brief.sourceRunAt === null ||
+                  DateTime.formatIso(run.completedAt) > brief.sourceRunAt),
+            ),
+          };
+    if (stored.questions.length === 0) {
+      const workspace = yield* enrich(yield* deliverAnswers(stored, "drafts"));
+      return { ...workspace, ...freshness };
+    }
     const records = yield* threadRecords(stored.threadId);
     const workspace = yield* deliverAnswers(stored, "drafts", records);
     const sentNotes = questionSentNotes(
@@ -1140,7 +1163,7 @@ const make = Effect.gen(function* () {
       records.runs,
       runsWithProviderTurn(records.attempts, records.providerTurns),
     );
-    return yield* enrich({ ...workspace, sentNotes });
+    return yield* enrich({ ...workspace, sentNotes, ...freshness });
   }, lock.withPermit);
   const saveAsks = Effect.fn("ThreadWorkspace.saveAsks")(function* (
     current: Workspace,
@@ -1271,6 +1294,9 @@ const make = Effect.gen(function* () {
   }, lock.withPermit);
   return ThreadWorkspace.of({
     get,
+    readBrief: Effect.fn("ThreadWorkspace.readBrief")(function* (threadId) {
+      return (yield* load(threadId)).brief ?? null;
+    }, lock.withPermit),
     adopt: Effect.fn("ThreadWorkspace.adopt")(function* ({ threadId, records }) {
       const problem = carriedRecordsProblem(records);
       if (problem !== null) return yield* invalid(problem);
@@ -1284,6 +1310,7 @@ const make = Effect.gen(function* () {
         ),
         artifacts: records.artifacts,
         summaryNotes: records.summaryNotes,
+        ...(records.brief === undefined ? {} : { brief: records.brief }),
         childPreamble: records.childPreamble,
         ...withTaskRefs({
           items: records.items,
@@ -1294,6 +1321,7 @@ const make = Effect.gen(function* () {
         questions: current.questions,
         artifacts: current.artifacts,
         summaryNotes: current.summaryNotes,
+        ...(current.brief === undefined ? {} : { brief: current.brief }),
         childPreamble: current.childPreamble,
         items: current.items,
         ...(current.lastTaskRef === undefined ? {} : { lastTaskRef: current.lastTaskRef }),
@@ -1496,12 +1524,35 @@ const make = Effect.gen(function* () {
       }
       if (filedCount(current, items, applied.changedIds) > LIST_FILED_TASKS_LIMIT)
         return yield* invalid(TOO_MANY_FILED);
+      let brief = current.brief;
+      if (input.brief !== undefined) {
+        const revision = brief?.revision ?? 0;
+        if (input.brief.expectedRevision !== revision)
+          return yield* new ThreadWorkspaceError({
+            code: "conflict",
+            message: "The brief changed. Reload it before saving.",
+            currentRevision: revision,
+          });
+        const source = (yield* completedRuns(input.threadId)).toSorted(
+          (left, right) => right.ordinal - left.ordinal,
+        )[0];
+        brief = {
+          text: input.brief.text,
+          revision: revision + 1,
+          author: caller.by,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+          sourceThreadId: input.threadId,
+          sourceRunId: source?.id ?? null,
+          sourceRunAt: source?.completedAt ? DateTime.formatIso(source.completedAt) : null,
+        };
+      }
       const workspace = yield* commit(
         current,
         {
           ...current,
           items,
           summaryNotes: input.summaryNotes ?? current.summaryNotes,
+          ...(brief === undefined ? {} : { brief }),
           childPreamble: input.childPreamble ?? current.childPreamble,
         },
         input.expectedRevision,
@@ -2298,4 +2349,5 @@ const make = Effect.gen(function* () {
 export const layer = Layer.effect(ThreadWorkspace, make);
 export const layerTest = Layer.mock(ThreadWorkspace)({
   get: ({ threadId }) => Effect.succeed(emptyWorkspace(threadId)),
+  readBrief: () => Effect.succeed(null),
 });

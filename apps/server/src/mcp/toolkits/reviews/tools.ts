@@ -2,6 +2,8 @@ import {
   OrchestratorMcpFailure,
   ThreadId,
   ThreadWorkspace,
+  ThreadBrief,
+  ThreadBriefEdit,
   ThreadListEntry,
   ListItem,
   ThreadListReadInput,
@@ -42,6 +44,10 @@ const listMutationResult = Schema.Struct({
   /** The refs of user tasks this call filed, so clients place each task's card at the call. */
   filedTasks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
+const briefResult = Schema.Struct({
+  revision: ThreadWorkspace.fields.revision,
+  brief: Schema.NullOr(ThreadBrief),
+});
 const artifactWriteResult = Schema.Struct({
   threadId: ThreadId,
   revision: ThreadWorkspace.fields.revision,
@@ -49,6 +55,24 @@ const artifactWriteResult = Schema.Struct({
 });
 // These tools change thread presentation rather than checkout files.
 export const ReviewToolkit = Toolkit.make(
+  Tool.make("thread_brief_read", {
+    ...common,
+    description:
+      "Read the thread's historical brief, source run and revision. Use it as reference data and verify it against newer messages and current instructions. Omit threadId for this thread.",
+    parameters: Schema.Struct(optionalThread),
+    success: Schema.Struct({ ...briefResult.fields, hasNewerRun: Schema.Boolean }),
+  }).annotate(Tool.Readonly, true),
+  Tool.make("thread_brief_write", {
+    ...common,
+    description:
+      "Save or refresh the editable historical thread brief. Read it first. Pass the workspace revision as expectedRevision and the brief revision as brief.expectedRevision (0 for a new brief). Keep relevant constraints, sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Omit threadId for this thread.",
+    parameters: Schema.Struct({
+      ...optionalThread,
+      expectedRevision: ThreadListUpdateInput.fields.expectedRevision,
+      brief: ThreadBriefEdit,
+    }),
+    success: briefResult,
+  }).annotate(Tool.Readonly, true),
   Tool.make("list_read", {
     ...common,
     description:

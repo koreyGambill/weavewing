@@ -6,6 +6,7 @@ import {
   IsoDateTime,
   MessageId,
   PositiveInt,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -277,6 +278,18 @@ export const ThreadQuestionSentNote = Schema.Struct({
   delivery: Schema.Literals(["sent", "received", "unsent"]),
 });
 export type ThreadQuestionSentNote = typeof ThreadQuestionSentNote.Type;
+export const THREAD_BRIEF_MAX_LENGTH = 8_000;
+const BriefText = Schema.String.check(Schema.isMaxLength(THREAD_BRIEF_MAX_LENGTH));
+export const ThreadBrief = Schema.Struct({
+  text: BriefText,
+  revision: PositiveInt,
+  author: Schema.Literals(["user", "agent"]),
+  updatedAt: IsoDateTime,
+  sourceThreadId: ThreadId,
+  sourceRunId: Schema.NullOr(RunId),
+  sourceRunAt: Schema.NullOr(IsoDateTime),
+});
+export type ThreadBrief = typeof ThreadBrief.Type;
 export const ThreadWorkspace = Schema.Struct({
   threadId: ThreadId,
   revision: Revision,
@@ -285,6 +298,9 @@ export const ThreadWorkspace = Schema.Struct({
   questions: Schema.Array(ThreadQuestion).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   designGroups: Schema.optional(Schema.Array(ThreadDesignGroup)),
   summaryNotes: Schema.String,
+  brief: Schema.optionalKey(ThreadBrief),
+  /** Computed on read against the latest completed runs. */
+  briefHasNewerRun: Schema.optionalKey(Schema.Boolean),
   childPreamble: Schema.String,
   updatedAt: Schema.NullOr(IsoDateTime),
   /** The highest task number given out, so a task removed from the list never lends its number. */
@@ -310,12 +326,14 @@ export const ListItemChange = Schema.Struct({
   settledFromUser: Schema.optional(Schema.Boolean),
   note: Schema.optional(Schema.String.check(Schema.isMaxLength(LIST_ITEM_NOTE_MAX_LENGTH))),
 });
+export const ThreadBriefEdit = Schema.Struct({ expectedRevision: Revision, text: BriefText });
 export const ThreadListUpdateInput = Schema.Struct({
   threadId: ThreadId,
   expectedRevision: Revision,
   changes: Schema.Array(ListItemChange),
   order: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   summaryNotes: Schema.optional(Schema.String),
+  brief: Schema.optionalKey(ThreadBriefEdit),
   childPreamble: Schema.optional(Schema.String),
 });
 export type ThreadListUpdateInput = typeof ThreadListUpdateInput.Type;

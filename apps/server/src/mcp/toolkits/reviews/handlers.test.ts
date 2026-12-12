@@ -250,12 +250,14 @@ it.effect("checks cross-thread write mode limits and read-only access", () =>
     ).toMatchObject({ version: 1, content: "Saved" });
   }),
 );
-it.effect("exposes only the list and artifact schemas", () =>
+it.effect("exposes the list, brief and artifact schemas", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const tools = server.tools
       .map(({ tool }) => tool)
-      .filter((tool) => /^(list_|artifact_|thread_workspace_|review_)/.test(tool.name));
+      .filter((tool) =>
+        /^(list_|artifact_|thread_brief_|thread_workspace_|review_)/.test(tool.name),
+      );
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "artifact_list",
       "artifact_read",
@@ -263,6 +265,8 @@ it.effect("exposes only the list and artifact schemas", () =>
       "list_read",
       "list_rewrite",
       "list_update",
+      "thread_brief_read",
+      "thread_brief_write",
     ]);
     expect(
       tools.find((tool) => tool.name === "artifact_write")?.inputSchema.properties,

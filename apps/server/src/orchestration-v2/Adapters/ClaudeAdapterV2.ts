@@ -2890,6 +2890,8 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__weave_theme_read",
   "mcp__weave__html_preview",
   "mcp__weave__html_render",
+  "mcp__weave__thread_brief_read",
+  "mcp__weave__thread_brief_write",
   "mcp__weave__list_read",
   "mcp__weave__list_update",
   "mcp__weave__list_rewrite",

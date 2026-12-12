@@ -23,6 +23,7 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  type ThreadBrief,
   ThreadId,
   ProjectId,
   type OrchestrationV2ThreadProjection,
@@ -536,6 +537,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
+  readonly brief?: ThreadBrief;
   readonly recordDriver?: string;
   /** The owner's notes for the channels, newest first. */
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
@@ -1488,6 +1490,7 @@ function makeLocalCommandHarness(input: {
               : Effect.succeed(input.goalContext ?? ""),
         }),
         Layer.mock(ThreadWorkspace)({
+          readBrief: () => Effect.succeed(input.brief ?? null),
           waitingWork: () =>
             Effect.succeed({
               questions: input.waitingWork?.questions ?? [],
@@ -2789,6 +2792,39 @@ effectIt.effect.each(
         if (shouldSend)
           expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), latest);
         else expect(harness.notePromptDelivery).not.toHaveBeenCalled();
+      }
+    }),
+);
+
+effectIt.effect.each([0, 12])(
+  "restores the historical brief only after a newer compaction than %s",
+  (covered) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue with the revised plan.",
+        threadRecord: "",
+        recordDriver: "claudeAgent",
+        recordBefore: { covered, latest: 12 },
+        brief: {
+          text: "The earlier plan was to ship on Friday.",
+          revision: 1,
+          author: "agent",
+          sourceThreadId: ThreadId.make("release-thread"),
+          sourceRunId: null,
+          sourceRunAt: null,
+          updatedAt: "2026-12-01T00:00:00Z",
+        },
+      });
+      yield* harness.start;
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+      if (covered === 0) {
+        expect(prompt).toContain("Historical thread brief");
+        expect(prompt).toContain("The earlier plan was to ship on Friday.");
+        expect(prompt).toContain("Continue with the revised plan.");
+        expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
+      } else {
+        expect(prompt).toBe("Continue with the revised plan.");
+        expect(harness.notePromptDelivery).not.toHaveBeenCalled();
       }
     }),
 );

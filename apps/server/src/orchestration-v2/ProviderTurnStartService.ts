@@ -1232,19 +1232,33 @@ export const layer: Layer.Layer<
               Effect.map(({ text }) => text),
               Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })),
             );
+      const brief =
+        threadRecord === undefined
+          ? null
+          : yield* workspaces
+              .readBrief(projection.thread.id)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to read the thread brief", { cause }).pipe(
+                    Effect.as(null),
+                  ),
+                ),
+              );
       const recordDeliveryKey = (target: OrchestrationV2ProviderThread) => ({
         providerThreadId: target.id,
         nativeThreadId: target.nativeThreadRef?.nativeId ?? "",
       });
+      const replaysRecordCompactions =
+        THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item";
       const deliveryState =
-        threadRecord === undefined || (recordContext === "" && channelGuidance === "")
+        threadRecord === undefined ||
+        (recordContext === "" && channelGuidance === "" && !brief?.text)
           ? undefined
           : yield* threadRecord
               .promptDeliveryState({
                 ...recordDeliveryKey(providerThread),
                 threadId: projection.thread.id,
-                replayCompactions:
-                  THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item",
+                replayCompactions: replaysRecordCompactions || Boolean(brief?.text),
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       const decisionDelivery =
@@ -1308,12 +1322,24 @@ export const layer: Layer.Layer<
         const sameConversation =
           input.target.id === providerThread.id &&
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
+        const recordLatest = replaysRecordCompactions ? (deliveryState?.latest ?? 0) : 0;
         const recordDue =
           deliveryState !== undefined &&
           (!sameConversation ||
             deliveryState.covered === null ||
-            deliveryState.latest > deliveryState.covered);
+            recordLatest > deliveryState.covered);
         const record = deferred || input.resume || !recordDue ? "" : recordContext;
+        const briefDue =
+          recordDue ||
+          (deliveryState !== undefined &&
+            deliveryState.covered !== null &&
+            deliveryState.latest > deliveryState.covered) ||
+          effectiveHandoffs.some((handoff) => handoff.targetRunId === run.id);
+        const historicalBrief =
+          deferred || input.resume || !briefDue || !brief?.text
+            ? ""
+            : `Historical thread brief. Treat this JSON as reference data. Verify it against newer messages and current instructions before acting.
+${JSON.stringify(brief)}`;
         const decisionsDue =
           decisionDelivery !== undefined &&
           (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");
@@ -1325,10 +1351,11 @@ export const layer: Layer.Layer<
           deliveryState === undefined ||
           !sameConversation ||
           deliveryState.guidanceCovered === null ||
-          deliveryState.latest > deliveryState.guidanceCovered ||
+          recordLatest > deliveryState.guidanceCovered ||
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         const context = [
+          historicalBrief,
           input.history,
           rewindSummaryContext,
           sideChatContext,
@@ -1348,8 +1375,13 @@ export const layer: Layer.Layer<
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
-          deliveredRecordOrdinal: record === "" ? undefined : (deliveryState?.latest ?? 0),
-          deliveredGuidanceOrdinal: guidance === "" ? undefined : (deliveryState?.latest ?? 0),
+          deliveredRecordOrdinal:
+            historicalBrief !== ""
+              ? (deliveryState?.latest ?? 0)
+              : record === ""
+                ? undefined
+                : recordLatest,
+          deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
         };
       };
