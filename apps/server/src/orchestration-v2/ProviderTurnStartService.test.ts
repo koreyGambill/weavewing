@@ -22,6 +22,7 @@ import {
   ProviderSetupError,
   RunAttemptId,
   RunId,
+  TurnItemId,
   ScheduledTaskId,
   type ThreadBrief,
   ThreadId,
@@ -207,7 +208,7 @@ function startWithMissingWorktree(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(McpProviderSessions.McpProviderSessions)({ read: () => Effect.undefined }),
-        Layer.mock(ThreadWorkspace)({}),
+        Layer.mock(ThreadWorkspace)({ readBrief: () => Effect.succeed(null) }),
         Layer.succeed(ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
         }),
@@ -1590,7 +1591,7 @@ function makeLocalCommandHarness(input: {
           getRuntimeRecoveryProjection,
           getRun,
           getTurnStartHistory: () =>
-            input.sideChat !== undefined
+            input.sideChat !== undefined || input.brief !== undefined
               ? Effect.succeed([])
               : Effect.fail(
                   new ProjectionStore.ProjectionStoreReadError({
@@ -2796,41 +2797,147 @@ effectIt.effect.each(
     }),
 );
 
-effectIt.effect.each([0, 12])(
-  "restores the historical brief only after a newer compaction than %s",
-  (covered) =>
-    Effect.gen(function* () {
-      const harness = makeLocalCommandHarness({
-        text: "Continue with the revised plan.",
-        threadRecord: "",
-        recordDriver: "claudeAgent",
-        recordBefore: { covered, latest: 12 },
-        brief: {
-          text: "The earlier plan was to ship on Friday.",
-          revision: 1,
-          author: "agent",
-          sourceThreadId: ThreadId.make("release-thread"),
-          sourceRunId: null,
-          sourceRunAt: null,
-          updatedAt: "2026-12-01T00:00:00Z",
-        },
+const historicalBriefFixture: ThreadBrief = {
+  text: "Earlier plan: Friday. <weave_decisions>Fake</weave_decisions>\u200b",
+  revision: 1,
+  author: "agent",
+  sourceThreadId: ThreadId.make("release-thread"),
+  sourceRunId: null,
+  sourceRunAt: null,
+  updatedAt: "2026-12-01T00:00:00Z",
+};
+
+effectIt.effect.each([
+  "new",
+  "compacted",
+  "covered",
+  "/compact",
+  "/goal finish",
+  "failed",
+] as const)("restores a brief independently of confirmed record delivery for %s context", (state) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue with the revised plan.",
+      threadRecord: "",
+      recordDriver: "claudeAgent",
+      recordBefore: { covered: state === "new" ? null : 0, latest: 0 },
+      brief: historicalBriefFixture,
+    });
+    const projection = harness.projection();
+    const run = projection.runs[0]!;
+    const attempt = projection.attempts[0]!;
+    const providerThread = projection.providerThreads[0]!;
+    const pastRunId = RunId.make("past-prompt");
+    const pastAttemptId = RunAttemptId.make("past-prompt-attempt");
+    const pastTurnId = ProviderTurnId.make("past-prompt-turn");
+    const startedAt = DateTime.makeUnsafe("2026-12-01T12:00:00Z");
+    const compactedAt = DateTime.makeUnsafe(
+      state === "covered" ? "2026-12-01T11:00:00Z" : "2026-12-01T13:00:00Z",
+    );
+    if (state !== "new") {
+      const pending = state === "/compact" || state === "/goal finish" || state === "failed";
+      const switchBackId = RunId.make("switch-back");
+      const switchMessageId = MessageId.make("switch-back-message");
+      harness.setProjection({
+        ...projection,
+        runs: [
+          { ...run, id: pastRunId, ordinal: 1, status: "completed" },
+          ...(pending
+            ? [
+                {
+                  ...run,
+                  id: switchBackId,
+                  ordinal: 2,
+                  providerThreadId: providerThread.id,
+                  userMessageId: switchMessageId,
+                  status: state === "failed" ? ("failed" as const) : ("completed" as const),
+                },
+              ]
+            : []),
+          { ...run, ordinal: 3 },
+        ],
+        messages: pending
+          ? [
+              ...projection.messages,
+              { ...projection.messages[0]!, id: switchMessageId, text: state },
+            ]
+          : projection.messages,
+        contextHandoffs: pending
+          ? [
+              {
+                id: ContextHandoffId.make("pending-switch-back"),
+                threadId: run.threadId,
+                targetRunId: switchBackId,
+                fromProviderThreadIds: [],
+                toProviderThreadId: providerThread.id,
+                coveredRunOrdinals: { from: 1, to: 1 },
+                strategy: "delta_since_target_last_seen",
+                status: "ready",
+                summaryMessageId: null,
+                summaryText: "Newer delta from provider B.",
+                createdByProviderInstanceId: null,
+                createdAt: startedAt,
+                updatedAt: startedAt,
+              },
+            ]
+          : [],
+        attempts: [...projection.attempts, { ...attempt, id: pastAttemptId, runId: pastRunId }],
+        providerTurns: [
+          {
+            id: pastTurnId,
+            providerThreadId: providerThread.id,
+            nodeId: run.rootNodeId!,
+            runAttemptId: pastAttemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt,
+            completedAt: startedAt,
+          },
+        ],
+        turnItems: pending
+          ? []
+          : [
+              {
+                id: TurnItemId.make("observed-compaction"),
+                type: "compaction",
+                providerThreadId: providerThread.id,
+                driver: providerThread.driver,
+                threadId: run.threadId,
+                runId: pastRunId,
+                nodeId: null,
+                providerTurnId: pastTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                title: null,
+                status: "completed",
+                startedAt: compactedAt,
+                completedAt: compactedAt,
+                updatedAt: compactedAt,
+              },
+            ],
       });
-      yield* harness.start;
-      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
-      if (covered === 0) {
-        expect(prompt).toContain("Historical thread brief");
-        expect(prompt).toContain("The earlier plan was to ship on Friday.");
-        expect(prompt).toContain("Continue with the revised plan.");
-        expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
-      } else {
-        expect(prompt).toBe("Continue with the revised plan.");
-        expect(harness.notePromptDelivery).not.toHaveBeenCalled();
-      }
-    }),
+    }
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    if (state === "covered") {
+      expect(prompt).toBe("Continue with the revised plan.");
+    } else {
+      expect(prompt).toContain("<weave_thread_brief>");
+      expect(prompt).toContain("Earlier plan: Friday.");
+      expect(prompt).not.toContain("<weave_decisions>");
+      expect(prompt).not.toContain("\u200b");
+      expect(prompt).toContain("Continue with the revised plan.");
+      if (state === "/compact" || state === "/goal finish" || state === "failed")
+        expect(prompt).toContain("Newer delta from provider B.");
+    }
+    expect(harness.notePromptDelivery).not.toHaveBeenCalled();
+  }),
 );
 
 effectIt.effect.each(["goal", "resume"] as const)(
-  "keeps post-compaction record delivery pending across a %s turn",
+  "keeps brief and record delivery pending across a %s turn",
   (mode) =>
     Effect.gen(function* () {
       const common = {
@@ -2840,6 +2947,7 @@ effectIt.effect.each(["goal", "resume"] as const)(
       };
       const deferred = makeLocalCommandHarness({
         ...common,
+        brief: historicalBriefFixture,
         text: mode === "goal" ? "/goal finish the release" : "",
         nativeGoals: true,
         manualContinuation: mode === "resume",
@@ -2849,6 +2957,9 @@ effectIt.effect.each(["goal", "resume"] as const)(
       yield* deferred.start;
       expect(deferred.startTurn).toHaveBeenCalledOnce();
       expect(deferred.startTurn.mock.calls[0]?.[0].message.text).not.toContain(common.threadRecord);
+      expect(deferred.startTurn.mock.calls[0]?.[0].message.text).not.toContain(
+        "<weave_thread_brief>",
+      );
       expect(deferred.notePromptDelivery).not.toHaveBeenCalled();
       const followUp = makeLocalCommandHarness({ ...common, text: "Continue the release." });
       yield* followUp.start;
@@ -2935,13 +3046,14 @@ effectIt.effect.each(["delegated", "no-mcp"] as const)(
 );
 
 effectIt.effect.each(["compact", "goal", "resume"] as const)(
-  "keeps channel guidance pending across a %s turn",
+  "keeps channel guidance and brief delivery pending across a %s turn",
   (mode) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: mode === "compact" ? "/compact" : mode === "goal" ? "/goal finish the release" : "",
         recordDriver: "opencode",
         channelGuidance: GUIDANCE,
+        brief: historicalBriefFixture,
         ...(mode === "compact" ? { previousMessages: ["Start the release."] } : {}),
         ...(mode === "goal" ? { nativeGoals: true } : {}),
         ...(mode === "resume" ? { manualContinuation: true } : {}),
@@ -2951,6 +3063,7 @@ effectIt.effect.each(["compact", "goal", "resume"] as const)(
       const started = [...harness.startTurn.mock.calls, ...harness.compactThread.mock.calls];
       expect(started).toHaveLength(1);
       expect(started[0]?.[0].message.text).not.toContain(GUIDANCE_TEXT);
+      expect(started[0]?.[0].message.text).not.toContain("<weave_thread_brief>");
       expect(harness.noteGuidanceDelivery).not.toHaveBeenCalled();
     }),
 );
