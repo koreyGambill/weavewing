@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Link } from "@tanstack/react-router";
 import { minuteTickMs } from "@weave/client-runtime/clock";
-import { scopedProjectKey, scopeProjectRef } from "@weave/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@weave/client-runtime/environment";
 import type { EnvironmentProject } from "@weave/client-runtime/state/models";
 import * as Schema from "effect/Schema";
 import {
@@ -49,6 +54,7 @@ import { environmentThreadShells } from "../../state/threads";
 import {
   buildInitiativeRows,
   buildWorkmap,
+  isFinishedGoal,
   NO_INITIATIVE_LANE_KEY,
   WORKMAP_STALL_LIMIT_MS,
   type WorkmapModel,
@@ -487,36 +493,33 @@ function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
 
 type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number];
 
-function isFinished(status: string | null) {
-  return status === "done" || status === "dropped";
-}
+const GOAL_DOTS: Partial<Record<string, string>> = {
+  active: "bg-info",
+  needs_you: "bg-warning",
+  done: "bg-success",
+  dropped: "bg-muted-foreground/50",
+};
 
 function GoalBox({
   title,
   status,
+  leadKey,
   threads,
 }: {
   title: string;
   status?: string | null;
+  leadKey?: string | null;
   threads: InitiativeRowModel["unassigned"];
 }) {
+  const dot = status ? GOAL_DOTS[status] : undefined;
   return (
     <section aria-label={title} className="min-w-0 rounded-md border bg-card p-2.5">
       <h4 className="flex items-start gap-2 font-medium break-words">
-        {status !== undefined ? (
+        {dot && status ? (
           <span
             role="img"
-            aria-label={status?.replaceAll("_", " ") ?? "Open"}
-            className={cn(
-              "mt-1 size-2 shrink-0 rounded-full",
-              status === "active"
-                ? "bg-primary"
-                : status === "needs_you"
-                  ? "bg-info"
-                  : status === "paused"
-                    ? "bg-warning"
-                    : "bg-muted-foreground/50",
-            )}
+            aria-label={status.replaceAll("_", " ")}
+            className={cn("mt-1 size-2 shrink-0 rounded-full", dot)}
           />
         ) : null}
         <span className="min-w-0">{title}</span>
@@ -528,9 +531,12 @@ function GoalBox({
               <Link
                 to="/$environmentId/$threadId"
                 params={{ environmentId: thread.environmentId, threadId: thread.id }}
-                className="block rounded-md border bg-muted/50 px-2 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex items-baseline gap-1 rounded-md border bg-muted/50 px-1.5 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
               >
-                {thread.title}
+                <span className="min-w-0">{thread.title}</span>
+                {leadKey === scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ? (
+                  <span className="shrink-0 text-2xs text-muted-foreground">lead</span>
+                ) : null}
               </Link>
             </li>
           ))}
@@ -542,7 +548,7 @@ function GoalBox({
 
 function InitiativeRow({ row }: { row: InitiativeRowModel }) {
   const [showFinished, setShowFinished] = useState(false);
-  const finishedCount = row.goals.filter(({ goal }) => isFinished(goal.status)).length;
+  const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
   return (
     <section
       aria-label={row.initiative.name}
@@ -565,9 +571,15 @@ function InitiativeRow({ row }: { row: InitiativeRowModel }) {
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] items-start gap-2 @xl/side-tool:grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
         {row.goals
-          .filter(({ goal }) => showFinished || !isFinished(goal.status))
-          .map(({ goal, threads }) => (
-            <GoalBox key={goal.id} title={goal.name} status={goal.status} threads={threads} />
+          .filter(({ goal }) => showFinished || !isFinishedGoal(goal.status))
+          .map(({ goal, leadKey, threads }) => (
+            <GoalBox
+              key={goal.id}
+              title={goal.name}
+              status={goal.status}
+              leadKey={leadKey}
+              threads={threads}
+            />
           ))}
         {row.unassigned.length > 0 ? <GoalBox title="No goal" threads={row.unassigned} /> : null}
       </div>

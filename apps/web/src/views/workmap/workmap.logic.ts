@@ -419,6 +419,10 @@ export function buildWorkmap(input: {
   };
 }
 
+export function isFinishedGoal(status: string | null) {
+  return status === "done" || status === "dropped";
+}
+
 export function buildInitiativeRows({
   threads,
   groups,
@@ -475,14 +479,22 @@ export function buildInitiativeRows({
         const goals = attached
           .filter((group) => group.kind === "goal")
           .toSorted(compareGroups)
-          .map((goal) => ({
-            goal,
-            threads: [...(memberKeys.get(goal.id) ?? [])].flatMap((key) => {
-              assigned.add(key);
-              const thread = inScope.get(key);
-              return thread ? [thread] : [];
-            }),
-          }));
+          .map((goal) => {
+            const lead =
+              goal.leadThread ?? (isFinishedGoal(goal.status) ? null : initiative.leadThread);
+            const leadKey = lead ? scopedThreadKey(lead) : null;
+            const keys = new Set(leadKey ? [leadKey] : []);
+            for (const key of memberKeys.get(goal.id) ?? []) keys.add(key);
+            return {
+              goal,
+              leadKey,
+              threads: [...keys].flatMap((key) => {
+                assigned.add(key);
+                const thread = inScope.get(key);
+                return thread ? [thread] : [];
+              }),
+            };
+          });
         return [
           {
             key: groupKey(environmentId, initiative.id),

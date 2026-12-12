@@ -34,7 +34,8 @@ vi.mock(
 
 it("maps shared initiative leads and goal memberships, with finished goals and project filtering", async () => {
   await page.viewport(1280, 900);
-  const lead = { ...threadWithHistory("shared", 1), title: "Shared lead" };
+  const lead = { ...threadWithHistory("shared", 1), title: "Release coordinator" };
+  const helper = { ...threadWithHistory("helper", 1), title: "Artifact helper" };
   const remote = { ...threadWithHistory("other", 1), projectId: ProjectId.make("other") };
   const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
   const at = "2026-01-01T00:00:00.000Z";
@@ -80,7 +81,8 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       kind: "goal",
       name,
       parentId: initiatives[index < 3 ? 0 : index < 5 ? 1 : index < 6 ? 2 : 3]!.id,
-      leadThread: index === 0 ? initiatives[0]!.leadThread : null,
+      leadThread: index === 0 ? { environmentId: ENVIRONMENT_ID, threadId: helper.id } : null,
+      status: index === 1 ? "needs_you" : index === 2 ? null : "active",
     }),
   );
   const done = group(20, {
@@ -105,7 +107,7 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       },
     ],
   };
-  using _environment = installFakeEnvironment([lead, remote], {
+  using _environment = installFakeEnvironment([lead, helper, remote], {
     groups: { snapshot, dispatch: () => snapshot, importGroups: () => snapshot },
     extraProjects: [{ id: remote.projectId, title: "Docs project" }],
   });
@@ -126,16 +128,20 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   expect([...canvas.element().querySelectorAll("h3")].map((node) => node.textContent)).toEqual(
     initiatives.map(({ name }) => name),
   );
-  expect([...canvas.element().querySelectorAll("h4")].map((node) => node.textContent)).toEqual([
-    ...names.slice(0, 5),
-    "No goal",
-    names[5],
-    "No goal",
-    names[6],
-    "No goal",
-  ]);
+  expect([...canvas.element().querySelectorAll("h4")].map((node) => node.textContent)).toEqual(
+    names,
+  );
   const release = canvas.getByRole("region", { name: "Release workflow" });
-  expect(release.getByRole("link", { name: lead.title }).elements()).toHaveLength(2);
+  const goal = (name: string) => release.getByRole("region", { name });
+  const override = goal("Build artifacts");
+  await expect.element(override.getByRole("link", { name: "Artifact helper lead" })).toBeVisible();
+  expect(override.getByRole("link", { name: "Release coordinator" }).elements()).toHaveLength(0);
+  expect(release.getByRole("link", { name: "Release coordinator lead" }).elements()).toHaveLength(
+    2,
+  );
+  const needsYou = goal("Ship test channel").getByRole("img", { name: "needs you" });
+  await expect.element(needsYou).toHaveClass("bg-warning");
+  expect(goal("Verify upgrade").getByRole("img").elements()).toHaveLength(0);
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
   await userEvent.click(release.getByRole("button", { name: "1 finished" }));
