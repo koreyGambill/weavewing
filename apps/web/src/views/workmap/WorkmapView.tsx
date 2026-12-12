@@ -43,10 +43,13 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { groupProjectionsAtom } from "../../state/groups";
+import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import {
+  buildInitiativeRows,
   buildWorkmap,
+  NO_INITIATIVE_LANE_KEY,
   WORKMAP_STALL_LIMIT_MS,
   type WorkmapModel,
   type WorkmapThread,
@@ -105,6 +108,7 @@ export function WorkmapView() {
   const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const groups = useAtomValue(groupProjectionsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
+  const machines = useAtomValue(environmentSummaries.identitiesAtom);
   const now = minuteTickMs(useNowMinute());
   const handleNewThread = useNewThreadHandler();
   const [mode, setMode] = useLocalStorage<WorkmapMode, WorkmapMode>(
@@ -127,18 +131,20 @@ export function WorkmapView() {
       (project) =>
         scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === scopeKey,
     ) ?? null;
-  const model = buildWorkmap({
-    threads,
-    groups,
-    scope: scopedProject
-      ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
-      : null,
-    showSettled,
-    now,
-  });
+  const machine = machines.find(({ environmentId }) => scopeKey === `machine:${environmentId}`);
+  const scope = scopedProject
+    ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
+    : (machine ?? null);
+  const model = buildWorkmap({ threads, groups, scope, showSettled, now });
+  const canvas = mode === "canvas" ? buildInitiativeRows({ threads, groups, scope }) : null;
+  const looseThreads = canvas
+    ? model.lanes.flatMap((lane) =>
+        lane.threads.filter((thread) => !canvas.groupedThreadKeys.has(thread.key)),
+      )
+    : [];
   const scopeLabel = scopedProject
     ? projectOptionLabel(scopedProject, listedProjects)
-    : "All projects";
+    : (machine?.label ?? "All projects");
 
   const projectPicker = (
     <Menu>
@@ -151,10 +157,17 @@ export function WorkmapView() {
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuRadioGroup
-          value={scopedProject ? scopeKey : ALL_PROJECTS}
+          value={scope ? scopeKey : ALL_PROJECTS}
           onValueChange={(value) => setScopeKey(String(value))}
         >
           <MenuRadioItem value={ALL_PROJECTS}>All projects</MenuRadioItem>
+          {machines.length > 1 || machine
+            ? machines.map(({ environmentId, label }) => (
+                <MenuRadioItem key={environmentId} value={`machine:${environmentId}`}>
+                  All projects on {label}
+                </MenuRadioItem>
+              ))
+            : null}
           {listedProjects.map((project) => {
             const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
             return (
@@ -226,9 +239,11 @@ export function WorkmapView() {
           <MenuItem onClick={() => setShowSettled(!showSettled)}>{settledLabel}</MenuItem>
         }
       />
-      {model.lanes.length === 0 ? (
+      {(
+        canvas ? canvas.rows.length === 0 && looseThreads.length === 0 : model.lanes.length === 0
+      ) ? (
         <WorkmapEmpty
-          scopeLabel={scopedProject ? scopeLabel : null}
+          scopeLabel={scope ? scopeLabel : null}
           hiddenSettledCount={model.hiddenSettledCount}
           onShowSettled={() => setShowSettled(true)}
           onNewThread={
@@ -240,10 +255,23 @@ export function WorkmapView() {
               : null
           }
         />
-      ) : mode === "list" ? (
+      ) : canvas === null ? (
         <WorkmapList model={model} now={now} />
       ) : (
-        <WorkmapCanvas model={model} now={now} />
+        <div role="group" aria-label="Workmap canvas" className="min-h-0 flex-1 overflow-auto">
+          {canvas.rows.map((row) => (
+            <InitiativeRow key={row.key} row={row} />
+          ))}
+          {looseThreads.length > 0 ? (
+            <LooseThreadCanvas
+              model={{
+                ...model,
+                lanes: [{ key: NO_INITIATIVE_LANE_KEY, initiative: null, threads: looseThreads }],
+              }}
+              now={now}
+            />
+          ) : null}
+        </div>
       )}
     </Tabs.Root>
   );
@@ -267,10 +295,7 @@ function WorkmapEmpty({
           <MapIcon />
         </EmptyMedia>
         <EmptyTitle>Nothing to map {scopeLabel ? `in ${scopeLabel}` : ""} yet</EmptyTitle>
-        <EmptyDescription>
-          The workmap draws every thread that is not settled, in a lane for its initiative, with its
-          goals and what it waits on. No thread here is working, waiting or waiting on you.
-        </EmptyDescription>
+        <EmptyDescription>No initiatives or visible threads match this view.</EmptyDescription>
       </EmptyHeader>
       {onNewThread || hiddenSettledCount > 0 ? (
         <EmptyContent className="flex-row justify-center">
@@ -460,6 +485,96 @@ function WorkmapList({ model, now }: { model: WorkmapModel; now: number }) {
   );
 }
 
+type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number];
+
+function isFinished(status: string | null) {
+  return status === "done" || status === "dropped";
+}
+
+function GoalBox({
+  title,
+  status,
+  threads,
+}: {
+  title: string;
+  status?: string | null;
+  threads: InitiativeRowModel["unassigned"];
+}) {
+  return (
+    <section aria-label={title} className="min-w-0 rounded-md border bg-card p-2.5">
+      <h4 className="flex items-start gap-2 font-medium break-words">
+        {status !== undefined ? (
+          <span
+            role="img"
+            aria-label={status?.replaceAll("_", " ") ?? "Open"}
+            className={cn(
+              "mt-1 size-2 shrink-0 rounded-full",
+              status === "active"
+                ? "bg-primary"
+                : status === "needs_you"
+                  ? "bg-info"
+                  : status === "paused"
+                    ? "bg-warning"
+                    : "bg-muted-foreground/50",
+            )}
+          />
+        ) : null}
+        <span className="min-w-0">{title}</span>
+      </h4>
+      {threads.length > 0 ? (
+        <ul className="mt-2 flex flex-wrap gap-1.5">
+          {threads.map((thread) => (
+            <li key={`${thread.environmentId}:${thread.id}`} className="min-w-0 max-w-full">
+              <Link
+                to="/$environmentId/$threadId"
+                params={{ environmentId: thread.environmentId, threadId: thread.id }}
+                className="block rounded-md border bg-muted/50 px-2 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {thread.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function InitiativeRow({ row }: { row: InitiativeRowModel }) {
+  const [showFinished, setShowFinished] = useState(false);
+  const finishedCount = row.goals.filter(({ goal }) => isFinished(goal.status)).length;
+  return (
+    <section
+      aria-label={row.initiative.name}
+      className="grid gap-2 border-b px-3 py-3 @xl/side-tool:grid-cols-[10rem_minmax(0,1fr)]"
+    >
+      <div className="min-w-0">
+        <h3 className="font-semibold break-words">{row.initiative.name}</h3>
+        {finishedCount > 0 ? (
+          <div className="mt-1">
+            <Toggle
+              size="compact"
+              variant="outline"
+              pressed={showFinished}
+              onPressedChange={setShowFinished}
+            >
+              {finishedCount} finished
+            </Toggle>
+          </div>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] items-start gap-2 @xl/side-tool:grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
+        {row.goals
+          .filter(({ goal }) => showFinished || !isFinished(goal.status))
+          .map(({ goal, threads }) => (
+            <GoalBox key={goal.id} title={goal.name} status={goal.status} threads={threads} />
+          ))}
+        {row.unassigned.length > 0 ? <GoalBox title="No goal" threads={row.unassigned} /> : null}
+      </div>
+    </section>
+  );
+}
+
 const EDGE_CLASSES = {
   item: "stroke-border",
   subagent: "stroke-border",
@@ -467,19 +582,14 @@ const EDGE_CLASSES = {
   stalled: "stroke-destructive",
 } as const;
 
-function WorkmapCanvas({ model, now }: { model: WorkmapModel; now: number }) {
+function LooseThreadCanvas({ model, now }: { model: WorkmapModel; now: number }) {
   const layout = layoutWorkmapCanvas(model);
   const markerId = useId();
   const c = WORKMAP_CANVAS;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-auto">
-        <div
-          role="group"
-          aria-label="Workmap canvas"
-          className="relative"
-          style={{ width: layout.width, height: layout.height }}
-        >
+        <div className="relative" style={{ width: layout.width, height: layout.height }}>
           <span className="absolute top-1 text-muted-foreground" style={{ left: c.threadX }}>
             Threads
           </span>

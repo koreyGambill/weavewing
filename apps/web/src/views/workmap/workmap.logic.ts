@@ -39,7 +39,15 @@ export type WorkmapThreadInput = Pick<
 /** One project, or every project when null. */
 export interface WorkmapScope {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
+  readonly projectId?: ProjectId;
+}
+
+function matchesScope(thread: WorkmapThreadInput, scope: WorkmapScope | null): boolean {
+  return (
+    scope === null ||
+    (thread.environmentId === scope.environmentId &&
+      (scope.projectId === undefined || thread.projectId === scope.projectId))
+  );
 }
 
 export type WorkmapThreadState = "working" | "waiting" | "needs-you" | "idle" | "settled";
@@ -265,16 +273,11 @@ export function buildWorkmap(input: {
     }
   }
 
-  const inScope = (thread: WorkmapThreadInput) =>
-    input.scope === null ||
-    (thread.environmentId === input.scope.environmentId &&
-      thread.projectId === input.scope.projectId);
-
   const resolved = new Map<string, ResolvedThread>();
   let hiddenSettledCount = 0;
   for (const entry of entries.values()) {
     const root = rootOf(entry);
-    if (!inScope(root.input)) continue;
+    if (!matchesScope(root.input, input.scope)) continue;
     const thread = entry.input;
     const openQuestions = openQuestionCount(thread);
     const state = resolveState(thread, openQuestions);
@@ -413,5 +416,87 @@ export function buildWorkmap(input: {
     })),
     stalledCount,
     hiddenSettledCount,
+  };
+}
+
+export function buildInitiativeRows({
+  threads,
+  groups,
+  scope,
+}: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope">) {
+  const threadsByKey = new Map(
+    threads
+      .filter(
+        (thread) =>
+          thread.archivedAt === null && thread.deletedAt === null && !thread.lineage.sideChat,
+      )
+      .map((thread) => [threadKeyOf(thread), thread]),
+  );
+  const groupedThreadKeys = new Set<string>();
+  const rows = [...groups].flatMap(([environmentId, projection]) => {
+    const byKey = new Map(
+      projection.groups.map((group) => [groupKey(environmentId, group.id), group]),
+    );
+    const memberKeys = new Map<Group["id"], Set<string>>();
+    for (const group of projection.groups) {
+      memberKeys.set(
+        group.id,
+        new Set(group.leadThread ? [scopedThreadKey(group.leadThread)] : []),
+      );
+    }
+    for (const membership of projection.memberships) {
+      if (membership.relation === "member") {
+        memberKeys.get(membership.groupId)?.add(scopedThreadKey(membership.thread));
+      }
+    }
+    const descendants = new Map<Group["id"], Group[]>();
+    for (const group of projection.groups) {
+      const initiative = initiativeOf(group, byKey);
+      if (!initiative) continue;
+      const siblings = descendants.get(initiative.id) ?? [];
+      siblings.push(group);
+      descendants.set(initiative.id, siblings);
+    }
+    return projection.groups
+      .filter((group) => group.kind === "initiative")
+      .flatMap((initiative) => {
+        const attached = descendants.get(initiative.id) ?? [];
+        const keys = new Set(attached.flatMap((group) => [...(memberKeys.get(group.id) ?? [])]));
+        const inScope = new Map<string, WorkmapThreadInput>();
+        for (const key of keys) {
+          groupedThreadKeys.add(key);
+          const thread = threadsByKey.get(key);
+          if (thread && matchesScope(thread, scope)) {
+            inScope.set(key, thread);
+          }
+        }
+        if (scope && inScope.size === 0) return [];
+        const assigned = new Set<string>();
+        const goals = attached
+          .filter((group) => group.kind === "goal")
+          .toSorted(compareGroups)
+          .map((goal) => ({
+            goal,
+            threads: [...(memberKeys.get(goal.id) ?? [])].flatMap((key) => {
+              assigned.add(key);
+              const thread = inScope.get(key);
+              return thread ? [thread] : [];
+            }),
+          }));
+        return [
+          {
+            key: groupKey(environmentId, initiative.id),
+            initiative,
+            goals,
+            unassigned: [...inScope].flatMap(([key, thread]) =>
+              assigned.has(key) ? [] : [thread],
+            ),
+          },
+        ];
+      });
+  });
+  return {
+    rows: rows.sort((left, right) => compareGroups(left.initiative, right.initiative)),
+    groupedThreadKeys,
   };
 }
