@@ -5012,7 +5012,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const blockedLookup = deferredPlan.find(
         (row) => row.parent === blockedRunsPlan!.id && row.detail.startsWith("SEARCH "),
       );
-      assert.include(blockedLookup?.detail ?? "", "run_id=?");
+      assert.include(
+        blockedLookup?.detail ?? "",
+        "turn_items_thread_type_idx (thread_id=? AND type=?)",
+      );
       assert.lengthOf(deferred.projection.visibleTurnItems, 3);
       assert.strictEqual(deferred.projection.visibleTurnItems[0]?.sourceItemId, promptId);
       const anchor = deferred.projection.visibleTurnItems[1]!;
