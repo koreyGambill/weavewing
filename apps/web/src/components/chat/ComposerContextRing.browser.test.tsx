@@ -15,14 +15,16 @@ import { deriveLatestContextWindowSnapshot } from "@weave/client-runtime/state/c
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ComposerContextRing } from "./ComposerContextRing";
 
 const legacy = vi.hoisted(() => ({ reject: false }));
 const mocks = vi.hoisted(() => ({
   persist: vi.fn(async () =>
     legacy.reject
-      ? AsyncResult.failure(Cause.die(new Error("Unknown provider mutation: setCompaction")))
+      ? AsyncResult.failure<typeof DEFAULT_SERVER_SETTINGS>(
+          Cause.die(new Error("Unknown provider mutation: setCompaction")),
+        )
       : AsyncResult.success(DEFAULT_SERVER_SETTINGS),
   ),
   canWrite: false,
@@ -119,14 +121,12 @@ it("guards the connection setting separately from Compact and resets only the ov
   await using screen = await render(popup(), { container });
   await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
   await userEvent.click(page.getByRole("combobox", { name: "Apply compaction setting to" }));
-  await userEvent.click(
-    page.getByRole("option", { name: "All threads on this connection", exact: true }),
-  );
-  const reset = page.getByRole("button", { name: "Reset connection override" });
+  await userEvent.click(page.getByRole("option", { name: "Connection default", exact: true }));
+  const reset = page.getByRole("button", { name: "Reset default" });
   await expect.element(reset).toBeDisabled();
   await expect.element(page.getByRole("button", { name: "Compact", exact: true })).toBeDisabled();
   await expect.element(page.getByText("Wait for the current work to finish.")).toBeVisible();
-  await expect.element(page.getByText(/after the carried prefix\.$/)).toBeVisible();
+  await expect.element(page.getByText(/Excludes context carried forward/)).toBeVisible();
   await expect.element(page.getByText("Free", { exact: true })).not.toBeInTheDocument();
 
   mocks.canWrite = true;
@@ -154,22 +154,29 @@ it("guards the connection setting separately from Compact and resets only the ov
   await screen.rerender(popup());
   await userEvent.click(page.getByRole("combobox", { name: "Apply compaction setting to" }));
   await userEvent.click(page.getByRole("option", { name: "This thread", exact: true }));
-  await expect
-    .element(page.getByRole("textbox", { name: "Compaction limit (tokens)" }))
-    .toHaveValue("90000");
+  await expect.element(page.getByRole("textbox", { name: "Limit (tokens)" })).toHaveValue("90000");
   await expect
     .element(page.getByText("The saved thread setting is waiting for a safe reload."))
     .toBeVisible();
   await screen.rerender(popup(alternateInstanceId));
-  await expect
-    .element(page.getByRole("textbox", { name: "Compaction limit (tokens)" }))
-    .toHaveValue("150000");
+  await expect.element(page.getByRole("textbox", { name: "Limit (tokens)" })).toHaveValue("150000");
   await expect.element(page.getByText(/Editing Codex alternate/)).toBeVisible();
   await screen.rerender(popup());
-  await expect
-    .element(page.getByRole("textbox", { name: "Compaction limit (tokens)" }))
-    .toHaveValue("90000");
-  await userEvent.click(page.getByRole("button", { name: "Reset thread override" }));
+  await expect.element(page.getByRole("textbox", { name: "Limit (tokens)" })).toHaveValue("90000");
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(540, 420);
+  const count = page.getByRole("combobox", { name: "Tokens counted" });
+  await act(() => {
+    const control = count.element();
+    if (control instanceof HTMLElement) control.focus();
+  });
+  await userEvent.tab();
+  const resetThread = page.getByRole("button", { name: "Reset thread override" });
+  await expect.element(resetThread).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   expect(mocks.persistThread).toHaveBeenCalledExactlyOnceWith({
     environmentId: scope.environmentId,
     input: { threadId: scope.threadId, compactionOverride: { instanceId, value: null } },

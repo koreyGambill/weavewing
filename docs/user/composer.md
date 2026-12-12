@@ -340,7 +340,7 @@ providers, show Weavewing's estimate instead, labelled as an estimate.
 Open **Compaction** in the meter popup to see the provider’s latest report,
 change the connection’s automatic compaction setting, or compact the current
 thread. Choose **This thread** to save an override for the thread’s current
-provider connection, or **All threads on this connection** to change its default.
+provider connection, or **Connection default** to change its default.
 Each thread remembers its overrides when switching connections. An existing
 override takes precedence until you reset it. Active work can defer a change
 until the provider can safely resume the conversation.
@@ -348,7 +348,7 @@ until the provider can safely resume the conversation.
 For Codex, the popup shows the configured limit and whether it counts the full
 active context or growth after the carried prefix. Codex can adjust the final
 trigger for the model, so the configured limit alone cannot tell you how many
-tokens are left before compaction. **Reset connection override** restores the
+tokens are left before compaction. **Reset default** restores the
 provider’s own configuration. For Claude, see
 [compact long conversations](./providers-claude.md#compact-long-conversations).
 

@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-window";
 import {
   AuthProvidersManageScope,
@@ -29,7 +28,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { PopoverClose } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { formatContextWindowCompactionMessage } from "./compaction.logic";
 
 export function ComposerCompaction({
   threadRef,
@@ -67,12 +65,33 @@ export function ComposerCompaction({
   const codexConfig = usage.codexCompactionConfig;
   const claudeConfig = usage.claudeCompactionConfig;
   const startedAt = codexConfig?.threadLoadedAt ?? (codexConfig ?? claudeConfig)?.sessionStartedAt;
+  const configuredLimit =
+    codexConfig === undefined
+      ? claudeConfig === undefined
+        ? null
+        : claudeConfig.launchWindow === null
+          ? "Claude settings"
+          : `${claudeConfig.launchWindow.toLocaleString("en-US")} token window`
+      : codexConfig.limit === null
+        ? "Provider default"
+        : `${codexConfig.limit.toLocaleString("en-US")} tokens`;
+  const autoEnabled = measured?.autoCompactEnabled;
+  const measuredThreshold = measured?.autoCompactThreshold;
+  const estimatedThreshold = usage.autoCompactThreshold;
+  const trigger =
+    autoEnabled === false
+      ? "Off"
+      : measuredThreshold !== undefined
+        ? `About ${measuredThreshold.toLocaleString("en-US")} tokens`
+        : estimatedThreshold !== null
+          ? `Estimated at ${estimatedThreshold.toLocaleString("en-US")} tokens`
+          : "Unreported";
   const tokensUntilCompaction =
-    measured?.autoCompactThreshold === undefined || measured.autoCompactEnabled === false
+    measured === null || measuredThreshold === undefined || autoEnabled === false
       ? null
-      : Math.max(0, measured.autoCompactThreshold - measured.totalTokens);
+      : Math.max(0, measuredThreshold - measured.totalTokens);
   return (
-    <section aria-label="Compaction" className="mt-3 space-y-2 border-t pt-2 text-xs">
+    <section aria-label="Compaction" className="mt-3 space-y-1.5 border-t pt-2 text-xs">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium">Compaction</h3>
         <PopoverClose
@@ -86,49 +105,38 @@ export function ComposerCompaction({
       {compactDisabledReason !== null ? (
         <p className="text-muted-foreground">{compactDisabledReason}</p>
       ) : null}
-      <p className="text-muted-foreground">
-        {codexConfig === undefined
-          ? formatContextWindowCompactionMessage(usage.autoCompactThreshold, measured)
-          : codexConfig.limit === null
-            ? "Codex configuration has no custom limit. It hasn’t reported when it will compact."
-            : `Codex configuration reported ${codexConfig.limit.toLocaleString("en-US")} tokens. Codex hasn’t reported the actual compaction point.`}
-      </p>
-      {tokensUntilCompaction === null ? null : (
-        <p className="text-muted-foreground">
-          Until automatic compaction: about {tokensUntilCompaction.toLocaleString("en-US")} tokens.
-        </p>
-      )}
-      {codexConfig?.limit != null ? (
-        <p className="text-muted-foreground">
-          {codexConfig.scope === "total"
-            ? "The limit counts the full active context."
-            : codexConfig.scope === "body_after_prefix"
-              ? "The limit counts generated tokens and context growth after the carried prefix."
-              : "Codex hasn’t reported what counts toward this limit."}
-        </p>
-      ) : null}
-      {startedAt === undefined ? null : (
-        <p className="text-muted-foreground">
-          {codexConfig?.threadLoadedAt === undefined
-            ? "Reporting session started"
-            : "Thread last loaded"}{" "}
-          {formatFullTimestamp(startedAt, settings.timestampFormat)}.
-        </p>
-      )}
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+        {configuredLimit === null ? null : (
+          <>
+            <dt className="text-muted-foreground">Configured</dt>
+            <dd
+              title={
+                startedAt === undefined
+                  ? undefined
+                  : `Loaded ${formatFullTimestamp(startedAt, settings.timestampFormat)}`
+              }
+            >
+              {configuredLimit}
+              {codexConfig?.scope != null ? ` · ${CODEX_SCOPE_LABELS[codexConfig.scope]}` : ""}
+            </dd>
+          </>
+        )}
+        <dt className="text-muted-foreground">Automatic trigger</dt>
+        <dd>{trigger}</dd>
+        {tokensUntilCompaction === null ? null : (
+          <>
+            <dt className="text-muted-foreground">Until compaction</dt>
+            <dd>About {tokensUntilCompaction.toLocaleString("en-US")} tokens</dd>
+          </>
+        )}
+      </dl>
       {Option.isNone(claude) ? null : (
-        <div className="space-y-1 text-muted-foreground">
-          <p>
-            {claudeConfig?.launchWindow != null
-              ? `This session launched with a ${claudeConfig.launchWindow.toLocaleString("en-US")} token window, including Claude’s compaction reserve.`
-              : "The latest report has no Weave launch override for Claude’s compaction window."}
-          </p>
-          <p>
-            {claude.value.idleCompaction === "default" ? "Inherits environment settings. " : ""}
-            {idleMode === "off"
-              ? "Weave won’t compact this session because it was idle."
-              : "Claude can ask whether to compact when you return."}
-          </p>
-        </div>
+        <p className="text-muted-foreground">
+          {idleMode === "off"
+            ? "Idle compaction prompts off."
+            : "Claude can ask to compact on return."}{" "}
+          {claude.value.idleCompaction === "default" ? "Uses environment settings." : ""}
+        </p>
       )}
       {providerInstanceId === null ? null : (
         <CompactionControls
@@ -142,30 +150,13 @@ export function ComposerCompaction({
           reportsSelectedConnection={reportsSelectedConnection}
         />
       )}
-      {providerInstanceId !== null ? (
-        <Button
-          size="xs"
-          variant="ghost"
-          render={
-            <Link
-              to="/settings/providers"
-              search={{
-                environmentId: threadRef.environmentId,
-                instanceId: providerInstanceId,
-              }}
-            />
-          }
-        >
-          Provider settings
-        </Button>
-      ) : null}
     </section>
   );
 }
 
 const CODEX_SCOPE_LABELS = {
   total: "Full active context",
-  body_after_prefix: "Growth after the carried prefix",
+  body_after_prefix: "New context only",
 };
 
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
@@ -283,13 +274,14 @@ function CompactionControls({
           });
       if (result._tag === "Failure") {
         setError(true);
-        return;
+      } else {
+        setDraft(null);
+        setScopeDraft(null);
       }
-      setDraft(null);
-      setScopeDraft(null);
-    } finally {
-      setSaving(false);
+    } catch {
+      setError(true);
     }
+    setSaving(false);
   };
   return (
     <div className="space-y-2">
@@ -299,75 +291,90 @@ function CompactionControls({
           connection.
         </p>
       ) : null}
-      {pendingThread ? (
+      {isThread && pendingThread ? (
         <p className="text-muted-foreground">
           The saved thread setting is waiting for a safe reload.
         </p>
       ) : null}
-      {pendingConnection ? (
+      {!isThread && pendingConnection ? (
         <p className="text-muted-foreground">
           The saved connection setting is waiting for a new session.
         </p>
       ) : null}
-      {unconfirmedCodexConnection ? (
+      {!isThread && unconfirmedCodexConnection ? (
         <p className="text-muted-foreground">Codex hasn’t confirmed the saved connection limit.</p>
       ) : null}
-      {supportsThread ? (
-        <Select
-          value={target}
-          disabled={saving}
-          onValueChange={(next) => {
-            if (next !== "thread" && next !== "connection") return;
-            setTarget(next);
-            setDraft(null);
-            setScopeDraft(null);
-            setError(false);
-          }}
-        >
-          <SelectTrigger aria-label="Apply compaction setting to" size="compact">
-            <SelectValue>{isThread ? "This thread" : "All threads on this connection"}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="thread">This thread</SelectItem>
-            <SelectItem value="connection">All threads on this connection</SelectItem>
-          </SelectPopup>
-        </Select>
-      ) : null}
-      <label className="block">
-        <span>
-          {driver === "claudeAgent" ? "Compaction window (tokens)" : "Compaction limit (tokens)"}
-        </span>
-        <Input
-          size="compact"
-          inputMode="numeric"
-          value={value}
-          disabled={!canWrite || saving}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-      </label>
+      <div
+        className={
+          supportsThread ? "grid grid-cols-[minmax(9rem,1fr)_minmax(0,1fr)] gap-2" : undefined
+        }
+      >
+        {supportsThread ? (
+          <div className="space-y-0.5">
+            <span>Apply setting to</span>
+            <Select
+              value={target}
+              disabled={saving}
+              onValueChange={(next) => {
+                if (next !== "thread" && next !== "connection") return;
+                setTarget(next);
+                setDraft(null);
+                setScopeDraft(null);
+                setError(false);
+              }}
+            >
+              <SelectTrigger aria-label="Apply compaction setting to" size="compact">
+                <SelectValue>{isThread ? "This thread" : "Connection default"}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="thread">This thread</SelectItem>
+                <SelectItem value="connection">Connection default</SelectItem>
+              </SelectPopup>
+            </Select>
+          </div>
+        ) : null}
+        <label className="block space-y-0.5">
+          <span>{driver === "claudeAgent" ? "Window (tokens)" : "Limit (tokens)"}</span>
+          <Input
+            size="compact"
+            inputMode="numeric"
+            value={value}
+            disabled={!canWrite || saving}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        </label>
+      </div>
       {driver === "codex" ? (
-        <Select
-          value={scope}
-          disabled={!canWrite || saving}
-          onValueChange={(next) => {
-            if (next === "total" || next === "body_after_prefix") setScopeDraft(next);
-          }}
-        >
-          <SelectTrigger aria-label="Count toward the limit" size="compact">
-            <SelectValue>{CODEX_SCOPE_LABELS[scope]}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="total">{CODEX_SCOPE_LABELS.total}</SelectItem>
-            <SelectItem value="body_after_prefix">
-              {CODEX_SCOPE_LABELS.body_after_prefix}
-            </SelectItem>
-          </SelectPopup>
-        </Select>
+        <div className="space-y-0.5">
+          <span>Tokens counted</span>
+          <Select
+            value={scope}
+            disabled={!canWrite || saving}
+            onValueChange={(next) => {
+              if (next === "total" || next === "body_after_prefix") setScopeDraft(next);
+            }}
+          >
+            <SelectTrigger aria-label="Tokens counted" size="compact">
+              <SelectValue>{CODEX_SCOPE_LABELS[scope]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="total">{CODEX_SCOPE_LABELS.total}</SelectItem>
+              <SelectItem value="body_after_prefix">
+                {CODEX_SCOPE_LABELS.body_after_prefix}
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+          {scope === "body_after_prefix" ? (
+            <p className="text-muted-foreground">
+              Excludes context carried forward from before this window.
+            </p>
+          ) : null}
+        </div>
       ) : null}
       <p className="text-muted-foreground">
         {isThread
-          ? "This thread remembers its override for this connection. It applies when the provider can reload the thread safely."
-          : "This changes the default for new and existing threads on this connection when their session next starts. Saved thread overrides take precedence."}
+          ? "Applies when this thread can safely reload."
+          : "Applies at the next session start. Keeps saved thread overrides."}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
@@ -381,7 +388,7 @@ function CompactionControls({
           }
           onClick={() => void save(false)}
         >
-          {isThread ? "Apply to this thread" : "Apply to all threads on this connection"}
+          {isThread ? "Apply to this thread" : "Save connection default"}
         </Button>
         <Button
           size="xs"
@@ -389,7 +396,7 @@ function CompactionControls({
           disabled={!canWrite || saving || saved === ""}
           onClick={() => void save(true)}
         >
-          {isThread ? "Reset thread override" : "Reset connection override"}
+          {isThread ? "Reset thread override" : "Reset default"}
         </Button>
       </div>
       {!canWrite ? (
