@@ -410,6 +410,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       readonly persist: (
         handoff: OrchestrationV2ContextHandoff,
       ) => Effect.Effect<void, PersistError>;
+      /** Authorizes the exact selection before each route can write history. */
+      readonly authorize?: (
+        proposal: ContextHandoffProposal,
+      ) => Effect.Effect<void, AuthorizationError>;
       readonly reportCarry?: (
         handoff: OrchestrationV2ContextHandoff,
         carry: OrchestrationV2HandoffCarry,
