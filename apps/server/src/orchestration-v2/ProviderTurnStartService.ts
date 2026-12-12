@@ -113,9 +113,9 @@ export const SCRATCH_FOLDER_CONTEXT = {
   text: "This folder holds shared repositories; don't edit them here. Use /tmp for throwaway files and an Xwing environment you created for changes.",
 };
 
-/** Record restore signals available to the turn starter for each built-in driver. */
 const encodeBrief = Schema.encodeSync(Schema.fromJsonString(ThreadBrief));
 
+/** Record restore signals available to the turn starter for each built-in driver. */
 export const THREAD_RECORD_DELIVERY_POLICIES: Readonly<
   Partial<Record<string, "native" | "compaction-item" | "explicit-compact">>
 > = {

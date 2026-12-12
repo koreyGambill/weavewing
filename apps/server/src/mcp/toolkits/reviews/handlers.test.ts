@@ -313,6 +313,12 @@ it.effect("exposes the list, brief and artifact schemas", () =>
     expect(
       tools.find((tool) => tool.name === "list_update")?.inputSchema.properties,
     ).not.toHaveProperty("brief");
+    expect(tools.find((tool) => tool.name === "thread_brief_read")?.annotations?.readOnlyHint).toBe(
+      true,
+    );
+    expect(
+      tools.find((tool) => tool.name === "thread_brief_write")?.annotations?.readOnlyHint,
+    ).toBe(false);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerReviewToolkit.pipe(

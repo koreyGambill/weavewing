@@ -71,7 +71,7 @@ export const ReviewToolkit = Toolkit.make(
       text: ThreadBriefUpdateInput.fields.text,
     }),
     success: briefResult,
-  }).annotate(Tool.Readonly, true),
+  }).annotate(Tool.Readonly, false),
   Tool.make("list_read", {
     ...common,
     description:
