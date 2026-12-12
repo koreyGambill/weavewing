@@ -301,6 +301,60 @@ const THREAD_GLYPHS = [
     name: "acorn",
     paths: ["M5 10C5 4 19 4 19 10Z", "M6 10C6 17 10 21 12 22C14 21 18 17 18 10", "M12 5V2"],
   },
+  {
+    name: "kite",
+    paths: ["M12 1L20 8L12 17L4 8Z", "M12 1V17", "M4 8H20", "M12 17C9.5 19 14.5 20.5 12 23"],
+  },
+  {
+    name: "pebbles",
+    paths: [
+      "M3 19C3 17 7 15.5 12 15.5S21 17 21 19S17 22 12 22S3 21 3 19Z",
+      "M6 12.5C6 10.5 9 9.5 12 9.5S18 10.5 18 12.5S15.5 15.5 12 15.5S6 14.5 6 12.5Z",
+      "M8.5 6C8.5 4 10 2.5 12 2.5S15.5 4 15.5 6S14 9.5 12 9.5S8.5 8 8.5 6Z",
+    ],
+  },
+  {
+    name: "candle",
+    paths: ["M7 11H17V22H7Z", "M12 11V9", "M12 9C9.5 7.5 10 4 12 1.5C14 4 14.5 7.5 12 9Z"],
+  },
+  { name: "paperboat", paths: ["M2 12L7 15H17L22 12L19 19H5Z", "M7 15L12 5L17 15"] },
+  {
+    name: "balloon",
+    paths: [
+      "M12 2C16 2 19 5 19 9C19 13 15 16 12 17C9 16 5 13 5 9C5 5 8 2 12 2Z",
+      "M12 17C10.5 19 13.5 20.5 12 22.5",
+    ],
+  },
+  {
+    name: "die",
+    paths: [
+      "M3 6C3 4 4 3 6 3H18C20 3 21 4 21 6V18C21 20 20 21 18 21H6C4 21 3 20 3 18Z",
+      "M9 8A1 1 0 1 1 7 8A1 1 0 1 1 9 8",
+      "M13 12A1 1 0 1 1 11 12A1 1 0 1 1 13 12",
+      "M17 16A1 1 0 1 1 15 16A1 1 0 1 1 17 16",
+    ],
+  },
+  { name: "seagull", paths: ["M1 9C5 4 10 5 12 15C14 5 19 4 23 9"] },
+  {
+    name: "jellyfish",
+    paths: [
+      "M3 12C3 6 7 3 12 3S21 6 21 12Z",
+      "M7 12C6 15 8 17 7 21",
+      "M12 12C11 15 13 17 12 21",
+      "M17 12C16 15 18 17 17 21",
+    ],
+  },
+  {
+    name: "pinwheel",
+    paths: [
+      "M12 10V2C15.5 2 17 5 12 10Z",
+      "M12 10H20C20 13.5 17 15 12 10Z",
+      "M12 10V18C8.5 18 7 15 12 10Z",
+      "M12 10H4C4 6.5 7 5 12 10Z",
+      "M12 18V22",
+    ],
+  },
+  { name: "anvil", paths: ["M2 6H20V10C18 11 16 11 16 13V15H18V19H6V15H8V13C8 10 5 8 2 6Z"] },
 ] as const satisfies ReadonlyArray<{ name: string; paths: readonly string[] }>;
 
 // Seeds without FULL_LIST_SEED_FLAG pick from the first ORIGINAL_GLYPH_COUNT symbols, so a

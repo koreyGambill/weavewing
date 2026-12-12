@@ -62,7 +62,21 @@ describe("threadGlyphs", () => {
       seen.add(resolveThreadGlyph("thread-a", seed).name);
       seed = nextThreadGlyphSeed("thread-a", seed);
     }
-    expect(seen).toContain("feather");
-    expect(seen).toContain("acorn");
+    for (const name of [
+      "feather",
+      "acorn",
+      "kite",
+      "pebbles",
+      "candle",
+      "paperboat",
+      "balloon",
+      "die",
+      "seagull",
+      "jellyfish",
+      "pinwheel",
+      "anvil",
+    ]) {
+      expect(seen).toContain(name);
+    }
   });
 });
