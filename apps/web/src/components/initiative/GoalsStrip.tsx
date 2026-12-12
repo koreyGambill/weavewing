@@ -1,17 +1,5 @@
 import { Link, useSearch } from "@tanstack/react-router";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CircleDotIcon,
-  CircleHelpIcon,
-  CircleSlashIcon,
-  FlagIcon,
-  HistoryIcon,
-  MoreHorizontalIcon,
-  UserRoundIcon,
-  XIcon,
-} from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, HistoryIcon, PlusIcon } from "lucide-react";
 import {
   type EnvironmentId,
   type Group,
@@ -23,12 +11,12 @@ import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
-import { GoalEditor, GoalRow } from "./GoalRows";
+import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
 import {
   goalLinkedThreads,
+  goalStatusCounts,
   initiativeGoals,
-  mostPressing,
   sameThread,
   type InitiativeGoalRow,
 } from "./goals";
@@ -51,28 +39,34 @@ export function GoalsStrip({
   const { data } = useGroupProjection(environmentId);
   const thread = useThreadShell(data ? ref : null);
   if (!data || !thread) return null;
-  const initiative = data.groups.find(
-    (group) => group.kind === "initiative" && sameThread(group.leadThread, ref),
-  );
+  const initiatives = data.groups
+    .filter(
+      (group) =>
+        group.kind === "initiative" && group.status !== "done" && sameThread(group.leadThread, ref),
+    )
+    .toSorted((a, b) => a.order - b.order);
   const isSubagent =
     thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
   if (
-    initiative &&
+    initiatives.length > 0 &&
     !isSubagent &&
     !thread.lineage.sideChat &&
     thread.lineage.parentThreadId == null
   ) {
-    const selectedGoal = data.groups.find(
+    const goals = data.groups.filter(
       (group) =>
-        group.id === focusedGoal && group.kind === "goal" && group.parentId === initiative.id,
+        group.kind === "goal" && initiatives.some((initiative) => initiative.id === group.parentId),
     );
+    if (goals.length === 0) return null;
+    const selectedGoal = goals.find((goal) => goal.id === focusedGoal)?.id;
     return (
       <LeadGoalsStrip
-        key={`${initiative.id}:${selectedGoal?.id ?? ""}`}
+        key={selectedGoal ?? ""}
         environmentId={environmentId}
-        initiative={initiative}
+        initiatives={initiatives}
+        goals={goals}
         projection={data}
-        focusedGoal={selectedGoal?.id}
+        focusedGoal={selectedGoal}
       />
     );
   }
@@ -104,175 +98,144 @@ export function GoalsStrip({
   );
 }
 
-const counts = [
-  ["on you", "On you", UserRoundIcon],
-  ["blocked", "Blocked", CircleSlashIcon],
-  ["working", "Working", MoreHorizontalIcon],
-  ["active", "Active", CircleDotIcon],
-  ["all finished", "All finished", CheckIcon],
-  ["failed", "Failed", XIcon],
-  ["unknown", "Unknown", CircleHelpIcon],
-] as const;
-
 function LeadGoalsStrip({
   environmentId,
-  initiative,
+  initiatives,
+  goals,
   projection,
   focusedGoal,
 }: {
   environmentId: EnvironmentId;
-  initiative: Group;
+  initiatives: readonly Group[];
+  goals: readonly Group[];
   projection: GroupProjection;
   focusedGoal: string | undefined;
 }) {
   const threads = useThreadShells();
   const live = useLiveShellEnvironments();
-  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, live);
-  const rows = initiativeGoals(projection, initiative, threads, live);
-  const [view, setView] = useState<"goals" | "history" | null>(focusedGoal ? "goals" : null);
-  const [filter, setFilter] = useState<string | null>(null);
-  const [selectedGoal, setSelectedGoal] = useState(focusedGoal);
-  const [showDone, setShowDone] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const canEdit = useCanEditGoals(environmentId);
-  const pressing = mostPressing(rows);
-  const active = rows.filter(({ status }) => status.kind !== "done" && status.kind !== "dropped");
-  const openSelectedGoal = active.some(({ goal }) => goal.id === selectedGoal)
-    ? selectedGoal
-    : undefined;
-  if (selectedGoal !== openSelectedGoal) setSelectedGoal(openSelectedGoal);
-  const visible = rows
-    .filter(({ status }) =>
-      showDone
-        ? status.kind === "done" || status.kind === "dropped"
-        : status.kind !== "done" &&
-          status.kind !== "dropped" &&
-          (!filter || status.kind === filter),
-    )
-    .filter(({ goal }) => !selectedGoal || goal.id === selectedGoal);
+  useLinkedThreadFamilies(
+    initiatives.flatMap((initiative) => goalLinkedThreads(projection, initiative)),
+    threads,
+    live,
+  );
+  const [open, setOpen] = useState(focusedGoal !== undefined);
+  const counts = goalStatusCounts(goals);
   return (
     <section aria-label="Initiative goals" className="@container shrink-0 border-t border-border">
-      {view && (
-        <div className="max-h-[min(50cqh,20rem)] overflow-y-auto">
-          {view === "history" ? (
-            <GoalHistory
-              environmentId={environmentId}
-              initiativeId={initiative.id}
-              threads={threads}
-            />
-          ) : (
-            <GoalList
+      {open && (
+        <div className="max-h-[min(50cqh,22rem)] overflow-y-auto px-1 pt-1">
+          {initiatives.map((initiative) => (
+            <InitiativeGoals
+              key={initiative.id}
               environmentId={environmentId}
               initiative={initiative}
+              rows={initiativeGoals(projection, initiative, threads, live)}
               threads={threads}
-              rows={visible}
-              allRows={rows}
-              onAdd={canEdit && !showDone ? () => setAdding(true) : undefined}
+              focusedGoal={focusedGoal}
             />
-          )}
+          ))}
         </div>
       )}
-      <div className="flex min-w-0 flex-wrap items-center gap-1 px-2 py-1 text-xs @min-[36rem]:flex-nowrap">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="font-medium text-foreground">Goals</span>
+        {counts.map(({ status, count, label }) => (
+          <GoalStatusBadge key={status ?? ""} status={status}>
+            {count} {label}
+          </GoalStatusBadge>
+        ))}
+        <span className="ms-auto text-muted-foreground">
+          {open ? <ChevronDownIcon className="size-4" /> : <ChevronUpIcon className="size-4" />}
+        </span>
+      </button>
+    </section>
+  );
+}
+
+function InitiativeGoals({
+  environmentId,
+  initiative,
+  rows,
+  threads,
+  focusedGoal,
+}: {
+  environmentId: EnvironmentId;
+  initiative: Group;
+  rows: readonly InitiativeGoalRow[];
+  threads: readonly EnvironmentThreadShell[];
+  focusedGoal: string | undefined;
+}) {
+  const [expanded, setExpanded] = useState(focusedGoal);
+  const [history, setHistory] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const canEdit = useCanEditGoals(environmentId);
+  return (
+    <section aria-label={initiative.name} className="pb-1">
+      <div className="flex h-7 items-center gap-1 ps-2.5 pe-1">
+        <Link
+          className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+          to="/initiatives/$groupId"
+          params={{ groupId: initiative.id }}
+          search={{ initiativeEnvironment: environmentId }}
+        >
+          {initiative.name}
+        </Link>
+        {canEdit && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={`Add goal to ${initiative.name}`}
+                  onClick={() => setAdding(true)}
+                />
+              }
+            >
+              <PlusIcon />
+            </TooltipTrigger>
+            <TooltipPopup>Add goal</TooltipPopup>
+          </Tooltip>
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
-              <Link
-                className="grid size-8 shrink-0 place-items-center"
-                to="/initiatives/$groupId"
-                params={{ groupId: initiative.id }}
-                search={{ initiativeEnvironment: environmentId }}
-                aria-label={initiative.name}
-              >
-                <FlagIcon className="size-4" />
-              </Link>
+              <Button
+                size="icon-xs"
+                variant="ghost-toggle"
+                aria-pressed={history}
+                aria-label={`History of ${initiative.name}`}
+                onClick={() => setHistory(!history)}
+              />
             }
-          />
-          <TooltipPopup>{initiative.name}</TooltipPopup>
+          >
+            <HistoryIcon />
+          </TooltipTrigger>
+          <TooltipPopup>History</TooltipPopup>
         </Tooltip>
-        <p
-          data-goal-summary
-          className="order-first line-clamp-2 min-w-0 basis-full break-words @min-[36rem]:order-none @min-[36rem]:flex-1"
-        >
-          {pressing ? (
-            <>
-              <strong>{pressing.goal.name}</strong>
-              {pressing.goal.notes && ` · ${pressing.goal.notes}`}
-            </>
-          ) : (
-            "No open goals"
-          )}
-        </p>
-        <div className="flex min-w-0 flex-1 flex-wrap justify-end @min-[36rem]:max-w-[42%] @min-[36rem]:flex-none">
-          {counts.map(([kind, label, Icon]) => {
-            const matches = active.filter((row) => row.status.kind === kind);
-            return (
-              matches.length > 0 && (
-                <Tooltip key={kind}>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="micro-touch"
-                        variant="ghost-toggle"
-                        aria-label={`${label} (${matches.length})`}
-                        aria-pressed={view === "goals" && filter === kind && !showDone}
-                        onClick={() => {
-                          setSelectedGoal(undefined);
-                          setFilter(filter === kind && view === "goals" && !showDone ? null : kind);
-                          setShowDone(false);
-                          setView("goals");
-                        }}
-                      >
-                        <span className="hidden @xl:inline">{label}</span>
-                        <span aria-hidden className="@xl:hidden">
-                          <Icon className="size-3" />
-                        </span>
-                        {matches.length}
-                      </Button>
-                    }
-                  />
-                  <TooltipPopup>{matches.map((row) => row.goal.name).join(", ")}</TooltipPopup>
-                </Tooltip>
-              )
-            );
-          })}
-        </div>
-        <Button
-          size="micro-touch"
-          variant="ghost-toggle"
-          aria-pressed={view === "goals" && showDone}
-          onClick={() => {
-            setSelectedGoal(undefined);
-            setShowDone(!(view === "goals" && showDone));
-            setFilter(null);
-            setView("goals");
-          }}
-        >
-          Done
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost-toggle"
-          aria-pressed={view === "history"}
-          aria-label="History"
-          onClick={() => setView(view === "history" ? null : "history")}
-        >
-          <HistoryIcon />
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-expanded={view !== null}
-          aria-label={view ? "Collapse goals" : "Expand goals"}
-          onClick={() => {
-            setSelectedGoal(undefined);
-            setFilter(null);
-            setShowDone(false);
-            setView(view ? null : "goals");
-          }}
-        >
-          {view ? <ChevronDownIcon /> : <ChevronUpIcon />}
-        </Button>
       </div>
+      {history ? (
+        <GoalHistory environmentId={environmentId} initiativeId={initiative.id} threads={threads} />
+      ) : (
+        <ul className="m-0 p-0">
+          {rows.map((row, index) => (
+            <GoalRow
+              key={row.goal.id}
+              {...{ row, initiative, environmentId, threads }}
+              previousOrder={rows[index - 1]?.goal.order}
+              nextOrder={rows[index + 1]?.goal.order}
+              line={{
+                expanded: expanded === row.goal.id,
+                onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
+              }}
+            />
+          ))}
+        </ul>
+      )}
       {adding && (
         <GoalEditor
           environmentId={environmentId}

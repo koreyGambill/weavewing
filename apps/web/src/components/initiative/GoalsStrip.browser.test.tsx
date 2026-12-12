@@ -110,6 +110,12 @@ const setup = Effect.fnUntraced(function* (
     confirmed?: boolean;
     /** Links one ticket to the initiative and one to First goal. */
     tickets?: boolean;
+    /** Records First goal as active. */
+    active?: boolean;
+    /** Adds a second initiative the lead thread leads, with one goal. */
+    secondLead?: boolean;
+    /** Leaves the initiative without goals. */
+    bare?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -156,6 +162,7 @@ const setup = Effect.fnUntraced(function* (
         ...group(firstId, "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
+        ...(options.active ? { status: "active" as const } : {}),
       },
       {
         ...group(otherId, "Other goal"),
@@ -197,6 +204,21 @@ const setup = Effect.fnUntraced(function* (
       groupId: relatedId,
     });
   }
+  if (options.secondLead) {
+    const secondId = GroupId.make(randomUUID());
+    initial.groups.push(
+      {
+        ...group(secondId, "Related work"),
+        kind: "initiative",
+        parentId: null,
+        order: 1,
+        status: "active",
+        leadThread: { environmentId: ENVIRONMENT_ID, threadId: lead.id },
+      },
+      { ...group(GroupId.make(randomUUID()), "Third goal"), parentId: secondId },
+    );
+  }
+  if (options.bare) initial.groups = initial.groups.filter((record) => record.kind !== "goal");
   if (options.tickets) {
     const ticket = (key: string): GroupTrackerLink => ({
       id: GroupTrackerLinkId.make(randomUUID()),
@@ -369,6 +391,12 @@ it.effect("explains missing read access without opening the projection stream", 
   }),
 );
 
+function goalLine(name: string) {
+  return page
+    .getByRole("region", { name: "Initiative goals" })
+    .getByRole("button", { name: new RegExp(`^${name}\\b`) });
+}
+
 it.effect(
   "shares one stream and sends goal edits, closure, link and unlink through the client",
   () =>
@@ -379,22 +407,28 @@ it.effect(
           `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
         );
         const strip = page.getByRole("region", { name: "Initiative goals" });
-        await expect.element(strip.getByRole("heading", { name: "First goal" })).toBeVisible();
+        await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+        await expect.element(strip.getByText("The first draft is ready.")).toBeVisible();
         expect(fixture.subscribe).toHaveBeenCalledTimes(1);
-        await expect.element(strip.getByText("not started", { exact: true })).toBeVisible();
         await goalAction("First goal", "Mark done");
-        await expect.element(strip.getByRole("heading", { name: "Other goal" })).toBeVisible();
-        await strip.getByRole("button", { name: "Done", exact: true }).click();
+        await vi.waitFor(() =>
+          expect(
+            goalLine("First goal").element().querySelector('[data-slot="badge"]')?.textContent,
+          ).toBe("done"),
+        );
+        await expect
+          .element(strip.getByRole("button", { name: "Goals 1 open 1 done" }))
+          .toBeVisible();
         await goalAction("First goal", "Reopen");
         await expect
-          .element(strip.getByRole("heading", { name: "First goal" }))
-          .not.toBeInTheDocument();
-        await strip.getByRole("button", { name: "Done", exact: true }).click();
-        await strip.getByRole("button", { name: "Add goal" }).click();
+          .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
+          .toBeVisible();
+        await strip.getByRole("button", { name: "Add goal to Improve navigation" }).click();
         let dialog = page.getByRole("dialog", { name: "Add goal" });
         await dialog.getByLabelText("Name").fill("New goal");
         await dialog.getByLabelText("Summary").fill("New summary");
         await dialog.getByRole("button", { name: "Add goal" }).click();
+        await goalLine("New goal").click();
         await goalAction("New goal", "Edit");
         dialog = page.getByRole("dialog", { name: "Edit goal" });
         await expect.element(dialog.getByLabelText("Name")).toHaveAttribute("maxlength", "512");
@@ -430,6 +464,55 @@ it.effect(
         expect(app.appRouter.state.location.search).toMatchObject({ focusGoal: fixture.firstId });
       });
     }),
+);
+
+it.effect("lists each led initiative's goals one line each and opens a goal's notes in place", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true, active: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      const summary = strip.getByRole("button", { name: "Goals 1 active 2 open", exact: true });
+      await expect.element(summary).toHaveAttribute("aria-expanded", "false");
+      await summary.click();
+      const navigation = strip.getByRole("region", { name: "Improve navigation" });
+      const related = strip.getByRole("region", { name: "Related work" });
+      await expect.element(navigation.getByRole("button", { name: /^First goal/ })).toBeVisible();
+      await expect.element(navigation.getByRole("button", { name: /^Other goal/ })).toBeVisible();
+      await expect.element(related.getByRole("button", { name: /^Third goal/ })).toBeVisible();
+      const first = goalLine("First goal").element();
+      expect(first.getBoundingClientRect().height).toBeLessThanOrEqual(32);
+      expect(first.querySelector('[data-slot="badge"]')?.textContent).toBe("active");
+      const other = goalLine("Other goal");
+      expect(other.element().querySelector('[data-slot="badge"]')).toBeNull();
+      await expect.element(strip.getByText("No notes yet.")).not.toBeInTheDocument();
+      await other.click();
+      await expect.element(other).toHaveAttribute("aria-expanded", "true");
+      await expect.element(strip.getByText("No notes yet.")).toBeVisible();
+      await expect
+        .element(strip.getByRole("button", { name: "Actions for Other goal" }))
+        .toBeVisible();
+      await strip.getByRole("button", { name: "Confirm", exact: true }).click();
+      expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: expect.anything() }]);
+      await other.click();
+      await expect.element(strip.getByText("No notes yet.")).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("shows no goals strip for a lead whose initiatives have no goals", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ bare: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await expect
+        .element(
+          page.getByRole("button", { name: "Show only initiative Improve navigation" }).first(),
+        )
+        .toBeVisible();
+      expect(page.getByRole("region", { name: "Initiative goals" }).query()).toBeNull();
+    });
+  }),
 );
 
 it.effect(
@@ -552,32 +635,6 @@ it.effect("renders read-only initiative history with the shared UTC preference a
       expect(useSideToolPreferences.getState().utc).toBe(true);
       await history.getByRole("button", { name: "Older" }).click();
       await expect.element(history.getByText("System", { exact: true })).toBeVisible();
-    });
-  }),
-);
-
-it.effect("gives the collapsed summary room for two lines at 300 and 560 pixels", () =>
-  Effect.gen(function* () {
-    using fixture = yield* setup();
-    yield* Effect.promise(async () => {
-      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
-      const strip = page.getByRole("region", { name: "Initiative goals" });
-      const summary = strip.getByText("The first draft is ready.", { exact: false });
-      await expect.element(summary).toBeVisible();
-      const column = strip.element().closest<HTMLElement>("[data-chat-column]")!;
-      for (const width of [300, 560]) {
-        column.style.flex = `0 0 ${width}px`;
-        column.style.width = `${width}px`;
-        const box = summary.element().getBoundingClientRect();
-        const lineHeight = Number.parseFloat(getComputedStyle(summary.element()).lineHeight);
-        expect(column.getBoundingClientRect().width).toBeCloseTo(width);
-        expect(box.width).toBeGreaterThan(width - 70);
-        expect(box.height).toBeLessThanOrEqual(2 * lineHeight + 1);
-        const expand = strip.getByRole("button", { name: "Expand goals" }).element();
-        expect(expand.getBoundingClientRect().right).toBeLessThanOrEqual(
-          strip.element().getBoundingClientRect().right,
-        );
-      }
     });
   }),
 );

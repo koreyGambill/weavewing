@@ -13,7 +13,7 @@ import {
   goalStale,
   goalStatus,
   initiativeGoals,
-  mostPressing,
+  goalStatusCounts,
   type GoalThread,
 } from "./goals";
 
@@ -66,23 +66,21 @@ describe("goal status", () => {
   });
 });
 
-it("picks attention, then blockers, then the latest update without changing row order", () => {
-  const makeRow = (day: number, kind: ReturnType<typeof goalStatus>["kind"]) => ({
-    goal: { updatedAt: `2026-12-0${day}T00:00:00.000Z` },
-    status: { kind, count: 0 },
-  });
-  const rows = [
-    makeRow(2, "blocked"),
-    makeRow(1, "on you"),
-    makeRow(3, "on you"),
-    makeRow(4, "all finished"),
-    makeRow(5, "failed"),
-    makeRow(6, "done"),
-  ];
-  expect(mostPressing(rows)).toBe(rows[2]);
-  expect(mostPressing(rows.filter((row) => row.status.kind !== "on you"))).toBe(rows[0]);
-  expect(mostPressing(rows.slice(3))).toBe(rows[4]);
-  expect(rows[0]?.status.kind).toBe("blocked");
+it("counts goals by recorded status, most pressing first, with no status counted as open", () => {
+  const statuses = ["done", null, "active", "needs_you", "active", "later", null, "dropped"];
+  expect(
+    goalStatusCounts(statuses.map((status) => ({ status }))).map(({ label, count }) => [
+      label,
+      count,
+    ]),
+  ).toEqual([
+    ["needs you", 1],
+    ["active", 2],
+    ["open", 2],
+    ["done", 1],
+    ["dropped", 1],
+    ["later", 1],
+  ]);
 });
 
 it("leaves a goal with no linked threads as not started", () => {

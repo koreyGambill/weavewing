@@ -1,6 +1,6 @@
-import { randomUUID } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { Link } from "@tanstack/react-router";
-import { ClockIcon, MoreHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
 import {
   GroupId,
   type EnvironmentId,
@@ -10,9 +10,10 @@ import {
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { minuteTickMs } from "@weave/client-runtime/clock";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { RelativeTime } from "../RelativeTime";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -21,7 +22,14 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ThreadSymbol } from "../ThreadTitle";
-import { goalCheckedAt, goalStale, type InitiativeGoalRow } from "./goals";
+import {
+  goalCheckedAt,
+  goalStale,
+  goalStatusLabel,
+  goalTouchedAt,
+  type goalStatus,
+  type InitiativeGoalRow,
+} from "./goals";
 import { useGoalMutation } from "./state";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
@@ -136,6 +144,42 @@ export function GoalEditor({
   );
 }
 
+const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> = {
+  "on you": "bg-warning",
+  blocked: "bg-warning",
+  failed: "bg-error",
+  working: "bg-info",
+  active: "bg-info",
+  "all finished": "bg-success",
+  unknown: "bg-muted-foreground/40",
+};
+
+const STATUS_BADGE: Record<string, "warning" | "info" | "success"> = {
+  needs_you: "warning",
+  active: "info",
+  done: "success",
+};
+
+export function GoalStatusBadge({
+  status,
+  children,
+}: {
+  status: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <Badge size="sm" variant={(status !== null && STATUS_BADGE[status]) || "outline"}>
+      {children}
+    </Badge>
+  );
+}
+
+function derivedStatusLabel(status: ReturnType<typeof goalStatus>) {
+  return status.kind === "working"
+    ? `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`
+    : status.kind;
+}
+
 export function GoalRow({
   row,
   initiative,
@@ -143,6 +187,7 @@ export function GoalRow({
   threads,
   previousOrder,
   nextOrder,
+  line,
 }: {
   row: InitiativeGoalRow;
   initiative: Group;
@@ -150,6 +195,8 @@ export function GoalRow({
   threads: readonly EnvironmentThreadShell[];
   previousOrder: number | undefined;
   nextOrder: number | undefined;
+  /** Renders one line that opens the goal's details in place. */
+  line?: { expanded: boolean; onToggle: () => void };
 }) {
   const { goal, links, activityAt, status } = row;
   const now = minuteTickMs(useNowMinute());
@@ -167,89 +214,75 @@ export function GoalRow({
   );
   const updatedAt =
     goal.notesEditedAt !== null && goal.notesEditedAt !== confirmed?.at ? goal.notesEditedAt : null;
-  return (
-    <article className="space-y-1 border-b border-border px-3 py-2 text-sm">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h3 className="break-words font-medium">{goal.name}</h3>
-        <div className="flex items-center gap-1">
-          <span
-            className={
-              status.kind === "on you" || status.kind === "blocked"
-                ? "text-warning-foreground"
-                : "text-muted-foreground"
+  const recordedStatus: string | null = goal.status;
+  const statusLabel = goalStatusLabel(recordedStatus);
+  const menu = mutation.allowed && (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={`Actions for ${goal.name}`}
+            disabled={mutation.pending}
+          />
+        }
+      >
+        <MoreHorizontalIcon />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
+        <MenuItem onClick={() => setLinking(true)}>Link thread</MenuItem>
+        <MenuItem
+          onClick={() =>
+            void mutation.change({
+              type: "group.set-status",
+              groupId,
+              status: closed ? null : "done",
+            })
+          }
+        >
+          {closed ? "Reopen" : "Mark done"}
+        </MenuItem>
+        {!closed && (
+          <MenuItem
+            onClick={() =>
+              void mutation.change({
+                type: "group.set-status",
+                groupId,
+                status: "dropped",
+              })
             }
           >
-            {status.kind === "working"
-              ? `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`
-              : status.kind}
-          </span>
-          {mutation.allowed && (
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={`Actions for ${goal.name}`}
-                    disabled={mutation.pending}
-                  />
-                }
-              >
-                <MoreHorizontalIcon />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
-                <MenuItem onClick={() => setLinking(true)}>Link thread</MenuItem>
-                <MenuItem
-                  onClick={() =>
-                    void mutation.change({
-                      type: "group.set-status",
-                      groupId,
-                      status: closed ? null : "done",
-                    })
-                  }
-                >
-                  {closed ? "Reopen" : "Mark done"}
-                </MenuItem>
-                {!closed && (
-                  <MenuItem
-                    onClick={() =>
-                      void mutation.change({
-                        type: "group.set-status",
-                        groupId,
-                        status: "dropped",
-                      })
-                    }
-                  >
-                    Drop
-                  </MenuItem>
-                )}
-                {[
-                  { label: "Move up", order: previousOrder },
-                  { label: "Move down", order: nextOrder },
-                ].map(({ label, order }) => (
-                  <MenuItem
-                    key={label}
-                    disabled={order === undefined}
-                    onClick={() => {
-                      if (order !== undefined)
-                        void mutation.change({
-                          type: "group.move",
-                          groupId,
-                          parentId: initiative.id,
-                          order,
-                        });
-                    }}
-                  >
-                    {label}
-                  </MenuItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          )}
-        </div>
-      </div>
-      {goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>}
+            Drop
+          </MenuItem>
+        )}
+        {[
+          { label: "Move up", order: previousOrder },
+          { label: "Move down", order: nextOrder },
+        ].map(({ label, order }) => (
+          <MenuItem
+            key={label}
+            disabled={order === undefined}
+            onClick={() => {
+              if (order !== undefined)
+                void mutation.change({
+                  type: "group.move",
+                  groupId,
+                  parentId: initiative.id,
+                  order,
+                });
+            }}
+          >
+            {label}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+  const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
+  const details = (
+    <>
       {(updatedAt || confirmed || stale) && (
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
           <Tooltip>
@@ -375,6 +408,98 @@ export function GoalRow({
           onClose={() => setLinking(false)}
         />
       )}
+    </>
+  );
+  if (line) {
+    const touchedAt = goalTouchedAt(goal);
+    return (
+      <li className="list-none text-sm">
+        <button
+          type="button"
+          aria-expanded={line.expanded}
+          onClick={line.onToggle}
+          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    GOAL_DOT[status.kind] ?? "bg-muted-foreground/60",
+                  )}
+                />
+              }
+            />
+            <TooltipPopup>{`Threads: ${derivedStatusLabel(status)}`}</TooltipPopup>
+          </Tooltip>
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate font-medium",
+              closed ? "text-muted-foreground" : "text-foreground/85",
+            )}
+          >
+            {goal.name}
+            <span className="sr-only">{`, threads ${derivedStatusLabel(status)}`}</span>
+          </span>
+          {statusLabel && <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "flex min-w-12 shrink-0 items-center justify-end gap-0.5 text-2xs tabular-nums",
+                    stale ? "text-warning-foreground" : "text-muted-foreground",
+                  )}
+                />
+              }
+            >
+              {stale && <ClockIcon aria-label="Stale goal" className="size-3 shrink-0" />}
+              <RelativeTime timestamp={touchedAt} />
+            </TooltipTrigger>
+            <TooltipPopup>{`Notes updated or confirmed ${new Date(touchedAt).toLocaleString()}`}</TooltipPopup>
+          </Tooltip>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              !line.expanded && "-rotate-90",
+            )}
+          />
+        </button>
+        {line.expanded && (
+          <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1 text-xs text-muted-foreground">
+                {notes || <p>No notes yet.</p>}
+              </div>
+              {menu}
+            </div>
+            {details}
+          </div>
+        )}
+      </li>
+    );
+  }
+  return (
+    <article className="space-y-1 border-b border-border px-3 py-2 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="break-words font-medium">{goal.name}</h3>
+        <div className="flex items-center gap-1">
+          <span
+            className={
+              status.kind === "on you" || status.kind === "blocked"
+                ? "text-warning-foreground"
+                : "text-muted-foreground"
+            }
+          >
+            {derivedStatusLabel(status)}
+          </span>
+          {menu}
+        </div>
+      </div>
+      {notes}
+      {details}
     </article>
   );
 }

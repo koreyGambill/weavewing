@@ -81,6 +81,7 @@ import {
   ListFilterIcon,
   PlusIcon,
   SettingsIcon,
+  TargetIcon,
 } from "lucide-react";
 import {
   useEffect,
@@ -150,10 +151,13 @@ import { sidebarRowDetailsLineEnabled } from "./sidebar/sidebarRowItems";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { WaitingOnYouRow } from "./waiting/threadList/WaitingOnYouRow";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
-import { goalLinkedThreads, goalStatus, initiativeGoals } from "./initiative/goals";
-import { useLinkedThreadFamilies, useLiveShellEnvironments } from "./initiative/state";
+import { initiativesByThread } from "./initiative/goals";
 import { GroupNameDialog, type GroupCreationTarget } from "./sidebar/GroupNameDialog";
-import { isSidebarGroupVisible, useServerThreadGroups } from "./sidebar/useServerThreadGroups";
+import {
+  isSidebarGroupSection,
+  isSidebarGroupVisible,
+  useServerThreadGroups,
+} from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { PROJECT_FOLDER_ROW_HINT, useSidebarGrouping } from "../hooks/useSidebarGrouping";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -319,7 +323,6 @@ import { isSidebarDraftInScope } from "./sidebar/SidebarDraftBlock.logic";
 import {
   createSidebarGroupDropStore,
   SidebarGroupDropIndicator,
-  SidebarGoalRow,
   SidebarThreadGroupEnd,
   SidebarThreadGroupHeader,
   sidebarThreadGroupRowId,
@@ -451,6 +454,7 @@ const CollapsedGroupBySections = Schema.Array(Schema.String);
 // Group ids are UUIDs, so this never names a real group.
 const UNGROUPED_RENAME_ID = "ungrouped";
 const LABEL_FILTER_KEY = "weave:sidebar:label-filter";
+const INITIATIVE_FILTER_KEY = "weave:sidebar:initiative-filter";
 const SidebarLabelFilter = Schema.NullOr(Schema.String);
 const AUTOMATION_THREAD_FILTER_KEY = "weave:sidebar:automation-threads";
 const AUTOMATION_FILTER_SUFFIX: Record<SidebarAutomationThreadFilter, string> = {
@@ -490,6 +494,8 @@ interface SidebarThreadPartitionInput {
   readonly automationFilter: SidebarAutomationThreadFilter;
   readonly remoteSubagentFilter: SidebarRemoteSubagentFilter;
   readonly labelFilter: string | null;
+  /** The threads of the initiative chosen in the filter, or null for every thread. */
+  readonly initiativeThreadKeys: ReadonlySet<string> | null;
   readonly routeRowThreadKey: string | null;
   /** The servers chosen in the filter, or null for every server. */
   readonly environmentScope: ReadonlySet<string> | null;
@@ -568,6 +574,7 @@ function useSidebarThreads(input: {
   readonly automationFilter: SidebarAutomationThreadFilter;
   readonly remoteSubagentFilter: SidebarRemoteSubagentFilter;
   readonly labelFilter: string | null;
+  readonly initiativeThreadKeys: ReadonlySet<string> | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
@@ -606,6 +613,7 @@ function useSidebarThreads(input: {
     automationFilter,
     remoteSubagentFilter,
     labelFilter,
+    initiativeThreadKeys,
     groupByLabel,
     renamingGroupId,
     derivedGrouping,
@@ -649,6 +657,7 @@ function useSidebarThreads(input: {
     automationFilter,
     remoteSubagentFilter,
     labelFilter,
+    initiativeThreadKeys,
     routeRowThreadKey,
     environmentScope,
     threadOrder,
@@ -931,6 +940,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     (thread) =>
       isSidebarV2VisibleThread(thread, scopedProjectKeys, effectiveDelegatedUnderParent) &&
       (input.labelFilter === null || thread.tags?.includes(input.labelFilter) === true) &&
+      (input.initiativeThreadKeys === null ||
+        input.initiativeThreadKeys.has(threadShellKey(thread))) &&
       isSidebarAutomationThreadShown(thread, input.automationFilter, input.routeRowThreadKey) &&
       isSidebarRemoteSubagentThreadShown(
         thread,
@@ -1706,45 +1717,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverGroups.visibleRecords.map((group) => [group.id, group]),
   );
   const shellsByKey = new Map(threads.map((thread) => [threadShellKey(thread), thread]));
-  const liveEnvironments = useLiveShellEnvironments();
-  const initiatives = initiativesEnabled
-    ? serverGroups.visibleRecords.filter((group) => group.kind === "initiative")
-    : [];
-  useLinkedThreadFamilies(
-    initiatives.flatMap((group) => {
-      const projection = serverGroups.projections.get(group.homeProject.environmentId);
-      return projection ? goalLinkedThreads(projection, group) : [];
-    }),
-    threads,
-    liveEnvironments,
+  const [storedInitiativeFilter, setInitiativeFilter] = useLocalStorage(
+    INITIATIVE_FILTER_KEY,
+    null,
+    SidebarLabelFilter,
   );
-  const initiativeViews = new Map(
-    serverGroups.visibleRecords.flatMap((group) => {
-      if (!initiativesEnabled || group.kind !== "initiative") return [];
-      const projection = serverGroups.projections.get(group.homeProject.environmentId);
-      if (!projection) return [];
-      const lead = group.leadThread
-        ? shellsByKey.get(scopedThreadKey(group.leadThread))
-        : undefined;
-      const links = projection.memberships
-        .filter((member) => member.groupId === group.id)
-        .map((member) => ({
-          relation: member.relation,
-          shell: shellsByKey.get(scopedThreadKey(member.thread)),
-        }));
-      const goals = initiativeGoals(projection, group, threads, liveEnvironments);
-      const needsUser =
-        goalStatus({ status: null }, lead, links).kind === "on you" ||
-        goals.some(({ status }) => status.kind === "on you");
-      const members = links.flatMap(({ relation, shell }) =>
-        relation === "member" && shell ? [shell] : [],
-      );
-      return [[group.id, { goals, needsUser, members }] as const];
-    }),
+  const filterableInitiatives = initiativesEnabled
+    ? groupRecords
+        .filter((group) => group.kind === "initiative" && group.status !== "done")
+        .toSorted((left, right) => left.order - right.order)
+    : [];
+  const initiativeFilter =
+    filterableInitiatives.find((group) => group.id === storedInitiativeFilter) ?? null;
+  const initiativeFilterThreadKeys =
+    initiativeFilter === null
+      ? null
+      : new Set(
+          [...serverGroups.projections.values()].flatMap((projection) =>
+            [...initiativesByThread(projection)].flatMap(([key, list]) =>
+              list.includes(initiativeFilter) ? [key] : [],
+            ),
+          ),
+        );
+  const toggleInitiativeFilter = useStableCallback((groupId: string) =>
+    setInitiativeFilter(storedInitiativeFilter === groupId ? null : groupId),
   );
   const projectsByGroup = new Map(
     groupRecords
-      .filter((group) => !initiativesEnabled || group.status !== "done")
+      .filter((group) => !initiativesEnabled || group.kind === "group")
       .map((group) => [
         group.id,
         new Set([`${group.homeProject.environmentId}:${group.homeProject.projectId}`]),
@@ -1906,6 +1906,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     automationFilter,
     remoteSubagentFilter,
     labelFilter,
+    initiativeThreadKeys: initiativeFilterThreadKeys,
     groupByLabel: groupBy === "label",
     environmentScope,
     threadOrder,
@@ -2139,29 +2140,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       const record = groupRecords.find((group) => group.id === groupId);
       if (!api) return;
-      const initiative = record?.kind === "initiative" && initiativesEnabled ? record : null;
       const canEdit = !record || serverGroups.writable.has(record.homeProject.environmentId);
-      if (!canEdit && !initiative) return;
+      if (!canEdit) return;
       void (async () => {
-        const projection = record && serverGroups.projections.get(record.homeProject.environmentId);
-        const ownThreads =
-          record && projection
-            ? projection.memberships.flatMap((member) => {
-                const thread = shellsByKey.get(scopedThreadKey(member.thread));
-                return member.groupId === record.id &&
-                  member.relation === "member" &&
-                  thread?.lineage.parentThreadId === null
-                  ? [thread]
-                  : [];
-              })
-            : [];
         const hasChildren = groupRecords.some((group) => group.parentId === groupId);
         const parentChoices =
           record && !hasChildren
             ? groupRecords.filter(
                 (candidate) =>
                   candidate.id !== record.id &&
-                  isSidebarGroupVisible(candidate, initiativesEnabled) &&
+                  isSidebarGroupSection(candidate, initiativesEnabled) &&
                   candidate.parentId === null &&
                   candidate.homeProject.environmentId === record.homeProject.environmentId &&
                   candidate.homeProject.projectId === record.homeProject.projectId,
@@ -2174,7 +2162,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   group.parentId === record.parentId &&
                   group.homeProject.projectId === record.homeProject.projectId &&
                   group.homeProject.environmentId === record.homeProject.environmentId &&
-                  isSidebarGroupVisible(group, initiativesEnabled),
+                  isSidebarGroupSection(group, initiativesEnabled),
               )
               .toSorted((left, right) => left.order - right.order)
           : [];
@@ -2182,98 +2170,63 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
-              ...(initiative ? [{ id: "open-initiative", label: "Open initiative" }] : []),
-              ...(canEdit
+              ...(record &&
+              initiativesEnabled &&
+              record.kind === "group" &&
+              record.parentId === null
+                ? [{ id: "initiative", label: "Mark as initiative" }]
+                : []),
+              ...(record?.kind === "group" && (parentChoices.length > 0 || record.parentId !== null)
                 ? [
-                    ...(record &&
-                    initiativesEnabled &&
-                    record.kind === "group" &&
-                    record.parentId === null
-                      ? [{ id: "initiative", label: "Mark as initiative" }]
-                      : []),
-                    ...(record?.kind === "initiative" && initiativesEnabled
-                      ? [
-                          ...(projection?.groups.some(
-                            (child) => child.parentId === record.id && child.kind === "goal",
-                          )
-                            ? []
-                            : [{ id: "convert-to-group", label: "Convert to group" }]),
-                          {
-                            id: "initiative-status",
-                            label: "Initiative status",
-                            children: [
-                              { id: "status:active", label: "Active" },
-                              { id: "status:paused", label: "Paused" },
-                              { id: "status:done", label: "Done" },
-                            ],
-                          },
-                          {
-                            id: "initiative-lead",
-                            label: "Lead thread",
-                            children: [
-                              { id: "lead:none", label: "Clear lead" },
-                              ...ownThreads.map((thread) => ({
-                                id: `lead:${thread.id}`,
-                                label: thread.title,
-                              })),
-                            ],
-                          },
-                        ]
-                      : []),
-                    ...(record?.kind === "group" &&
-                    (parentChoices.length > 0 || record.parentId !== null)
-                      ? [
-                          {
-                            id: "nest",
-                            label: "Move under…",
-                            children: [
-                              { id: "nest:root", label: "Project root" },
-                              ...parentChoices.map((parent) => ({
-                                id: `nest:${parent.id}`,
-                                label: parent.name,
-                              })),
-                            ],
-                          },
-                        ]
-                      : []),
-                    { id: "rename", label: "Rename group", icon: "pencil" },
                     {
-                      id: "move-up",
-                      label: "Move group up",
-                      disabled: record
-                        ? siblingIndex <= 0
-                        : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, -1),
+                      id: "nest",
+                      label: "Move under…",
+                      children: [
+                        { id: "nest:root", label: "Project root" },
+                        ...parentChoices.map((parent) => ({
+                          id: `nest:${parent.id}`,
+                          label: parent.name,
+                        })),
+                      ],
                     },
-                    {
-                      id: "move-down",
-                      label: "Move group down",
-                      disabled: record
-                        ? siblingIndex === -1 || siblingIndex >= siblings.length - 1
-                        : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, 1),
-                    },
-                    {
-                      id: "new-group",
-                      label: "New group",
-                      icon: "folder-plus",
-                      separatorBefore: true,
-                    },
-                    groupId === null
-                      ? {
-                          id: "hide-header",
-                          label: "Remove header",
-                          detail: "Ungrouped threads sit above the groups",
-                          separatorBefore: true,
-                        }
-                      : {
-                          id: "delete",
-                          label: "Delete group",
-                          detail: "Its threads keep their other group memberships.",
-                          icon: "trash",
-                          destructive: true,
-                          separatorBefore: true,
-                        },
                   ]
                 : []),
+              { id: "rename", label: "Rename group", icon: "pencil" },
+              {
+                id: "move-up",
+                label: "Move group up",
+                disabled: record
+                  ? siblingIndex <= 0
+                  : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, -1),
+              },
+              {
+                id: "move-down",
+                label: "Move group down",
+                disabled: record
+                  ? siblingIndex === -1 || siblingIndex >= siblings.length - 1
+                  : !canMoveSidebarThreadGroup(threadGroupsView ?? threadGroups, groupId, 1),
+              },
+              {
+                id: "new-group",
+                label: "New group",
+                icon: "folder-plus",
+                separatorBefore: true,
+              },
+              groupId === null
+                ? {
+                    id: "hide-header",
+                    label: "Remove header",
+                    detail: "Ungrouped threads sit above the groups",
+                    separatorBefore: true,
+                  }
+                : {
+                    id: "delete",
+                    label: "Delete group",
+                    detail: "Its threads keep their other group memberships.",
+                    icon: "trash",
+                    destructive: true,
+                    separatorBefore: true,
+                  },
             ],
             position,
           ),
@@ -2283,39 +2236,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const environmentId = record.homeProject.environmentId;
           const groupId = record.id;
           const choice = clicked.value;
-          if (choice === "open-initiative") {
-            await router.navigate({
-              to: "/initiatives/$groupId",
-              params: { groupId },
-              search: { initiativeEnvironment: environmentId },
-            });
-            return;
-          }
-          if (choice === "convert-to-group") {
-            void serverGroups.send(environmentId, [
-              { type: "group.set-kind", groupId, kind: "group" },
-            ]);
-            return;
-          }
-
           if (choice === "initiative") {
             void serverGroups.send(environmentId, [
               { type: "group.set-kind", groupId, kind: "initiative" },
             ]);
-            return;
-          }
-          const status = choice.slice("status:".length);
-          if (
-            choice.startsWith("status:") &&
-            (status === "active" || status === "paused" || status === "done")
-          ) {
-            void serverGroups.send(environmentId, [{ type: "group.set-status", groupId, status }]);
-            return;
-          }
-          if (choice.startsWith("lead:")) {
-            const threadId =
-              ownThreads.find((thread) => `lead:${thread.id}` === choice)?.id ?? null;
-            void serverGroups.send(environmentId, [{ type: "group.set-lead", groupId, threadId }]);
             return;
           }
           if (choice.startsWith("nest:")) {
@@ -4404,7 +4328,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 .filter((server) => environmentScope.has(server.environmentId))
                                 .map((server) => server.label)
                                 .join(", ")}`
-                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${REMOTE_SUBAGENT_FILTER_SUFFIX[remoteSubagentFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}`}
+                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${REMOTE_SUBAGENT_FILTER_SUFFIX[remoteSubagentFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}${initiativeFilter === null ? "" : `; initiative: ${initiativeFilter.name}`}`}
                       />
                     }
                   >
@@ -4433,7 +4357,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {automationFilter === "show" &&
                     remoteSubagentFilter === "hide" &&
                     environmentScope === null &&
-                    labelFilter === null ? null : (
+                    labelFilter === null &&
+                    initiativeFilter === null ? null : (
                       <span
                         aria-hidden
                         className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-primary"
@@ -4655,6 +4580,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <CheckboxMark checked={labelFilter === label} />
                               <ThreadLabelDot label={label} />
                               <span className="min-w-0 wrap-anywhere">{label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {filterableInitiatives.length === 0 ? null : (
+                      <div role="group" aria-label="Initiatives" className="border-t px-1 py-1">
+                        <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
+                          <span className="text-xs text-muted-foreground">Initiatives</span>
+                          {initiativeFilter === null ? null : (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => setInitiativeFilter(null)}
+                            >
+                              Clear initiative filter
+                            </Button>
+                          )}
+                        </div>
+                        <div className="max-h-32 overflow-y-auto">
+                          {filterableInitiatives.map((initiative) => (
+                            <button
+                              key={initiative.id}
+                              type="button"
+                              aria-pressed={initiativeFilter === initiative}
+                              onClick={() => toggleInitiativeFilter(initiative.id)}
+                              className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <CheckboxMark checked={initiativeFilter === initiative} />
+                              <TargetIcon aria-hidden className="size-3.5 shrink-0" />
+                              <span className="min-w-0 wrap-anywhere">{initiative.name}</span>
                             </button>
                           ))}
                         </div>
@@ -5074,24 +5030,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   >
                     {(() => {
                       const renderedThreads = new Set<string>();
-                      function renderGoals(group: Group | undefined, key: string) {
-                        if (!initiativesEnabled || group?.kind !== "initiative") return [];
-                        return (initiativeViews.get(group.id)?.goals ?? []).flatMap(
-                          ({ goal, links, status }) =>
-                            status.kind === "done" || status.kind === "dropped"
-                              ? []
-                              : [
-                                  <SidebarGoalRow
-                                    key={`${key}:${goal.id}`}
-                                    name={goal.name}
-                                    status={status.kind}
-                                    count={
-                                      links.filter((link) => link.relation === "member").length
-                                    }
-                                  />,
-                                ],
-                        );
-                      }
                       const renderThreadRow = (
                         thread: EnvironmentThreadShell,
                         section: SidebarSection,
@@ -5242,6 +5180,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnpin={attemptUnpin}
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
+                            onInitiativeFilter={toggleInitiativeFilter}
                           />
                         );
                       };
@@ -5300,20 +5239,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   {...(record?.parentId
                                     ? { navigationParent: sidebarThreadGroupRowId(record.parentId) }
                                     : {})}
-                                  {...(initiativesEnabled && record?.kind === "initiative"
-                                    ? {
-                                        initiative: record,
-                                        initiativeNeedsUser:
-                                          initiativeViews.get(record.id)?.needsUser ?? false,
-                                        initiativeMembers:
-                                          initiativeViews.get(record.id)?.members ?? EMPTY_THREADS,
-                                      }
-                                    : {})}
-                                  initiativeStatus={
-                                    initiativesEnabled && record?.kind === "initiative"
-                                      ? record.status
-                                      : null
-                                  }
                                   collapsed={group.collapsed}
                                   renaming={
                                     renamingGroupId !== null &&
@@ -5337,7 +5262,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 </li>,
                               );
                             }
-                            if (!group.collapsed) items.push(...renderGoals(record, groupKey));
                             for (const thread of group.threads) {
                               items.push(
                                 renderThreadRow(
@@ -5456,25 +5380,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   nested={group.parentId !== null}
                                   navigationRowId={groupRow}
                                   navigationParent={parentRow}
-                                  spanningProjects={
-                                    initiativesEnabled && group.kind === "initiative"
-                                      ? (projectsByGroup.get(group.id)?.size ?? 1) - 1
-                                      : 0
-                                  }
-                                  {...(initiativesEnabled && group.kind === "initiative"
-                                    ? {
-                                        initiative: group,
-                                        initiativeNeedsUser:
-                                          initiativeViews.get(group.id)?.needsUser ?? false,
-                                        initiativeMembers:
-                                          initiativeViews.get(group.id)?.members ?? EMPTY_THREADS,
-                                      }
-                                    : {})}
-                                  initiativeStatus={
-                                    initiativesEnabled && group.kind === "initiative"
-                                      ? group.status
-                                      : null
-                                  }
                                 />,
                               );
                               if (!collapsed) {
@@ -5489,7 +5394,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     ),
                                   );
                                 }
-                                items.push(...renderGoals(group, key));
                               }
                               items.push(
                                 <SidebarThreadGroupEnd key={`${key}:end`} groupId={group.id} />,

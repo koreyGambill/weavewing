@@ -5,6 +5,7 @@ import type {
   GroupProjection,
   ScopedThreadRef,
 } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -62,6 +63,40 @@ export function goalStatus(
   return { kind: "all finished" as const, count: 0 };
 }
 
+/** When a goal's notes were last updated or confirmed, or its creation before either. */
+export function goalTouchedAt(goal: Pick<Group, "confirmed" | "notesEditedAt" | "createdAt">) {
+  const times = [goal.confirmed?.at, goal.notesEditedAt].filter((time) => time != null);
+  return times.toSorted((a, b) => Date.parse(b) - Date.parse(a))[0] ?? goal.createdAt;
+}
+
+// Read as a string so statuses newer than this client's contract still render.
+const GOAL_STATUS_ORDER: ReadonlyArray<string | null> = [
+  "needs_you",
+  "active",
+  null,
+  "paused",
+  "done",
+  "dropped",
+];
+
+/** A goal's recorded status in words; null when it has none. */
+export function goalStatusLabel(status: string | null) {
+  return status === null ? null : status.replaceAll("_", " ");
+}
+
+/** Goals counted by recorded status, most pressing first; goals without one count as open. */
+export function goalStatusCounts(goals: ReadonlyArray<{ readonly status: string | null }>) {
+  const counts = new Map<string | null, number>();
+  for (const { status } of goals) counts.set(status, (counts.get(status) ?? 0) + 1);
+  const rank = (status: string | null) => {
+    const index = GOAL_STATUS_ORDER.indexOf(status);
+    return index === -1 ? GOAL_STATUS_ORDER.length : index;
+  };
+  return [...counts]
+    .toSorted(([a], [b]) => rank(a) - rank(b))
+    .map(([status, count]) => ({ status, count, label: goalStatusLabel(status) ?? "open" }));
+}
+
 /** A goal unconfirmed this long is stale once its initiative has had activity since. */
 export const GOAL_CONFIRMATION_LIMIT_MS = 24 * 60 * 60 * 1000;
 
@@ -78,18 +113,6 @@ export function goalStale(
   if (goal.status === "done" || goal.status === "dropped" || activityAt === null) return false;
   const checked = Date.parse(goalCheckedAt(goal));
   return now - checked > GOAL_CONFIRMATION_LIMIT_MS && Date.parse(activityAt) > checked;
-}
-
-export function mostPressing<
-  T extends { goal: Pick<Group, "updatedAt">; status: ReturnType<typeof goalStatus> },
->(rows: readonly T[]) {
-  const rank = (row: T) =>
-    row.status.kind === "on you" ? 0 : row.status.kind === "blocked" ? 1 : 2;
-  return rows
-    .filter(({ status }) => status.kind !== "done" && status.kind !== "dropped")
-    .toSorted(
-      (a, b) => rank(a) - rank(b) || Date.parse(b.goal.updatedAt) - Date.parse(a.goal.updatedAt),
-    )[0];
 }
 
 /** Every thread linked to one of the initiative's goals, for loading their data. */
@@ -149,3 +172,39 @@ export function initiativeGoals<
 }
 
 export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];
+
+const initiativesByThreadCache = new WeakMap<
+  GroupProjection,
+  ReadonlyMap<string, readonly Group[]>
+>();
+
+/** Open initiatives each thread leads or is a member of, keyed by `scopedThreadKey`. */
+export function initiativesByThread(
+  projection: GroupProjection,
+): ReadonlyMap<string, readonly Group[]> {
+  const cached = initiativesByThreadCache.get(projection);
+  if (cached) return cached;
+  const result = new Map<string, Group[]>();
+  const initiatives = new Map(
+    projection.groups
+      .filter((group) => group.kind === "initiative" && group.status !== "done")
+      .toSorted((a, b) => a.order - b.order)
+      .map((group, rank) => [group.id, { group, rank }]),
+  );
+  const add = (ref: ScopedThreadRef, group: Group) => {
+    const key = scopedThreadKey(ref);
+    const list = result.get(key) ?? [];
+    if (!list.includes(group)) list.push(group);
+    result.set(key, list);
+  };
+  for (const { group } of initiatives.values()) if (group.leadThread) add(group.leadThread, group);
+  for (const link of projection.memberships) {
+    const initiative = initiatives.get(link.groupId);
+    if (initiative && link.relation === "member") add(link.thread, initiative.group);
+  }
+  for (const list of result.values()) {
+    list.sort((a, b) => (initiatives.get(a.id)?.rank ?? 0) - (initiatives.get(b.id)?.rank ?? 0));
+  }
+  initiativesByThreadCache.set(projection, result);
+  return result;
+}

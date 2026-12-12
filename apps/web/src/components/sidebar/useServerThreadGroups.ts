@@ -52,9 +52,20 @@ export function isSidebarGroupVisible(
   return group.kind !== "goal" && (!initiativesEnabled || group.status !== "done");
 }
 
+/** With initiatives on, an initiative is a chip on its threads' rows, not a section of the list. */
+export function isSidebarGroupSection(
+  group: Pick<Group, "kind" | "status">,
+  initiativesEnabled: boolean,
+) {
+  return (
+    isSidebarGroupVisible(group, initiativesEnabled) &&
+    (!initiativesEnabled || group.kind !== "initiative")
+  );
+}
+
 export function visibleSidebarGroupTree(records: readonly Group[], initiativesEnabled: boolean) {
   const visible = records
-    .filter((group) => isSidebarGroupVisible(group, initiativesEnabled))
+    .filter((group) => isSidebarGroupSection(group, initiativesEnabled))
     .toSorted((left, right) => left.order - right.order);
   const ids = new Set(visible.map((group) => group.id));
   const children = new Map<Group["parentId"], Group[]>();

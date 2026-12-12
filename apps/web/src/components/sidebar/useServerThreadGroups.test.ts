@@ -42,19 +42,26 @@ function group(id: number, overrides: Partial<Group> = {}): Group {
   };
 }
 
-it("promotes visible children of a done initiative and preserves deeper descendants", () => {
+it("sections only plain groups when initiatives are on, promoting an initiative's children", () => {
   const done = group(1, { kind: "initiative", status: "done" });
   const child = group(2, { parentId: done.id });
   const grandchild = group(3, { parentId: child.id });
   const descendant = group(4, { parentId: grandchild.id });
   const goal = group(5, { kind: "goal", parentId: done.id });
-  const records = [grandchild, done, descendant, goal, child];
+  const active = group(6, { kind: "initiative", status: "active", order: 1 });
+  const records = [grandchild, done, descendant, goal, child, active];
   expect(visibleSidebarGroupTree(records, true)).toEqual([
     { ...child, parentId: null },
     grandchild,
     descendant,
   ]);
-  expect(visibleSidebarGroupTree(records, false)).toEqual([done, child, grandchild, descendant]);
+  expect(visibleSidebarGroupTree(records, false)).toEqual([
+    done,
+    child,
+    grandchild,
+    descendant,
+    active,
+  ]);
   expect(isSidebarGroupVisible(done, true)).toBe(false);
   expect(isSidebarGroupVisible(done, false)).toBe(true);
 });

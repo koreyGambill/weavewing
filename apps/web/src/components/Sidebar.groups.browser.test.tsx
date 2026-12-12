@@ -1,4 +1,3 @@
-import * as DateTime from "effect/DateTime";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { flushSync } from "react-dom";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
@@ -6,8 +5,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
   GroupId,
-  ProjectId,
-  RuntimeRequestId,
   GroupMembershipId,
   IsoDateTime,
   type GroupProjection,
@@ -59,12 +56,19 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 async function mountGroupsFixture(
   stack: AsyncDisposableStack,
   options: {
-    spanProjects?: boolean;
     leadInitiative?: boolean;
     emptyInitiative?: boolean;
+    /** Puts the grouped thread in two more initiatives. */
+    moreInitiatives?: boolean;
+    /** Starts with Also here done. */
+    doneInitiative?: boolean;
+    /** Shows initiatives as plain groups. */
+    initiativesOff?: boolean;
   } = {},
 ) {
-  const { spanProjects, leadInitiative, emptyInitiative } = options;
+  const { leadInitiative, emptyInitiative, moreInitiatives } = options;
+  const betaId = GroupId.make(randomUUID());
+  const gammaId = GroupId.make(randomUUID());
   function resetTools() {
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useToolSidebarStore.persist.clearStorage();
@@ -75,19 +79,7 @@ async function mountGroupsFixture(
   stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1440, 900);
   const grouped = threadWithHistory("grouped", 1);
-  const otherProject = ProjectId.make("another-project");
-  const pendingShell = {
-    branch: "main",
-    pendingRuntimeRequest: {
-      id: RuntimeRequestId.make("question"),
-      kind: "user_input" as const,
-      createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-    },
-  };
-  const loose = {
-    ...threadWithHistory("loose", 1),
-    ...(spanProjects ? { projectId: otherProject, shell: pendingShell } : {}),
-  };
+  const loose = threadWithHistory("loose", 1);
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const goalId = GroupId.make("86b733ac-ece5-4565-9c7c-bf1ca5b6fdce");
   const secondGroupId = GroupId.make("02c97ad2-d496-4c28-9929-a4129344dd46");
@@ -127,10 +119,21 @@ async function mountGroupsFixture(
         {
           ...group(secondGroupId, "Also here"),
           kind: "initiative",
-          status: "active",
+          status: options.doneInitiative ? "done" : "active",
           statusChangedAt: now,
           leadThread: leadInitiative ? scopeThreadRef(ENVIRONMENT_ID, grouped.id) : null,
         },
+        ...(moreInitiatives
+          ? [
+              { ...group(betaId, "Beta"), kind: "initiative" as const, status: "active" as const },
+              {
+                ...group(gammaId, "Gamma"),
+                kind: "initiative" as const,
+                status: "active" as const,
+                order: 2,
+              },
+            ]
+          : []),
         ...(emptyInitiative
           ? [
               {
@@ -157,8 +160,8 @@ async function mountGroupsFixture(
       memberships: [
         membership(id, grouped, 0),
         membership(secondGroupId, grouped, 0),
-        ...(spanProjects
-          ? [membership(secondGroupId, loose, 1), membership(goalId, loose, 0)]
+        ...(moreInitiatives
+          ? [membership(betaId, grouped, 0), membership(gammaId, grouped, 0)]
           : []),
       ],
     };
@@ -169,7 +172,6 @@ async function mountGroupsFixture(
   stack.use(
     installFakeEnvironment([grouped, loose], {
       acceptCommands: true,
-      ...(spanProjects ? { extraProjects: [{ id: otherProject, title: "Another project" }] } : {}),
       scopes,
       groups: {
         snapshot,
@@ -226,6 +228,7 @@ async function mountGroupsFixture(
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    ...(options.initiativesOff ? { initiativesEnabled: false } : {}),
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const keyOf = (thread: typeof grouped) =>
@@ -248,6 +251,7 @@ async function mountGroupsFixture(
     localStorage.removeItem(storageKey);
     localStorage.removeItem(`weave:sidebar:groups-import:v1:${ENVIRONMENT_ID}`);
     localStorage.removeItem("weave:sidebar:group-presentation:v1");
+    localStorage.removeItem("weave:sidebar:initiative-filter");
     if (savedClientSettings === null) localStorage.removeItem(clientSettingsKey);
     else localStorage.setItem(clientSettingsKey, savedClientSettings);
     if (savedGroupBy === null) localStorage.removeItem(groupByKey);
@@ -298,10 +302,13 @@ it("moves grouped threads between groups and onto Pinned", async () => {
     getSnapshot,
     otherHeader,
     secondGroupId,
-  } = await mountGroupsFixture(stack);
+  } = await mountGroupsFixture(stack, { initiativesOff: true });
   const row = (thread: typeof grouped) =>
     document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(thread))}"]`);
-  const header = page.getByRole("button", { name: /^Demo(?! group actions)/ });
+  const header = page
+    .getByTestId("sidebar-thread-group")
+    .filter({ hasText: "Demo" })
+    .getByRole("button", { name: /^Demo(?! group actions)/ });
   await expect.element(header).toBeVisible();
   expect(imported).toHaveBeenCalledTimes(1);
   await expect.element(otherHeader).toBeVisible();
@@ -408,9 +415,9 @@ async function createAirfieldInitiative() {
   await palette.getByRole("option", { name: "New initiative", exact: true }).click();
   await page.getByRole("textbox", { name: "Initiative name" }).fill("Airfield");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  const airfield = page.getByTestId("sidebar-thread-group").filter({ hasText: "Airfield" });
-  await expect.element(airfield).toBeVisible();
-  return airfield;
+  await expect
+    .element(page.getByRole("textbox", { name: "Initiative name" }))
+    .not.toBeInTheDocument();
 }
 
 it("creates an initiative from the palette", async () => {
@@ -427,10 +434,10 @@ it("creates an initiative from the palette", async () => {
   ]);
 });
 
-it("opens an initiative from the palette and links its sidebar group to it", async () => {
+it("opens an initiative from the palette", async () => {
   await using stack = new AsyncDisposableStack();
   const { router } = await mountGroupsFixture(stack);
-  const airfield = await createAirfieldInitiative();
+  await createAirfieldInitiative();
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("Initiatives");
@@ -438,30 +445,21 @@ it("opens an initiative from the palette and links its sidebar group to it", asy
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
   await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/initiatives\//));
   expect(router.state.location.search).toMatchObject({ initiativeEnvironment: ENVIRONMENT_ID });
-  await expect
-    .element(airfield.getByRole("link", { name: "Open initiative Airfield" }))
-    .toHaveAttribute("href", expect.stringContaining(`?initiativeEnvironment=${ENVIRONMENT_ID}`));
 });
 
-it("marks an initiative done from its group actions and reopens it from the palette", async () => {
+it("reopens a done initiative from the palette and shows it on its threads again", async () => {
   await using stack = new AsyncDisposableStack();
-  const { mutations } = await mountGroupsFixture(stack);
-  const airfield = await createAirfieldInitiative();
-  await openGroupActions("Airfield");
-  await expect
-    .element(page.getByRole("menuitem", { name: "Open initiative", exact: true }))
-    .toBeVisible();
-  await page.getByRole("menuitem", { name: "Initiative status", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Done", exact: true }).click();
-  await expect.element(airfield).not.toBeInTheDocument();
-
+  const { mutations } = await mountGroupsFixture(stack, { doneInitiative: true });
+  const chip = page.getByRole("button", { name: "Show only initiative Also here" });
+  await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
+  await expect.element(chip).not.toBeInTheDocument();
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("Done initiatives");
   await palette.getByRole("option", { name: "Done initiatives", exact: true }).click();
-  await palette.getByRole("option", { name: "Reopen Airfield", exact: true }).click();
-  await expect.element(airfield).toBeVisible();
-  expect(mutations).toHaveBeenCalledTimes(3);
+  await palette.getByRole("option", { name: "Reopen Also here", exact: true }).click();
+  await expect.element(chip).toBeVisible();
+  expect(mutations).toHaveBeenCalledTimes(1);
 });
 
 it("marks the current initiative done and reopens it from the palette", async () => {
@@ -544,11 +542,9 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await using stack = new AsyncDisposableStack();
   const { grouped, imported, mutations, otherHeader, router, scopes, secondGroupId } =
     await mountGroupsFixture(stack, { leadInitiative: true });
-  const sidebarGoal = page.getByTestId("sidebar-goal").filter({ hasText: "Finish rollout" });
-  await expect.element(sidebarGoal).toBeVisible();
-  await expect.element(page.getByText("Closed rollout")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Dropped rollout")).not.toBeInTheDocument();
-  await expect.element(otherHeader.getByLabelText("Initiative active")).toBeInTheDocument();
+  const rowChip = page.getByRole("button", { name: "Show only initiative Also here" });
+  await expect.element(rowChip).toBeVisible();
+  await expect.element(otherHeader).not.toBeInTheDocument();
   await act(() => {
     const { dispatch } = useToolSidebarStore.getState();
     dispatch({ type: "show", view: "thread-record" });
@@ -624,9 +620,9 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(page.getByRole("menuitem", { name: "Also here" })).toBeVisible();
 
   await userEvent.keyboard("{Escape}");
-  const expand = page.getByRole("button", { name: "Expand goals" });
-  await expand.click();
-  await expect.element(page.getByRole("button", { name: "Collapse goals" })).toBeVisible();
+  const goals = page.getByRole("button", { name: "Goals 1 open 1 done 1 dropped", exact: true });
+  await goals.click();
+  await expect.element(goals).toHaveAttribute("aria-expanded", "true");
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
 
   await act(() => router.navigate({ to: "/settings/labs" }));
@@ -645,14 +641,14 @@ it("opens the initiative chip over the tools panel and respects the setting and 
     }),
   );
   await expect.element(chip).not.toBeInTheDocument();
-  await expect.element(otherHeader.getByLabelText("Initiative active")).not.toBeInTheDocument();
+  await expect.element(rowChip).not.toBeInTheDocument();
+  await expect.element(otherHeader).toBeVisible();
   const groupChip = page.getByRole("button", { name: "Demo +1", exact: true });
   await expect.element(groupChip).toBeVisible();
   await groupChip.click();
   await expect
     .element(page.getByRole("menuitem", { name: "Also here" }))
     .not.toHaveAttribute("href");
-  await expect.element(sidebarGoal).not.toBeInTheDocument();
   expect(imported).toHaveBeenCalledTimes(1);
   await expect
     .element(page.getByRole("link", { name: "Open initiative Also here" }))
@@ -676,50 +672,45 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   expect(mutations).not.toHaveBeenCalled();
 });
 
-it("shows the same initiative attention and goal status in each project", async () => {
+it("draws a thread in three initiatives once, with chips that filter the list", async () => {
   await using stack = new AsyncDisposableStack();
-  await mountGroupsFixture(stack, { spanProjects: true });
-  await page.getByRole("button", { name: /^View:/ }).click();
-  await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
-  const initiativeRows = page.getByTestId("sidebar-thread-group").filter({ hasText: "Also here" });
-  await vi.waitFor(() => expect(initiativeRows.elements()).toHaveLength(2));
-  for (const row of initiativeRows.elements()) expect(row.textContent).toContain("needs you");
-  const goals = page.getByTestId("sidebar-goal").filter({ hasText: "Finish rollout" });
-  expect(goals.elements()).toHaveLength(2);
-  for (const goal of goals.elements()) expect(goal.textContent).toContain("on you");
-});
+  const { grouped, keyOf } = await mountGroupsFixture(stack, {
+    moreInitiatives: true,
+    emptyInitiative: true,
+  });
+  const alsoHere = page.getByRole("button", { name: "Show only initiative Also here" });
+  const beta = page.getByRole("button", { name: "Show only initiative Beta" });
+  await expect.element(alsoHere).toBeVisible();
+  await expect.element(beta).toBeVisible();
+  const row = page.elementLocator(
+    document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`)!,
+  );
+  await expect.element(row.getByText("+1", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Show only initiative Gamma" }))
+    .not.toBeInTheDocument();
+  expect(
+    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`),
+  ).toHaveLength(1);
+  expect(page.getByTestId("sidebar-thread-group").filter({ hasText: "Also here" }).query()).toBe(
+    null,
+  );
+  expect(page.getByText("Empty initiative").query()).toBeNull();
 
-it("gives initiative and goal names room in a narrow sidebar", async () => {
-  await using stack = new AsyncDisposableStack();
-  await mountGroupsFixture(stack, { spanProjects: true });
-  await page.getByRole("button", { name: /^View:/ }).click();
-  await page.getByRole("menuitemradio", { name: "Project", exact: true }).click();
-  const wrapper = document.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
-  const old = wrapper.style.getPropertyValue("--sidebar-width");
-  stack.defer(() => wrapper.style.setProperty("--sidebar-width", old));
-  wrapper.style.setProperty("--sidebar-width", "10rem");
-
-  const initiative = page
-    .getByTestId("sidebar-thread-group")
-    .filter({ hasText: "Also here" })
-    .first();
-  await expect.element(initiative).toBeVisible();
-  await expect.element(initiative.getByText("+1", { exact: true })).not.toBeVisible();
-  const goal = page.getByText("Finish rollout", { exact: true }).first();
-  await expect.element(goal).toBeVisible();
-  expect(getComputedStyle(goal.element()).whiteSpace).toBe("nowrap");
-  expect(goal.element().getBoundingClientRect().width).toBeGreaterThan(60);
-});
-
-it("converts an initiative without goals back to a plain group", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { mutations } = await mountGroupsFixture(stack, { emptyInitiative: true });
-  const row = page.getByTestId("sidebar-thread-group").filter({ hasText: "Empty initiative" });
-  const open = row.getByRole("link", { name: "Open initiative Empty initiative" });
-  await expect.element(open).toBeInTheDocument();
-  await openGroupActions("Empty initiative");
-  await page.getByRole("menuitem", { name: "Convert to group", exact: true }).click();
-  await expect.element(open).not.toBeInTheDocument();
-  await expect.element(row).toBeVisible();
-  expect(mutations).toHaveBeenCalledOnce();
+  const loose = page.getByRole("button", { name: /^Thread loose/ });
+  await expect.element(loose).toBeVisible();
+  // A pointer press would meet the shift guard while rows settle; the click alone is the chip's.
+  await act(() => (beta.element() as HTMLElement).click());
+  const filter = page.getByLabelText(/; initiative: Beta$/);
+  await expect.element(filter).toBeInTheDocument();
+  await expect.element(loose).not.toBeInTheDocument();
+  await expect.element(beta).toBeVisible();
+  await filter.click();
+  const initiatives = page.getByRole("group", { name: "Initiatives" });
+  await expect
+    .element(initiatives.getByRole("button", { name: "Beta", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await initiatives.getByRole("button", { name: "Clear initiative filter" }).click();
+  await expect.element(loose).toBeVisible();
+  await expect.element(filter).not.toBeInTheDocument();
 });

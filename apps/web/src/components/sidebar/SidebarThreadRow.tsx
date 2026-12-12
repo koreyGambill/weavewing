@@ -151,6 +151,7 @@ import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAutomationMarker } from "./SidebarAutomationMarker";
+import { ThreadInitiativeChips, useThreadInitiatives } from "./ThreadInitiativeChips";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 
@@ -262,9 +263,16 @@ function SidebarProviderStack(props: {
   );
 }
 
-function ThreadLabelChips({ labels }: { readonly labels: readonly string[] }) {
+function ThreadLabelChips({
+  labels,
+  children,
+}: {
+  readonly labels: readonly string[];
+  readonly children?: ReactNode;
+}) {
   return (
     <span className="mt-1 flex min-w-0 flex-wrap gap-1">
+      {children}
       {labels.map((label) => (
         <span key={label} className="min-w-0 max-w-full">
           <Badge size="sm" variant="label" style={threadLabelStyle(label)}>
@@ -722,6 +730,7 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  onInitiativeFilter?: ((groupId: string) => void) | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -820,6 +829,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const rowVisibility = useClientSettings((settings) => settings.sidebarRowItems);
   const smallText = useClientSettings((settings) => settings.sidebarThreadSmallText);
   const hideLabels = useClientSettings((settings) => settings.sidebarThreadHideLabels);
+  const initiatives = useThreadInitiatives(thread);
   const wrapTitle = useClientSettings((settings) => settings.sidebarThreadTitleWrap);
   const titleFit = wrapTitle
     ? cn("whitespace-normal break-words", variant !== "card" && "leading-6")
@@ -1532,8 +1542,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </div>
     );
 
+  const labels = hideLabels ? [] : (thread.tags ?? []);
   const labelsLine =
-    !hideLabels && thread.tags?.length ? <ThreadLabelChips labels={thread.tags} /> : null;
+    labels.length > 0 || initiatives?.length ? (
+      <ThreadLabelChips labels={labels}>
+        {initiatives?.length ? (
+          <ThreadInitiativeChips initiatives={initiatives} onFilter={props.onInitiativeFilter} />
+        ) : null}
+      </ThreadLabelChips>
+    ) : null;
 
   // One cap for every row, so a narrow sidebar flattens deep forks evenly instead of leaving
   // any row too narrow for its title minimum, PR icon and markers.
