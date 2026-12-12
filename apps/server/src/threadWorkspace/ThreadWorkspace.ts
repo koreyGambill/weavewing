@@ -15,9 +15,11 @@ import {
   THREAD_QUESTIONS_ARTIFACT_ID,
   threadQuestionAnswerable,
   threadQuestionTitle,
+  DESIGN_ASK_MAX_OPTIONS,
   DESIGN_ASK_MAX_TILE_OPTIONS,
   DESIGN_GRID_MAX_DRAWING_LENGTH,
   DESIGN_GRID_MAX_DRAWINGS_LENGTH,
+  DESIGN_GRID_MAX_TEMPLATE_LENGTH,
   DESIGN_GRID_TEMPLATE_SLOT,
   designGridSvg,
   questionWaitingItems,
@@ -367,6 +369,10 @@ export function designChoiceProblem(choice: {
       ? `"${title}" has ${choice.options.length} options; a question that is not a grid takes at most ${DESIGN_ASK_MAX_TILE_OPTIONS}. Set grid for one pick among many small items, or ask separate decisions as separate questions.`
       : null;
   }
+  if (choice.options.length > DESIGN_ASK_MAX_OPTIONS)
+    return `"${title}" has ${choice.options.length} options; a grid question takes at most ${DESIGN_ASK_MAX_OPTIONS}.`;
+  if (choice.template !== undefined && choice.template.length > DESIGN_GRID_MAX_TEMPLATE_LENGTH)
+    return `The template of "${title}" is over ${DESIGN_GRID_MAX_TEMPLATE_LENGTH} characters.`;
   if (choice.template !== undefined && !choice.template.includes(DESIGN_GRID_TEMPLATE_SLOT))
     return `The template of "${title}" must contain ${DESIGN_GRID_TEMPLATE_SLOT}.`;
   let total = 0;

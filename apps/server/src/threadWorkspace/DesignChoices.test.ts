@@ -212,6 +212,36 @@ it.effect.each([
     message: "must be an <svg>",
   },
   {
+    refused: "more than 200 options in a grid",
+    grid: true,
+    template: svgTemplate,
+    options: icons(201),
+    message: "takes at most 200",
+  },
+  {
+    refused: "a grid option without a mock",
+    grid: true,
+    template: svgTemplate,
+    options: [icons(1)[0]!, { id: "blank", title: "Blank" }],
+    message: "needs a mock",
+  },
+  {
+    refused: "a grid template over its size limit",
+    grid: true,
+    template: `<svg viewBox="0 0 24 24">${" ".repeat(4_000)}{{mock}}</svg>`,
+    options: icons(2),
+    message: "is over 4000 characters",
+  },
+  {
+    refused: "a grid mock over its size limit",
+    grid: true,
+    options: [
+      { id: "big", title: "Big", mock: `<svg>${"x".repeat(2_000)}</svg>` },
+      { id: "small", title: "Small", mock: "<svg></svg>" },
+    ],
+    message: "is over 2000 characters",
+  },
+  {
     refused: "grid mocks over their total size",
     grid: true,
     options: Array.from({ length: 60 }, (_, index) => ({
@@ -237,11 +267,12 @@ it.effect("keeps a grid question's drawings on the question and publishes no pag
   return Effect.gen(function* () {
     const designChoices = yield* DesignChoices.DesignChoices;
     const options = icons(30);
-    yield* designChoices.ask({
+    const result = yield* designChoices.ask({
       threadId,
       localImages: false,
       choices: [{ prompt: "Which icon?", grid: true, template: svgTemplate, options }],
     });
+    expect(result.mockAttachmentIds).toEqual([]);
     expect(h.stored).toEqual([]);
     expect(h.writes[0]?.choices[0]).toEqual({
       prompt: "Which icon?",

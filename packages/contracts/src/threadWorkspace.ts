@@ -416,11 +416,11 @@ export const ThreadQuestionAskInput = Schema.Struct({
 export type ThreadQuestionAskInput = typeof ThreadQuestionAskInput.Type;
 const DESIGN_ASK_MAX_CHOICES = 8;
 /** The technical ceiling on one question's options; a question that is not a grid takes six. */
-const DESIGN_ASK_MAX_OPTIONS = 200;
+export const DESIGN_ASK_MAX_OPTIONS = 200;
 export const DESIGN_ASK_MAX_TILE_OPTIONS = 6;
 /** The longest grid drawing, its template, and all of one grid question's drawings together. */
 export const DESIGN_GRID_MAX_DRAWING_LENGTH = 2_000;
-const DESIGN_GRID_MAX_TEMPLATE_LENGTH = 4_000;
+export const DESIGN_GRID_MAX_TEMPLATE_LENGTH = 4_000;
 export const DESIGN_GRID_MAX_DRAWINGS_LENGTH = 100_000;
 /** Where a grid option's mock goes in its question's template. */
 export const DESIGN_GRID_TEMPLATE_SLOT = "{{mock}}";
