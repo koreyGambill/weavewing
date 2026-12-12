@@ -1473,12 +1473,26 @@ export const layer: Layer.Layer<
               );
             }),
           );
-          const modelContextWindow =
-            knownModelWindow ??
-            (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
+          const modelContextWindow = yield* Effect.cached(
+            Effect.gen(function* () {
+              if (reuseTelemetry && handoffUsage?.maxTokens != null) {
+                return knownModelWindow ?? handoffUsage.maxTokens;
+              }
+              return (
+                knownModelWindow ??
+                (yield* (
+                  session.readModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
+                    Effect.undefined
+                ))
+              );
+            }),
+          );
           const budgetProviderThread = {
             ...loadedProviderThread,
-            contextUsage: handoffUsage,
+            contextUsage:
+              handoffUsage === null || reuseTelemetry
+                ? handoffUsage
+                : { usedTokens: handoffUsage.usedTokens },
           };
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
@@ -1506,7 +1520,7 @@ export const layer: Layer.Layer<
             missedRunIds,
             budgetFor: Effect.fn("ProviderTurnStartService.budgetFor")(function* (prompt: string) {
               return handoffBudget({
-                modelContextWindow,
+                modelContextWindow: yield* modelContextWindow,
                 prompt,
                 attachments: providerMessage.attachments,
                 providerThread: budgetProviderThread,

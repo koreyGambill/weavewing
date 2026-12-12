@@ -35,6 +35,7 @@ import {
   historicalMessage,
 } from "@weave/provider-core/server/handoffBudget";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { codexHandoffWindow } from "../provider/CodexHandoffWindow.ts";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import {
   deliverContextHandoffs,
@@ -564,7 +565,7 @@ describe("handoff delivery", () => {
     },
   });
   const deliverLongThread = (input: {
-    readonly modelContextWindow: number;
+    readonly modelContextWindow?: number | undefined;
     readonly storedItems: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly carry?: OrchestrationV2ContextCarry;
     readonly reported?: Array<OrchestrationV2HandoffCarry>;
@@ -614,6 +615,35 @@ describe("handoff delivery", () => {
       yield* delivery.delivered;
       return { prepared, context: delivery.context };
     }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer))));
+
+  it.effect("carries the whole cold history when Codex's configured window fits it", () =>
+    Effect.gen(function* () {
+      const metadata = JSON.stringify({
+        models: [
+          {
+            slug: "fixture-model",
+            context_window: 200_000,
+            max_context_window: 900_000,
+            effective_context_window_percent: 92,
+          },
+        ],
+      });
+      const modelContextWindow = codexHandoffWindow(metadata, "fixture-model", 1_000_000, null);
+      assert.equal(modelContextWindow, 828_000);
+      assert.equal(codexHandoffWindow(metadata, "fixture-model", null, null), 184_000);
+      assert.equal(codexHandoffWindow(metadata, "fixture-model", 100_000, 80_000), 80_000);
+      assert.isUndefined(codexHandoffWindow(metadata, "unknown-model", 1_000_000, null));
+
+      const reported: OrchestrationV2HandoffCarry[] = [];
+      yield* deliverLongThread({
+        modelContextWindow,
+        storedItems: longThread,
+        carry: { mode: "whole" },
+        reported,
+      });
+      assert.equal(reported[0]?.omittedItems, 0);
+    }),
+  );
 
   it.effect("delivers a long thread whole, in order, when the target window holds it", () =>
     Effect.gen(function* () {

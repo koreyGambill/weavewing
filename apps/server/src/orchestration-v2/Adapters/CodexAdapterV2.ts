@@ -123,6 +123,7 @@ import {
   contextRewindTurnModelText,
   isContextRewindContinuation,
 } from "../contextRewind.ts";
+import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -133,6 +134,7 @@ import {
 import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withEnvironmentCodexHome,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
   boundProviderEventForLogging,
@@ -2137,6 +2139,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -8604,6 +8607,46 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           providerSession: session,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           canReuseContextUsage: canReuseCodexContextUsage,
+          readModelContextWindow: Effect.fn("CodexAdapterV2.readModelContextWindow")(
+            function* (selection, cwd) {
+              const config = yield* client.request("config/read", {
+                ...(cwd === null ? {} : { cwd }),
+                includeLayers: false,
+              });
+              const catalogPath = config.config.model_catalog_json;
+              const settings = withEnvironmentCodexHome(
+                resolvedRuntime?.config ?? adapterOptions.settings,
+                resolvedRuntime?.environment ?? adapterOptions.environment,
+              );
+              const home = yield* resolveCodexHomeLayout(settings);
+              const codexHome = home.effectiveHomePath ?? home.sharedHomePath;
+              const customCatalog = typeof catalogPath === "string" && path.isAbsolute(catalogPath);
+              if (
+                !customCatalog &&
+                (catalogPath != null ||
+                  (config.config.model_provider != null &&
+                    config.config.model_provider !== "openai" &&
+                    config.config.model_provider !== "openai_token_sharing"))
+              ) {
+                return undefined;
+              }
+              const text = yield* fileSystem.readFileString(
+                customCatalog ? catalogPath : path.join(codexHome, "models_cache.json"),
+              );
+              return codexHandoffWindow(
+                text,
+                selection.model,
+                config.config.model_context_window,
+                config.config.model_auto_compact_token_limit,
+              );
+            },
+            (effect) =>
+              effect.pipe(
+                Effect.provideService(Path.Path, path),
+                Effect.timeout("2 seconds"),
+                Effect.orElseSucceed(() => undefined),
+              ),
+          ),
           // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
           promptCharsLeft: (message) =>
             toCodexText(message).pipe(Effect.map((text) => 1_048_576 - text.length)),

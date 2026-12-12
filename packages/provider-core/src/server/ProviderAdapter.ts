@@ -813,6 +813,10 @@ export interface ProviderAdapterV2SessionRuntime {
     modelSelection: ModelSelection,
     cwd?: string | null,
   ) => number | undefined;
+  readonly readModelContextWindow?: (
+    modelSelection: ModelSelection,
+    cwd: string | null,
+  ) => Effect.Effect<number | undefined>;
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
   /**
    * UTF-16 code units the native protocol still accepts after this message, rendered as the
