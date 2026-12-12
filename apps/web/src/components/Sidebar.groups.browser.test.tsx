@@ -447,6 +447,16 @@ it("opens an initiative from the palette", async () => {
   expect(router.state.location.search).toMatchObject({ initiativeEnvironment: ENVIRONMENT_ID });
 });
 
+async function findVisiblePaletteOption(name: string) {
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill(name);
+  const firstResult = palette.getByRole("option").first();
+  await expect.element(firstResult).toHaveAccessibleName(name);
+  const option = palette.getByRole("option", { name, exact: true });
+  await expect.element(option).toBeInViewport();
+  return option;
+}
+
 it("reopens a done initiative from the palette and shows it on its threads again", async () => {
   await using stack = new AsyncDisposableStack();
   const { mutations } = await mountGroupsFixture(stack, { doneInitiative: true });
@@ -454,10 +464,13 @@ it("reopens a done initiative from the palette and shows it on its threads again
   await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
   await expect.element(chip).not.toBeInTheDocument();
   await act(() => openCommandPalette());
-  const palette = page.getByTestId("command-palette");
-  await palette.getByRole("combobox").fill("Done initiatives");
-  await palette.getByRole("option", { name: "Done initiatives", exact: true }).click();
-  await palette.getByRole("option", { name: "Reopen Also here", exact: true }).click();
+  const doneInitiatives = await findVisiblePaletteOption("Done initiatives");
+  await doneInitiatives.click();
+  const reopen = page
+    .getByTestId("command-palette")
+    .getByRole("option", { name: "Reopen Also here", exact: true });
+  await expect.element(reopen).toBeInViewport();
+  await reopen.click();
   await expect.element(chip).toBeVisible();
   expect(mutations).toHaveBeenCalledTimes(1);
 });
@@ -473,11 +486,11 @@ it("marks the current initiative done and reopens it from the palette", async ()
     }),
   );
   const palette = page.getByTestId("command-palette");
-  const markDone = palette.getByRole("option", { name: "Mark initiative done", exact: true });
-  const reopen = palette.getByRole("option", { name: "Reopen initiative", exact: true });
   await act(() => openCommandPalette());
-  await palette.getByRole("combobox").fill("initiative");
-  await expect.element(reopen).not.toBeInTheDocument();
+  const markDone = await findVisiblePaletteOption("Mark initiative done");
+  await expect
+    .element(palette.getByRole("option", { name: "Reopen initiative", exact: true }))
+    .not.toBeInTheDocument();
   await markDone.click();
   await expect.element(page.getByRole("button", { name: "Reopen initiative" })).toBeVisible();
   expect(mutations).toHaveBeenLastCalledWith([
@@ -485,7 +498,7 @@ it("marks the current initiative done and reopens it from the palette", async ()
   ]);
 
   await act(() => openCommandPalette());
-  await palette.getByRole("combobox").fill("initiative");
+  const reopen = await findVisiblePaletteOption("Reopen initiative");
   await expect.element(markDone).not.toBeInTheDocument();
   await reopen.click();
   await expect.element(page.getByRole("combobox", { name: "Initiative status" })).toBeVisible();
