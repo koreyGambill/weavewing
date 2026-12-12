@@ -289,6 +289,28 @@ it("fills the workspace height and allows sending from the exposed composer whil
   await expect.element(panel).toBeVisible();
 });
 
+it("keeps a floating tool above a growing composer", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("floating-draft", 1)], 1280);
+  await using _app = stack;
+  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("button", { name: "Float tool", exact: true }).click();
+  const composer = document.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
+  const originalHeight = panel.element().getBoundingClientRect().height;
+  composer.style.minHeight = "360px";
+  await vi.waitFor(() => {
+    const bounds = panel.element().getBoundingClientRect();
+    const draft = composer.getBoundingClientRect();
+    expect(bounds.left).toBeLessThan(draft.right);
+    expect(bounds.bottom).toBeLessThan(draft.top);
+    expect(bounds.height).toBeLessThan(originalHeight);
+  });
+  composer.style.removeProperty("min-height");
+  await vi.waitFor(() =>
+    expect(panel.element().getBoundingClientRect().height).toBe(originalHeight),
+  );
+});
+
 it("gives the thread list the whole left sidebar and opens thread views on the right", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("no-rail", 1)], 1280);
   await using _app = stack;
@@ -1569,14 +1591,14 @@ it("resizes a floating tool panel from its edges and corners", async () => {
       bubbles: true,
       pointerId: 2,
       clientX: afterLeft.right + 20,
-      clientY: afterLeft.bottom + 80,
+      clientY: afterLeft.bottom - 80,
     }),
   );
   cornerHandle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2 }));
 
   await vi.waitFor(() =>
     expect(Math.round(panel.element().getBoundingClientRect().height)).toBe(
-      Math.round(afterLeft.height + 80),
+      Math.round(afterLeft.height - 80),
     ),
   );
 

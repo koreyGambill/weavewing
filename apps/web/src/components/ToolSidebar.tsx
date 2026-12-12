@@ -1,3 +1,4 @@
+import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 import {
   DndContext,
   KeyboardSensor,
@@ -601,6 +602,8 @@ function SideArea({
     useNativeTitlebarHeight(),
     { minWidth: SIDE_AREA_MIN_WIDTH },
   );
+  const floatingTranslate = floatingStyle.translate;
+  const floatingWidth = floatingSize?.width ?? width;
   const insideClicks = useRef(new WeakSet<Event>());
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- An unpinned side area closes on a click outside it, which only a document listener sees.
@@ -661,7 +664,10 @@ function SideArea({
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keep marked controls clear of the docked panel without reflowing the underlying workspace
   useLayoutEffect(() => {
-    if (!panel || !wide || !open || floating || maximized || fullWidth <= 0) return;
+    if (!panel || !wide || !open) return;
+    if (floating && floatingTranslate && floatingWidth > 0)
+      return observeSideAreaComposerClearance(panel, true);
+    if (maximized || fullWidth <= 0) return;
     const workspace = panel.closest("[data-tool-sidebar-layout]");
     if (!workspace) return;
 
@@ -695,7 +701,17 @@ function SideArea({
       stopTargets();
       clear();
     };
-  }, [panel, wide, open, floating, maximized, fullWidth, clearanceTargets]);
+  }, [
+    panel,
+    wide,
+    open,
+    floating,
+    floatingTranslate,
+    floatingWidth,
+    maximized,
+    fullWidth,
+    clearanceTargets,
+  ]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {
@@ -801,7 +817,13 @@ function SideArea({
       style={{
         ...appearance.scope.style,
         width: maximized ? maximizedWidth : width,
-        ...(floating ? floatingStyle : {}),
+        ...(floating
+          ? {
+              ...floatingStyle,
+              maxHeight: "var(--floating-composer-height)",
+              transform: "translateY(var(--floating-composer-shift, 0px))",
+            }
+          : {}),
       }}
     >
       {!maximized && !floating && wide ? (
