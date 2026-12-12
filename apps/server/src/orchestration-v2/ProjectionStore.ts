@@ -3858,16 +3858,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const workStart = Math.max(boundary.ordinal, tail?.ordinal ?? 0);
       return sql`
                 ${eligible}, blocked_runs AS MATERIALIZED (
+                  -- A foldable item already proves its run is eligible. Seek blockers by type
+                  -- across the thread, including blockers outside the selected window.
                   SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
                   WHERE thread_id = ${threadId} AND run_id IS NOT NULL
                     AND ${window.deferWork ? 1 : 0} = 1
-                    -- Only a run that can fold asks whether it is blocked. A live run cannot,
-                    -- and this check would read every row it ever wrote.
-                    AND run_id IN (
-                      SELECT run_id FROM eligible
-                      WHERE ordinal >= ${workStart} AND run_id IS NOT NULL
-                        AND (run_status = 'completed' OR attempt_status = 'superseded')
-                    )
+                    AND type IN ('run_interrupt_request', 'run_interrupt_result', 'error')
                     AND (type IN ('run_interrupt_request', 'run_interrupt_result')
                       OR (type = 'error' AND status = 'failed' AND parent_item_id IS NULL))
                 ), work_segments AS (
