@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import {
   CommandId,
+  ForwardCompatibleNullable,
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
@@ -87,7 +88,7 @@ export const Group = Schema.Struct({
   order: NonNegativeInt,
   notes: GroupNotes,
   notesEditedAt: Schema.NullOr(IsoDateTime),
-  status: Schema.NullOr(GroupStatus),
+  status: ForwardCompatibleNullable(GroupStatus),
   statusChangedAt: Schema.NullOr(IsoDateTime),
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),

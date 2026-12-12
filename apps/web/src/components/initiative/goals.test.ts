@@ -61,6 +61,8 @@ describe("goal status", () => {
     expect(goalStatus(open, idle, [{ relation: "member", shell: question }]).kind).toBe("on you");
     expect(goalStatus({ status: "done" }, question, [watch]).kind).toBe("done");
     expect(goalStatus({ status: "dropped" }, question, [watch]).kind).toBe("dropped");
+    expect(goalStatus({ status: "active" }, idle, []).kind).toBe("active");
+    expect(goalStatus({ status: "needs_you" }, idle, []).kind).toBe("on you");
   });
 });
 
@@ -214,6 +216,9 @@ describe("goal staleness", () => {
     };
     expect(goalStale(confirmed, later(GOAL_CONFIRMATION_LIMIT_MS + 1), now)).toBe(false);
     expect(goalStale({ ...goal, status: "done" }, later(hour), now)).toBe(false);
+    expect(goalStale({ ...goal, status: "dropped" }, later(hour), now)).toBe(false);
+    expect(goalStale({ ...goal, status: "active" }, later(hour), now)).toBe(true);
+    expect(goalStale({ ...goal, status: "needs_you" }, later(hour), now)).toBe(true);
   });
 
   it("dates activity from the initiative's threads for each row", () => {

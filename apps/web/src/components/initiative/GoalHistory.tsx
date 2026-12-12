@@ -34,7 +34,7 @@ function describe(
     before.notes !== after.notes &&
       `${after.name} · ${label === "Goal" ? "Summary" : "Objective"} updated`,
     before.status !== after.status &&
-      `${after.name} · ${after.status ? `Marked ${after.status}` : "Reopened"}`,
+      `${after.name} · ${after.status ? `Marked ${after.status.replaceAll("_", " ")}` : "Reopened"}`,
     before.order !== after.order && `${after.name} · Order changed`,
     before.leadThread?.threadId !== after.leadThread?.threadId && `${after.name} · Lead changed`,
     before.trackerLinks.length !== after.trackerLinks.length &&

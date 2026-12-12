@@ -1734,7 +1734,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }));
       const goals = initiativeGoals(projection, group, threads, liveEnvironments);
       const needsUser =
-        goalStatus(group, lead, links).kind === "on you" ||
+        goalStatus({ status: null }, lead, links).kind === "on you" ||
         goals.some(({ status }) => status.kind === "on you");
       const members = links.flatMap(({ relation, shell }) =>
         relation === "member" && shell ? [shell] : [],

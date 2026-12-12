@@ -1,8 +1,17 @@
 import { expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { GroupDispatchInput, GroupImportInput, GroupTrackerLinkInput } from "./groups.ts";
+import {
+  Group,
+  GroupDispatchInput,
+  GroupImportInput,
+  GroupProjection,
+  GroupTrackerLinkInput,
+} from "./groups.ts";
 
 const groupId = "b7791526-2ede-42c7-b157-7bc3f92b78cf";
+const validDispatch = Schema.is(GroupDispatchInput);
+const decodeGroup = Schema.decodeUnknownSync(Group);
+const decodeProjection = Schema.decodeUnknownSync(GroupProjection);
 
 it("accepts bounded tracker links with HTTP URLs", () => {
   const link = { id: groupId, tracker: "linear", key: "EX-1", target: "ticket" };
@@ -17,7 +26,6 @@ it("accepts bounded tracker links with HTTP URLs", () => {
 });
 
 it("bounds command and import sizes", () => {
-  const validDispatch = Schema.is(GroupDispatchInput);
   const validImport = Schema.is(GroupImportInput);
   const rename = { type: "group.rename", groupId, name: "x".repeat(512) };
   expect(validDispatch({ commandId: "rename", commands: [rename] })).toBe(true);
@@ -48,6 +56,42 @@ it("bounds command and import sizes", () => {
         ...group,
         threadIds: Array(1_000).fill("thread"),
       })),
+    }),
+  ).toBe(false);
+});
+
+it("decodes legacy and current group statuses and degrades unknown statuses to null", () => {
+  const baseGroup = {
+    id: groupId,
+    name: "Goal",
+    parentId: null,
+    homeProject: { environmentId: "env-1", projectId: "project-1" },
+    kind: "goal",
+    order: 0,
+    notes: "",
+    notesEditedAt: null,
+    status: null,
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  for (const status of [null, "active", "paused", "needs_you", "done", "dropped"] as const) {
+    expect(decodeGroup({ ...baseGroup, status }).status).toBe(status);
+  }
+  expect(decodeGroup({ ...baseGroup, status: "future_status" }).status).toBeNull();
+  const projection = decodeProjection({
+    sequence: 1,
+    groups: [{ ...baseGroup, status: "future_status" }],
+    memberships: [],
+  });
+  expect(projection.groups[0]?.status).toBeNull();
+  expect(
+    validDispatch({
+      commandId: "bad-status",
+      commands: [{ type: "group.set-status", groupId, status: "future_status" }],
     }),
   ).toBe(false);
 });

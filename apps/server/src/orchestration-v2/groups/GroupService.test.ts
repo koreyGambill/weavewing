@@ -1282,6 +1282,16 @@ it.effect("reminds the initiative lead about at most three stale open goals", ()
       yield* groups.staleGoalContext(parentThread),
       'Refresh or confirm stale goal notes for "Readiness".',
     );
+    for (const status of ["active", "needs_you"] as const) {
+      yield* groups.dispatch({
+        commandId: CommandId.make(`stale-goal-${status}`),
+        commands: [{ type: "group.set-status", groupId: goalId, status }],
+      });
+      assert.equal(
+        yield* groups.staleGoalContext(parentThread),
+        'Refresh or confirm stale goal notes for "Readiness".',
+      );
+    }
     yield* groups.dispatch({
       commandId: CommandId.make("drop-remaining-goal"),
       commands: [{ type: "group.set-status", groupId: goalId, status: "dropped" }],
