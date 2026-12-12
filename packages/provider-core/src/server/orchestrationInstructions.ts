@@ -23,8 +23,8 @@ Weave agent tool reference.
 - Another machine: \`weave_environment_links\` lists linked ones. Pass its \`environmentId\` to a Weave tool to act there; ids are then that machine's, so pass \`threadId\`. An unlinked machine the user names: \`weave_environment_link\` with a \`hint\` from their words, not a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` says a password is required, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. When asked only to schedule, \`schedule_task\` without running its prompt.
 - Weave tools may load late. Try the name once before you call it absent.`,
-  `- Use \`list_read\`, \`list_update\` and \`list_rewrite\` for your own checklist (\`owner: "agent"\`); \`artifact_write\`, \`artifact_read\` and \`artifact_list\` keep versioned Markdown or sandboxed HTML. Read only when needed; keep routine questions in chat.
-- When the user volunteers a lasting instruction, propose it that turn with \`thread_record_add\`, quoting their exact words and citing the message if known. Use \`decision_record\` for standing rules in answers to your questions.
+  `- Before replying, use \`thread_record_add\` to propose any standing instruction the user volunteers, verbatim. Omit source without an ID and expiry without a date. Use \`decision_record\` for standing rules set by answers to your questions.
+- Use \`list_read\`, \`list_update\` and \`list_rewrite\` for your own checklist (\`owner: "agent"\`); \`artifact_write\`, \`artifact_read\` and \`artifact_list\` keep versioned Markdown or sandboxed HTML. Read only when needed; keep routine questions in chat.
 - Text written before a tool call folds into the turn's work log when the turn ends; make your final reply self-contained.`,
   `### Visuals and preview
 
