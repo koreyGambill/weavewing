@@ -2,11 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { gridColumns, gridDrawingUrl } from "./visualGrid.logic";
 
-const svgOf = (url: string) =>
-  decodeURIComponent(url.slice("data:image/svg+xml;charset=utf-8,".length));
+const svgOf = (url: string | null) => {
+  expect(url).not.toBeNull();
+  return decodeURIComponent(url!.slice("data:image/svg+xml;charset=utf-8,".length));
+};
 
 describe("gridDrawingUrl", () => {
-  const variables = { "--foreground": "#eeeeee", "--primary": "#3366ff" };
+  const variables = {
+    "--foreground": "#eeeeee",
+    "--primary": "#3366ff",
+    "--font-sans": '-apple-system, "Segoe UI", sans-serif',
+  };
 
   it("fills the template, resolves theme variables and draws currentColor in the text color", () => {
     const svg = svgOf(
@@ -25,6 +31,25 @@ describe("gridDrawingUrl", () => {
     const own = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="#f00"/></svg>';
     expect(svgOf(gridDrawingUrl(undefined, own, variables))).toBe(
       '<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#eeeeee}</style><rect fill="#f00"/></svg>',
+    );
+  });
+
+  it("rejects markup that does not start with an svg root, escapes quoted variables and preserves self-closing roots", () => {
+    expect(
+      gridDrawingUrl(undefined, '<!DOCTYPE svg [<!ENTITY x "a">]><svg>&x;</svg>', variables),
+    ).toBeNull();
+    expect(gridDrawingUrl(undefined, "<script>alert(1)</script>", variables)).toBeNull();
+    expect(
+      svgOf(
+        gridDrawingUrl(
+          '<svg viewBox="0 0 24 24">{{mock}}</svg>',
+          '<text font-family="var(--font-sans)">A</text>',
+          variables,
+        ),
+      ),
+    ).toContain('font-family="-apple-system, &quot;Segoe UI&quot;, sans-serif"');
+    expect(svgOf(gridDrawingUrl(undefined, '<svg viewBox="0 0 24 24" />', variables))).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" />',
     );
   });
 });

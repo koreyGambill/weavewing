@@ -277,4 +277,50 @@ it("pages a grid question's small tiles at a fixed height, keeping picks across 
       answers: { Q93: { chosenOptionIds: ["icon0", "icon29"] } },
     }),
   );
+
+  const previousPage = screen.getByRole("button", { name: "Previous page" });
+  (previousPage.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText(`Page ${pages - 1} of ${pages}`)).toBeVisible();
+  const firstOnPage = grid.getByRole("checkbox").first();
+  (firstOnPage.element() as HTMLElement).focus();
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(writes.sent.length).toBeGreaterThanOrEqual(2));
+});
+
+it("keeps untrusted grid SVG drawings inert and clipped to their tile", async () => {
+  await page.viewport(800, 900);
+  const key = "__weaveUntrustedGridSvgRan";
+  const hostile: ThreadQuestion = {
+    ...icons,
+    id: "Q94",
+    options: [
+      { id: "hostile", label: "Hostile", description: "" },
+      { id: "plain", label: "Plain", description: "" },
+    ],
+    visual: {
+      grid: true,
+      options: [
+        {
+          optionId: "hostile",
+          drawing: `<svg width="99999" height="99999" onload="window.${key}=1"><script>window.${key}=2</script><foreignObject width="9999" height="9999"><div xmlns="http://www.w3.org/1999/xhtml">Big</div></foreignObject><image href="https://example.invalid/x.png" width="24" height="24"/></svg>`,
+        },
+        {
+          optionId: "plain",
+          drawing: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>',
+        },
+      ],
+    },
+  };
+  await using screen = await render(
+    <ThreadQuestionCard question={hostile} threadRef={threadRef} />,
+    { router: false },
+  );
+  const tile = screen.getByRole("checkbox", { name: "Hostile" }).element();
+  const img = tile.querySelector("img");
+  expect(img).not.toBeNull();
+  expect(img!.getBoundingClientRect().width).toBeLessThanOrEqual(40);
+  expect(img!.getBoundingClientRect().height).toBeLessThanOrEqual(40);
+  expect(tile.getBoundingClientRect().height).toBeLessThanOrEqual(90);
+  expect(Reflect.get(window, key)).toBeUndefined();
 });

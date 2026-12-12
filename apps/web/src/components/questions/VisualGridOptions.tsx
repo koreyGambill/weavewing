@@ -49,6 +49,8 @@ export function VisualGridOptions({
         {shown.map((option) => {
           const chosen = chosenOptionIds.includes(option.id);
           const label = option.recommended ? `${option.title}, recommended` : option.title;
+          const drawingUrl =
+            option.drawing === null ? null : gridDrawingUrl(template, option.drawing, variables);
           return (
             <Tooltip key={option.id}>
               <TooltipTrigger
@@ -69,14 +71,14 @@ export function VisualGridOptions({
                   />
                 }
               >
-                {option.drawing === null ? (
+                {drawingUrl === null ? (
                   <span aria-hidden className="size-10 rounded-md bg-muted" />
                 ) : (
                   <img
                     alt=""
                     draggable={false}
-                    src={gridDrawingUrl(template, option.drawing, variables)}
-                    className="size-10 object-contain"
+                    src={drawingUrl}
+                    className="pointer-events-none size-10 object-contain"
                   />
                 )}
                 <span className="w-full truncate text-center text-xs">{option.title}</span>
