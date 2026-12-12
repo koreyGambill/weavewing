@@ -633,7 +633,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(page.getByRole("menuitem", { name: "Also here" })).toBeVisible();
 
   await userEvent.keyboard("{Escape}");
-  const goals = page.getByRole("button", { name: "Goals 1 open 1 done 1 dropped", exact: true });
+  const goals = page.getByRole("button", { name: "Goals 1 open", exact: true });
   await goals.click();
   await expect.element(goals).toHaveAttribute("aria-expanded", "true");
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
@@ -728,4 +728,11 @@ it("draws a thread in three initiatives once, with chips that filter the list", 
   await expect.element(loose).toBeVisible();
   await expect.element(filter).not.toBeInTheDocument();
   await expect.element(beta).toHaveAttribute("aria-pressed", "false");
+
+  await act(() => (beta.element() as HTMLElement).click());
+  const pill = page.getByRole("button", { name: "Clear initiative filter Beta" });
+  await expect.element(pill).toHaveTextContent("Initiative: Beta");
+  await pill.click();
+  await expect.element(pill).not.toBeInTheDocument();
+  await expect.element(loose).toBeVisible();
 });

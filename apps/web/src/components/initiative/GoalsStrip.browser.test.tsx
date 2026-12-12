@@ -411,18 +411,23 @@ it.effect(
         await expect.element(strip.getByText("The first draft is ready.")).toBeVisible();
         expect(fixture.subscribe).toHaveBeenCalledTimes(1);
         await goalAction("First goal", "Mark done");
+        await expect.element(goalLine("First goal")).not.toBeInTheDocument();
+        await expect
+          .element(strip.getByRole("button", { name: "Goals 1 open", exact: true }))
+          .toBeVisible();
+        const finished = strip.getByRole("button", { name: "1 finished" });
+        await expect.element(finished).toHaveAttribute("aria-pressed", "false");
+        await finished.click();
         await vi.waitFor(() =>
           expect(
             goalLine("First goal").element().querySelector('[data-slot="badge"]')?.textContent,
           ).toBe("done"),
         );
-        await expect
-          .element(strip.getByRole("button", { name: "Goals 1 open 1 done" }))
-          .toBeVisible();
         await goalAction("First goal", "Reopen");
         await expect
           .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
           .toBeVisible();
+        await expect.element(finished).not.toBeInTheDocument();
         await strip.getByRole("button", { name: "Add goal to Improve navigation" }).click();
         let dialog = page.getByRole("dialog", { name: "Add goal" });
         await dialog.getByLabelText("Name").fill("New goal");

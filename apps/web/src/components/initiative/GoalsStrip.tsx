@@ -10,10 +10,12 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
+import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
 import {
+  goalFinished,
   goalLinkedThreads,
   goalStatusCounts,
   initiativeGoals,
@@ -119,7 +121,7 @@ function LeadGoalsStrip({
     live,
   );
   const [open, setOpen] = useState(focusedGoal !== undefined);
-  const counts = goalStatusCounts(goals);
+  const counts = goalStatusCounts(goals.filter((goal) => !goalFinished(goal.status)));
   return (
     <section aria-label="Initiative goals" className="@container shrink-0 border-t border-border">
       {open && (
@@ -143,6 +145,7 @@ function LeadGoalsStrip({
         className="flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="font-medium text-foreground">Goals</span>
+        {counts.length === 0 && <span className="text-muted-foreground">none open</span>}
         {counts.map(({ status, count, label }) => (
           <GoalStatusBadge key={status ?? ""} status={status}>
             {count} {label}
@@ -170,6 +173,11 @@ function InitiativeGoals({
   focusedGoal: string | undefined;
 }) {
   const [expanded, setExpanded] = useState(focusedGoal);
+  const finished = rows.filter((row) => goalFinished(row.goal.status));
+  const [showFinished, setShowFinished] = useState(
+    finished.some((row) => row.goal.id === focusedGoal),
+  );
+  const shown = showFinished ? rows : rows.filter((row) => !goalFinished(row.goal.status));
   const [history, setHistory] = useState(false);
   const [adding, setAdding] = useState(false);
   const canEdit = useCanEditGoals(environmentId);
@@ -221,20 +229,34 @@ function InitiativeGoals({
       {history ? (
         <GoalHistory environmentId={environmentId} initiativeId={initiative.id} threads={threads} />
       ) : (
-        <ul className="m-0 p-0">
-          {rows.map((row, index) => (
-            <GoalRow
-              key={row.goal.id}
-              {...{ row, initiative, environmentId, threads }}
-              previousOrder={rows[index - 1]?.goal.order}
-              nextOrder={rows[index + 1]?.goal.order}
-              line={{
-                expanded: expanded === row.goal.id,
-                onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
-              }}
-            />
-          ))}
-        </ul>
+        <>
+          <ul className="m-0 p-0">
+            {shown.map((row, index) => (
+              <GoalRow
+                key={row.goal.id}
+                {...{ row, initiative, environmentId, threads }}
+                previousOrder={shown[index - 1]?.goal.order}
+                nextOrder={shown[index + 1]?.goal.order}
+                line={{
+                  expanded: expanded === row.goal.id,
+                  onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
+                }}
+              />
+            ))}
+          </ul>
+          {finished.length > 0 && (
+            <div className="ps-2.5 pt-0.5">
+              <Toggle
+                size="segmented"
+                variant="segmented"
+                pressed={showFinished}
+                onPressedChange={setShowFinished}
+              >
+                {finished.length} finished
+              </Toggle>
+            </div>
+          )}
+        </>
       )}
       {adding && (
         <GoalEditor

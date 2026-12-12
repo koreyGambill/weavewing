@@ -85,6 +85,10 @@ export function goalStatusLabel(status: string | null) {
 }
 
 /** Goals counted by recorded status, most pressing first; goals without one count as open. */
+export function goalFinished(status: string | null) {
+  return status === "done" || status === "dropped";
+}
+
 export function goalStatusCounts(goals: ReadonlyArray<{ readonly status: string | null }>) {
   const counts = new Map<string | null, number>();
   for (const { status } of goals) counts.set(status, (counts.get(status) ?? 0) + 1);

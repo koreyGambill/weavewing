@@ -200,6 +200,7 @@ import {
 } from "@weave/client-runtime/state/projects";
 import { cn, randomUUID } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
+import { SidebarFilterPills } from "./sidebar/SidebarFilterPills";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
   buildDraftActionMenuItems,
@@ -4841,6 +4842,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchResultCount={threadSearchResults.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
+            />
+            <SidebarFilterPills
+              filters={[
+                initiativeFilter && {
+                  kind: "Initiative",
+                  name: initiativeFilter.name,
+                  onClear: () => setInitiativeFilter(null),
+                },
+                labelFilter === null
+                  ? null
+                  : { kind: "Label", name: labelFilter, onClear: () => setLabelFilter(null) },
+              ]}
             />
             <WaitingOnYouRow />
           </SidebarGroup>
