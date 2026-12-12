@@ -34,7 +34,10 @@ vi.mock(import("../../state/query"), async (original) => ({
 // The frame loads its page from the environment; the test reads which page it was given. The
 // "tightest" page draws at a fixed 350 px, wider than a tile, and reports that width as a page does.
 const MOCK_FRAME_HEIGHTS: Readonly<Record<string, number>> = {
-  "thread-1-rows-html": 120,
+  "thread-1-rows-html": 200,
+  "thread-1-long-html": 600,
+  "thread-1-legacy-html": 200,
+  "thread-1-medium-html": 400,
   "thread-1-tall-html": 1200,
 };
 const WIDE_MOCK = "thread-1-tightest-html";
@@ -51,10 +54,20 @@ vi.mock(import("../chat/HtmlRenderFrame"), () => ({
       {props.htmlRender.attachmentId === WIDE_MOCK ? (
         <div
           data-testid="wide-content"
-          ref={() => props.onContentWidth?.(350)}
+          ref={() => {
+            props.onContentWidth?.(350);
+          }}
           style={{ width: 350, height: 8 }}
         />
-      ) : null}
+      ) : (
+        <div
+          ref={(node) => {
+            if (node && props.htmlRender.attachmentId !== "thread-1-legacy-html") {
+              props.onContentWidth?.(node.clientWidth);
+            }
+          }}
+        />
+      )}
     </div>
   ),
 }));
@@ -190,13 +203,42 @@ it("shows a mock at true size when it fits its tile, and shrinks only one that w
     const pair = frames.elements()[1]!;
     expect(pair.getBoundingClientRect().width).toBeCloseTo(boxes[1]!.width, 0);
     expect(pair.getBoundingClientRect().height).toBe(96);
-    // Every picture is as tall as the tallest mock shown, here the 120 px one, with no band under it.
-    for (const box of boxes) expect(box.height).toBeCloseTo(120, 0);
+    // Every picture is as tall as the tallest mock shown, here the 200 px one, with no band under it.
+    for (const box of boxes) expect(box.height).toBeCloseTo(201, 0);
+    expect(frames.elements()[2]!.getBoundingClientRect().bottom).toBeLessThan(boxes[2]!.bottom);
   });
   const percent = Math.round((pictures.elements()[0]!.getBoundingClientRect().width / 350) * 100);
   await expect.element(pictures.nth(0).getByText(`Shown at ${percent}%`)).toBeInTheDocument();
   await expect.element(pictures.nth(1).getByText(/Shown at/)).not.toBeInTheDocument();
   await expect.element(pictures.nth(2).getByText(/Shown at/)).not.toBeInTheDocument();
+});
+
+it("scales tall mocks to the cap and fades previews that would become too small", async () => {
+  const question: ThreadQuestion = {
+    ...visual,
+    visual: {
+      options: [
+        { optionId: "tightest", mockAttachmentId: "thread-1-medium-html" },
+        { optionId: "pair", mockAttachmentId: "thread-1-long-html" },
+        { optionId: "rows", mockAttachmentId: "thread-1-legacy-html" },
+      ],
+    },
+  };
+  await using screen = await render(
+    <ThreadQuestionCard question={question} threadRef={threadRef} />,
+  );
+  const pictures = screen.getByTestId("tile-picture");
+  const frames = screen.getByTestId("mock-frame");
+  await vi.waitFor(() => {
+    for (const picture of pictures.elements()) expect(picture.clientHeight).toBe(320);
+    expect(frames.elements()[0]!.getBoundingClientRect().height).toBeCloseTo(320);
+    const long = frames.elements()[1]!;
+    expect(long.getBoundingClientRect().height).toBeCloseTo(360);
+    expect(getComputedStyle(long.parentElement!.parentElement!).maskImage).toContain(
+      "linear-gradient",
+    );
+    expect(frames.elements()[2]!.parentElement!.parentElement!.clientHeight).toBe(143);
+  });
 });
 
 it("centres a mock in the Expand dialog when it shrinks to fit the screen's height, and says its scale", async () => {

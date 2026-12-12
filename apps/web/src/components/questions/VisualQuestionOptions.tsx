@@ -30,7 +30,9 @@ const MOCK_INITIAL_HEIGHT = 360;
 // Expanded, a mock lays out at least this wide and scales to fill the dialog, so it reads as its
 // tile does, only larger, instead of reflowing into a thin strip; a tall one shrinks to fit.
 const EXPANDED_MOCK_LAYOUT_WIDTH = 360;
-const TILE_MOCK_MAX_HEIGHT = 144;
+const LEGACY_TILE_HEIGHT = 144;
+const TILE_MOCK_MAX_HEIGHT = 320;
+const MIN_TILE_HEIGHT_SCALE = 0.6;
 
 /** A mock's height laid out, and the width its page reports drawing at. */
 interface MockSize {
@@ -44,7 +46,20 @@ interface MockSize {
  */
 function tileMockLayout(tileWidth: number, size: MockSize | undefined) {
   const width = Math.max(tileWidth, size?.width ?? 0);
-  return { width, scale: tileWidth > 0 ? tileWidth / width : 1 };
+  const widthScale = tileWidth > 0 ? tileWidth / width : 1;
+  const measured = size?.width !== undefined && size.height !== undefined;
+  const naturalHeight = size?.height ?? 0;
+  const height = naturalHeight * widthScale;
+  const fitScale =
+    measured && height > TILE_MOCK_MAX_HEIGHT ? TILE_MOCK_MAX_HEIGHT / naturalHeight : widthScale;
+  const scale = Math.max(fitScale, Math.min(widthScale, MIN_TILE_HEIGHT_SCALE));
+  return {
+    width,
+    scale,
+    height: Math.min(measured ? TILE_MOCK_MAX_HEIGHT : LEGACY_TILE_HEIGHT, height),
+    measured,
+    fade: scale > fitScale,
+  };
 }
 
 /** The quiet note on a picture that is not at true size, or null when it is. */
@@ -82,17 +97,11 @@ export function VisualQuestionOptions({
         ? sizes
         : { ...sizes, [optionId]: next };
     });
-  const tallestMock = Math.max(
-    0,
-    ...options.map((option) => {
-      const size = mockSizes[option.id];
-      return (size?.height ?? 0) * tileMockLayout(tileWidth, size).scale;
-    }),
-  );
+  const layouts = options.map((option) => tileMockLayout(tileWidth, mockSizes[option.id]));
+  const tallestMock = Math.max(0, ...layouts.map((layout) => layout.height));
+  const measured = layouts.some((layout) => layout.measured);
   const pictureHeight =
-    tileWidth > 0 && tallestMock > 0
-      ? Math.min(TILE_MOCK_MAX_HEIGHT, tallestMock)
-      : TILE_MOCK_MAX_HEIGHT;
+    tileWidth > 0 && tallestMock > 0 ? tallestMock + Number(measured) : LEGACY_TILE_HEIGHT;
   const pick = (optionId: string) =>
     onChoose(designToggledPick(chosenOptionIds, optionId, question.multiSelect));
   const reasoned = options.filter((option) => option.cost !== null || option.why !== null);
@@ -113,7 +122,7 @@ export function VisualQuestionOptions({
             disabled={disabled}
             onPick={() => pick(option.id)}
             onExpand={() => setExpanded(index)}
-            layout={tileMockLayout(tileWidth, mockSizes[option.id])}
+            layout={layouts[index]!}
             pictureHeight={pictureHeight}
             onPictureWidth={setTileWidth}
             onMockSize={(size) => reportMockSize(option.id, size)}
@@ -230,7 +239,7 @@ function VisualOptionTile({
   readonly disabled: boolean;
   readonly onPick: () => void;
   readonly onExpand: () => void;
-  readonly layout: { readonly width: number; readonly scale: number };
+  readonly layout: ReturnType<typeof tileMockLayout>;
   readonly pictureHeight: number;
   readonly onPictureWidth: (width: number) => void;
   readonly onMockSize: (size: MockSize) => void;
@@ -275,20 +284,31 @@ function VisualOptionTile({
             <OptionMock option={option} threadRef={threadRef} />
           ) : (
             <span
-              ref={observeMock}
-              className="block origin-top-left"
-              style={
-                layout.scale === 1
-                  ? undefined
-                  : { width: layout.width, transform: `scale(${layout.scale})` }
-              }
+              className="block overflow-hidden"
+              style={{
+                maxHeight: layout.measured ? undefined : LEGACY_TILE_HEIGHT - 1,
+                maskImage: layout.fade
+                  ? "linear-gradient(to bottom, black calc(100% - 32px), transparent)"
+                  : undefined,
+                height: layout.fade ? TILE_MOCK_MAX_HEIGHT : undefined,
+              }}
             >
-              <OptionMock
-                option={option}
-                threadRef={threadRef}
-                showFullscreenButton={false}
-                onContentWidth={(width) => onMockSize({ width })}
-              />
+              <span
+                ref={observeMock}
+                className="block origin-top-left"
+                style={
+                  layout.scale === 1
+                    ? undefined
+                    : { width: layout.width, transform: `scale(${layout.scale})` }
+                }
+              >
+                <OptionMock
+                  option={option}
+                  threadRef={threadRef}
+                  showFullscreenButton={false}
+                  onContentWidth={(width) => onMockSize({ width })}
+                />
+              </span>
             </span>
           )}
           {scaleNote !== null ? (

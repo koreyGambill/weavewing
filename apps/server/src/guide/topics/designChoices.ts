@@ -18,7 +18,7 @@ Each choice is its own question card, numbered Q like any other: its \`prompt\` 
 - Per option:
   - \`title\`: a few words.
   - \`what\`: one short line under the picture, under about 80 characters.
-  - \`mock\`: body HTML that draws the option as a small picture with realistic sample content. A tile is about 180 to 300 px wide and shows the top 144 px; the expanded view shows the whole mock up to about 850 px wide. Draw the part that differs so it reads at tile size, and draw every option of a question at the same size. Mocks follow html_render's theme and layout rules: theme variables, no page background, fluid widths, no network.
+  - \`mock\`: body HTML with realistic sample content. Tiles are about 180 to 300 px wide and fit mocks within 320 px of shared height, fading very tall previews. Expand to see the whole mock up to about 850 px wide. Draw the part that differs so it reads at tile size, and draw every option of a question at the same size. Mocks follow html_render's theme and layout rules: theme variables, no page background, fluid widths, no network.
   - \`cost\`: one sentence on what choosing it costs: build effort, risk, or what it rules out later. Give every option one, the recommended one too.
   - \`recommended\` with \`why\`: mark exactly one option per question when you have a recommendation, and say in one sentence why it wins. Leave \`recommended\` off when you have none.
   - \`marks\`: up to three short labels shown on the tile, such as \`current\` or \`fastest\`. Never use a mark to recommend.
