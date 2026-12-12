@@ -1,4 +1,5 @@
 import appCss from "../index.css?inline";
+import { useSensor } from "@dnd-kit/core";
 import {
   BearerConnectionTarget,
   type EnvironmentServerConfig,
@@ -76,6 +77,7 @@ vi.mock("../hooks/useScratchProject", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
+vi.mock("@dnd-kit/core", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
@@ -991,6 +993,7 @@ describe("sidebar render isolation", () => {
         .length;
     const beforeSwitch = unaffectedRenders();
     expect(beforeSwitch).toBeGreaterThan(0);
+    const sensorCallsBeforeSwitch = vi.mocked(useSensor).mock.calls.length;
     const nextRef = { ...routeThreadRef, threadId: threads[2]!.id };
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: nextRef });
     await screen.rerender(
@@ -999,6 +1002,15 @@ describe("sidebar render isolation", () => {
       </SidebarProvider>,
     );
     expect(unaffectedRenders() - beforeSwitch).toBe(0);
+    const sensorOptions = vi
+      .mocked(useSensor)
+      .mock.calls.slice(sensorCallsBeforeSwitch - 1)
+      .map(([, options]) => options);
+    expect(sensorOptions.length).toBeGreaterThan(1);
+    expect(
+      new Set(sensorOptions).size,
+      "a thread switch rebuilt the drag sensors, which re-renders every sortable row",
+    ).toBe(1);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
     await screen.rerender(
       <SidebarProvider>

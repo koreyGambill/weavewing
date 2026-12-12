@@ -2903,12 +2903,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
+  const onSensorAttach = useStableCallback(attachDragSensor);
+  const onSensorFinish = useStableCallback(finishThreadDrag);
+  const onSensorMove = useStableCallback(moveThreadContextDrag);
+  const onSensorDrop = useStableCallback(dropThreadContextDrag);
   const pointerSensorOptions = {
     distance: SIDEBAR_DRAG_DISTANCE,
-    onAttach: useStableCallback(attachDragSensor),
-    onFinish: useStableCallback(finishThreadDrag),
-    onMove: useStableCallback(moveThreadContextDrag),
-    onDrop: useStableCallback(dropThreadContextDrag),
+    onAttach: onSensorAttach,
+    onFinish: onSensorFinish,
+    onMove: onSensorMove,
+    onDrop: onSensorDrop,
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
