@@ -26,13 +26,16 @@ export function SendLaterMenu(props: {
   readonly onPick: (runAt: string) => void;
 }) {
   const [customAt, setCustomAt] = useState("");
+  const [invalidTime, setInvalidTime] = useState(false);
   const pick = (runAt: string) => {
+    setInvalidTime(false);
     props.onOpenChange(false);
     props.onPick(runAt);
   };
   const applyCustom = () => {
     const at = customSnoozeAt(customAt, new Date());
-    if (at !== null) pick(at);
+    if (at === null) setInvalidTime(true);
+    else pick(at);
   };
   // The menu's typeahead would take the typed digits; Enter schedules at the typed time.
   const fieldKeys = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -62,11 +65,20 @@ export function SendLaterMenu(props: {
             type="datetime-local"
             aria-label="Send at"
             value={customAt}
-            onChange={(event) => setCustomAt(event.target.value)}
+            aria-invalid={invalidTime || undefined}
+            onChange={(event) => {
+              setCustomAt(event.target.value);
+              setInvalidTime(false);
+            }}
             onKeyDown={fieldKeys}
           />
         </div>
-        <MenuItem disabled={customAt === ""} onClick={applyCustom}>
+        {invalidTime && (
+          <p role="alert" className="px-2 py-1 text-xs text-destructive">
+            Choose a time in the future.
+          </p>
+        )}
+        <MenuItem disabled={customAt === ""} closeOnClick={false} onClick={applyCustom}>
           Send at this time
         </MenuItem>
       </MenuPopup>
