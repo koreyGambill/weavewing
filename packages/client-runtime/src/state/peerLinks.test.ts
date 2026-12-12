@@ -97,6 +97,7 @@ it("names links that are expired by status or clock, or refused, as needing rene
   };
   const links = [
     base,
+    { ...base, label: "near expiry", expiresAt: DateTime.makeUnsafe(3 * 86_400_000) },
     { ...base, label: "past its expiry", expiresAt: DateTime.makeUnsafe(1) },
     { ...base, label: "expired", status: "expired" as const },
     { ...base, label: "refused", status: "unauthorized" as const },

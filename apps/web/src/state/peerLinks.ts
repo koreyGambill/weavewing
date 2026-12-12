@@ -125,6 +125,7 @@ export interface LinkNeedingRenewal {
   readonly to: EnvironmentId;
   readonly toLabel: string;
   readonly refused: boolean;
+  readonly expiresAtMs: number;
 }
 
 /**
@@ -147,6 +148,7 @@ export function useLinksNeedingRenewal(
       to: link.environmentId,
       toLabel: nameOf(link.environmentId, link.label),
       refused: link.status === "unauthorized",
+      expiresAtMs: DateTime.toEpochMillis(link.expiresAt),
     }));
   });
 }

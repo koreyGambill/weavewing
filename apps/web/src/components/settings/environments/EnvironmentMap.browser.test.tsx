@@ -78,7 +78,7 @@ function setup(alphaToBeta: Partial<PeerLinkSummary>, alpha: Partial<ReachServer
 describe("EnvironmentMap", () => {
   it("opens on the tab holding an expired link, marks it, and offers Renew", async () => {
     const { model, change, request } = setup({ status: "expired" });
-    await using _screen = await render(<EnvironmentMap model={model} change={change} />);
+    await using screen = await render(<EnvironmentMap model={model} change={change} />);
 
     const app = page.getByRole("tab", { name: "This app", exact: true });
     const alpha = page.getByRole("tab", { name: "Alpha a link needs renewing" });
@@ -94,6 +94,14 @@ describe("EnvironmentMap", () => {
       }),
       "renew",
     );
+
+    await userEvent.click(app);
+    await expect.element(app).toHaveAttribute("aria-selected", "true");
+    await expect.element(alpha).toHaveAttribute("aria-selected", "false");
+    await screen.rerender(
+      <EnvironmentMap model={setup({ status: "expired" }).model} change={change} />,
+    );
+    await expect.element(app).toHaveAttribute("aria-selected", "true");
   });
 
   it("says where to renew an expired link when this app cannot manage the linking server", async () => {
