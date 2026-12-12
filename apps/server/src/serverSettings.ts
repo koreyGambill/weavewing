@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  compactionConnectionGeneration,
   ModelSelection,
   ProjectId,
   ProjectScript,
@@ -7,6 +8,7 @@ import {
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
+  type ProviderCompactionReplacement,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
   isUnconfiguredDefaultInstanceEnabled,
@@ -29,6 +31,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
@@ -245,6 +248,46 @@ function withoutUnknownSecretProviderConfigs(
   ) as ServerSettings["secretProviders"];
 }
 
+function refreshCompactionConnectionGenerations(
+  previous: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  const previousInstances = previous.providerInstances;
+  const nextInstances = next.providerInstances;
+  const generations = { ...previous.compactionConnectionGenerations };
+  for (const key of new Set([...Object.keys(previousInstances), ...Object.keys(nextInstances)])) {
+    const instanceId = ProviderInstanceId.make(key);
+    const before = Object.hasOwn(previousInstances, instanceId)
+      ? previousInstances[instanceId]?.driver
+      : undefined;
+    const after = Object.hasOwn(nextInstances, instanceId)
+      ? nextInstances[instanceId]?.driver
+      : undefined;
+    if (before === after) continue;
+    if (
+      before !== "codex" &&
+      before !== "claudeAgent" &&
+      after !== "codex" &&
+      after !== "claudeAgent"
+    )
+      continue;
+    // Saving settings for an implicit built-in connection only materializes its envelope.
+    if (before === undefined && String(instanceId) === after) continue;
+    generations[instanceId] = SecureRandom.uuidV4Unsafe();
+  }
+  return { ...next, compactionConnectionGenerations: generations };
+}
+
+function applySettingsPatchWithCompactionGenerations(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+): ServerSettings {
+  const next = applyServerSettingsPatch(current, patch);
+  return patch.providerInstances === undefined
+    ? next
+    : refreshCompactionConnectionGenerations(current, next);
+}
+
 export function applyProviderInstanceMutation(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
@@ -255,9 +298,21 @@ export function applyProviderInstanceMutation(
       ...(providerInstances[mutation.instanceId] ?? { driver: mutation.driver }),
       usageAccess: mutation.usageAccess,
     };
-  } else if (mutation.operation === "setCompaction") {
-    const current = providerInstances[mutation.instanceId];
-    if (current === undefined && mutation.value === null) return settings;
+  } else if (mutation.operation === "setCompaction" || mutation.operation === "replaceCompaction") {
+    const current = Object.hasOwn(providerInstances, mutation.instanceId)
+      ? providerInstances[mutation.instanceId]
+      : undefined;
+    const updated =
+      mutation.operation === "replaceCompaction"
+        ? {
+            ...settings,
+            compactionConnectionGenerations: {
+              ...settings.compactionConnectionGenerations,
+              [mutation.instanceId]: SecureRandom.uuidV4Unsafe(),
+            },
+          }
+        : settings;
+    if (current === undefined && mutation.value === null) return updated;
     const config =
       typeof current?.config === "object" && current.config !== null ? { ...current.config } : {};
     const { driver, value } = mutation;
@@ -273,6 +328,7 @@ export function applyProviderInstanceMutation(
       Reflect.deleteProperty(config, "autoCompactWindow");
     }
     providerInstances[mutation.instanceId] = { ...current, driver, config };
+    return { ...updated, providerInstances };
   } else if (mutation.operation === "upsert" || mutation.operation === "create") {
     const current = providerInstances[mutation.instanceId];
     const { usageAccess: _usageAccess, ...next } = mutation.instance;
@@ -283,7 +339,7 @@ export function applyProviderInstanceMutation(
   } else {
     delete providerInstances[mutation.instanceId];
   }
-  return { ...settings, providerInstances };
+  return refreshCompactionConnectionGenerations(settings, { ...settings, providerInstances });
 }
 
 const secretProviderConfigGuards = new Map(
@@ -325,13 +381,19 @@ function ensureProviderInstanceMutationAllowed(
   mutation: ProviderInstanceMutation,
   settingsPath: string,
 ): Effect.Effect<void, ServerSettingsError> {
-  if (mutation.operation === "setUsageAccess" || mutation.operation === "setCompaction") {
-    const current = settings.providerInstances[mutation.instanceId];
+  if (
+    mutation.operation === "setUsageAccess" ||
+    mutation.operation === "setCompaction" ||
+    mutation.operation === "replaceCompaction"
+  ) {
+    const current = Object.hasOwn(settings.providerInstances, mutation.instanceId)
+      ? settings.providerInstances[mutation.instanceId]
+      : undefined;
     const isDefault =
       isUnconfiguredDefaultInstanceEnabled(mutation.instanceId) &&
       mutation.instanceId === defaultInstanceIdForDriver(mutation.driver);
     const invalidCompaction =
-      mutation.operation === "setCompaction" &&
+      mutation.operation !== "setUsageAccess" &&
       ((mutation.driver !== "codex" && mutation.driver !== "claudeAgent") ||
         (mutation.value !== null && mutation.value.driver !== mutation.driver));
     if (invalidCompaction || (current ? current.driver !== mutation.driver : !isDefault)) {
@@ -407,6 +469,7 @@ export class ServerSettingsService extends Context.Service<
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
       authorize?: (current: ServerSettings) => Effect.Effect<void, E>,
+      confirmCompactionReplacement?: CompactionReplacementConfirmation,
     ) => Effect.Effect<ServerSettings, ServerSettingsError | NoInfer<E>>;
 
     readonly updateProjectMcpServer: (
@@ -430,6 +493,64 @@ export class ServerSettingsService extends Context.Service<
     managedPolicy?: ManagedPolicySummary,
   ) => layerTest(overrides, managedPolicy);
 }
+
+type CompactionReplacementConfirmation = (
+  current: ServerSettings,
+  input: ProviderCompactionReplacement,
+) => Effect.Effect<string, ServerSettingsError>;
+
+export function validateCompactionReplacement(
+  current: ServerSettings,
+  input: ProviderCompactionReplacement,
+) {
+  return ensureProviderInstanceMutationAllowed(
+    current,
+    { operation: "setCompaction", ...input },
+    "compaction",
+  );
+}
+
+const updateProviderInstanceSettings = Effect.fn("serverSettings.updateProviderInstanceSettings")(
+  function* (
+    current: ServerSettings,
+    mutation: ProviderInstanceMutation,
+    patch: ServerSettingsPatch,
+    settingsPath: string,
+    confirm?: CompactionReplacementConfirmation,
+  ) {
+    const patched = applySettingsPatchWithCompactionGenerations(current, patch);
+    yield* ensureProviderInstanceMutationAllowed(
+      mutation.operation === "setCompaction" ? patched : current,
+      mutation,
+      settingsPath,
+    );
+    if (
+      mutation.operation === "setCompaction" &&
+      (mutation.expectedGeneration ?? null) !==
+        compactionConnectionGeneration(current, mutation.instanceId)
+    ) {
+      return yield* new ServerSettingsError({
+        settingsPath,
+        operation: "stale-compaction-preview",
+        providerInstanceId: mutation.instanceId,
+      });
+    }
+    if (mutation.operation === "replaceCompaction") {
+      if (
+        confirm === undefined ||
+        Object.values(patch).some((value) => value !== undefined) ||
+        (yield* confirm(current, mutation)) !== mutation.fingerprint
+      ) {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "stale-compaction-preview",
+          providerInstanceId: mutation.instanceId,
+        });
+      }
+    }
+    return applyProviderInstanceMutation(patched, mutation);
+  },
+);
 
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
@@ -471,20 +592,20 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateSettings: (patch, authorize) =>
       updateTestSettings((currentSettings) =>
         (authorize?.(currentSettings) ?? Effect.void).pipe(
-          Effect.as(applyServerSettingsPatch(currentSettings, patch)),
+          Effect.as(applySettingsPatchWithCompactionGenerations(currentSettings, patch)),
         ),
       ),
-    updateProviderInstance: (mutation, patch = {}, authorize) =>
+    updateProviderInstance: (mutation, patch = {}, authorize, confirm) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* authorize?.(currentSettings) ?? Effect.void;
-          const patched = applyServerSettingsPatch(currentSettings, patch);
-          yield* ensureProviderInstanceMutationAllowed(
-            mutation.operation === "setCompaction" ? patched : currentSettings,
+          return yield* updateProviderInstanceSettings(
+            currentSettings,
             mutation,
+            patch,
             "test settings",
+            confirm,
           );
-          return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
     updateProjectMcpServer: (id, name, server) =>
@@ -1594,21 +1715,21 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
           Effect.andThen(authorize?.(current) ?? Effect.void),
-          Effect.as(applyServerSettingsPatch(current, patch)),
+          Effect.as(applySettingsPatchWithCompactionGenerations(current, patch)),
         ),
       ),
-    updateProviderInstance: (mutation, patch = {}, authorize) =>
+    updateProviderInstance: (mutation, patch = {}, authorize, confirm) =>
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* authorize?.(current) ?? Effect.void;
-          const patched = applyServerSettingsPatch(current, patch);
-          yield* ensureProviderInstanceMutationAllowed(
-            mutation.operation === "setCompaction" ? patched : current,
+          return yield* updateProviderInstanceSettings(
+            current,
             mutation,
+            patch,
             settingsPath,
+            confirm,
           );
-          return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
     updateProjectMcpServer: (id, name, server) =>

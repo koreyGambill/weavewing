@@ -592,7 +592,7 @@ export const layerWithOptions = (
             if (driver === "claudeAgent") {
               return Option.map(
                 claudeInstanceSettings(settings, instanceId),
-                ({ autoCompactWindow }) => autoCompactWindow,
+                ({ autoCompactWindow }) => `connection:${autoCompactWindow ?? ""}`,
               ).pipe(Option.getOrUndefined);
             }
             if (driver !== "codex") return undefined;
@@ -3401,7 +3401,7 @@ export const layerWithOptions = (
               const threadCompaction = input.runtimePolicy.threadCompaction;
               const compactionSettings =
                 threadCompaction?.driver === "claudeAgent"
-                  ? String(threadCompaction.window)
+                  ? `thread:${threadCompaction.window}`
                   : yield* readCompactionSettings(input.modelSelection.instanceId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {

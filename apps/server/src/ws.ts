@@ -209,6 +209,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@weave/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "./serverSettings.ts";
+import { readCompactionReplacementPreview } from "./orchestration-v2/CompactionReplacement.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -2857,6 +2858,10 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.serverPreviewCompactionReplacement]: (input) =>
+          serverSettings.withSettingsSnapshot((current) =>
+            readCompactionReplacementPreview(sql, current, input),
+          ),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {
@@ -2879,6 +2884,10 @@ export const layerWsRpc = (
                   providerInstanceMutation,
                   nextPatch,
                   authorize,
+                  (current, input) =>
+                    readCompactionReplacementPreview(sql, current, input).pipe(
+                      Effect.map(({ fingerprint }) => fingerprint),
+                    ),
                 );
             return ServerSettings.redactServerSettingsForClient(settings);
           }),

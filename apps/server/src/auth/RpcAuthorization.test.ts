@@ -549,6 +549,41 @@ it.effect.each([WS_METHODS.subscribeVcsBranch, WS_METHODS.subscribeVcsStatus] as
     }),
 );
 
+it.effect("requires provider management to preview thread override replacement", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.serverPreviewCompactionReplacement;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    let handled = 0;
+    const handler = group.toLayerHandler(method, () =>
+      Effect.sync(() => {
+        handled++;
+        return { count: 2, fingerprint: "preview" };
+      }),
+    );
+    const input = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      value: null,
+    };
+    const denied = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthSettingsWriteScope]))),
+    );
+    const granted = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthProvidersManageScope]))),
+    );
+    expect(yield* denied[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(handled).toBe(0);
+    expect(yield* granted[method](input)).toEqual({ count: 2, fingerprint: "preview" });
+    expect(handled).toBe(1);
+  }),
+);
+
 describe("settings mutation authorization", () => {
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(

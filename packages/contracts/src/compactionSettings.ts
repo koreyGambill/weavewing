@@ -16,3 +16,24 @@ export const ProviderCompactionOverride = Schema.Union([
   }),
 ]);
 export type ProviderCompactionOverride = typeof ProviderCompactionOverride.Type;
+
+const VersionedThreadCompaction = Schema.Struct({
+  value: Schema.NullOr(ProviderCompactionOverride),
+  generation: Schema.NullOr(Schema.String),
+  revision: Schema.String,
+});
+export const StoredThreadCompaction = Schema.Union([
+  VersionedThreadCompaction,
+  ProviderCompactionOverride,
+]);
+export type StoredThreadCompaction = typeof StoredThreadCompaction.Type;
+
+export function compactionOverrideAtGeneration(
+  entry: StoredThreadCompaction | undefined,
+  generation: string | null,
+) {
+  if (entry === undefined) return undefined;
+  if ("revision" in entry) return entry.generation === generation ? entry : undefined;
+  if (generation === null) return { value: entry, generation, revision: null };
+  return undefined;
+}

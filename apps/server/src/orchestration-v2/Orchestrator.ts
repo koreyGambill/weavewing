@@ -1,3 +1,4 @@
+import { compactionConnectionGeneration } from "@weave/contracts/settings";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
@@ -23,6 +24,7 @@ import {
 import {
   isIndefiniteThreadSnooze,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  compactionOverrideAtGeneration,
   approvalDiscussionMessageId,
   type ChatAttachment,
   CommandId,
@@ -5084,15 +5086,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
-    if (command.type === "thread.metadata.update" && command.compactionOverride?.value != null) {
-      const { instanceId, value } = command.compactionOverride;
-      const adapter = yield* providerAdapters.get(instanceId).pipe(mapDispatchError(command));
-      if (adapter.driver !== value.driver) {
+    if (command.type === "thread.metadata.update" && command.compactionOverride !== undefined) {
+      const { instanceId, value, expectedGeneration, expectedRevision } =
+        command.compactionOverride;
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const generation = compactionConnectionGeneration(settings, instanceId);
+      const overrides = thread.compactionOverrides;
+      const saved =
+        overrides !== undefined && Object.hasOwn(overrides, instanceId)
+          ? compactionOverrideAtGeneration(overrides[instanceId], generation)
+          : undefined;
+      if (
+        (expectedGeneration ?? null) !== generation ||
+        (expectedRevision ?? null) !== (saved?.revision ?? null)
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "This compaction override does not match the provider connection.",
+          cause: "Compaction settings changed. Review the current setting before saving.",
         });
+      }
+      if (value !== null) {
+        const adapter = yield* providerAdapters.get(instanceId).pipe(mapDispatchError(command));
+        if (adapter.driver !== value.driver) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This compaction override does not match the provider connection.",
+          });
+        }
       }
     }
     const projectChanged =
@@ -5882,9 +5904,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const update = command.compactionOverride;
           const compactionOverrides = { ...thread.compactionOverrides };
           if (update !== undefined) {
-            if (update.value === null)
-              Reflect.deleteProperty(compactionOverrides, update.instanceId);
-            else compactionOverrides[update.instanceId] = update.value;
+            compactionOverrides[update.instanceId] = {
+              value: update.value,
+              generation: update.expectedGeneration ?? null,
+              revision: command.commandId,
+            };
           }
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
@@ -19232,6 +19256,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    if (command.type === "thread.metadata.update" && command.compactionOverride !== undefined) {
+      const {
+        type,
+        commandId,
+        threadId: _threadId,
+        compactionOverride: _override,
+        ...other
+      } = command;
+      if (Object.values(other).some((value) => value !== undefined)) {
+        return yield* new OrchestratorDispatchError({
+          commandId,
+          commandType: type,
+          cause: "Update compaction separately from other thread settings.",
+        });
+      }
+      // Overwrite confirmation and override writes both take settings before touching thread state.
+      return yield* serverSettings
+        .withSettingsSnapshot(() => dispatch)
+        .pipe(
+          Effect.catchTags({
+            ServerSettingsError: (cause) =>
+              Effect.fail(new OrchestratorDispatchError({ commandId, commandType: type, cause })),
+          }),
+        );
+    }
     if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId) {
       // An existing target already reserves its id. Never lock its source first: the
       // target can be the source's ancestor, and deletion locks parents before children.

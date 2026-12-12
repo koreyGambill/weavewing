@@ -88,7 +88,24 @@ export const ProviderInstanceConfig = Schema.Struct({
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
 
+export const ProviderCompactionReplacement = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  value: Schema.NullOr(ProviderCompactionOverride),
+});
+export type ProviderCompactionReplacement = typeof ProviderCompactionReplacement.Type;
+
+export const ProviderCompactionReplacementPreview = Schema.Struct({
+  count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  fingerprint: Schema.String,
+});
+
 export const ProviderInstanceMutation = Schema.Union([
+  Schema.Struct({
+    operation: Schema.Literal("replaceCompaction"),
+    ...ProviderCompactionReplacement.fields,
+    fingerprint: Schema.String,
+  }),
   Schema.Struct({
     operation: Schema.Literal("setUsageAccess"),
     instanceId: ProviderInstanceId,
@@ -97,9 +114,8 @@ export const ProviderInstanceMutation = Schema.Union([
   }),
   Schema.Struct({
     operation: Schema.Literal("setCompaction"),
-    instanceId: ProviderInstanceId,
-    driver: ProviderDriverKind,
-    value: Schema.NullOr(ProviderCompactionOverride),
+    ...ProviderCompactionReplacement.fields,
+    expectedGeneration: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     operation: Schema.Literal("create"),

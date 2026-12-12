@@ -2,7 +2,10 @@ import type { ContextWindowSnapshot } from "@weave/client-runtime/state/context-
 import {
   AuthProvidersManageScope,
   AuthOrchestrationOperateScope,
+  compactionOverrideAtGeneration,
   type ProviderCompactionOverride,
+  type ProviderCompactionReplacement,
+  type StoredThreadCompaction,
   ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderTurnContextBreakdown,
@@ -11,6 +14,7 @@ import {
 import {
   claudeInstanceSettings,
   ClaudeSettings,
+  compactionConnectionGeneration,
   CodexSettings,
   resolveIdleCompaction,
   type UnifiedSettings,
@@ -21,12 +25,14 @@ import { useState } from "react";
 
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { PopoverClose } from "../ui/popover";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 export function ComposerCompaction({
@@ -50,7 +56,7 @@ export function ComposerCompaction({
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly reportingInstanceId: ProviderInstanceId | null;
   readonly settings: UnifiedSettings;
-  readonly threadOverride: ProviderCompactionOverride | undefined;
+  readonly threadOverride: StoredThreadCompaction | undefined;
   readonly onCompact: () => void;
 }) {
   const claude =
@@ -77,7 +83,7 @@ export function ComposerCompaction({
         : `${codexConfig.limit.toLocaleString("en-US")} tokens`;
   const autoEnabled = measured?.autoCompactEnabled;
   const measuredThreshold = measured?.autoCompactThreshold;
-  const estimatedThreshold = usage.autoCompactThreshold;
+  const estimatedThreshold = usage.autoCompactThreshold ?? null;
   const trigger =
     autoEnabled === false
       ? "Off"
@@ -85,7 +91,9 @@ export function ComposerCompaction({
         ? `About ${measuredThreshold.toLocaleString("en-US")} tokens`
         : estimatedThreshold !== null
           ? `Estimated at ${estimatedThreshold.toLocaleString("en-US")} tokens`
-          : "Unreported";
+          : codexConfig === undefined
+            ? "Unreported"
+            : "Codex hasn’t reported when it will compact.";
   const tokensUntilCompaction =
     measured === null || measuredThreshold === undefined || autoEnabled === false
       ? null
@@ -109,14 +117,17 @@ export function ComposerCompaction({
         {configuredLimit === null ? null : (
           <>
             <dt className="text-muted-foreground">Configured</dt>
-            <dd
-              title={
-                startedAt === undefined
-                  ? undefined
-                  : `Loaded ${formatFullTimestamp(startedAt, settings.timestampFormat)}`
-              }
-            >
-              {configuredLimit}
+            <dd>
+              {startedAt === undefined ? (
+                configuredLimit
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger render={<span tabIndex={0} />}>{configuredLimit}</TooltipTrigger>
+                  <TooltipPopup>
+                    Loaded {formatFullTimestamp(startedAt, settings.timestampFormat)}
+                  </TooltipPopup>
+                </Tooltip>
+              )}
               {codexConfig?.scope != null ? ` · ${CODEX_SCOPE_LABELS[codexConfig.scope]}` : ""}
             </dd>
           </>
@@ -125,7 +136,7 @@ export function ComposerCompaction({
         <dd>{trigger}</dd>
         {tokensUntilCompaction === null ? null : (
           <>
-            <dt className="text-muted-foreground">Until compaction</dt>
+            <dt className="text-muted-foreground">Until automatic compaction</dt>
             <dd>About {tokensUntilCompaction.toLocaleString("en-US")} tokens</dd>
           </>
         )}
@@ -174,7 +185,7 @@ function CompactionControls({
   readonly threadRef: ScopedThreadRef;
   readonly instanceId: ProviderInstanceId;
   readonly settings: UnifiedSettings;
-  readonly threadOverride: ProviderCompactionOverride | undefined;
+  readonly threadOverride: StoredThreadCompaction | undefined;
   readonly codexReport: ContextWindowSnapshot["codexCompactionConfig"];
   readonly claudeReport: ContextWindowSnapshot["claudeCompactionConfig"];
   readonly reportsSelectedConnection: boolean;
@@ -184,11 +195,32 @@ function CompactionControls({
   const canWriteThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const persistConnection = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const persistThread = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
+  const previewReplacement = useAtomCommand(serverEnvironment.previewCompactionReplacement, {
+    reportFailure: false,
+  });
   const [target, setTarget] = useState<"thread" | "connection">("thread");
   const [draft, setDraft] = useState<string | null>(null);
   const [scopeDraft, setScopeDraft] = useState<"total" | "body_after_prefix" | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    input: ProviderCompactionReplacement;
+    count: number;
+    fingerprint: string;
+  } | null>(null);
+  const [draftVersion, setDraftVersion] = useState<{
+    generation: string | null;
+    revision: string | null;
+  } | null>(null);
+  const generation = compactionConnectionGeneration(settings, instanceId);
+  const savedEntry = compactionOverrideAtGeneration(threadOverride, generation);
+  const effectiveOverride = savedEntry?.value;
+  const revision = savedEntry?.revision ?? null;
+  const rememberDraftVersion = () => {
+    if (draftVersion === null) setDraftVersion({ generation, revision });
+    setPreview(null);
+    setError(null);
+  };
   const instance = settings.providerInstances[instanceId];
   const driver = instance?.driver ?? instanceId;
   if (driver !== "claudeAgent" && driver !== "codex") return null;
@@ -199,8 +231,9 @@ function CompactionControls({
   if (Option.isNone(claude) && Option.isNone(codex)) return null;
   const codexConnection = Option.getOrUndefined(codex)?.autoCompaction;
   const claudeConnection = Option.getOrUndefined(claude)?.autoCompactWindow;
-  const codexThread = threadOverride?.driver === "codex" ? threadOverride : undefined;
-  const claudeThread = threadOverride?.driver === "claudeAgent" ? threadOverride.window : undefined;
+  const codexThread = effectiveOverride?.driver === "codex" ? effectiveOverride : undefined;
+  const claudeThread =
+    effectiveOverride?.driver === "claudeAgent" ? effectiveOverride.window : undefined;
   if (
     driver === "codex" &&
     codexReport === undefined &&
@@ -211,7 +244,7 @@ function CompactionControls({
   const supportsThread =
     codexReport?.threadOverride !== undefined ||
     claudeReport?.threadOverride !== undefined ||
-    threadOverride !== undefined;
+    effectiveOverride != null;
   const isThread = supportsThread && target === "thread";
   const canWrite = isThread ? canWriteThread : canWriteConnection;
   const codexSetting = isThread ? codexThread : codexConnection;
@@ -244,17 +277,26 @@ function CompactionControls({
     codexReport !== undefined &&
     codexReport.threadOverride == null &&
     (codexConnection.limit !== codexReport.limit || codexConnection.scope !== codexReport.scope);
+  const clearDraft = () => {
+    setDraft(null);
+    setScopeDraft(null);
+    setDraftVersion(null);
+    setPreview(null);
+  };
+  const valueForSave = (reset: boolean): ProviderCompactionOverride | null =>
+    reset
+      ? null
+      : driver === "codex"
+        ? { driver: "codex", limit, scope }
+        : { driver: "claudeAgent", window: limit };
   const save = async (reset: boolean) => {
     const authScope = isThread ? AuthOrchestrationOperateScope : AuthProvidersManageScope;
     if (saving || !readEnvironmentScope(environmentId, authScope) || (!reset && !valid)) return;
     setSaving(true);
-    setError(false);
+    setError(null);
+    setPreview(null);
     try {
-      const next: ProviderCompactionOverride | null = reset
-        ? null
-        : driver === "codex"
-          ? { driver: "codex", limit, scope }
-          : { driver: "claudeAgent", window: limit };
+      const next = valueForSave(reset);
       const result = isThread
         ? await persistThread({
             environmentId,
@@ -263,6 +305,8 @@ function CompactionControls({
               compactionOverride: {
                 instanceId,
                 value: next,
+                expectedGeneration: draftVersion === null ? generation : draftVersion.generation,
+                expectedRevision: draftVersion === null ? revision : draftVersion.revision,
               },
             },
           })
@@ -271,15 +315,70 @@ function CompactionControls({
             instanceId,
             driver: ProviderDriverKind.make(driver),
             value: next,
+            expectedGeneration: draftVersion === null ? generation : draftVersion.generation,
           });
       if (result._tag === "Failure") {
-        setError(true);
+        clearDraft();
+        setError(
+          isThread
+            ? "Couldn’t save the thread override. Review the current value and try again."
+            : "Couldn’t save the connection setting. Check the provider connection and server version.",
+        );
       } else {
-        setDraft(null);
-        setScopeDraft(null);
+        clearDraft();
       }
     } catch {
-      setError(true);
+      setError("Couldn’t save the setting.");
+    }
+    setSaving(false);
+  };
+  const reviewReplacement = async () => {
+    if (saving || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (value !== "" && !valid) return;
+    setSaving(true);
+    setPreview(null);
+    setError(null);
+    const input = {
+      instanceId,
+      driver: ProviderDriverKind.make(driver),
+      value: valueForSave(value === ""),
+    };
+    try {
+      const result = await previewReplacement({ environmentId, input });
+      if (result._tag === "Success") setPreview({ input, ...result.value });
+      else
+        setError(
+          "The server couldn’t preview this change. It may require a newer Weavewing version.",
+        );
+    } catch {
+      setError("Couldn’t preview which thread overrides would be replaced.");
+    }
+    setSaving(false);
+  };
+  const replace = async () => {
+    if (
+      saving ||
+      preview === null ||
+      !readEnvironmentScope(environmentId, AuthProvidersManageScope)
+    )
+      return;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await persistConnection({
+        operation: "replaceCompaction",
+        ...preview.input,
+        fingerprint: preview.fingerprint,
+      });
+      if (result._tag === "Failure") {
+        setPreview(null);
+        setError("Couldn’t apply to all threads. Review the affected threads again.");
+      } else {
+        clearDraft();
+      }
+    } catch {
+      setPreview(null);
+      setError("Couldn’t apply to all threads. Review the affected threads again.");
     }
     setSaving(false);
   };
@@ -296,6 +395,11 @@ function CompactionControls({
           The saved thread setting is waiting for a safe reload.
         </p>
       ) : null}
+      {!isThread && reportsSelectedConnection && pendingThread && effectiveOverride == null ? (
+        <p className="text-muted-foreground">
+          This thread is still using its earlier override until it can safely reload.
+        </p>
+      ) : null}
       {!isThread && pendingConnection ? (
         <p className="text-muted-foreground">
           The saved connection setting is waiting for a new session.
@@ -306,7 +410,7 @@ function CompactionControls({
       ) : null}
       <div
         className={
-          supportsThread ? "grid grid-cols-[minmax(9rem,1fr)_minmax(0,1fr)] gap-2" : undefined
+          supportsThread ? "grid grid-cols-[minmax(10.5rem,1fr)_minmax(0,1fr)] gap-2" : undefined
         }
       >
         {supportsThread ? (
@@ -318,9 +422,8 @@ function CompactionControls({
               onValueChange={(next) => {
                 if (next !== "thread" && next !== "connection") return;
                 setTarget(next);
-                setDraft(null);
-                setScopeDraft(null);
-                setError(false);
+                clearDraft();
+                setError(null);
               }}
             >
               <SelectTrigger aria-label="Apply compaction setting to" size="compact">
@@ -338,9 +441,13 @@ function CompactionControls({
           <Input
             size="compact"
             inputMode="numeric"
+            placeholder={isThread ? "Connection default" : "Provider default"}
             value={value}
             disabled={!canWrite || saving}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              rememberDraftVersion();
+              setDraft(event.target.value);
+            }}
           />
         </label>
       </div>
@@ -351,7 +458,10 @@ function CompactionControls({
             value={scope}
             disabled={!canWrite || saving}
             onValueChange={(next) => {
-              if (next === "total" || next === "body_after_prefix") setScopeDraft(next);
+              if (next === "total" || next === "body_after_prefix") {
+                rememberDraftVersion();
+                setScopeDraft(next);
+              }
             }}
           >
             <SelectTrigger aria-label="Tokens counted" size="compact">
@@ -371,34 +481,68 @@ function CompactionControls({
           ) : null}
         </div>
       ) : null}
-      <p className="text-muted-foreground">
-        {isThread
-          ? "Applies when this thread can safely reload."
-          : "Applies at the next session start. Keeps saved thread overrides."}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={
-            !canWrite ||
-            saving ||
-            !valid ||
-            (value === saved && (driver === "claudeAgent" || scope === codexSetting?.scope))
-          }
-          onClick={() => void save(false)}
-        >
-          {isThread ? "Apply to this thread" : "Save connection default"}
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={!canWrite || saving || saved === ""}
-          onClick={() => void save(true)}
-        >
-          {isThread ? "Reset thread override" : "Reset default"}
-        </Button>
-      </div>
+      {preview === null ? (
+        <>
+          <p className="text-muted-foreground">
+            {isThread
+              ? "Applies when this thread can safely reload."
+              : "Applies at the next session start. Keeps saved thread overrides."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={
+                !canWrite ||
+                saving ||
+                !valid ||
+                (value === saved && (driver === "claudeAgent" || scope === codexSetting?.scope))
+              }
+              onClick={() => void save(false)}
+            >
+              {isThread ? "Apply to this thread" : "Save connection default"}
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!canWrite || saving || saved === ""}
+              onClick={() => void save(true)}
+            >
+              {isThread ? "Reset thread override" : "Reset default"}
+            </Button>
+          </div>
+        </>
+      ) : null}
+      {!isThread && canWrite ? (
+        preview === null ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={saving || (value !== "" && !valid)}
+            onClick={() => void reviewReplacement()}
+          >
+            Apply to all threads…
+          </Button>
+        ) : (
+          <div className="space-y-1.5" aria-live="polite">
+            <p>
+              {preview.count === 0
+                ? "There are no saved thread overrides."
+                : `This replaces ${preview.count} saved thread ${preview.count === 1 ? "override" : "overrides"}.`}{" "}
+              {preview.input.value === null ? "Every thread will use the provider default. " : ""}
+              Existing sessions keep their current setting until they can safely reload.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="xs" disabled={saving} onClick={() => void replace()}>
+                Confirm apply to all threads
+              </Button>
+              <Button size="xs" variant="ghost" disabled={saving} onClick={() => setPreview(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )
+      ) : null}
       {!canWrite ? (
         <p className="text-muted-foreground">
           {isThread
@@ -406,11 +550,7 @@ function CompactionControls({
             : "Provider management permission is required."}
         </p>
       ) : null}
-      {error ? (
-        <p role="alert">
-          Couldn’t save the compaction setting. Check the provider connection and server version.
-        </p>
-      ) : null}
+      {error !== null ? <p role="alert">{error}</p> : null}
     </div>
   );
 }

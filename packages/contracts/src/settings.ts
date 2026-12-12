@@ -2024,6 +2024,10 @@ export const ServerSettings = Schema.Struct({
   providerInstances: Schema.Record(ProviderInstanceId, ProviderInstanceConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  // Retained across removals so a recreated connection cannot inherit old thread overrides.
+  compactionConnectionGenerations: Schema.Record(ProviderInstanceId, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2210,7 +2214,17 @@ export const claudeOnRequestMcpServerDefaults = (
     Option.getOrElse(() => []),
   );
 
+export function compactionConnectionGeneration(
+  settings: Pick<ServerSettings, "compactionConnectionGenerations">,
+  instanceId: ProviderInstanceId,
+): string | null {
+  const generations = settings.compactionConnectionGenerations;
+  return Object.hasOwn(generations, instanceId) ? (generations[instanceId] ?? null) : null;
+}
+
 export const ServerSettingsOperation = Schema.Literals([
+  "preview-compaction-replacement",
+  "stale-compaction-preview",
   "normalize",
   "check-exists",
   "create-provider-instance",
@@ -2249,6 +2263,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "stale-compaction-preview") {
+      return "Compaction settings changed. Review the current thread overrides before replacing them.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }

@@ -13,6 +13,7 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   XwingEnvironmentId,
+  compactionOverrideAtGeneration,
   type ApplicationStoredEvent,
   CheckpointId,
   CheckpointRef,
@@ -68,6 +69,8 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { compactionConnectionGeneration } from "@weave/contracts/settings";
+import { readCompactionReplacementPreview } from "./CompactionReplacement.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@weave/provider-core/server/driver";
@@ -371,10 +374,10 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -4014,7 +4017,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         compactionOverride: { instanceId: alternateInstanceId, value: second },
       });
       const onSecond = (yield* orchestrator.getThreadProjection(threadId)).thread;
-      assert.deepEqual(onSecond.compactionOverrides?.[onSecond.modelSelection.instanceId], second);
+      assert.deepEqual(
+        compactionOverrideAtGeneration(
+          onSecond.compactionOverrides?.[onSecond.modelSelection.instanceId],
+          null,
+        )?.value,
+        second,
+      );
 
       yield* orchestrator.dispatch({
         type: "thread.model-selection.set",
@@ -4024,7 +4033,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const backOnFirst = (yield* orchestrator.getThreadProjection(threadId)).thread;
       assert.deepEqual(
-        backOnFirst.compactionOverrides?.[backOnFirst.modelSelection.instanceId],
+        compactionOverrideAtGeneration(
+          backOnFirst.compactionOverrides?.[backOnFirst.modelSelection.instanceId],
+          null,
+        )?.value,
         first,
       );
 
@@ -4032,18 +4044,224 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         type: "thread.metadata.update",
         commandId: CommandId.make("reset-first-compaction"),
         threadId,
-        compactionOverride: { instanceId: modelSelection.instanceId, value: null },
-      });
-      assert.deepEqual(
-        (yield* orchestrator.getThreadProjection(threadId)).thread.compactionOverrides,
-        {
-          [alternateInstanceId]: second,
+        compactionOverride: {
+          instanceId: modelSelection.instanceId,
+          value: null,
+          expectedRevision: "set-first-compaction",
         },
+      });
+      const overrides = (yield* orchestrator.getThreadProjection(threadId)).thread
+        .compactionOverrides;
+      assert.isNull(
+        compactionOverrideAtGeneration(overrides?.[modelSelection.instanceId], null)?.value,
+      );
+      assert.deepEqual(
+        compactionOverrideAtGeneration(overrides?.[alternateInstanceId], null)?.value,
+        second,
       );
       assert.isUndefined(
         (yield* orchestrator.getThreadProjection(siblingId)).thread.compactionOverrides,
       );
     }),
+  );
+
+  it.effect(
+    "confirms compaction replacement against current thread revisions and connection generation",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const sql = yield* SqlClient.SqlClient;
+        const instanceId = modelSelection.instanceId;
+        const driver = ProviderDriverKind.make("codex");
+        const projectId = ProjectId.make("replace-compaction-project");
+        const firstThread = ThreadId.make("replace-compaction-first");
+        const secondThread = ThreadId.make("replace-compaction-second");
+        yield* seedProject({
+          projectId,
+          title: "Compaction replacement",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          createdAt: "2026-09-07T00:00:00.000Z",
+        });
+        const createThread = (threadId: ThreadId) =>
+          orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: "Keep this history",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+        yield* createThread(firstThread);
+        yield* createThread(secondThread);
+        const value = { driver: "codex", limit: 95_000, scope: "total" } as const;
+        const input = { instanceId, driver, value };
+        const preview = settings.withSettingsSnapshot((current) =>
+          readCompactionReplacementPreview(sql, current, input),
+        );
+        const replace = (fingerprint: string, beforeCommit = Effect.void) =>
+          settings.updateProviderInstance(
+            { operation: "replaceCompaction", ...input, fingerprint },
+            {},
+            undefined,
+            (current, target) =>
+              readCompactionReplacementPreview(sql, current, target).pipe(
+                Effect.tap(() => beforeCommit),
+                Effect.map((result) => result.fingerprint),
+              ),
+          );
+        const update = (
+          threadId: ThreadId,
+          id: string,
+          next: {
+            readonly driver: "codex";
+            readonly limit: number;
+            readonly scope: "total";
+          } | null,
+          expectedRevision: string | null = null,
+          expectedGeneration: string | null = null,
+          target = instanceId,
+        ) =>
+          orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(id),
+            threadId,
+            compactionOverride: {
+              instanceId: target,
+              value: next,
+              expectedRevision,
+              expectedGeneration,
+            },
+          });
+
+        // Old projections stored provider values directly without a generation or revision.
+        yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.compactionOverrides', json(${JSON.stringify({ [instanceId]: value })}))
+        WHERE thread_id = ${firstThread}
+      `;
+        const legacyPreview = yield* preview;
+        assert.equal(legacyPreview.count, 1);
+        yield* settings.updateProviderInstance({ operation: "setCompaction", ...input, value });
+        assert.equal((yield* preview).count, 1);
+        yield* settings.updateProviderInstance({
+          operation: "setCompaction",
+          ...input,
+          value: null,
+        });
+        assert.deepEqual(yield* preview, legacyPreview);
+
+        yield* update(firstThread, "replacement-revise", value);
+        const revised = yield* preview;
+        assert.equal(revised.count, legacyPreview.count);
+        assert.notEqual(revised.fingerprint, legacyPreview.fingerprint);
+        assert.equal(
+          (yield* replace(legacyPreview.fingerprint).pipe(Effect.flip)).operation,
+          "stale-compaction-preview",
+        );
+
+        yield* update(
+          firstThread,
+          "replacement-change-value",
+          { ...value, limit: 97_000 },
+          "replacement-revise",
+        );
+        assert.notEqual((yield* preview).fingerprint, revised.fingerprint);
+        yield* update(firstThread, "replacement-reset", null, "replacement-change-value");
+        yield* update(secondThread, "replacement-other-thread", value);
+        yield* update(
+          firstThread,
+          "replacement-another-connection",
+          value,
+          null,
+          null,
+          alternateInstanceId,
+        );
+        const switched = yield* preview;
+        assert.equal(switched.count, revised.count);
+        assert.notEqual(switched.fingerprint, revised.fingerprint);
+        yield* replace(revised.fingerprint).pipe(Effect.flip);
+        yield* update(secondThread, "replacement-stale-revision", null).pipe(Effect.flip);
+        const beforeReplacement = yield* orchestrator.getThreadProjection(secondThread);
+        const confirmed = yield* Deferred.make<void>();
+        const allowCommit = yield* Deferred.make<void>();
+        const replacing = yield* replace(
+          switched.fingerprint,
+          Deferred.succeed(confirmed, undefined).pipe(Effect.andThen(Deferred.await(allowCommit))),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(confirmed);
+        const staleWriter = yield* update(
+          secondThread,
+          "replacement-racing-writer",
+          value,
+          "replacement-other-thread",
+        ).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(allowCommit, undefined);
+        const saved = yield* Fiber.join(replacing);
+        yield* Fiber.join(staleWriter);
+        assert.deepEqual(yield* orchestrator.getThreadProjection(secondThread), beforeReplacement);
+        const generation = compactionConnectionGeneration(saved, instanceId);
+        assert.isString(generation);
+        assert.deepPropertyVal(saved.providerInstances[instanceId]?.config, "autoCompaction", {
+          limit: value.limit,
+          scope: value.scope,
+        });
+        const newThread = ThreadId.make("replace-compaction-new-thread");
+        yield* createThread(newThread);
+        assert.isUndefined(
+          (yield* orchestrator.getThreadProjection(newThread)).thread.compactionOverrides,
+        );
+        assert.equal((yield* preview).count, 0);
+        yield* update(
+          secondThread,
+          "replacement-stale-generation",
+          null,
+          "replacement-other-thread",
+        ).pipe(Effect.flip);
+        yield* update(secondThread, "replacement-new-override", value, null, generation);
+        assert.equal((yield* preview).count, 1);
+        const first = (yield* orchestrator.getThreadProjection(firstThread)).thread;
+        assert.equal(first.title, "Keep this history");
+        assert.deepEqual(
+          compactionOverrideAtGeneration(first.compactionOverrides?.[alternateInstanceId], null)
+            ?.value,
+          value,
+        );
+
+        yield* settings
+          .updateProviderInstance({ operation: "setCompaction", ...input })
+          .pipe(Effect.flip);
+        yield* settings.updateProviderInstance({
+          operation: "setCompaction",
+          ...input,
+          value,
+          expectedGeneration: generation,
+        });
+        const stale = yield* preview;
+        yield* settings.updateProviderInstance({ operation: "remove", instanceId });
+        const recreated = yield* settings.updateProviderInstance({
+          operation: "create",
+          instanceId,
+          instance: { driver },
+        });
+        assert.notEqual(compactionConnectionGeneration(recreated, instanceId), generation);
+        assert.equal((yield* preview).count, 0);
+        yield* replace(stale.fingerprint).pipe(Effect.flip);
+        yield* update(
+          secondThread,
+          "replacement-stale-recreated",
+          value,
+          "replacement-new-override",
+          generation,
+        ).pipe(Effect.flip);
+      }),
   );
 
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>

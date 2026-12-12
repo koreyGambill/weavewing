@@ -1399,6 +1399,10 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    previewCompactionReplacement: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:preview-compaction-replacement",
+      tag: WS_METHODS.serverPreviewCompactionReplacement,
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

@@ -1,5 +1,9 @@
 import { SideChatAnchor } from "./assistantCitations.ts";
-import { CodexCompactionOverride, ProviderCompactionOverride } from "./compactionSettings.ts";
+import {
+  CodexCompactionOverride,
+  ProviderCompactionOverride,
+  StoredThreadCompaction,
+} from "./compactionSettings.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
@@ -341,10 +345,12 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
 export type OrchestrationV2ContextTransferResolution =
   typeof OrchestrationV2ContextTransferResolution.Type;
 
-const ThreadCompactionOverrides = Schema.Record(ProviderInstanceId, ProviderCompactionOverride);
+const ThreadCompactionOverrides = Schema.Record(ProviderInstanceId, StoredThreadCompaction);
 const ThreadCompactionOverrideUpdate = Schema.Struct({
   instanceId: ProviderInstanceId,
   value: Schema.NullOr(ProviderCompactionOverride),
+  expectedGeneration: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expectedRevision: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type ThreadCompactionOverrideUpdate = typeof ThreadCompactionOverrideUpdate.Type;
 

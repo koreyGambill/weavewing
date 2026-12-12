@@ -1,3 +1,4 @@
+import { compactionConnectionGeneration } from "@weave/contracts/settings";
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
@@ -17,6 +18,7 @@ import { modelSelectionsEqual } from "@weave/shared/model";
 import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
 import {
   CommandId,
+  compactionOverrideAtGeneration,
   latestProviderTurnForAttempt,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
@@ -952,10 +954,19 @@ export const layer: Layer.Layer<
         sandboxKind === undefined
           ? resolvedPolicy.success.runtimeMode !== "full-access"
           : !["dangerFullAccess", "externalSandbox"].includes(sandboxKind);
-      const compactionOverrides = projection.thread.compactionOverrides ?? {};
-      const threadCompaction = Object.hasOwn(compactionOverrides, run.modelSelection.instanceId)
-        ? compactionOverrides[run.modelSelection.instanceId]
-        : undefined;
+      const instanceId = run.modelSelection.instanceId;
+      const compactionOverrides = projection.thread.compactionOverrides;
+      const storedOverride =
+        compactionOverrides !== undefined && Object.hasOwn(compactionOverrides, instanceId)
+          ? compactionOverrides[instanceId]
+          : undefined;
+      const threadCompaction =
+        storedOverride === undefined
+          ? undefined
+          : (compactionOverrideAtGeneration(
+              storedOverride,
+              compactionConnectionGeneration(yield* serverSettings.getSettings, instanceId),
+            )?.value ?? undefined);
       const resolvedRuntimePolicy = {
         ...resolvedPolicy.success,
         ...(threadCompaction === undefined ? {} : { threadCompaction }),

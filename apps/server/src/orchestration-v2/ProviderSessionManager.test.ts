@@ -2105,7 +2105,7 @@ it.effect(
         yield* settings.updateSettings({
           providerInstances: {
             [modelSelection.instanceId]: {
-              driver: "codex",
+              driver: CODEX_DRIVER,
               config: { autoCompaction: { limit: 120_000, scope: "body_after_prefix" } },
             },
           },
@@ -6281,7 +6281,7 @@ it.effect("reopens an idle shared Codex session after a connection compaction ch
 
       const update = (config: unknown) =>
         settings.updateSettings({
-          providerInstances: { [modelSelection.instanceId]: { driver: "codex", config } },
+          providerInstances: { [modelSelection.instanceId]: { driver: CODEX_DRIVER, config } },
         });
       yield* Ref.set(pending, true);
       yield* update({ autoCompaction: { limit: 120_000, scope: "body_after_prefix" } });

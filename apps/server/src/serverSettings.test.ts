@@ -126,18 +126,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const driver = ProviderDriverKind.make("codex");
       const instanceId = ProviderInstanceId.make("codex_compaction_work");
+      const created = yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: { driver, displayName: "Before", config: { launchArgs: "--profile before" } },
+      });
       const save = {
         operation: "setCompaction",
         instanceId,
         driver,
         value: { driver: "codex", limit: 90_000, scope: "body_after_prefix" },
+        expectedGeneration: created.compactionConnectionGenerations[instanceId] ?? null,
       } as const;
       const reset = { ...save, value: null } as const;
-      yield* service.updateProviderInstance({
-        operation: "upsert",
-        instanceId,
-        instance: { driver, displayName: "Before", config: { launchArgs: "--profile before" } },
-      });
       yield* service.updateProviderInstance({
         operation: "upsert",
         instanceId,
@@ -171,7 +172,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       yield* service.updateProviderInstance(save).pipe(Effect.flip);
       assert.isUndefined((yield* service.getSettings).providerInstances[instanceId]);
 
-      const defaultCodex = { ...save, instanceId: ProviderInstanceId.make("codex") };
+      const defaultCodex = {
+        ...save,
+        instanceId: ProviderInstanceId.make("codex"),
+        expectedGeneration: null,
+      };
       const defaultReset = { ...defaultCodex, value: null };
       assert.isUndefined(
         (yield* service.updateProviderInstance(defaultReset)).providerInstances[
@@ -191,6 +196,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           value: { driver: "claudeAgent", window: 300_000 },
         })
         .pipe(Effect.flip);
+      const replacement = {
+        ...defaultReset,
+        operation: "replaceCompaction",
+        fingerprint: "preview",
+      } as const;
+      const replaced = yield* service.updateProviderInstance(replacement, {}, undefined, () =>
+        Effect.succeed("preview"),
+      );
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const persisted = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      const generation = replaced.compactionConnectionGenerations[defaultCodex.instanceId];
+      assert.isString(generation);
+      assert.equal(persisted.compactionConnectionGenerations[defaultCodex.instanceId], generation);
+      assert.notProperty(
+        persisted.providerInstances[defaultCodex.instanceId]?.config,
+        "autoCompaction",
+      );
+      yield* service.updateProviderInstance(defaultCodex).pipe(Effect.flip);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

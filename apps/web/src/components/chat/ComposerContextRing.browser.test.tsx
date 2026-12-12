@@ -15,7 +15,7 @@ import { deriveLatestContextWindowSnapshot } from "@weave/client-runtime/state/c
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { ComposerContextRing } from "./ComposerContextRing";
 
 const legacy = vi.hoisted(() => ({ reject: false }));
@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
         )
       : AsyncResult.success(DEFAULT_SERVER_SETTINGS),
   ),
+  preview: vi.fn(async () => AsyncResult.success({ count: 2, fingerprint: "preview-fingerprint" })),
   canWrite: false,
   canOperate: false,
   persistThread: vi.fn(async () => AsyncResult.success({ sequence: 1 })),
@@ -43,9 +44,15 @@ vi.mock(import("../../state/session"), async (original) => ({
       ? mocks.canWrite
       : scope === AuthOrchestrationOperateScope && mocks.canOperate,
 }));
-vi.mock(import("../../state/use-atom-command"), () => ({
-  useAtomCommand: () => mocks.persistThread as never,
-}));
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const { serverEnvironment } = await import("../../state/server");
+  return {
+    useAtomCommand: (command) =>
+      (command.label === serverEnvironment.previewCompactionReplacement.label
+        ? mocks.preview
+        : mocks.persistThread) as never,
+  };
+});
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   usePersistEnvironmentProviderInstanceMutation: () => mocks.persist,
@@ -54,6 +61,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
 it("guards the connection setting separately from Compact and resets only the override", async () => {
   mocks.persist.mockClear();
   mocks.persistThread.mockClear();
+  mocks.preview.mockClear();
   mocks.canWrite = false;
   mocks.canOperate = false;
   legacy.reject = false;
@@ -124,6 +132,9 @@ it("guards the connection setting separately from Compact and resets only the ov
   await userEvent.click(page.getByRole("option", { name: "Connection default", exact: true }));
   const reset = page.getByRole("button", { name: "Reset default" });
   await expect.element(reset).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: "Apply to all threads…" }))
+    .not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Compact", exact: true })).toBeDisabled();
   await expect.element(page.getByText("Wait for the current work to finish.")).toBeVisible();
   await expect.element(page.getByText(/Excludes context carried forward/)).toBeVisible();
@@ -137,6 +148,7 @@ it("guards the connection setting separately from Compact and resets only the ov
     instanceId,
     driver: ProviderDriverKind.make("codex"),
     value: null,
+    expectedGeneration: null,
   });
   legacy.reject = true;
   await userEvent.click(reset);
@@ -147,8 +159,34 @@ it("guards the connection setting separately from Compact and resets only the ov
     instanceId,
     driver: ProviderDriverKind.make("codex"),
     value: null,
+    expectedGeneration: null,
   });
   legacy.reject = false;
+  await userEvent.click(page.getByRole("button", { name: "Apply to all threads…" }));
+  await expect.element(page.getByText(/This replaces 2 saved thread overrides/)).toBeVisible();
+  expect(mocks.persist).toHaveBeenCalledTimes(2);
+  const confirm = page.getByRole("button", { name: "Confirm apply to all threads" });
+  mocks.persist.mockResolvedValueOnce(
+    AsyncResult.failure<typeof DEFAULT_SERVER_SETTINGS>(
+      Cause.die(new Error("Compaction settings changed.")),
+    ),
+  );
+  await userEvent.click(confirm);
+  expect(mocks.persist).toHaveBeenCalledTimes(3);
+  await expect
+    .element(page.getByText("Couldn’t apply to all threads. Review the affected threads again."))
+    .toBeVisible();
+  await expect.element(confirm).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "Apply to all threads…" }));
+  await userEvent.click(confirm);
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+  expect(mocks.persist).toHaveBeenLastCalledWith({
+    operation: "replaceCompaction",
+    instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    value: { driver: "codex", limit: 120_000, scope: "body_after_prefix" },
+    fingerprint: "preview-fingerprint",
+  });
   mocks.canWrite = false;
   mocks.canOperate = true;
   await screen.rerender(popup());
@@ -164,22 +202,28 @@ it("guards the connection setting separately from Compact and resets only the ov
   await screen.rerender(popup());
   await expect.element(page.getByRole("textbox", { name: "Limit (tokens)" })).toHaveValue("90000");
   const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using restoreViewport = {
+  await using _restoreViewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
   await page.viewport(540, 420);
-  const count = page.getByRole("combobox", { name: "Tokens counted" });
-  await act(() => {
-    const control = count.element();
-    if (control instanceof HTMLElement) control.focus();
-  });
+  await userEvent.click(page.getByRole("textbox", { name: "Limit (tokens)" }));
+  await userEvent.tab();
+  await expect.element(page.getByRole("combobox", { name: "Tokens counted" })).toHaveFocus();
   await userEvent.tab();
   const resetThread = page.getByRole("button", { name: "Reset thread override" });
   await expect.element(resetThread).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(mocks.persistThread).toHaveBeenCalledExactlyOnceWith({
     environmentId: scope.environmentId,
-    input: { threadId: scope.threadId, compactionOverride: { instanceId, value: null } },
+    input: {
+      threadId: scope.threadId,
+      compactionOverride: {
+        instanceId,
+        value: null,
+        expectedGeneration: null,
+        expectedRevision: null,
+      },
+    },
   });
   expect(onCompact).not.toHaveBeenCalled();
 });
