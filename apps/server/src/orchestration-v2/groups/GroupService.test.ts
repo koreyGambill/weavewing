@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
@@ -1214,6 +1215,59 @@ it.effect("makes the first thread a user starts in a leaderless initiative its l
 
     yield* createThread(ThreadId.make("plain-group-start"), projectId, { groupId: third });
     assert.isNull(yield* lead(third));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reminds the initiative lead about at most three stale open goals", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    const groups = yield* Groups.GroupService;
+    assert.equal(yield* groups.staleGoalContext(parentThread), "");
+
+    const goals = [
+      { id: second, name: "Payments" },
+      { id: third, name: "Rollback" },
+      { id: fourth, name: "Diagnostics" },
+      { id: goalId, name: "Readiness" },
+    ];
+    yield* groups.dispatch({
+      commandId: CommandId.make("seed-stale-goals"),
+      commands: [
+        {
+          type: "group.create",
+          groupId: first,
+          name: "Checkout rollout",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        ...goals.flatMap(({ id, name }): GroupCommand[] => [
+          { type: "group.create", groupId: id, kind: "goal", parentId: first, name },
+          { type: "group.set-notes", groupId: id, notes: "In progress." },
+        ]),
+      ],
+    });
+    yield* TestClock.adjust("24 hours");
+    assert.equal(yield* groups.staleGoalContext(parentThread), "");
+    yield* TestClock.adjust(1);
+    assert.equal(
+      yield* groups.staleGoalContext(parentThread),
+      'Refresh or confirm stale goal notes for "Payments", "Rollback", "Diagnostics", and 1 more.',
+    );
+    yield* groups.dispatch({
+      commandId: CommandId.make("confirm-and-complete"),
+      commands: [
+        { type: "group.confirm", groupId: second },
+        { type: "group.set-status", groupId: third, status: "done" },
+        { type: "group.set-notes", groupId: fourth, notes: "Ready." },
+      ],
+    });
+    assert.equal(
+      yield* groups.staleGoalContext(parentThread),
+      'Refresh or confirm stale goal notes for "Readiness".',
+    );
   }).pipe(Effect.provide(layer)),
 );
 

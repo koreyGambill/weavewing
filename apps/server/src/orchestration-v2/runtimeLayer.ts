@@ -347,6 +347,9 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
 const layerTextGenerationProvided = TextGeneration.layer.pipe(
   Layer.provide(ProviderInstallationGate.layer),
 );
+const layerGroupServiceProvided = GroupService.layer.pipe(
+  Layer.provide(Layer.merge(layerEventSink, layerTicketTrackerProvided)),
+);
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -364,6 +367,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       // Read for the lines naming what waits on the user ahead of a turn.
       layerThreadWorkspaceProvided,
       layerTextGenerationProvided,
+      layerGroupServiceProvided,
     ),
   ),
 );
@@ -508,7 +512,7 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
-  GroupService.layer.pipe(Layer.provide(Layer.merge(layerEventSink, layerTicketTrackerProvided))),
+  layerGroupServiceProvided,
   layerMessageSummaryProvided,
   layerMonitoringDialogueProvided,
   WorktreeBranchSync.layer.pipe(

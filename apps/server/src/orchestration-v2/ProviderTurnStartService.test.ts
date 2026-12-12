@@ -88,6 +88,7 @@ import * as MessageSummaryService from "./MessageSummaryService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { GroupService } from "./groups/GroupService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -552,6 +553,7 @@ function makeLocalCommandHarness(input: {
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
+  readonly goalContext?: string;
   /** The thread's questions and user tasks, as the workspace store holds them. */
   readonly waitingWork?: {
     readonly questions?: ReadonlyArray<ThreadQuestion>;
@@ -1286,6 +1288,7 @@ function makeLocalCommandHarness(input: {
   const usesNativePrompt =
     input.sideChat !== undefined ||
     input.threadRecord !== undefined ||
+    input.goalContext !== undefined ||
     input.channelGuidance !== undefined;
   const promptSession = {
     driver: providerThread.driver,
@@ -1472,6 +1475,9 @@ function makeLocalCommandHarness(input: {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
         }),
         ThreadCommandExecutor.layer,
+        Layer.mock(GroupService)({
+          staleGoalContext: () => Effect.succeed(input.goalContext ?? ""),
+        }),
         Layer.mock(ThreadWorkspace)({
           waitingWork: () =>
             Effect.succeed({
@@ -2590,6 +2596,30 @@ effectIt.effect.each([
         ),
       );
     else expect(text).not.toContain("Waiting on the user");
+  }),
+);
+
+effectIt.effect.each([
+  { name: "an interactive lead", expected: true },
+  { name: "a delegated child", delegated: true, expected: false },
+  {
+    name: "a scheduled run",
+    origin: { kind: "scheduled-task", title: "Nightly" },
+    expected: false,
+  },
+] as const)("handles stale goal notes in the prompt for $name", (input) =>
+  Effect.gen(function* () {
+    const line = 'Refresh or confirm stale goal notes for "Payments".';
+    const text = "Continue checkout rollout.";
+    const harness = makeLocalCommandHarness({
+      text,
+      goalContext: line,
+      ...input,
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.expected) expect(prompt).toBe(withInlineContext(line, text));
+    else expect(prompt).not.toContain(line);
   }),
 );
 

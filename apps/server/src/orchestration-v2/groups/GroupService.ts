@@ -44,6 +44,8 @@ import {
   requireOpenGoal,
 } from "./GroupStore.ts";
 
+import { renderStaleGoalContext } from "./staleGoalContext.ts";
+
 export class GroupService extends Context.Service<
   GroupService,
   {
@@ -57,6 +59,7 @@ export class GroupService extends Context.Service<
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
+    readonly staleGoalContext: (leadThreadId: ThreadId) => Effect.Effect<string, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
@@ -345,6 +348,21 @@ const make = Effect.gen(function* () {
         Effect.mapError(storageError),
       ),
     ),
+    staleGoalContext: Effect.fn("GroupService.staleGoalContext")(function* (
+      leadThreadId: ThreadId,
+    ) {
+      const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId }).pipe(
+        Effect.mapError(storageError),
+      );
+      if (goals.length === 0) return "";
+      const cutoff = DateTime.toEpochMillis(yield* DateTime.now) - 24 * 60 * 60 * 1000;
+      return renderStaleGoalContext(
+        goals.flatMap(({ goal }) => {
+          const lastUpdate = goal.confirmed?.at ?? goal.notesEditedAt;
+          return lastUpdate !== null && Date.parse(lastUpdate) < cutoff ? [goal.name] : [];
+        }),
+      );
+    }),
     dispatch: Effect.fn("GroupService.dispatch")(
       (request: GroupDispatchInput, actor: GroupMembershipActor = userActor) =>
         commit({ type: "dispatch", request, actor }),

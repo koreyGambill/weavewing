@@ -10,6 +10,7 @@ import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
+import { GroupService } from "./groups/GroupService.ts";
 import { waitingContextInput, type WaitingKindsAvailable } from "../waitingItems/waitingContext.ts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { modelSelectionsEqual } from "@weave/shared/model";
@@ -272,6 +273,7 @@ export const layer: Layer.Layer<
     const threadRecord = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadRecord.ThreadRecord),
     );
+    const groups = Option.getOrUndefined(yield* Effect.serviceOption(GroupService));
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
@@ -1196,6 +1198,24 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
+      const goalContext =
+        groups === undefined ||
+        !available.lists ||
+        isDelegatedAppThread(projection.thread) ||
+        inputMessages.some(
+          (message) =>
+            message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
+        )
+          ? ""
+          : yield* groups
+              .staleGoalContext(projection.thread.id)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not read stale goal notes for the turn", error).pipe(
+                    Effect.as(""),
+                  ),
+                ),
+              );
       // Adapters without their own channel for the owner's notes get them inline, and only where
       // the Weave tools the notes name are attached.
       const channelGuidance =
@@ -1315,6 +1335,7 @@ export const layer: Layer.Layer<
           restartNote,
           newestContext,
           questions,
+          deferred || input.resume ? "" : goalContext,
           guidance,
           record,
           decisionsContext,

@@ -76,6 +76,7 @@ import { projectComposerContextForProvider } from "@weave/shared/composerContext
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
+import { renderStaleGoalContext } from "../../apps/server/src/orchestration-v2/groups/staleGoalContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { renderThreadRecord } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import { renderDecisions } from "../../apps/server/src/decisions/renderDecisions.ts";
@@ -465,6 +466,7 @@ export const McpToolUseCase = Schema.Struct({
         question: Schema.String,
       }),
     ),
+    staleGoalNames: Schema.optional(Schema.Array(Schema.String)),
     owedAnswers: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -1654,6 +1656,7 @@ export const buildMessages = (sample: Sample) => {
           owedAnswers: testCase.setup.owedAnswers,
         })
       : "",
+    renderStaleGoalContext(testCase.setup.staleGoalNames ?? []),
     renderDecisions(testCase.setup.decisions ?? [], {
       canList: role === "top" && testCase.setup.questions !== undefined,
     }),
