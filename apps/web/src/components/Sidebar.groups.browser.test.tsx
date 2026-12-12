@@ -60,6 +60,7 @@ async function mountGroupsFixture(
     emptyInitiative?: boolean;
     /** Puts the grouped thread in two more initiatives. */
     moreInitiatives?: boolean;
+    demoInitiative?: boolean;
     /** Starts with Also here done. */
     doneInitiative?: boolean;
     /** Shows initiatives as plain groups. */
@@ -115,7 +116,9 @@ async function mountGroupsFixture(
     snapshot = {
       sequence: 1,
       groups: [
-        group(id, "Demo"),
+        options.demoInitiative
+          ? { ...group(id, "Demo"), kind: "initiative", status: "active" }
+          : group(id, "Demo"),
         {
           ...group(secondGroupId, "Also here"),
           kind: "initiative",
@@ -549,6 +552,28 @@ it("keeps the Project group dialog open when creation fails", async () => {
   await groupBy("Named groups");
 
   expect(mutations).toHaveBeenCalledTimes(1);
+});
+
+it("shows one initiative row per membership with a keyboard-accessible remove action", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountGroupsFixture(stack, { moreInitiatives: true, demoInitiative: true });
+  const chip = page.getByRole("button", { name: "Demo +3", exact: true });
+  await chip.click();
+  const menu = page.getByRole("menu");
+  await expect.element(menu.getByText("Initiatives", { exact: true })).toBeVisible();
+  await expect.element(menu.getByRole("group")).toHaveAccessibleName("Initiatives");
+  expect(menu.getByRole("group").element().children).toHaveLength(5);
+
+  await userEvent.keyboard("{Home}");
+  await expect.element(menu.getByRole("menuitem", { name: "Demo", exact: true })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  await expect
+    .element(menu.getByRole("menuitem", { name: "Also here", exact: true }))
+    .toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(menu.getByRole("menuitem", { name: "Remove from Also here" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("button", { name: "Demo +2", exact: true })).toBeVisible();
 });
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {

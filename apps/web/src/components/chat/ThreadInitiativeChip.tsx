@@ -2,14 +2,24 @@ import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { CommandId, type GroupId, type ScopedThreadRef } from "@weave/contracts";
-import { TargetIcon, PlusIcon, FolderIcon } from "lucide-react";
+import { TargetIcon, PlusIcon, FolderIcon, XIcon } from "lucide-react";
 
 import { randomUUID } from "~/lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
 import { groupEnvironment, groupProjectionsAtom } from "../../state/groups";
 import { useGroupMutation } from "../sidebar/useGroupMutation";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
   const enabled = useClientSettings((settings) => settings.initiativesEnabled);
@@ -75,46 +85,61 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
         {memberships.length > 1 ? <span>+{memberships.length - 1}</span> : null}
       </MenuTrigger>
       <MenuPopup align="start">
-        {memberships.map((group) => {
-          const parent = groups.groups.find((candidate) => candidate.id === group.parentId);
-          const path = parent ? `${parent.name} / ${group.name}` : group.name;
-          return group.kind === "initiative" && enabled ? (
-            <MenuItem
-              key={group.id}
-              render={
-                <Link
-                  to="/initiatives/$groupId"
-                  params={{ groupId: group.id }}
-                  search={{ initiativeEnvironment: thread.environmentId }}
-                />
-              }
-              nativeButton={false}
-            >
-              {path}
-            </MenuItem>
-          ) : (
-            <MenuItem key={group.id} disabled>
-              {path}
-            </MenuItem>
-          );
-        })}
-        {memberships.length > 0 && (canEdit || available.length > 0) ? <MenuSeparator /> : null}
+        {memberships.length > 0 && (
+          <MenuGroup>
+            <MenuGroupLabel>{firstIsInitiative ? "Initiatives" : "Groups"}</MenuGroupLabel>
+            {memberships.map((group) => {
+              const parent = groups.groups.find((candidate) => candidate.id === group.parentId);
+              const path = parent ? `${parent.name} / ${group.name}` : group.name;
+              const removeLabel = `Remove from ${group.name}`;
+              return (
+                <div key={group.id} className="group/membership flex min-w-0 items-center">
+                  <MenuItem
+                    className="min-w-0 flex-1"
+                    render={
+                      group.kind === "initiative" && enabled ? (
+                        <Link
+                          to="/initiatives/$groupId"
+                          params={{ groupId: group.id }}
+                          search={{ initiativeEnvironment: thread.environmentId }}
+                        />
+                      ) : undefined
+                    }
+                    nativeButton={false}
+                    disabled={group.kind !== "initiative" || !enabled}
+                  >
+                    <MenuItemLabel title={path}>{path}</MenuItemLabel>
+                  </MenuItem>
+                  {canEdit && (
+                    <div className="pointer-events-none shrink-0 opacity-0 group-hover/membership:pointer-events-auto group-hover/membership:opacity-100 group-focus-within/membership:pointer-events-auto group-focus-within/membership:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <MenuItem
+                              variant="icon"
+                              aria-label={removeLabel}
+                              onClick={() => edit("membership.remove", group.id)}
+                            />
+                          }
+                        >
+                          <XIcon aria-hidden />
+                        </TooltipTrigger>
+                        <TooltipPopup side="right">{removeLabel}</TooltipPopup>
+                      </Tooltip>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </MenuGroup>
+        )}
+        {memberships.length > 0 && available.length > 0 && <MenuSeparator />}
         {available.map((group) => (
           <MenuItem key={group.id} onClick={() => edit("membership.add", group.id)}>
             <PlusIcon aria-hidden />
             Add to {group.name}
           </MenuItem>
         ))}
-        {canEdit
-          ? memberships.map((group) => (
-              <MenuItem
-                key={`remove:${group.id}`}
-                onClick={() => edit("membership.remove", group.id)}
-              >
-                Remove from {group.name}
-              </MenuItem>
-            ))
-          : null}
       </MenuPopup>
     </Menu>
   );
