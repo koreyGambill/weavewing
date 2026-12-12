@@ -440,14 +440,18 @@ it("creates an initiative from the palette", async () => {
 it("opens an initiative from the palette", async () => {
   await using stack = new AsyncDisposableStack();
   const { router } = await mountGroupsFixture(stack);
+  const threadPath = router.state.location.pathname;
   await createAirfieldInitiative();
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("Initiatives");
   await palette.getByRole("option", { name: "Initiatives", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
-  await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/initiatives\//));
-  expect(router.state.location.search).toMatchObject({ initiativeEnvironment: ENVIRONMENT_ID });
+  const tool = page.getByRole("region", { name: "Initiative", exact: true });
+  await expect
+    .element(tool.getByRole("combobox", { name: "Choose initiative" }))
+    .toHaveTextContent("Airfield");
+  expect(router.state.location.pathname).toBe(threadPath);
 });
 
 async function findVisiblePaletteOption(name: string) {
