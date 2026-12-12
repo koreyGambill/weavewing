@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
   scopedProjectKey,
@@ -111,22 +111,38 @@ function projectOptionLabel(
 
 /** Initiatives as swimlanes of their threads, work items and waits, as a canvas or a list. */
 export function WorkmapView() {
+  const initiative = useSearch({ strict: false, select: (search) => search.initiative });
+  return <WorkmapContent key={initiative ?? ""} initiative={initiative} />;
+}
+
+function WorkmapContent({ initiative }: { initiative: string | undefined }) {
   const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const groups = useAtomValue(groupProjectionsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const machines = useAtomValue(environmentSummaries.identitiesAtom);
   const now = minuteTickMs(useNowMinute());
   const handleNewThread = useNewThreadHandler();
-  const [mode, setMode] = useLocalStorage<WorkmapMode, WorkmapMode>(
+  const [preferredMode, setPreferredMode] = useLocalStorage<WorkmapMode, WorkmapMode>(
     "weave:workmap:mode:v1",
     "canvas",
     WorkmapMode,
   );
-  const [scopeKey, setScopeKey] = useLocalStorage<string, string>(
+  const [preferredScope, setPreferredScope] = useLocalStorage<string, string>(
     "weave:workmap:scope:v1",
     ALL_PROJECTS,
     Schema.String,
   );
+  const [showTarget, setShowTarget] = useState(initiative !== undefined);
+  const mode = showTarget ? "canvas" : preferredMode;
+  const scopeKey = showTarget ? ALL_PROJECTS : preferredScope;
+  const setMode = (value: WorkmapMode) => {
+    setShowTarget(false);
+    setPreferredMode(value);
+  };
+  const setScopeKey = (value: string) => {
+    setShowTarget(false);
+    setPreferredScope(value);
+  };
   const [showSettled, setShowSettled] = useState(false);
 
   const listedProjects = projects
@@ -266,7 +282,11 @@ export function WorkmapView() {
       ) : (
         <div role="group" aria-label="Workmap canvas" className="min-h-0 flex-1 overflow-auto">
           {canvas.rows.map((row) => (
-            <InitiativeRow key={row.key} row={row} />
+            <InitiativeRow
+              key={row.key}
+              row={row}
+              targeted={showTarget && row.key === initiative}
+            />
           ))}
           {looseThreads.length > 0 ? (
             <LooseThreadCanvas
@@ -546,11 +566,14 @@ function GoalBox({
   );
 }
 
-function InitiativeRow({ row }: { row: InitiativeRowModel }) {
+function InitiativeRow({ row, targeted }: { row: InitiativeRowModel; targeted: boolean }) {
   const [showFinished, setShowFinished] = useState(false);
   const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
   return (
     <section
+      ref={
+        targeted ? (node) => node?.scrollIntoView({ block: "start", inline: "nearest" }) : undefined
+      }
       aria-label={row.initiative.name}
       className="grid gap-2 border-b px-3 py-3 @xl/side-tool:grid-cols-[10rem_minmax(0,1fr)]"
     >

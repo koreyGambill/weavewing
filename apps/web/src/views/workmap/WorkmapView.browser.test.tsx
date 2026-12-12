@@ -121,7 +121,11 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.element(screen.getByText("Answer 0 for shared.", { exact: false })).toBeVisible();
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "thread-map" } }));
+  await screen.getByRole("link", { name: "Open in Workmap" }).click();
+  await expect.element(screen.getByRole("region", { name: "Release workflow" })).toBeVisible();
+  expect(router.state.location.search).toMatchObject({
+    initiative: `${ENVIRONMENT_ID}:${initiatives[0]!.id}`,
+  });
   const canvasNode = screen.container.querySelector('[aria-label="Workmap canvas"]');
   expect(canvasNode).not.toBeNull();
   const canvas = page.elementLocator(canvasNode!);
@@ -153,4 +157,22 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await userEvent.click(page.getByRole("menuitemradio", { name: "Docs project" }));
   await expect.element(release).not.toBeInTheDocument();
   await expect.element(canvas.getByRole("heading", { name: "Docs refresh" })).toBeVisible();
+
+  await page.viewport(1280, 430);
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: remote.id },
+    }),
+  );
+  await screen.getByRole("link", { name: "Open in Workmap" }).click();
+  const target = screen.getByRole("region", { name: "Docs refresh" });
+  await expect.element(target).toBeVisible();
+  await vi.waitFor(() => {
+    const scroller = screen.getByRole("group", { name: "Workmap canvas" }).element();
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    expect(target.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      scroller.getBoundingClientRect().bottom,
+    );
+  });
 });

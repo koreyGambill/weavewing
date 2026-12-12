@@ -11,9 +11,12 @@ function ViewPageRoute() {
 }
 
 export const Route = createFileRoute("/_chat/view/$viewId")({
-  validateSearch: (search: Record<string, unknown>): { tab?: WorkTab } => {
+  validateSearch: (search: Record<string, unknown>): { tab?: WorkTab; initiative?: string } => {
     const tab = workTab(search.tab);
-    return tab ? { tab } : {};
+    return {
+      ...(tab ? { tab } : {}),
+      ...(typeof search.initiative === "string" ? { initiative: search.initiative } : {}),
+    };
   },
   beforeLoad: ({ params, search }) => {
     if (params.viewId === "activity" || params.viewId === "timeline") {

@@ -96,7 +96,27 @@ export function GoalsStrip({
       >
         {goal.name}
       </Link>
+      <WorkmapLink environmentId={environmentId} initiative={parent} />
     </p>
+  );
+}
+
+function WorkmapLink({
+  environmentId,
+  initiative,
+}: {
+  environmentId: EnvironmentId;
+  initiative: Group;
+}) {
+  return (
+    <Link
+      className="shrink-0 px-3 py-1 text-xs text-muted-foreground hover:underline"
+      to="/view/$viewId"
+      params={{ viewId: "thread-map" }}
+      search={{ initiative: `${environmentId}:${initiative.id}` }}
+    >
+      Open in Workmap
+    </Link>
   );
 }
 
@@ -138,23 +158,33 @@ function LeadGoalsStrip({
           ))}
         </div>
       )}
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <span className="font-medium text-foreground">Goals</span>
-        {counts.length === 0 && <span className="text-muted-foreground">none open</span>}
-        {counts.map(({ status, count, label }) => (
-          <GoalStatusBadge key={status ?? ""} status={status}>
-            {count} {label}
-          </GoalStatusBadge>
-        ))}
-        <span className="ms-auto text-muted-foreground">
-          {open ? <ChevronDownIcon className="size-4" /> : <ChevronUpIcon className="size-4" />}
-        </span>
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="font-medium text-foreground">Goals</span>
+          {counts.length === 0 && <span className="text-muted-foreground">none open</span>}
+          {counts.map(({ status, count, label }) => (
+            <GoalStatusBadge key={status ?? ""} status={status}>
+              {count} {label}
+            </GoalStatusBadge>
+          ))}
+          <span className="ms-auto text-muted-foreground">
+            {open ? <ChevronDownIcon className="size-4" /> : <ChevronUpIcon className="size-4" />}
+          </span>
+        </button>
+        <WorkmapLink
+          environmentId={environmentId}
+          initiative={
+            initiatives.find((initiative) =>
+              goals.some((goal) => goal.id === focusedGoal && goal.parentId === initiative.id),
+            ) ?? initiatives[0]!
+          }
+        />
+      </div>
     </section>
   );
 }
