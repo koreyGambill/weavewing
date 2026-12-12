@@ -11,6 +11,7 @@ import {
   ContextHandoffId,
   ContextTransferId,
   GitCommandError,
+  GroupError,
   MessageId,
   NodeId,
   ProviderSessionId,
@@ -21,6 +22,7 @@ import {
   ProviderSetupError,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   ProjectId,
   type OrchestrationV2ThreadProjection,
@@ -554,6 +556,8 @@ function makeLocalCommandHarness(input: {
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
   readonly goalContext?: string;
+  readonly goalContextFailure?: GroupError;
+  readonly scheduledTaskId?: ScheduledTaskId;
   /** The thread's questions and user tasks, as the workspace store holds them. */
   readonly waitingWork?: {
     readonly questions?: ReadonlyArray<ThreadQuestion>;
@@ -683,6 +687,7 @@ function makeLocalCommandHarness(input: {
       ? {}
       : { context: { version: 1, records: [], sideChatRefresh: input.sideChatRefresh } }),
     ...(input.origin === undefined ? {} : { origin: input.origin }),
+    ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
     attachments: [],
     streaming: false,
     createdBy: "user",
@@ -1289,6 +1294,7 @@ function makeLocalCommandHarness(input: {
     input.sideChat !== undefined ||
     input.threadRecord !== undefined ||
     input.goalContext !== undefined ||
+    input.goalContextFailure !== undefined ||
     input.channelGuidance !== undefined;
   const promptSession = {
     driver: providerThread.driver,
@@ -1476,7 +1482,10 @@ function makeLocalCommandHarness(input: {
         }),
         ThreadCommandExecutor.layer,
         Layer.mock(GroupService)({
-          staleGoalContext: () => Effect.succeed(input.goalContext ?? ""),
+          staleGoalContext: () =>
+            input.goalContextFailure !== undefined
+              ? Effect.fail(input.goalContextFailure)
+              : Effect.succeed(input.goalContext ?? ""),
         }),
         Layer.mock(ThreadWorkspace)({
           waitingWork: () =>
@@ -2607,6 +2616,12 @@ effectIt.effect.each([
     origin: { kind: "scheduled-task", title: "Nightly" },
     expected: false,
   },
+  {
+    name: "a scheduled wake run",
+    origin: { kind: "wake", detail: "Check" },
+    scheduledTaskId: ScheduledTaskId.make("task:wake"),
+    expected: false,
+  },
 ] as const)("handles stale goal notes in the prompt for $name", (input) =>
   Effect.gen(function* () {
     const line = 'Refresh or confirm stale goal notes for "Payments".';
@@ -2620,6 +2635,19 @@ effectIt.effect.each([
     const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
     if (input.expected) expect(prompt).toBe(withInlineContext(line, text));
     else expect(prompt).not.toContain(line);
+  }),
+);
+
+effectIt.effect("drops stale goal notes instead of failing turn start when groups read fails", () =>
+  Effect.gen(function* () {
+    const text = "Continue checkout rollout.";
+    const harness = makeLocalCommandHarness({
+      text,
+      goalContextFailure: new GroupError({ reason: "storage" }),
+    });
+    yield* harness.start;
+    expect(harness.startTurn).toHaveBeenCalledTimes(1);
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(text);
   }),
 );
 
