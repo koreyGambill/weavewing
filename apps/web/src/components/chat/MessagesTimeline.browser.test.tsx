@@ -3684,6 +3684,33 @@ describe("question cards of a turn", () => {
     );
   });
 
+  it("keeps a visible question in view when it moves past a long reply", async () => {
+    setup({ questions: [askedQuestion] });
+    const props = baseProps();
+    const reply = "More context.\n\n".repeat(60);
+    const timeline = (run: typeof running | typeof ended) => (
+      <MessagesTimeline {...props} {...run} timelineEntries={entries(reply)} />
+    );
+    await using screen = await renderElement(timeline(running));
+    const card = () => screen.container.querySelector('[data-timeline-row-id="questions-q1"]');
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const inView = () => {
+      const bounds = card()?.getBoundingClientRect();
+      const visible = viewport.getBoundingClientRect();
+      return !!bounds && bounds.bottom > visible.top && bounds.top < visible.bottom;
+    };
+    await props.listRef.current!.scrollToIndex({ index: 1, animated: false });
+    await vi.waitFor(() => expect(inView()).toBe(true));
+    expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(false);
+
+    await screen.rerender(timeline(ended));
+
+    await vi.waitFor(() => {
+      expect(rowOrder(screen.container)).toEqual(["entry-reply", "questions-q1"]);
+      expect(inView()).toBe(true);
+    });
+  });
+
   it("pulses a card below its reply once when it wakes below a later reply, and not on reopening", async () => {
     const laterRunId = RunId.make("run-later");
     const later = "2026-03-17T19:20:00.000Z";

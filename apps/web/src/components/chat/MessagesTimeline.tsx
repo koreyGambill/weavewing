@@ -52,6 +52,7 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 import { resolveChatListAnchoredEndSpace } from "@weave/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
+  Component,
   Fragment,
   memo,
   use,
@@ -1846,7 +1847,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {timelineListFooter}
               </div>
             ) : (
-              <>
+              <QuestionRelocationAnchor
+                identity={listIdentityKey}
+                rows={rows}
+                listRef={listRef}
+                enabled={!findActive && !citationPositioning && !restoringThreadPosition}
+              >
                 <LegendList<MessagesTimelineRow>
                   ref={setTimelineList}
                   data={rows}
@@ -1929,7 +1935,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                     }}
                   />
                 ) : null}
-              </>
+              </QuestionRelocationAnchor>
             )}
           </TooltipScrollDismissArea>
         </TimelineRowActivityCtx>
@@ -1937,6 +1943,75 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </>
   );
 });
+
+interface QuestionRelocationAnchorProps {
+  identity: string;
+  rows: ReadonlyArray<MessagesTimelineRow>;
+  listRef: React.RefObject<LegendListRef | null>;
+  enabled: boolean;
+  children: ReactNode;
+}
+
+interface QuestionRelocationSnapshot {
+  index: number;
+  offset: number;
+}
+
+class QuestionRelocationAnchor extends Component<
+  QuestionRelocationAnchorProps,
+  Record<string, never>,
+  QuestionRelocationSnapshot | null
+> {
+  override getSnapshotBeforeUpdate(previous: QuestionRelocationAnchorProps) {
+    const { rows, listRef, enabled } = this.props;
+    const viewport = listRef.current?.getScrollableNode();
+    if (
+      !enabled ||
+      previous.identity !== this.props.identity ||
+      rows === previous.rows ||
+      !viewport
+    )
+      return null;
+    if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) return null;
+
+    const nextPositions = new Map(
+      rows.flatMap((row, index) =>
+        rowPlacement(row) === null ? [] : [[row.id, { row, index }] as const],
+      ),
+    );
+    if (nextPositions.size === 0) return null;
+    const bounds = viewport.getBoundingClientRect();
+    for (const node of viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")) {
+      const id = node.dataset.timelineRowId;
+      const next = id === undefined ? undefined : nextPositions.get(id);
+      if (!next) continue;
+      const prior = previous.rows.find((row) => row.id === id);
+      if (!prior || rowPlacement(prior) === rowPlacement(next.row)) continue;
+      const card = node.getBoundingClientRect();
+      if (card.bottom <= bounds.top || card.top >= bounds.bottom) continue;
+      return { index: next.index, offset: card.top - bounds.top };
+    }
+    return null;
+  }
+
+  override componentDidUpdate(
+    _previous: QuestionRelocationAnchorProps,
+    _state: Record<string, never>,
+    snapshot: QuestionRelocationSnapshot | null,
+  ) {
+    if (snapshot) {
+      void this.props.listRef.current?.scrollToIndex({
+        index: snapshot.index,
+        viewOffset: snapshot.offset,
+        animated: false,
+      });
+    }
+  }
+
+  override render() {
+    return this.props.children;
+  }
+}
 
 function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
   if (!props.hasMoreHistory && props.error === null) {
