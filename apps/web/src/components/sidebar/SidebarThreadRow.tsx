@@ -731,6 +731,7 @@ type SidebarThreadRowProps = {
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   onInitiativeFilter?: ((groupId: string) => void) | undefined;
+  activeInitiativeId?: string | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1547,7 +1548,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     labels.length > 0 || initiatives?.length ? (
       <ThreadLabelChips labels={labels}>
         {initiatives?.length ? (
-          <ThreadInitiativeChips initiatives={initiatives} onFilter={props.onInitiativeFilter} />
+          <ThreadInitiativeChips
+            initiatives={initiatives}
+            onFilter={props.onInitiativeFilter}
+            activeId={props.activeInitiativeId}
+          />
         ) : null}
       </ThreadLabelChips>
     ) : null;

@@ -5181,6 +5181,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
                             onInitiativeFilter={toggleInitiativeFilter}
+                            activeInitiativeId={initiativeFilter?.id}
                           />
                         );
                       };

@@ -29,9 +29,11 @@ function stop(event: PointerEvent | KeyboardEvent) {
 export function ThreadInitiativeChips({
   initiatives,
   onFilter,
+  activeId,
 }: {
   initiatives: readonly Group[];
   onFilter: ((groupId: string) => void) | undefined;
+  activeId: string | undefined;
 }) {
   const rest = initiatives.slice(SHOWN);
   const width =
@@ -42,42 +44,66 @@ export function ThreadInitiativeChips({
         : "max-w-[min(8rem,calc(50%-0.125rem))]";
   return (
     <span className="flex w-full min-w-0 gap-1">
-      {initiatives.slice(0, SHOWN).map((initiative) => (
-        <Tooltip key={initiative.id}>
-          <TooltipTrigger
-            render={
-              <Badge
-                size="sm"
-                variant="outline"
-                className={cn("min-w-0", width)}
-                aria-label={`Show only initiative ${initiative.name}`}
-                render={onFilter ? <button type="button" /> : undefined}
-                {...(onFilter && {
-                  onPointerDown: stop,
-                  onKeyDown: stop,
-                  onClick: (event: MouseEvent) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onFilter(initiative.id);
-                  },
-                })}
-              />
-            }
-          >
-            <TargetIcon aria-hidden />
-            <span className="truncate">{initiative.name}</span>
-          </TooltipTrigger>
-          <TooltipPopup>{initiative.name}</TooltipPopup>
-        </Tooltip>
-      ))}
+      {initiatives.slice(0, SHOWN).map((initiative, index) => {
+        const active = initiative.id === activeId;
+        return (
+          <Tooltip key={initiative.id}>
+            <TooltipTrigger
+              render={
+                <Badge
+                  size="sm"
+                  variant={active ? "info-outline" : "outline"}
+                  className={cn(
+                    "min-w-0",
+                    width,
+                    initiatives.length > 1 &&
+                      (index === 0
+                        ? "@max-[15rem]/thread-list:max-w-[calc(100%-2.5rem)]"
+                        : "@max-[15rem]/thread-list:hidden"),
+                  )}
+                  aria-label={`Show only initiative ${initiative.name}`}
+                  render={onFilter ? <button type="button" aria-pressed={active} /> : undefined}
+                  {...(onFilter && {
+                    onPointerDown: stop,
+                    onKeyDown: stop,
+                    onClick: (event: MouseEvent) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onFilter(initiative.id);
+                    },
+                  })}
+                />
+              }
+            >
+              <TargetIcon aria-hidden />
+              <span className="truncate">{initiative.name}</span>
+            </TooltipTrigger>
+            <TooltipPopup>
+              {active ? `Showing only ${initiative.name}. Click to show all.` : initiative.name}
+            </TooltipPopup>
+          </Tooltip>
+        );
+      })}
       {rest.length > 0 && (
-        <Tooltip>
-          <TooltipTrigger render={<Badge size="sm" variant="outline" />}>
-            +{rest.length}
-          </TooltipTrigger>
-          <TooltipPopup>{rest.map((initiative) => initiative.name).join(", ")}</TooltipPopup>
-        </Tooltip>
+        <MoreInitiatives rest={rest} className="@max-[15rem]/thread-list:hidden" />
+      )}
+      {initiatives.length > 1 && (
+        <MoreInitiatives
+          rest={initiatives.slice(1)}
+          className="hidden @max-[15rem]/thread-list:inline-flex"
+        />
       )}
     </span>
+  );
+}
+
+function MoreInitiatives({ rest, className }: { rest: readonly Group[]; className: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Badge size="sm" variant="outline" className={className} />}>
+        +{rest.length}
+      </TooltipTrigger>
+      <TooltipPopup>{rest.map((initiative) => initiative.name).join(", ")}</TooltipPopup>
+    </Tooltip>
   );
 }

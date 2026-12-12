@@ -717,7 +717,8 @@ it("draws a thread in three initiatives once, with chips that filter the list", 
   const filter = page.getByLabelText(/; initiative: Beta$/);
   await expect.element(filter).toBeInTheDocument();
   await expect.element(loose).not.toBeInTheDocument();
-  await expect.element(beta).toBeVisible();
+  await expect.element(beta).toHaveAttribute("aria-pressed", "true");
+  await expect.element(alsoHere).toHaveAttribute("aria-pressed", "false");
   await filter.click();
   const initiatives = page.getByRole("group", { name: "Initiatives" });
   await expect
@@ -726,4 +727,5 @@ it("draws a thread in three initiatives once, with chips that filter the list", 
   await initiatives.getByRole("button", { name: "Clear initiative filter" }).click();
   await expect.element(loose).toBeVisible();
   await expect.element(filter).not.toBeInTheDocument();
+  await expect.element(beta).toHaveAttribute("aria-pressed", "false");
 });
