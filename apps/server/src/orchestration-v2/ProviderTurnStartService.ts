@@ -1483,7 +1483,8 @@ export const layer: Layer.Layer<
                 (yield* (
                   session.readModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
                     Effect.undefined
-                ))
+                )) ??
+                (reuseTelemetry ? previousUsage?.maxTokens : undefined)
               );
             }),
           );
