@@ -112,6 +112,8 @@ import {
   ThreadArtifactVersion,
   ThreadArtifactMetadata,
   ThreadListUpdateInput,
+  ThreadBriefUpdateInput,
+  ThreadBrief,
   ThreadArtifactWriteInput,
   ThreadArtifactAnswerInput,
   ThreadArtifactSubmitInput,
@@ -666,6 +668,7 @@ export const WS_METHODS = {
   threadArtifactRead: "threadWorkspace.artifactRead",
   threadArtifactList: "threadWorkspace.artifactList",
   threadListUpdate: "threadWorkspace.update",
+  threadBriefUpdate: "threadWorkspace.briefUpdate",
   channelsSubscribe: "channels.subscribe",
   channelsPosts: "channels.posts",
   channelsPost: "channels.post",
@@ -2019,6 +2022,11 @@ const WsThreadAsksReadRpc = Rpc.make(WS_METHODS.threadAsksRead, {
   success: TrackedAnswersPage,
   error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
 });
+const WsThreadBriefUpdateRpc = Rpc.make(WS_METHODS.threadBriefUpdate, {
+  payload: ThreadBriefUpdateInput,
+  success: ThreadBrief,
+  error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
+});
 const WsThreadListUpdateRpc = Rpc.make(WS_METHODS.threadListUpdate, {
   payload: ThreadListUpdateInput,
   success: ThreadWorkspace,
@@ -3140,6 +3148,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadArtifactReadRpc,
   WsThreadArtifactListRpc,
   WsThreadListUpdateRpc,
+  WsThreadBriefUpdateRpc,
   WsThreadArtifactWriteRpc,
   WsThreadArtifactAnswerRpc,
   WsThreadArtifactSubmitRpc,

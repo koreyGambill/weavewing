@@ -39,6 +39,31 @@ const listResult = (write: ListWrite) => {
 };
 
 export const layer = McpToolAccess.toLayer(ReviewToolkit, {
+  thread_brief_read: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const { projection } = yield* readThread(input.threadId);
+      const workspace = yield* ThreadWorkspace;
+      const saved = yield* workspace
+        .get({ threadId: projection.thread.id })
+        .pipe(Effect.mapError(failure));
+      return {
+        brief: saved.brief ?? null,
+        hasNewerRun: saved.briefHasNewerRun ?? false,
+      };
+    }),
+  ),
+  thread_brief_write: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const { projection } = yield* readThread(input.threadId);
+        const workspace = yield* ThreadWorkspace;
+        const brief = yield* workspace
+          .updateBrief({ ...input, threadId: projection.thread.id }, yield* agentCaller)
+          .pipe(Effect.mapError(failure));
+        return { brief };
+      }),
+  ),
   list_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspace;

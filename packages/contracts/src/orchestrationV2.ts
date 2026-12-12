@@ -64,7 +64,7 @@ import {
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { XwingEnvironmentId, XwingEnvironmentPullResult } from "./xwingEnvironments.ts";
-import { ListItem, ThreadArtifact, ThreadQuestion } from "./threadWorkspace.ts";
+import { ListItem, ThreadArtifact, ThreadBrief, ThreadQuestion } from "./threadWorkspace.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -4810,6 +4810,7 @@ export const ThreadHandoffRecords = Schema.Struct({
   checklist: Schema.Struct({
     items: Schema.Array(ListItem),
     summaryNotes: Schema.String,
+    brief: Schema.optionalKey(ThreadBrief),
     childPreamble: Schema.String,
     lastTaskRef: Schema.optionalKey(NonNegativeInt),
   }),
