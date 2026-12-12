@@ -4,6 +4,7 @@ import { PlusIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   addLimitStep,
   limitStepColor,
@@ -137,14 +138,21 @@ export function UsageMeterSettings() {
                 ))}
               </SelectPopup>
             </Select>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`Remove step ${index + 1}`}
-              onClick={() => setSteps(steps.filter((_, at) => at !== index))}
-            >
-              <XIcon />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={`Remove step ${index + 1}`}
+                    onClick={() => setSteps(steps.filter((_, at) => at !== index))}
+                  />
+                }
+              >
+                <XIcon />
+              </TooltipTrigger>
+              <TooltipPopup>{`Remove step ${index + 1}`}</TooltipPopup>
+            </Tooltip>
           </li>
         ))}
       </ul>
