@@ -1,3 +1,4 @@
+import { THREAD_BRIEF_TEMPLATE_PROMPT } from "./threadBriefTemplatePrompt";
 import {
   CHANNEL_POST_DRAFT_COOLDOWN_SECONDS,
   type ScheduledTaskDraftPreset,
@@ -22,6 +23,19 @@ export const AUTOMATION_TEMPLATES: ReadonlyArray<AutomationTemplate> = [
       title: "Checkpoint before compaction",
       prompt:
         "Your context is about 80% full. Before it is compacted, update this thread's record with the current goal, the state of the work and the next step, and confirm the goals of any initiative this thread helps are still right. Then continue what you were doing.",
+      scheduleMode: "event",
+      eventKind: "run_ended",
+      eventProjectIds: null,
+      eventContextPercent: "80",
+      threadMode: "triggering_thread",
+    },
+  },
+  {
+    label: "Refresh thread brief",
+    detail: "At 80% context, refresh the historical brief",
+    preset: {
+      title: "Refresh thread brief",
+      prompt: THREAD_BRIEF_TEMPLATE_PROMPT,
       scheduleMode: "event",
       eventKind: "run_ended",
       eventProjectIds: null,
