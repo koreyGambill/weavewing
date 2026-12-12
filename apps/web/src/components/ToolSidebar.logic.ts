@@ -670,6 +670,7 @@ export type ViewSectionId =
   | WorkTab
   | "details:thread"
   | "details:environments"
+  | "details:brief"
   | "details:inspect";
 
 /**

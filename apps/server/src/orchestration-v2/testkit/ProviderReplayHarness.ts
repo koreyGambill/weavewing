@@ -450,6 +450,7 @@ export function layerWithRegistry<Error>(
     ),
   );
   const layerWorkspace = Layer.mock(ThreadWorkspace)({
+    readBrief: () => Effect.succeed(null),
     waitingWork: () => Effect.succeed({ questions: [], tasks: [], asks: [] }),
     recordTrackedMessages: () => Effect.succeed([]),
   });

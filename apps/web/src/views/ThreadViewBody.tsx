@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { DecisionsView } from "../components/decisions/DecisionsView";
+import { ThreadBriefEditor } from "../components/reviews/ThreadBriefEditor";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
 import { ThreadRecordView } from "../components/threadRecord/ThreadRecordView";
 import {
@@ -100,7 +101,7 @@ function ThreadViewContent({
       return (
         <ViewSectionGroup
           followsPanelReveal={host === "panel"}
-          order={["details:thread", "details:environments", "details:inspect"]}
+          order={["details:thread", "details:environments", "details:brief", "details:inspect"]}
         >
           <ViewSection id="details:thread" title="Thread">
             {() => (
@@ -111,6 +112,16 @@ function ThreadViewContent({
             {() => (
               <Padded>
                 <ThreadEnvironments threadRef={threadRef} />
+              </Padded>
+            )}
+          </ViewSection>
+          <ViewSection id="details:brief" title="Thread brief">
+            {() => (
+              <Padded>
+                <ThreadBriefEditor
+                  key={`${threadRef.environmentId}:${threadRef.threadId}`}
+                  threadRef={threadRef}
+                />
               </Padded>
             )}
           </ViewSection>

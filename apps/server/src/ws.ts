@@ -3258,6 +3258,8 @@ export const layerWsRpc = (
         [WS_METHODS.threadListRead]: (input) => threadWorkspace.listRead(input),
         [WS_METHODS.threadArtifactRead]: (input) => threadWorkspace.artifactRead(input),
         [WS_METHODS.threadArtifactList]: (input) => threadWorkspace.artifactList(input),
+        [WS_METHODS.threadBriefUpdate]: (input) =>
+          threadWorkspace.updateBrief(input, { by: "user" }),
         [WS_METHODS.threadListUpdate]: (input) =>
           threadWorkspace
             .update(input, { by: "user" })

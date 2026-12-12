@@ -222,6 +222,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadArtifactRead]: "workspace",
   [WS_METHODS.threadArtifactList]: "workspace",
   [WS_METHODS.threadListUpdate]: "workspace",
+  [WS_METHODS.threadBriefUpdate]: "workspace",
   [WS_METHODS.threadArtifactWrite]: "workspace",
   [WS_METHODS.threadArtifactAnswer]: "workspace",
   [WS_METHODS.threadArtifactSubmit]: "workspace",

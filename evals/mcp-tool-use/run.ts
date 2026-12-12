@@ -90,6 +90,7 @@ import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
+import { THREAD_BRIEF_TEMPLATE_PROMPT } from "../../apps/web/src/components/automations/threadBriefTemplatePrompt.ts";
 import { ReviewToolkit } from "../../apps/server/src/mcp/toolkits/reviews/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import {
@@ -544,6 +545,7 @@ export const McpToolUseCase = Schema.Struct({
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
   prompt: Schema.String,
   idleCheckinTaskId: Schema.optional(Schema.String),
+  useThreadBriefTemplate: Schema.optional(Schema.Boolean),
   /** The thread is an automation run: Weave puts its run preface ahead of `prompt`. */
   automationRun: Schema.optional(
     Schema.Struct({
@@ -3547,6 +3549,9 @@ const main = Effect.gen(function* () {
       .map((name) => path.join(casesDir, name));
   const cases = (yield* Effect.forEach(caseFiles, (file) => readNdjson(file, decodeCase)))
     .flat()
+    .map((item) =>
+      item.useThreadBriefTemplate ? { ...item, prompt: THREAD_BRIEF_TEMPLATE_PROMPT } : item,
+    )
     .map((item) =>
       flags["without-thread-record"] && item.setup.threadRecord !== undefined
         ? { ...item, setup: { ...item.setup, threadRecord: [] } }

@@ -12,6 +12,7 @@ import type { UnifiedSettings } from "@weave/contracts/settings";
 import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerCompaction } from "./ComposerCompaction";
@@ -155,6 +156,19 @@ export function ComposerContextRing({
             </dl>
           </>
         ) : null}
+        <div className="mt-2">
+          <PopoverClose
+            render={<Button size="xs" variant="outline" />}
+            onClick={() =>
+              useThreadContextSidebarStore.getState().show("details", {
+                thread: threadRef,
+                section: "details:brief",
+              })
+            }
+          >
+            Open thread brief
+          </PopoverClose>
+        </div>
         {cost ? (
           <div className="mt-3 border-t pt-2 text-xs">
             <div className="flex items-baseline justify-between gap-3">

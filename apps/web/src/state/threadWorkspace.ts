@@ -42,6 +42,11 @@ export function refreshTodos(
   registry.refresh(threadListRead({ environmentId, input: { threadId, all: true } }));
   registry.refresh(threadWorkspaceGet({ environmentId, input: { threadId } }));
 }
+export const threadBriefUpdate = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "brief:update",
+  tag: WS_METHODS.threadBriefUpdate,
+  onSuccess: (target, registry) => Effect.sync(() => refreshTodos(registry, target)),
+});
 export const threadListUpdate = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "list:update",
   tag: WS_METHODS.threadListUpdate,

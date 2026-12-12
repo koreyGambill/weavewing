@@ -393,6 +393,7 @@ const carriedWorkspace = (records: ThreadHandoffRecords): ThreadWorkspace.Carrie
   items: records.checklist.items,
   artifacts: records.artifacts,
   summaryNotes: records.checklist.summaryNotes,
+  ...(records.checklist.brief === undefined ? {} : { brief: records.checklist.brief }),
   childPreamble: records.checklist.childPreamble,
   ...(records.checklist.lastTaskRef !== undefined && {
     lastTaskRef: records.checklist.lastTaskRef,
@@ -1323,6 +1324,7 @@ const make = Effect.gen(function* () {
       checklist: {
         items: workspace.items,
         summaryNotes: workspace.summaryNotes,
+        ...(workspace.brief === undefined ? {} : { brief: workspace.brief }),
         childPreamble: workspace.childPreamble,
         // Older workspaces numbered tasks without keeping the counter.
         ...(lastTaskRef > 0 && { lastTaskRef }),

@@ -541,6 +541,49 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps a revisioned brief beside legacy notes and rejects stale edits", () =>
+  Effect.gen(function* () {
+    const { service, threadRuns } = yield* harness();
+    threadRuns.push(threadRun("r1", "m1", "completed", { completedAt: at }));
+    yield* service.update(
+      { threadId, expectedRevision: 0, changes: [], summaryNotes: "Old notes" },
+      { by: "user" },
+    );
+    const loaded = yield* service.get({ threadId, includeBriefSource: true });
+    expect(loaded.briefSourceRunId).toBe(RunId.make("r1"));
+    const update = {
+      threadId,
+      expectedRevision: 0,
+      sourceRunId: RunId.make("r1"),
+      text: "Decision: keep the existing notes.",
+    };
+    threadRuns.push(
+      threadRun("r2", "m2", "completed", {
+        ordinal: 2,
+        completedAt: DateTime.makeUnsafe("2026-11-05T12:05:00.000Z"),
+      }),
+    );
+    const saved = yield* service.updateBrief(update, { by: "user" });
+    expect(saved).toMatchObject({ revision: 1, author: "user", sourceRunId: RunId.make("r1") });
+    const stale = yield* service.updateBrief(update, { by: "user" }).pipe(Effect.result);
+    expect(stale._tag).toBe("Failure");
+    expect(yield* service.get({ threadId })).toMatchObject({
+      summaryNotes: "Old notes",
+      brief: saved,
+      briefHasNewerRun: true,
+    });
+    const active = threadRun("r3", "m3", "running", { ordinal: 3 });
+    threadRuns.push(active);
+    const refreshed = yield* service.updateBrief(
+      { threadId, expectedRevision: 1, text: "Updated evidence." },
+      { by: "agent", threadId },
+    );
+    expect(refreshed.sourceRunId).toBe(active.id);
+    threadRuns[2] = { ...active, status: "completed", completedAt: at };
+    expect((yield* service.get({ threadId })).briefHasNewerRun).toBe(false);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("requires handed_off while a ticket is open and reads its live state", () =>
   Effect.gen(function* () {
     const h = yield* harness();
@@ -1051,12 +1094,35 @@ it.effect("adopts carried records once, recognizes a repeat, and keeps anything 
       items: [],
       artifacts: [],
       summaryNotes: "",
+      brief: {
+        text: "Decision: keep the keyboard path.",
+        author: "agent" as const,
+        revision: 2,
+        updatedAt: "2026-12-01T10:00:00.000Z",
+        sourceThreadId: ThreadId.make("peer-thread"),
+        sourceRunId: RunId.make("peer-run"),
+        sourceRunAt: "2026-12-01T10:58:00+01:00",
+      },
       childPreamble: "",
     };
     expect(yield* h.service.adopt({ threadId, records: carried })).toBe("adopted");
     expect(yield* h.service.adopt({ threadId, records: carried })).toBe("same");
-    const other = { ...carried, questions: [{ ...carried.questions[0]!, prompt: "Other?" }] };
+    const other = { ...carried, brief: { ...carried.brief, text: "Old brief" } };
     expect(yield* h.service.adopt({ threadId, records: other })).toBe("different");
+    expect(yield* h.service.readBrief(threadId)).toEqual(carried.brief);
+    const edited = yield* h.service.updateBrief(
+      { threadId, expectedRevision: carried.brief.revision, text: "Keep the keyboard path." },
+      { by: "user" },
+    );
+    expect(edited.sourceThreadId).toBe(carried.brief.sourceThreadId);
+    expect(edited.sourceRunId).toBe(carried.brief.sourceRunId);
+    h.threadRuns.push(
+      threadRun("local", "m1", "completed", {
+        completedAt: DateTime.makeUnsafe("2026-12-01T09:58:00.500Z"),
+      }),
+    );
+    expect((yield* h.service.get({ threadId })).briefHasNewerRun).toBe(true);
+
     // The next question asked here follows the carried ones.
     const asked = yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Ship it?" }] });
     expect(asked.questions.map((question) => [question.id, question.prompt])).toEqual([

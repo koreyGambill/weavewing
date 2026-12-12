@@ -71,6 +71,7 @@ describe("RPC authorization scopes", () => {
       ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
       ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,
       WS_METHODS.threadListUpdate,
+      WS_METHODS.threadBriefUpdate,
       WS_METHODS.channelsPost,
       WS_METHODS.channelsDispatch,
       WS_METHODS.groupsDispatch,

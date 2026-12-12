@@ -1,0 +1,149 @@
+import { deriveLatestContextWindowSnapshot } from "@weave/client-runtime/state/context-window";
+import * as Cause from "effect/Cause";
+import { EnvironmentId, ThreadId, type ThreadBrief, type ThreadWorkspace } from "@weave/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
+import { render } from "../../../test/render";
+import { useToolSidebarStore } from "../../toolSidebarStore";
+import { ComposerContextRing } from "../chat/ComposerContextRing";
+import { ThreadBriefEditor } from "./ThreadBriefEditor";
+
+const state = vi.hoisted(() => ({
+  workspace: null as ThreadWorkspace | null,
+  writable: true,
+  update: vi.fn(),
+}));
+
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/threadWorkspace"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const denied = Atom.make(false);
+  return {
+    threadWorkspaceGet: (() => null) as never,
+    threadBriefUpdate: { permissionAtom: () => (state.writable ? allowed : denied) } as never,
+  };
+});
+vi.mock(import("../chat/ComposerContextSources"), () => ({ ComposerContextSources: () => null }));
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: (() => state.update) as never,
+}));
+
+const threadRef = {
+  environmentId: EnvironmentId.make("brief-browser"),
+  threadId: ThreadId.make("brief-browser"),
+};
+const brief: ThreadBrief = {
+  revision: 1,
+  author: "user",
+  text: "Original decision.",
+  updatedAt: "2026-12-01T00:00:00Z",
+  sourceThreadId: threadRef.threadId,
+  sourceRunId: null,
+  sourceRunAt: null,
+};
+const setup = (writable: boolean) => {
+  state.writable = writable;
+  state.update.mockReset();
+  state.workspace = {
+    threadId: threadRef.threadId,
+    revision: 1,
+    items: [],
+    artifacts: [],
+    questions: [],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: brief.updatedAt,
+    brief,
+  };
+};
+
+it("keeps both texts on conflict and saves against the reviewed revision", async () => {
+  setup(true);
+  state.update.mockResolvedValue({
+    _tag: "Success",
+    value: { ...brief, text: "My edits.", revision: 3 },
+  });
+  await using screen = await render(<ThreadBriefEditor threadRef={threadRef} />);
+  const field = page.getByRole("textbox", { name: "Thread brief", exact: true });
+  await userEvent.fill(field, "My edits.");
+  state.workspace = {
+    ...state.workspace!,
+    revision: 2,
+    brief: { ...brief, text: "Other editor’s changes.", revision: 2, author: "agent" },
+  };
+  await screen.rerender(<ThreadBriefEditor threadRef={threadRef} />);
+  const save = page.getByRole("button", { name: "Save brief" });
+  await expect.element(save).toBeDisabled();
+  await expect.element(field).toHaveValue("My edits.");
+  await expect
+    .element(page.getByRole("textbox", { name: "Latest saved brief" }))
+    .toHaveValue("Other editor’s changes.");
+  await userEvent.click(page.getByRole("button", { name: "Keep draft on revision 2" }));
+  await userEvent.click(save);
+  expect(state.update).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, expectedRevision: 2, text: "My edits." },
+  });
+  await expect.element(page.getByText("Brief saved.")).toBeVisible();
+});
+
+it("keeps a read-only brief visible without write controls", async () => {
+  setup(false);
+  await using screen = await render(<ThreadBriefEditor threadRef={threadRef} />);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Thread brief" }))
+    .toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "Save brief" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Draft refresh request" }).query()).toBeNull();
+});
+
+it("keeps the draft when an older server lacks the brief endpoint", async () => {
+  setup(true);
+  state.update.mockResolvedValue({
+    _tag: "Failure",
+    cause: Cause.fail(new Error("Unknown request tag: threadWorkspace.briefUpdate")),
+  });
+  await using screen = await render(<ThreadBriefEditor threadRef={threadRef} />);
+  const field = screen.getByRole("textbox", { name: "Thread brief" });
+  await userEvent.fill(field, "Unsaved evidence.");
+  await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
+  await expect
+    .element(
+      screen.getByText(
+        "This environment does not support brief edits yet. Your draft is still here.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(field).toHaveValue("Unsaved evidence.");
+});
+
+it("opens the brief from the context popup", async () => {
+  setup(true);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  const usage = deriveLatestContextWindowSnapshot([], {
+    usedTokens: 45,
+    maxTokens: 100,
+    updatedAt: brief.updatedAt,
+  });
+  await using screen = await render(
+    <ComposerContextRing
+      threadRef={threadRef}
+      usage={usage}
+      cost={null}
+      compactDisabled={false}
+      onCompact={() => {}}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
+  await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
+  expect(useToolSidebarStore.getState().revealSection).toBe("details:brief");
+});
