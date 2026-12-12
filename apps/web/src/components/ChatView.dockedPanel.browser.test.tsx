@@ -178,16 +178,16 @@ it("narrows the chat beside a side panel that takes real room, without doubling 
       }),
   };
   const panel = page.getByRole("complementary", { name: "Side panel" });
-  const takeRoom = panel.getByRole("button", { name: "Take real room" });
-  await expect.element(takeRoom).toHaveAttribute("aria-pressed", "false");
+  const overlay = panel.getByRole("button", { name: "Overlay" });
+  await expect.element(overlay).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() =>
     expect(panel.element().getBoundingClientRect().left).toBeLessThan(
       messageText.element().getBoundingClientRect().right,
     ),
   );
 
-  await takeRoom.click();
-  await expect.element(takeRoom).toHaveAttribute("aria-pressed", "true");
+  await overlay.click();
+  await expect.element(overlay).toHaveAttribute("aria-pressed", "false");
   expect(JSON.parse(localStorage.getItem("weavewing_tool_sidebar")!).state.takesRoom).toBe(true);
   const composer = document.querySelector<HTMLElement>('[data-workspace-area="composer"]')!;
   await vi.waitFor(() => {
@@ -198,7 +198,7 @@ it("narrows the chat beside a side panel that takes real room, without doubling 
     expect(composer.style.getPropertyValue("--docked-tool-clearance")).toMatch(/^(0px)?$/);
   });
 
-  await takeRoom.click();
+  await overlay.click();
   await vi.waitFor(() =>
     expect(panel.element().getBoundingClientRect().left).toBeLessThan(
       messageText.element().getBoundingClientRect().right,

@@ -958,13 +958,13 @@ function SideArea({
           ) : null}
           {wide && !floating && !maximized ? (
             <HeaderToggle
-              label="Take real room"
+              label="Overlay"
               hint={
                 takesRoom
-                  ? "Taking real room: the chat narrows beside the panel. Turn off to float over the chat"
-                  : "Floating over the chat. Take real room: narrow the chat so nothing is covered"
+                  ? "Overlay off. Turn on to cover part of the chat with the side panel."
+                  : "Overlay on. Turn off to give the side panel its own space beside the chat."
               }
-              pressed={takesRoom}
+              pressed={!takesRoom}
               onClick={() => dispatch({ type: "takeRoom" })}
             >
               <Columns2Icon />
