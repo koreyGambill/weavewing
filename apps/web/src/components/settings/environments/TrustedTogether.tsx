@@ -4,7 +4,7 @@ import { Badge } from "../../ui/badge";
 import { SettingsSection } from "../settingsLayout";
 import { RenewButton, renewalAlert, SquareChangeStatus } from "./LevelControls";
 import { type ReachModel, type ReachSquare, squareKey } from "./reachModel.logic";
-import type { SquareChangeState } from "./useSquareChange";
+import { changeAt, type SquareChangeState } from "./useSquareChange";
 
 const isFullAccess = (square: ReachSquare | undefined): square is ReachSquare =>
   square?.state.kind === "level" && square.state.level === "full-access";
@@ -42,7 +42,7 @@ export function TrustedTogether({
   readonly model: ReachModel;
   readonly change: SquareChangeState;
 }) {
-  const change = pageChange.at("trusted");
+  const change = changeAt(pageChange, "trusted");
   const pairs = expiredPairs(model);
   return (
     <SettingsSection title="Trusted together">

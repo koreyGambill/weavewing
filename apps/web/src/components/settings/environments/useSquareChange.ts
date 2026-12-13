@@ -31,24 +31,26 @@ type ConfirmablePlan = Exclude<SquareChangePlan, { readonly kind: "blocked" }>;
 export type ChangePlace = "map" | "trusted" | "grid" | "detail";
 
 export interface SquareChangeState {
-  /** Where this view's requests come from and its confirm strips show. */
+  /** Where this view's requests come from and its confirm strips show; see `changeAt`. */
   readonly place: ChangePlace;
-  /** The same state for another part of the page. */
-  readonly at: (place: ChangePlace) => SquareChangeState;
   /** Where each line's latest change was asked for, so its confirm and outcome show only there. */
   readonly placeOf: ReadonlyMap<string, ChangePlace>;
   /** A change waiting for its confirm click, with the sentence that says what it does. */
   readonly pending: { readonly key: string; readonly plan: ConfirmablePlan } | null;
   readonly busyKey: string | null;
   readonly errors: ReadonlyMap<string, string>;
-  readonly request: (square: ReachSquare, target: SquareTarget) => void;
+  readonly request: (square: ReachSquare, target: SquareTarget, place?: ChangePlace) => void;
   readonly confirm: () => void;
   readonly cancel: () => void;
   /** Lines whose link may have changed on the target while saving it here failed. */
   readonly uncertain: ReadonlySet<string>;
   readonly linkAgain: (key: string) => void;
   /** Applies at once and settles to the failure, or null. */
-  readonly applyNow: (square: ReachSquare, target: SquareTarget) => Promise<string | null>;
+  readonly applyNow: (
+    square: ReachSquare,
+    target: SquareTarget,
+    place?: ChangePlace,
+  ) => Promise<string | null>;
 }
 
 const failureText = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
@@ -206,7 +208,7 @@ export function useSquareChange(): SquareChangeState {
 
   // The square stays in hand until its confirm click, so the confirm acts on what was shown.
   const [pendingSquare, setPendingSquare] = useState<ReachSquare | null>(null);
-  const request = (square: ReachSquare, target: SquareTarget, place: ChangePlace) => {
+  const request = (square: ReachSquare, target: SquareTarget, place: ChangePlace = "map") => {
     if (inFlight.current) return;
     const plan = planSquareChange(square, target);
     const key = keyOf(square);
@@ -237,7 +239,11 @@ export function useSquareChange(): SquareChangeState {
   };
 
   // For a caller that already showed what will happen, such as the Connect wizard's summary.
-  const applyNow = async (square: ReachSquare, target: SquareTarget, place: ChangePlace) => {
+  const applyNow = async (
+    square: ReachSquare,
+    target: SquareTarget,
+    place: ChangePlace = "map",
+  ) => {
     setPlace(keyOf(square), place);
     const plan = planSquareChange(square, target);
     if (plan.kind !== "blocked") return run(square, plan);
@@ -257,20 +263,27 @@ export function useSquareChange(): SquareChangeState {
       });
   };
 
-  const uncertainKeys = new Set(uncertain.keys());
-  const at = (place: ChangePlace): SquareChangeState => ({
-    place,
-    at,
+  return {
+    place: "map",
     placeOf,
     pending,
     busyKey,
     errors,
-    uncertain: uncertainKeys,
-    request: (square, target) => request(square, target, place),
+    uncertain: new Set(uncertain.keys()),
+    request,
     confirm,
     cancel,
-    applyNow: (square, target) => applyNow(square, target, place),
+    applyNow,
     linkAgain,
-  });
-  return at("map");
+  };
+}
+
+/** The page's change state as one part of it sees it: its requests are recorded as from there. */
+export function changeAt(change: SquareChangeState, place: ChangePlace): SquareChangeState {
+  return {
+    ...change,
+    place,
+    request: (square, target) => change.request(square, target, place),
+    applyNow: (square, target) => change.applyNow(square, target, place),
+  };
 }

@@ -39,7 +39,7 @@ import {
   squareKey,
 } from "./reachModel.logic";
 import type { ReachServer } from "./useReachModel";
-import type { SquareChangeState } from "./useSquareChange";
+import { changeAt, type SquareChangeState } from "./useSquareChange";
 
 const EMPTY_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 const EMPTY_CREDENTIALS: ReadonlyMap<string, string> = new Map();
@@ -70,7 +70,7 @@ export function AccessLine({
   readonly name: string;
   readonly change: SquareChangeState;
 }) {
-  const change = pageChange.at("detail");
+  const change = changeAt(pageChange, "detail");
   const { changes, state } = square;
   const level = state.kind === "level" ? state.level : null;
   const choice = LINK_LEVEL_CHOICES.find((candidate) => candidate === level) ?? null;
