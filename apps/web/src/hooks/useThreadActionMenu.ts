@@ -339,15 +339,15 @@ export function useThreadActionMenu(input: {
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
-          let didArchive = false;
+          const archive = { done: false };
           const result = await archiveThread(threadRef, {
             onArchived: () => {
-              didArchive = true;
+              archive.done = true;
             },
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             failureToast(
-              didArchive ? "Thread archived, but navigation failed" : "Failed to archive thread",
+              archive.done ? "Thread archived, but navigation failed" : "Failed to archive thread",
               squashAtomCommandFailure(result),
             );
           }

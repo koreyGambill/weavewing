@@ -4129,10 +4129,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
-            let didArchive = false;
+            const archive = { done: false };
             const result = await archiveThread(threadRef, {
               onArchived: () => {
-                didArchive = true;
+                archive.done = true;
               },
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -4140,7 +4140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: didArchive
+                  title: archive.done
                     ? "Thread archived, but navigation failed"
                     : "Failed to archive thread",
                   description: error instanceof Error ? error.message : "An error occurred.",
