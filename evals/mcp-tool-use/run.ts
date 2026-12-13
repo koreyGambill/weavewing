@@ -467,7 +467,32 @@ export const McpToolUseCase = Schema.Struct({
         question: Schema.String,
       }),
     ),
-    staleGoalNames: Schema.optional(Schema.Array(Schema.String)),
+    /**
+     * The lead's open goals and their helpers, rendered as Weave's goal context for this turn.
+     * The turn is the user's own unless the case has an `origin`.
+     */
+    goals: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          initiative: Schema.String,
+          name: Schema.String,
+          status: Schema.optional(Schema.Literals(["active", "needs_you"])),
+          notes: Schema.String,
+          curatedHoursAgo: Schema.Number,
+          helpers: Schema.optional(
+            Schema.Array(
+              Schema.Struct({
+                title: Schema.String,
+                relation: Schema.optional(Schema.Literals(["member", "watches"])),
+                activity: Schema.Literals(["running", "waiting", "finished", "stopped", "idle"]),
+                hoursAgo: Schema.Number,
+              }),
+            ),
+          ),
+        }),
+      ),
+    ),
     owedAnswers: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -1551,6 +1576,14 @@ export const makeContextHandoffContext = (
 };
 
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
+/** Weave's goal context for the case's goals, as the lead's turn would get it. */
+const goalContext = (testCase: McpToolUseCase) =>
+  renderStaleGoalContext(
+    (testCase.setup.goals ?? []).flatMap((goal) =>
+      goal.curatedHoursAgo > 24 ? [goal.name] : [],
+    ),
+  );
+
 export const buildMessages = (sample: Sample) => {
   const { testCase, base, tools } = sample;
   const messages: Array<ApiMessage> = [];
@@ -1658,7 +1691,7 @@ export const buildMessages = (sample: Sample) => {
           owedAnswers: testCase.setup.owedAnswers,
         })
       : "",
-    renderStaleGoalContext(testCase.setup.staleGoalNames ?? []),
+    goalContext(testCase),
     renderDecisions(testCase.setup.decisions ?? [], {
       canList: role === "top" && testCase.setup.questions !== undefined,
     }),
