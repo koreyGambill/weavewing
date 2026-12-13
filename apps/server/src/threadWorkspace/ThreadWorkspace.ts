@@ -163,6 +163,16 @@ export class ThreadWorkspace extends Context.Service<
       readonly more?: string;
       readonly runId?: RunId | null;
     }) => Effect.Effect<TrackedAnswer, ThreadWorkspaceError>;
+    readonly previewTrackedMessages: (
+      threadId: ThreadId,
+      messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+    ) => Effect.Effect<
+      {
+        readonly workspaceRevision: number;
+        readonly asks: ReadonlyArray<TrackedAsk>;
+      },
+      ThreadWorkspaceError
+    >;
     readonly recordTrackedMessages: (
       threadId: ThreadId,
       messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
@@ -1210,11 +1220,11 @@ const make = Effect.gen(function* () {
     });
     return next;
   });
-  const recordTrackedMessages = Effect.fn("ThreadWorkspace.recordTrackedMessages")(function* (
+  const planTrackedMessages = Effect.fnUntraced(function* (
     threadId: ThreadId,
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
     delivered: boolean,
-    editing = false,
+    editing: boolean,
   ) {
     const userMessages = messages.filter(
       (message) =>
@@ -1226,7 +1236,7 @@ const make = Effect.gen(function* () {
           message.context?.trackedAsk !== undefined ||
           message.context?.discussAnswers?.length),
     );
-    if (userMessages.length === 0) return [];
+    if (userMessages.length === 0) return;
     const delegated =
       userMessages.some((message) => message.context?.trackedAsk !== undefined) &&
       isDelegatedAppThread(yield* requireThread(threadId));
@@ -1293,12 +1303,23 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    if (changed) yield* saveAsks(current, next);
     const ids = new Set(userMessages.map((message) => message.id));
-    return (next.asks ?? []).filter(
+    const asks = (next.asks ?? []).filter(
       (ask) =>
         ids.has(ask.askedInMessageId) || ask.followUps.some((entry) => ids.has(entry.messageId)),
     );
+    return { current, next, changed, asks };
+  });
+  const recordTrackedMessages = Effect.fn("ThreadWorkspace.recordTrackedMessages")(function* (
+    threadId: ThreadId,
+    messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+    delivered: boolean,
+    editing = false,
+  ) {
+    const plan = yield* planTrackedMessages(threadId, messages, delivered, editing);
+    if (plan === undefined) return [];
+    if (plan.changed) yield* saveAsks(plan.current, plan.next);
+    return plan.asks;
   }, lock.withPermit);
   const recordTrackedRunRemoval = Effect.fn("ThreadWorkspace.recordTrackedRunRemoval")(function* (
     threadId: ThreadId,
@@ -1397,6 +1418,16 @@ const make = Effect.gen(function* () {
         updatedAt: DateTime.formatIso(yield* DateTime.now),
       });
       return "adopted";
+    }, lock.withPermit),
+    previewTrackedMessages: Effect.fn("ThreadWorkspace.previewTrackedMessages")(function* (
+      threadId,
+      messages,
+    ) {
+      const plan = yield* planTrackedMessages(threadId, messages, true, false);
+      return {
+        workspaceRevision: (plan?.current ?? (yield* load(threadId))).revision,
+        asks: plan?.asks ?? [],
+      };
     }, lock.withPermit),
     recordTrackedMessages,
     requeueTrackedMessage: Effect.fn("ThreadWorkspace.requeueTrackedMessage")(function* (

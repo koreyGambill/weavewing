@@ -370,6 +370,39 @@ it.effect("keeps tracking idempotent and preserves a user edit and a sent follow
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("previews tracked asks and discussions without recording them", () =>
+  Effect.gen(function* () {
+    const { service } = yield* harness();
+    yield* service.recordTrackedMessages(threadId, [trackedMessage("original")], true);
+    yield* service.answerAsk({ threadId, id: "A1", text: "Reconnect.", runId: null });
+    const ask = trackedMessage("new");
+    const discussion = {
+      ...trackedMessage("discussion"),
+      context: { version: 1 as const, records: [], discussAnswers: ["A1"] },
+    };
+    const draft = [ask, discussion];
+    const before = yield* service.get({ threadId });
+    const preview = yield* service.previewTrackedMessages(threadId, draft);
+    expect(preview.workspaceRevision).toBe(before.revision);
+    expect(preview.asks).toMatchObject([
+      { id: "A1", state: "owed", followUps: [{ messageId: discussion.id }] },
+      { id: "A2", state: "owed", askedInMessageId: ask.id },
+    ]);
+    expect(yield* service.previewTrackedMessages(threadId, draft)).toEqual(preview);
+    expect(yield* service.get({ threadId })).toEqual(before);
+
+    yield* service.answerAsk({ threadId, id: "A1", text: "Both handlers.", runId: null });
+    const revised = yield* service.previewTrackedMessages(threadId, draft);
+    expect(revised.workspaceRevision).toBeGreaterThan(preview.workspaceRevision);
+    expect(yield* service.recordTrackedMessages(threadId, draft, true)).toEqual(revised.asks);
+    const sent = yield* service.get({ threadId });
+    expect(sent.lastAskRef).toBe(2);
+    expect(sent.asks?.[0]?.followUps).toHaveLength(1);
+    yield* service.recordTrackedMessages(threadId, draft, true);
+    expect(yield* service.get({ threadId })).toEqual(sent);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps an answered ask settled until its queued discussion is delivered", () =>
   Effect.gen(function* () {
     const { service } = yield* harness();
