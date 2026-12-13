@@ -138,6 +138,8 @@ export class MigrateDevDbLeadError extends Schema.TaggedError<MigrateDevDbLeadEr
   }
 }
 
+const isLeadError = Schema.is(MigrateDevDbLeadError);
+
 const leadError = (reason: string) => (cause?: unknown) =>
   new MigrateDevDbLeadError({ reason, cause });
 
@@ -397,6 +399,9 @@ const LeadWorkspaceJson = Schema.fromJsonString(
   }),
 );
 
+const decodeLeadWorkspace = Schema.decodeEffect(LeadWorkspaceJson);
+const encodeThreadWorkspace = Schema.encodeEffect(Schema.fromJsonString(ThreadWorkspace));
+
 const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
   sourceDir: string,
   threadId: string,
@@ -416,7 +421,7 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
 
   const source = yield* readSourceFile(workspacePath);
   if (source === undefined) return { workspace: workspacePath, files: [] };
-  const decoded = yield* Schema.decodeEffect(LeadWorkspaceJson)(source).pipe(
+  const decoded = yield* decodeLeadWorkspace(source).pipe(
     Effect.mapError(leadError(`'${workspacePath}' is not a readable thread workspace.`)),
   );
   if (decoded.formatVersion !== 3) {
@@ -481,7 +486,7 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
       };
     }),
   );
-  const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(ThreadWorkspace))({
+  const encoded = yield* encodeThreadWorkspace({
     ...workspace,
     questions,
     items: [],
@@ -901,11 +906,12 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
       workspace,
     };
   }).pipe(
-    Effect.catchTag("PlatformError", (cause) =>
-      Effect.fail(
-        new MigrateDevDbLeadError({ reason: "its fixture files are unreadable.", cause }),
-      ),
-    ),
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        Effect.fail(
+          new MigrateDevDbLeadError({ reason: "its fixture files are unreadable.", cause }),
+        ),
+    }),
   );
 
   const wrapPhase =
@@ -954,7 +960,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
         ),
       ),
       Effect.mapError((cause) =>
-        cause instanceof MigrateDevDbLeadError
+        isLeadError(cause)
           ? cause
           : new MigrateDevDbPhaseError({ phase: "prune", databasePath: snapshotPath, cause }),
       ),
@@ -990,11 +996,12 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   );
   if (lead !== undefined) {
     yield* writeLeadWorkspace(lead.stateDir, lead.workspace).pipe(
-      Effect.catchTag("PlatformError", (cause) =>
-        Effect.fail(
-          new MigrateDevDbLeadError({ reason: "its workspace could not be written.", cause }),
-        ),
-      ),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.fail(
+            new MigrateDevDbLeadError({ reason: "its workspace could not be written.", cause }),
+          ),
+      }),
     );
   }
 

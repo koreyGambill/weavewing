@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@weave/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The fixture uses the persisted workspace filename hash.
 import * as NodeCrypto from "node:crypto";
 import * as NodeURL from "node:url";
-import { isDeepStrictEqual } from "node:util";
+import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -966,7 +966,9 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             const kept = groups.find((group) => group.id === initiative);
             assert.equal(kept?.parentId, null);
             const home = { projectId: "project-kept", environmentId: devId };
-            assert.isTrue(groups.every((group) => isDeepStrictEqual(group.homeProject, home)));
+            assert.isTrue(
+              groups.every((group) => NodeUtil.isDeepStrictEqual(group.homeProject, home)),
+            );
             assert.deepEqual(groups.find((group) => group.kind === "goal")?.confirmed?.by, {
               kind: "user",
             });
