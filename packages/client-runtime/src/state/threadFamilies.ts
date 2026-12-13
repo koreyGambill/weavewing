@@ -151,34 +151,70 @@ export function createThreadFamilyAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
 
-  /**
-   * Merges `rows` behind the shell rows until the returned release runs. Reads read under `key`
-   * share one entry; each read's `snapshotSequence` decides which removals drop its rows.
-   */
-  const mountRows = (
+  const mountEntries = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
-    key: string,
-    rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>,
+    entries: ReadonlyArray<readonly [string, MountedRows["rows"]]>,
   ): (() => void) => {
+    if (entries.length === 0) return () => {};
     const atom = mountsAtom(environmentId);
-    const mounts = registry.get(atom);
-    const entry = mounts.get(key);
-    registry.set(
-      atom,
-      new Map(mounts).set(key, { rows: entry?.rows ?? rows, count: (entry?.count ?? 0) + 1 }),
-    );
+    const publish = (mounts: ReadonlyMap<string, MountedRows>) => {
+      // The quiet shell list reads the snapshot through several atoms that must settle together.
+      if (entries.length > 1) Atom.batch(() => registry.set(atom, mounts));
+      else registry.set(atom, mounts);
+    };
+    const mounts = new Map(registry.get(atom));
+    for (const [key, rows] of entries) {
+      const entry = mounts.get(key);
+      mounts.set(key, { rows: entry?.rows ?? rows, count: (entry?.count ?? 0) + 1 });
+    }
+    publish(mounts);
     let released = false;
     return () => {
       if (released) return;
       released = true;
       const next = new Map(registry.get(atom));
-      const entry = next.get(key);
-      if (entry !== undefined && entry.count > 1)
-        next.set(key, { ...entry, count: entry.count - 1 });
-      else next.delete(key);
-      registry.set(atom, next);
+      for (const [key] of entries) {
+        const entry = next.get(key);
+        if (entry !== undefined && entry.count > 1) {
+          next.set(key, { ...entry, count: entry.count - 1 });
+        } else {
+          next.delete(key);
+        }
+      }
+      publish(next);
     };
+  };
+
+  /** Merges rows behind the shell until released. Mounts with the same key share one entry. */
+  const mountRows = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    key: string,
+    rows: MountedRows["rows"],
+  ) => mountEntries(registry, environmentId, [[key, rows]]);
+
+  /** Publishes family row registrations together so shell subscribers see one update. */
+  const mountMany = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadIds: ReadonlyArray<ThreadId>,
+  ): (() => void) => {
+    const keys = threadIds.map((threadId) => familyKey(environmentId, threadId));
+    const release = mountEntries(
+      registry,
+      environmentId,
+      keys.map((key) => [`family:${key}`, familyRowsAtom(key)]),
+    );
+    // Mounting again after a failure retries instead of keeping the failure until reconnect.
+    for (const threadId of new Set(threadIds)) {
+      if (
+        threadFamilyRead(registry.get(familyAtom(familyKey(environmentId, threadId)))) === "failed"
+      ) {
+        refresh(registry, environmentId, threadId);
+      }
+    }
+    return release;
   };
 
   /** Keeps a thread's family in the merged rows until the returned release runs. */
@@ -186,15 +222,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     threadId: ThreadId,
-  ): (() => void) => {
-    const key = familyKey(environmentId, threadId);
-    const release = mountRows(registry, environmentId, `family:${key}`, familyRowsAtom(key));
-    // Mounting again after a failure retries instead of keeping the failure until reconnect.
-    if (threadFamilyRead(registry.get(familyAtom(key))) === "failed") {
-      refresh(registry, environmentId, threadId);
-    }
-    return release;
-  };
+  ) => mountMany(registry, environmentId, [threadId]);
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: {
@@ -252,6 +280,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       familyAtom(familyKey(environmentId, threadId)),
     mount,
     mountRows,
+    mountMany,
     refresh,
   };
 }

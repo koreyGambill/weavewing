@@ -26,6 +26,8 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import {
   createThreadFamilyAtoms,
@@ -34,7 +36,7 @@ import {
 } from "./threadFamilies.ts";
 
 const row = (id: string, title = id) =>
-  ({ id: ThreadId.make(id), title }) as unknown as OrchestrationV2ThreadShell;
+  ({ ...v2ThreadShell, id: ThreadId.make(id), title }) satisfies OrchestrationV2ThreadShell;
 
 describe("threadFamilyRowsMissingFromShell", () => {
   it("adds only the rows the shell left out, once, with shell rows winning", () => {
@@ -223,12 +225,62 @@ describe("createThreadFamilyAtoms", () => {
       expect(threadFamilyRead(registry.get(family))).toBe("failed");
       expect(mergedIds()).toEqual(["parent"]);
 
-      families.refresh(registry, TARGET.environmentId, parent.id);
+      const releaseRetry = families.mountMany(registry, TARGET.environmentId, [
+        parent.id,
+        parent.id,
+      ]);
       expect(threadFamilyRead(registry.get(family))).toBe("pending");
       yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 5, threads: [child] }));
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
+
+      releaseRetry();
+      const environmentId = TARGET.environmentId;
+      const threads = createEnvironmentThreadShellAtoms({
+        catalogValueAtom: Atom.make({
+          isReady: true,
+          entries: new Map([
+            [environmentId, { target: TARGET, profile: Option.none(), enabled: true }],
+          ]),
+        }),
+        snapshotAtom: families.snapshotAtom,
+        hiddenThreadTagsAtom: () => Atom.make(null),
+      });
+      const linked = [ThreadId.make("linked-a"), ThreadId.make("linked-b")];
+      const unmountReads = linked.map((threadId) =>
+        registry.mount(families.familyAtom(environmentId, threadId)),
+      );
+      for (const threadId of linked) {
+        yield* Queue.offer(
+          replies,
+          Effect.succeed({ snapshotSequence: 5, threads: [row(threadId)] }),
+        );
+        yield* AtomRegistry.getResult(registry, families.familyAtom(environmentId, threadId), {
+          suspendOnWaiting: true,
+        });
+      }
+      yield* Effect.yieldNow;
+      const lists: Array<ReadonlyArray<ThreadId>> = [];
+      const unsubscribe = registry.subscribe(threads.quietThreadShellsAtom, (rows) => {
+        lists.push(rows.map(({ id }) => id).toSorted());
+      });
+      const release = families.mountMany(registry, environmentId, [...linked, linked[0]!]);
+      release();
+      release();
+      unsubscribe();
+      expect(lists).toEqual([
+        [parent.id, child.id, ...linked].toSorted(),
+        [parent.id, child.id].toSorted(),
+      ]);
+      const shared = families.mount(registry, environmentId, linked[0]!);
+      const batch = families.mountMany(registry, environmentId, [...linked, linked[0]!]);
+      batch();
+      expect(mergedIds()).toContain(linked[0]);
+      expect(mergedIds()).not.toContain(linked[1]);
+      shared();
+      expect(mergedIds()).toEqual([parent.id, child.id]);
+      for (const unmount of unmountReads) unmount();
     }),
   );
 });

@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type GroupCommand,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@weave/contracts";
 import { useEffect, useState } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -82,12 +83,19 @@ export function useLinkedThreadFamilies(
   if (next !== held) setHeld(next);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- holds linked threads' families in the thread family registry while a goal view shows them
   useEffect(() => {
-    const releases = (JSON.parse(held) as string[]).map((key) => {
+    const byEnvironment = new Map<EnvironmentId, ThreadId[]>();
+    for (const key of JSON.parse(held) as string[]) {
       const ref = parseScopedThreadKey(key);
-      return ref ? threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId) : null;
-    });
+      if (ref === null) continue;
+      const threadIds = byEnvironment.get(ref.environmentId);
+      if (threadIds === undefined) byEnvironment.set(ref.environmentId, [ref.threadId]);
+      else threadIds.push(ref.threadId);
+    }
+    const releases = Array.from(byEnvironment, ([environmentId, threadIds]) =>
+      threadFamilies.mountMany(appAtomRegistry, environmentId, threadIds),
+    );
     return () => {
-      for (const release of releases) release?.();
+      for (const release of releases) release();
     };
   }, [held]);
 }
