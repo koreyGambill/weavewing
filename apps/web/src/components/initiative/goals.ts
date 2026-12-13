@@ -119,10 +119,24 @@ export function goalStale(
   return now - checked > GOAL_CONFIRMATION_LIMIT_MS && Date.parse(activityAt) > checked;
 }
 
+/** A group's parents, nearest first. Stops at a repeated id, so malformed data cannot loop. */
+export function groupAncestors(groups: readonly Group[], group: Pick<Group, "parentId">) {
+  const ancestors: Group[] = [];
+  const seen = new Set<string>();
+  for (
+    let parent = groups.find((candidate) => candidate.id === group.parentId);
+    parent && !seen.has(parent.id);
+    parent = groups.find((candidate) => candidate.id === parent!.parentId)
+  ) {
+    seen.add(parent.id);
+    ancestors.push(parent);
+  }
+  return ancestors;
+}
+
 /** The initiative a goal belongs to, through any parent goals. */
 export function goalInitiative(groups: readonly Group[], goal: Group) {
-  let parent = groups.find((group) => group.id === goal.parentId);
-  while (parent?.kind === "goal") parent = groups.find((group) => group.id === parent!.parentId);
+  const parent = groupAncestors(groups, goal).find((group) => group.kind !== "goal");
   return parent?.kind === "initiative" ? parent : undefined;
 }
 
@@ -136,7 +150,7 @@ export function initiativeGoalTree(groups: readonly Group[], initiative: Group) 
   return children(initiative.id, 0);
 }
 
-/** How a goal's subgoals stand. Dropped subgoals are counted apart, never as done. */
+/** How a goal's subgoals at every depth stand. Dropped ones are counted apart, never as done. */
 export function subgoalProgress(subgoals: readonly Pick<Group, "status">[]) {
   const done = subgoals.filter((goal) => goal.status === "done").length;
   const dropped = subgoals.filter((goal) => goal.status === "dropped").length;
@@ -159,8 +173,9 @@ export function subgoalSummary({ done, dropped }: { done: number; dropped: numbe
 }
 
 /**
- * Whether to offer finishing an open goal whose subgoals are all done or dropped. A dismissal holds
- * only for the set of subgoals it was made against.
+ * Whether to offer finishing an open goal whose subgoals, at every depth, are all done or dropped.
+ * A dismissal holds only for the subgoals and settlements it was made against, so reopening one and
+ * settling it again asks again.
  */
 export function subgoalFinishOffer(
   row: Pick<InitiativeGoalRow, "goal" | "subgoals">,
@@ -169,7 +184,7 @@ export function subgoalFinishOffer(
   if (goalFinished(row.goal.status) || row.subgoals.length === 0) return null;
   if (!row.subgoals.every((goal) => goalFinished(goal.status))) return null;
   const signature = row.subgoals
-    .map((goal) => goal.id)
+    .map((goal) => `${goal.id}:${goal.status}:${goal.statusChangedAt}`)
     .toSorted()
     .join(",");
   if (signature === dismissed) return null;
@@ -253,7 +268,9 @@ export function initiativeGoals<
       links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
     );
     const subgoals = tree
-      .filter((entry) => entry.goal.parentId === goal.id)
+      .filter((entry) =>
+        groupAncestors(projection.groups, entry.goal).some((parent) => parent.id === goal.id),
+      )
       .map((entry) => entry.goal);
     return { goal, depth, subgoals, links, activityAt, status };
   });

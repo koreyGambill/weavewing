@@ -362,13 +362,27 @@ describe("nested goals", () => {
         dismissed,
       );
     expect(offer(tree, 2)).toBeNull();
-    expect(offer(tree, 3)).toEqual({ count: 1, done: 1, dropped: 0, signature: id(4) });
+    expect(offer(tree, 3)).toMatchObject({ count: 1, done: 1, dropped: 0 });
     const finishedChildren = tree.map((goal) =>
       goal.id === id(3) ? { ...goal, status: "done" as const } : goal,
     );
     const ready = offer(finishedChildren, 2);
-    expect(ready?.count).toBe(2);
+    expect(ready).toMatchObject({ count: 3, done: 2, dropped: 1 });
     expect(offer(finishedChildren, 2, ready!.signature)).toBeNull();
+    // A finished child does not settle its parent while a grandchild is still open.
+    const openGrandchild = finishedChildren.map((goal) =>
+      goal.id === id(4) ? { ...goal, status: null } : goal,
+    );
+    expect(offer(openGrandchild, 2)).toBeNull();
+    // Reopening a subgoal and settling it again asks again despite the earlier Not yet.
+    const settledAgain = finishedChildren.map((goal) =>
+      goal.id === id(4) ? { ...goal, statusChangedAt: "2026-12-10T00:00:00.000Z" } : goal,
+    );
+    expect(offer(settledAgain, 2, ready!.signature)).toMatchObject({ count: 3 });
+    const droppedInstead = finishedChildren.map((goal) =>
+      goal.id === id(4) ? { ...goal, status: "dropped" as const } : goal,
+    );
+    expect(offer(droppedInstead, 2, ready!.signature)).toMatchObject({ done: 1, dropped: 2 });
     expect(offer([...finishedChildren, group(7, "goal", 2, 2)], 2, ready!.signature)).toBeNull();
     expect(offer(finishedChildren, 5)).toBeNull();
     expect(

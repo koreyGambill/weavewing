@@ -262,6 +262,8 @@ const setup = Effect.fnUntraced(function* (
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
   );
   const commands: GroupCommand[] = [];
+  let statusChanges = 0;
+  const sequenceBump = () => ++statusChanges * 1000;
   const environment = installFakeEnvironment(
     [lead, helper],
     options.scopes ? { scopes: options.scopes } : {},
@@ -299,7 +301,11 @@ const setup = Effect.fnUntraced(function* (
             case "group.set-notes":
               return { ...record, notes: command.notes, notesEditedAt: timestamp };
             case "group.set-status":
-              return { ...record, status: command.status };
+              return {
+                ...record,
+                status: command.status,
+                statusChangedAt: new Date(Date.parse(timestamp) + sequenceBump()).toISOString(),
+              };
             case "group.confirm":
               return {
                 ...record,
@@ -997,24 +1003,35 @@ it.effect(
         expect(finishCommands()).toEqual([]);
         await expect.element(goalLine("First goal")).toBeVisible();
 
-        // Keyboard: Not yet dismisses the offer for this set of subgoals.
+        // Keyboard: Not yet dismisses the offer for this settlement of the subgoals.
         (offer.getByRole("button", { name: "Not yet" }).element() as HTMLElement).focus();
         await userEvent.keyboard("{Enter}");
         await expect.element(offer).not.toBeInTheDocument();
         expect(finishCommands()).toEqual([]);
 
-        // Reopening a subgoal withdraws any offer, and dropping it asks again without calling it done.
+        // Reopening a subgoal withdraws the offer; settling it again asks again, naming the drop.
         await strip.getByRole("button", { name: "2 finished goals" }).click();
         await stripGoalAction("Sub B", "Reopen");
         await expect.element(strip.getByText("1/2 done")).toBeVisible();
-        await stripGoalAction("Sub B", "Drop");
         await expect.element(offer).not.toBeInTheDocument();
-        await stripGoalAction("First goal", "Add subgoal");
-        const dialog = page.getByRole("dialog");
-        await expect.element(dialog.getByText("Under First goal")).toBeVisible();
-        await dialog.getByRole("textbox", { name: "Name" }).fill("Sub C");
-        await dialog.getByRole("button", { name: "Add subgoal" }).click();
-        await expect.element(goalLine("Sub C")).toBeVisible();
+        await stripGoalAction("Sub B", "Drop");
+        await expect
+          .element(
+            offer.getByText("Its subgoals are settled: 1 done, 1 dropped. Finish First goal too?"),
+          )
+          .toBeVisible();
+        expect(finishCommands()).toEqual([]);
+
+        const addSubgoal = async (parent: string, name: string) => {
+          await stripGoalAction(parent, "Add subgoal");
+          const dialog = page.getByRole("dialog");
+          await expect.element(dialog.getByText(`Under ${parent}`)).toBeVisible();
+          await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+          await dialog.getByRole("button", { name: "Add subgoal" }).click();
+          await expect.element(goalLine(name)).toBeVisible();
+        };
+        await addSubgoal("First goal", "Sub C");
+        await addSubgoal("Sub C", "Sub D");
         expect(fixture.commands).toContainEqual(
           expect.objectContaining({
             type: "group.create",
@@ -1022,13 +1039,16 @@ it.effect(
             parentId: fixture.firstId,
           }),
         );
+        // A finished child does not settle the parent while its own subgoal is still open.
         await stripGoalAction("Sub C", "Mark done");
+        await expect.element(strip.getByText("2/4 done · 1 dropped")).toBeVisible();
+        await expect.element(offer).not.toBeInTheDocument();
+        await stripGoalAction("Sub D", "Mark done");
         await expect
           .element(
-            offer.getByText("Its subgoals are settled: 2 done, 1 dropped. Finish First goal too?"),
+            offer.getByText("Its subgoals are settled: 3 done, 1 dropped. Finish First goal too?"),
           )
           .toBeVisible();
-        await expect.element(strip.getByText("2/3 done · 1 dropped")).toBeVisible();
         expect(finishCommands()).toEqual([]);
 
         (offer.getByRole("button", { name: "Finish goal" }).element() as HTMLElement).focus();
@@ -1057,6 +1077,10 @@ it.effect(
         await expect
           .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
           .toBeVisible();
+        // Progress counts every level beneath a goal, so the open deepest subgoal still shows.
+        await expect.element(goalLine("First goal").getByText("4/5 done")).toBeVisible();
+        await expect.element(goalLine("Level 1").getByText("3/4 done")).toBeVisible();
+        await expect.element(strip.getByRole("status")).not.toBeInTheDocument();
         const stripBox = strip.element().getBoundingClientRect();
         const rowBox = deepest.element().getBoundingClientRect();
         const level4 = goalLine("Level 4").element().getBoundingClientRect();
