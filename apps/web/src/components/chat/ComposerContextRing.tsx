@@ -10,7 +10,7 @@ import type {
   ScopedThreadRef,
 } from "@weave/contracts";
 import type { UnifiedSettings } from "@weave/contracts/settings";
-import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
+import { formatContextWindowTokens, formatCount, formatUsd } from "@weave/shared/usageFormat";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 
 import { formatFullTimestamp } from "../../timestampFormat";
@@ -153,11 +153,22 @@ export function ComposerContextRing({
             ))}
           </Tabs.List>
           <Tabs.Panel value="Overview" className={PANEL_CLASS}>
-            <p className="text-xs text-muted-foreground">
-              {meter.usedPercent === null
-                ? "The provider has not reported a context limit."
-                : `${Math.round(meter.usedPercent)}% of the context window used.`}
-            </p>
+            <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-xs">
+              <dt className="text-muted-foreground">Automatic compaction</dt>
+              <dd className="text-right tabular-nums">
+                {measured?.autoCompactEnabled === false
+                  ? "Off"
+                  : measured?.autoCompactThreshold === undefined
+                    ? "Trigger unreported"
+                    : `About ${formatCount(measured.autoCompactThreshold)} tokens`}
+              </dd>
+            </dl>
+            <ComposerContextSources
+              threadRef={threadRef}
+              section="overview"
+              usedTokens={meter.usedTokens}
+              measured={measured}
+            />
             {cost ? (
               <div className="mt-3 border-t pt-2 text-xs">
                 <div className="flex items-baseline justify-between gap-3">

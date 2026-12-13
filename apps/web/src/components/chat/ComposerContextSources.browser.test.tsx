@@ -8,6 +8,7 @@ import {
   RunId,
   ThreadId,
   type DefaultContextPreview,
+  type ProviderTurnContextBreakdown,
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@weave/contracts/settings";
@@ -184,7 +185,7 @@ function setup(
   };
 }
 
-it("loads the preview only when the inspector opens a tab that uses it", async () => {
+it("loads Overview on demand and distinguishes measured sources from estimates", async () => {
   const { registry, scopedRef } = setup(makePreview());
   const usage = deriveLatestContextWindowSnapshot([], {
     usedTokens: 42_000,
@@ -193,28 +194,59 @@ it("loads the preview only when the inspector opens a tab that uses it", async (
   });
   const container = document.createElement("div");
   container.className = "fixed bottom-8 right-8";
-  await using screen = await render(
+  const ring = (measured?: ProviderTurnContextBreakdown) => (
     <RegistryContext.Provider value={registry}>
       <ComposerContextRing
         threadRef={scopedRef}
         usage={usage}
+        {...(measured === undefined ? {} : { measured })}
         cost={null}
         providerInstanceId={null}
         settings={DEFAULT_UNIFIED_SETTINGS}
         compactDisabledReason={null}
         onCompact={() => {}}
       />
-    </RegistryContext.Provider>,
-    { container },
+    </RegistryContext.Provider>
   );
+  await using screen = await render(ring(), { container });
 
   expect(state.fetchCount).toBe(0);
   await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
-  await expect.element(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
-  expect(state.fetchCount).toBe(0);
+  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  await expect.element(overview.getByText("Trigger unreported")).toBeVisible();
+  await expect.element(overview.getByText("-58,240")).toBeVisible();
+  await expect.element(overview.getByText("Turn 2 to 3, in tokens")).toBeVisible();
+  await expect.element(overview.getByText("Estimated", { exact: true })).toBeVisible();
+  expect(state.fetchCount).toBe(1);
+
+  await screen.rerender(
+    ring({
+      measuredAt: "2026-12-03T00:02:00.000Z",
+      totalTokens: 42_000,
+      windowTokens: 200_000,
+      autoCompactThreshold: 167_000,
+      categories: {
+        systemPrompt: 2_000,
+        tools: 3_000,
+        mcp: 15_000,
+        instructions: 8_000,
+        skills: 1_000,
+        agents: 0,
+        conversation: 13_000,
+        other: 0,
+      },
+      deferredTokens: 0,
+      mcpServers: [],
+    }),
+  );
+  await expect.element(overview.getByText("About 167,000 tokens")).toBeVisible();
+  await expect.element(overview.getByText("Measured by Claude")).toBeVisible();
+  await expect.element(overview.getByText("MCP", { exact: true })).toBeVisible();
+  await expect.element(overview.getByText("Conversation", { exact: true })).toBeVisible();
+  await expect.element(overview.getByText("Instructions", { exact: true })).not.toBeInTheDocument();
+
   await userEvent.click(page.getByRole("tab", { name: "History" }));
   await expect.element(page.getByRole("button", { name: "Turn 3" })).toBeVisible();
-  expect(state.fetchCount).toBe(1);
 });
 
 it("shows the plain Started at total when matched, stays visible on non-reconciling estimates, and toggles details via keyboard", async () => {
@@ -275,11 +307,11 @@ it("selects reported turns with keyboard and pointer and shows exact usage", asy
   await expect.element(latest).toHaveAttribute("aria-pressed", "true");
   await userEvent.click(earlier);
   await expect.element(earlier).toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(
-      screen.getByText("Turn 2: 100,240 context (+24,100), 96,120 of 100,240 input cached (96%)"),
-    )
-    .toBeVisible();
+  await expect.element(screen.getByText("100,240 tokens", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Change vs. turn 1")).toBeVisible();
+  await expect.element(screen.getByText("+24,100")).toBeVisible();
+  await expect.element(screen.getByText("96%")).toBeVisible();
+  await expect.element(screen.getByText("96,120 of 100,240 tokens")).toBeVisible();
 
   const older = screen.getByRole("button", { name: "Older turn" });
   (older.element() as HTMLElement).focus();
