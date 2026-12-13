@@ -25,6 +25,7 @@ import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { questionDraftWriter } from "./questionDraftWriter";
+import { toastManager } from "../ui/toast";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
@@ -948,14 +949,24 @@ it(
 );
 
 it(
-  "keeps the tag, the draft and the control usable when the server refuses a retag",
+  "says a refused retag and keeps the tag, the draft and the control usable",
   withGoals(async () => {
     await using screen = await renderCard(partlyDrafted);
     const trigger = screen.getByRole("button", { name: "Goal for Q8: none" });
+    const toast = vi.spyOn(toastManager, "add");
+    using _restore = { [Symbol.dispose]: () => toast.mockRestore() };
+    const refreshesBefore = writes.refreshes;
     await userEvent.click(trigger);
     writes.refuseNext = `${LAUNCH} is not an open initiative or goal in this environment.`;
     await userEvent.click(page.getByRole("menuitemradio", { name: "Goal Ship / Launch" }));
     await vi.waitFor(() => expect(writes.refuseNext).toBeNull());
+    // The refusal is said, and the card refetches what the server holds.
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Q8's goal did not change" }),
+      ),
+    );
+    await vi.waitFor(() => expect(writes.refreshes).toBe(refreshesBefore + 1));
     await expect.element(trigger).toBeEnabled();
     await expect.element(trigger).toHaveAccessibleName("Goal for Q8: none");
     await expect

@@ -478,7 +478,10 @@ export const ThreadDesignAskInput = Schema.Struct({
       details: ArtifactQuestion.fields.details,
       multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
       targetGroupId: Schema.optional(
-        GroupId.annotate({ description: QUESTION_TARGET_DESCRIPTION }),
+        GroupId.annotate({
+          description:
+            "Id of the open initiative or goal this choice falls under, only when known.",
+        }),
       ),
       grid: Schema.optional(
         Schema.Boolean.annotate({

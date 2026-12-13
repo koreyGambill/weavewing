@@ -41,23 +41,31 @@ export function QuestionTargetMenu({
   const enabled = useClientSettings((settings) => settings.initiativesEnabled);
   const projection = useAtomValue(groupProjectionsAtom).get(environmentId);
   const { options, current } = questionTargets(projection, targetGroupId);
+  if (!enabled) return null;
   // An untagged question the user cannot tag, such as an answered one, shows nothing.
-  if (current.kind === "none" && (disabled || !enabled || options.length === 0)) return null;
+  if (current.kind === "none" && (disabled || options.length === 0)) return null;
+  // With no groups to check the tag against, it can be neither named nor changed yet.
+  const locked = disabled || current.kind === "unknown";
 
   const label =
     current.kind === "group"
       ? current.option.name
       : current.kind === "unavailable"
         ? "Goal unavailable"
-        : "Add to goal";
+        : current.kind === "unknown"
+          ? "Goal not loaded"
+          : "Add to goal";
+  const change = disabled ? "" : " Change or clear it.";
   const help =
     current.kind === "group"
       ? `${questionId} is tagged with ${current.option.kind} ${current.option.path}${
           current.settled ? ", which is closed" : ""
-        }. Change or clear it.`
+        }.${change}`
       : current.kind === "unavailable"
-        ? `${questionId} is tagged with a goal or initiative that was deleted or that you cannot see. Clear or change it.`
-        : `Tag ${questionId} with the goal or initiative it falls under, so it shows there.`;
+        ? `${questionId} is tagged with a goal or initiative that was deleted or that you cannot see.${change}`
+        : current.kind === "unknown"
+          ? `${questionId} has a goal, but this environment's goals have not loaded, so it can't be shown or changed yet.`
+          : `Tag ${questionId} with the goal or initiative it falls under, so it shows there.`;
   // A closed or unavailable tag stays checked until the user picks another.
   const value = current.kind === "none" ? NONE : (targetGroupId ?? NONE);
   return (
@@ -66,10 +74,10 @@ export function QuestionTargetMenu({
         <TooltipTrigger
           render={
             <MenuTrigger
-              disabled={disabled}
+              disabled={locked}
               aria-label={`Goal for ${questionId}: ${current.kind === "none" ? "none" : label}`}
               render={
-                <Button size="xs" variant="ghost-muted" disabled={disabled} className="max-w-64" />
+                <Button size="xs" variant="ghost-muted" disabled={locked} className="max-w-64" />
               }
             />
           }

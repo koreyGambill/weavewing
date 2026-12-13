@@ -24,7 +24,9 @@ const open = { status: null };
 const environmentId = EnvironmentId.make("env-1");
 const idle: GoalThread = { runtime: null, updatedAt: "2026-12-09T00:00:00.000Z" };
 const asked: GoalRequest = {
-  key: `${environmentId}:helper:questions:q-1`,
+  id: `${environmentId}:helper:q-1`,
+  rowKey: `${environmentId}:helper:questions:q-1`,
+  questionId: "q-1",
   thread: { environmentId, threadId: ThreadId.make("helper") },
   threadTitle: "Helper",
   ref: "Q1",
@@ -202,8 +204,10 @@ describe("initiative goals", () => {
     ],
   };
   const finished = shellOf(helperId, withRuntime("completed"));
+  const scopeOf = (live: ReadonlySet<EnvironmentId>) => ({ live, questionsOn: [environmentId] });
+  const scope = scopeOf(new Set([environmentId]));
   const initiativeStatusOf = (threads: (typeof finished)[], live: ReadonlySet<EnvironmentId>) =>
-    initiativeGoals(projection, initiative, threads, live)[0]?.status.kind;
+    initiativeGoals(projection, environmentId, initiative, threads, scopeOf(live))[0]?.status.kind;
 
   it("reads unknown while the helper's shell has not arrived", () => {
     expect(initiativeStatusOf([], new Set([environmentId]))).toBe("unknown");
@@ -229,15 +233,21 @@ describe("initiative goals", () => {
     const untagged = shellOf(helperId, withRuntime("completed"), [{ ref: "Q1" }]);
     const lead = shellOf(leadId, idle, [{ ref: "Q7", tag: initiativeId }]);
     const stranger = shellOf(ThreadId.make("stranger"), idle, [{ ref: "Q2", tag: goalId }]);
-    const live = new Set([environmentId]);
-    const [row] = initiativeGoals(led, led.groups[0]!, [untagged, lead, stranger], live);
+    const threads = [untagged, lead, stranger];
+    const [row] = initiativeGoals(led, environmentId, led.groups[0]!, threads, scope);
     expect(row?.requests.map((request) => request.ref)).toEqual(["Q2"]);
     expect(row?.status).toEqual({ kind: "on you", count: 1 });
+    const page = initiativeRequests(led, environmentId, led.groups[0]!, threads, scope);
+    expect(page.requests.map((request) => request.ref).toSorted()).toEqual(["Q2", "Q7"]);
+    expect(page.incomplete).toBe(false);
+    // The same tags read from another environment's projection name other groups.
+    const elsewhere = EnvironmentId.make("env-2");
     expect(
-      initiativeRequests(led, led.groups[0]!, [untagged, lead, stranger], live)
-        .map((request) => request.ref)
-        .toSorted(),
-    ).toEqual(["Q2", "Q7"]);
+      initiativeGoals(led, elsewhere, led.groups[0]!, threads, {
+        live: new Set([environmentId, elsewhere]),
+        questionsOn: [environmentId, elsewhere],
+      })[0]?.requests,
+    ).toEqual([]);
   });
 
   it("counts distinct tagged questions in the strip, marks apart, and flags unread links", () => {
@@ -245,16 +255,18 @@ describe("initiative goals", () => {
     const marked = { ...projection.groups[1]!, status: "needs_you" as const };
     const rows = initiativeGoals(
       { ...projection, groups: [initiative, marked] },
+      environmentId,
       initiative,
       [finished, both],
-      new Set([environmentId]),
+      scope,
     );
     expect(goalStripCounts(rows)).toMatchObject({ onYou: 1, marked: 0, incomplete: false });
     const unread = initiativeGoals(
       { ...projection, groups: [initiative, marked] },
+      environmentId,
       initiative,
       [],
-      new Set([environmentId]),
+      scope,
     );
     expect(goalStripCounts(unread)).toMatchObject({ onYou: 0, marked: 1, incomplete: true });
     expect(goalStripCounts(unread).recorded).toEqual([]);
@@ -267,14 +279,43 @@ describe("initiative goals", () => {
       { ref: "Q5", tag: "00000000-0000-4000-8000-0000000000ff" },
     ]);
     const closed = { ...projection, groups: [initiative, done] };
-    const live = new Set([environmentId]);
-    const rows = initiativeGoals(closed, initiative, [finished, closedTag, unknownTag], live);
+    const threads = [finished, closedTag, unknownTag];
+    const rows = initiativeGoals(closed, environmentId, initiative, threads, scope);
     expect(rows[0]?.status.kind).toBe("done");
     expect(rows[0]?.requests).toEqual([]);
     expect(goalStripCounts(rows).onYou).toBe(0);
-    expect(initiativeRequests(closed, initiative, [finished, closedTag, unknownTag], live)).toEqual(
+    expect(initiativeRequests(closed, environmentId, initiative, threads, scope).requests).toEqual(
       [],
     );
+  });
+
+  it("drops every tag of a finished initiative, even on its open goals", () => {
+    const shipped = { ...initiative, status: "done" as const };
+    const tagged = shellOf(ThreadId.make("tagged"), idle, [
+      { ref: "Q1", tag: goalId },
+      { ref: "Q2", tag: initiativeId },
+    ]);
+    const done = { ...projection, groups: [shipped, projection.groups[1]!] };
+    const threads = [finished, tagged];
+    expect(initiativeGoals(done, environmentId, shipped, threads, scope)[0]?.requests).toEqual([]);
+    expect(initiativeRequests(done, environmentId, shipped, threads, scope).requests).toEqual([]);
+  });
+
+  it("says counts may be short when questions are off or the lead cannot be read", () => {
+    const tagged = shellOf(ThreadId.make("tagged"), idle, [{ ref: "Q1", tag: goalId }]);
+    const off = { live: new Set([environmentId]), questionsOn: [] };
+    const rows = initiativeGoals(projection, environmentId, initiative, [finished, tagged], off);
+    expect(rows[0]?.requests).toEqual([]);
+    expect(rows[0]?.unreadable).toBe("questions off");
+    expect(goalStripCounts(rows)).toMatchObject({ onYou: 0, incomplete: true });
+    expect(
+      initiativeRequests(projection, environmentId, initiative, [finished, tagged], off),
+    ).toEqual({ requests: [], incomplete: true });
+    const led = { ...initiative, leadThread: { environmentId, threadId: ThreadId.make("gone") } };
+    const withLead = { ...projection, groups: [led, projection.groups[1]!] };
+    expect(
+      initiativeRequests(withLead, environmentId, led, [finished, tagged], scope),
+    ).toMatchObject({ requests: [expect.objectContaining({ ref: "Q1" })], incomplete: true });
   });
 });
 
@@ -361,7 +402,10 @@ describe("goal staleness", () => {
       ],
     };
     const shell = shellOf(threadId, { ...idle, updatedAt: later(hour) });
-    const [row] = initiativeGoals(projection, initiative, [shell], new Set([environmentId]));
+    const [row] = initiativeGoals(projection, environmentId, initiative, [shell], {
+      live: new Set([environmentId]),
+      questionsOn: [environmentId],
+    });
     expect(row?.activityAt).toBe(later(hour));
     expect(goalStale(row!.goal, row!.activityAt, now)).toBe(true);
   });

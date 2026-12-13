@@ -1094,7 +1094,8 @@ const make = Effect.gen(function* () {
   const retarget = Effect.fn("ThreadWorkspace.retarget")(function* (
     input: ThreadQuestionTargetUpdate,
   ) {
-    const current = yield* read(input.threadId);
+    // A full scan, as for a state change, so an answer already on its way settles first.
+    const current = yield* read(input.threadId, "drafts");
     const { index, question } = yield* findQuestion(current, input.id);
     if (!isWaiting(question))
       return yield* invalid(

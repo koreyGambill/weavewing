@@ -509,6 +509,9 @@ function WaitingRowDetail({
   readonly detailKeys: (keys: DetailKeys | null) => void;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
+  const openChoice = useWaitingToolStore((state) =>
+    state.openChoice?.rowKey === row.key ? state.openChoice.questionId : null,
+  );
   const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
   const key = scopedThreadKey(row.thread);
@@ -550,6 +553,7 @@ function WaitingRowDetail({
             workspace={workspace}
             group={design.group}
             questions={design.questions}
+            startQuestionId={openChoice}
             sentNotes={sentNotes}
             elsewhereTitle={onScreen ? null : row.threadTitle}
             onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}

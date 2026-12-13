@@ -58,6 +58,7 @@ export function DesignGroupCard({
   group,
   questions,
   sentNotes,
+  startQuestionId = null,
   inTimeline = false,
   actions,
   onQueued,
@@ -69,6 +70,8 @@ export function DesignGroupCard({
   /** The group's current choices, in the order the agent asked them. */
   readonly questions: ReadonlyArray<ThreadQuestion>;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
+  /** The choice to open on, such as one a goal named; otherwise the first left to answer. */
+  readonly startQuestionId?: string | null;
   readonly inTimeline?: boolean;
   /** Extra header controls, such as the Waiting view's Open in thread. */
   readonly actions?: ReactNode;
@@ -77,7 +80,10 @@ export function DesignGroupCard({
   /** The composer's thread when it is not on screen, so Answer all says where the answers went. */
   readonly elsewhereTitle?: string | null;
 }) {
-  const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
+  const [stepIndex, setStepIndex] = useState(() => {
+    const named = questions.findIndex((question) => question.id === startQuestionId);
+    return named === -1 ? designStartIndex(questions) : named;
+  });
   const [viewed, setViewed] = useState<Readonly<Record<string, string>>>({});
   const [comparing, setComparing] = useState(false);
   const [overview, setOverview] = useState(false);

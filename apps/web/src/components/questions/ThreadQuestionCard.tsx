@@ -24,13 +24,21 @@ import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { memo, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { threadQuestionDraft, threadQuestionUpdate } from "../../state/threadQuestions";
+import {
+  threadQuestionDraft,
+  threadQuestionUpdate,
+  useThreadQuestionsRefresh,
+} from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { ComposerImageThumbnail } from "../chat/ComposerImageThumbnail";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { toastManager } from "../ui/toast";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { QuestionDraftNotSaved } from "./QuestionDraftNotSaved";
 import { QuestionNoteBox } from "./QuestionNoteBox";
@@ -182,6 +190,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   );
   const update = useAtomCommand(threadQuestionUpdate);
   const canRetag = useAtomValue(threadQuestionUpdate.permissionAtom(threadRef.environmentId));
+  const refreshQuestions = useThreadQuestionsRefresh(threadRef);
   const [retagging, setRetagging] = useState(false);
   // The composer holds this question's answer or a discussion of it, never both.
   const answerInComposer = useQuestionsInComposer(threadRef).get(question.id) === "answer";
@@ -287,15 +296,25 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     });
     setBusy(false);
   };
-  // Only the tag changes, so the draft, snooze and composer stay as they are and nothing waits on it.
+  // Only the tag changes, so the snooze and composer stay as they are and nothing waits on it. Typed
+  // notes save first, so the workspace the retag returns cannot replace them with an older draft.
   const retag = async (targetGroupId: GroupId | null) => {
     if (retagging) return;
     setRetagging(true);
-    await update({
+    await writer().flush(question.id, saveDraft);
+    const result = await update({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, id: question.id, targetGroupId },
     });
     setRetagging(false);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    refreshQuestions();
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: `${question.id}'s goal did not change`,
+      description: error instanceof Error ? error.message : "The server refused it.",
+    });
   };
   const toComposer = async (keep = keepOpen) => {
     setBusy(true);

@@ -28,7 +28,7 @@ import {
   useCanEditGoals,
   useGroupProjection,
   useLinkedThreadFamilies,
-  useLiveShellEnvironments,
+  useGoalRequestScope,
 } from "./state";
 
 export function GoalsStrip({
@@ -141,16 +141,16 @@ function LeadGoalsStrip({
   focusedGoal: string | undefined;
 }) {
   const threads = useThreadShells();
-  const live = useLiveShellEnvironments();
+  const scope = useGoalRequestScope();
   useLinkedThreadFamilies(
     initiatives.flatMap((initiative) => goalLinkedThreads(projection, initiative)),
     threads,
-    live,
+    scope.live,
   );
   const [open, setOpen] = useState(focusedGoal !== undefined);
   const sections = initiatives.map((initiative) => ({
     initiative,
-    rows: initiativeGoals(projection, initiative, threads, live),
+    rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
   }));
   const counts = goalStripCounts(sections.flatMap(({ rows }) => rows));
   return (

@@ -53,6 +53,8 @@ interface WaitingToolState {
   readonly tab: WaitingTab;
   /** The row open under itself, by row key; one at a time. */
   readonly openKey: string | null;
+  /** In a design group's row, the choice it opened on, when a caller named one. */
+  readonly openChoice: { readonly rowKey: string; readonly questionId: string } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
 }
@@ -61,6 +63,7 @@ interface WaitingToolState {
 export const useWaitingToolStore = create<WaitingToolState>(() => ({
   tab: "questions",
   openKey: null,
+  openChoice: null,
   focusThreadKey: null,
 }));
 
@@ -73,12 +76,14 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
 export function focusWaitingThread(
   thread: ScopedThreadRef,
   attachedTo: ScopedThreadRef | null,
-  row?: { readonly tab: WaitingTab; readonly key: string },
+  row?: { readonly tab: WaitingTab; readonly key: string; readonly questionId?: string },
 ) {
   setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
   useWaitingToolStore.setState({
     tab: row?.tab ?? "questions",
     openKey: row?.key ?? null,
+    openChoice:
+      row?.questionId === undefined ? null : { rowKey: row.key, questionId: row.questionId },
     focusThreadKey: scopedThreadKey(thread),
   });
 }

@@ -69,7 +69,7 @@ import {
   useGoalMutation,
   useInitiativesEnabled,
   useLinkedThreadFamilies,
-  useLiveShellEnvironments,
+  useGoalRequestScope,
 } from "./state";
 
 const initiativeStatuses = [
@@ -328,7 +328,7 @@ function InitiativeContent({
   returnTo,
 }: {
   environmentId: EnvironmentId;
-  initiative: Parameters<typeof initiativeGoals>[1];
+  initiative: Parameters<typeof initiativeGoals>[2];
   projection: Parameters<typeof initiativeGoals>[0];
   add: boolean;
   onCloseAdd: (() => void) | undefined;
@@ -345,13 +345,18 @@ function InitiativeContent({
   const [history, setHistory] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
   const status = initiative.status ?? "active";
-  const live = useLiveShellEnvironments();
-  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, live);
-  const goals = initiativeGoals(projection, initiative, threads, live);
+  const scope = useGoalRequestScope();
+  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, scope.live);
+  const goals = initiativeGoals(projection, environmentId, initiative, threads, scope);
   const rows = initiativeThreadRows(projection, initiative, threads);
   const all = [...rows.active, ...rows.settled];
-  const questions = initiativeRequests(projection, initiative, threads, live);
-  const incomplete = goals.some((row) => row.unavailable.length > 0);
+  const { requests: questions, incomplete } = initiativeRequests(
+    projection,
+    environmentId,
+    initiative,
+    threads,
+    scope,
+  );
   const openRequest = useOpenGoalRequest();
   const related = relatedInitiatives(projection, initiative);
   const chips = initiativeProjects(
@@ -612,20 +617,26 @@ function InitiativeContent({
                 </p>
               )}
             </Block>
-            <Block title="Needs you" count={questions.length} className="order-2">
+            <Block
+              title="Needs you"
+              count={incomplete ? `${questions.length}+` : questions.length}
+              className="order-2"
+            >
               {incomplete && (
                 <p className="text-xs text-muted-foreground">
-                  Some linked threads can't be checked, so this may be incomplete.
+                  Some threads here can't be checked, so this may be incomplete.
                 </p>
               )}
               {questions.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No question tagged with this initiative or its goals waits on you.
+                  {incomplete
+                    ? "No tagged question found in the threads that can be checked."
+                    : "No question tagged with this initiative or its goals waits on you."}
                 </p>
               ) : (
                 <ul>
                   {questions.map((question) => (
-                    <li key={question.key} className="border-t border-border first:border-t-0">
+                    <li key={question.id} className="border-t border-border first:border-t-0">
                       <button
                         type="button"
                         className="flex w-full gap-2 py-1.5 text-left text-sm hover:bg-accent/40"

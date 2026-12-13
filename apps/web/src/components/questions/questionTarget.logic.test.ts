@@ -29,11 +29,12 @@ const projection = {
     group("Folder", "group"),
     group("Old", "goal", { parentId: "Ship" as Group["id"], status: "done" }),
     group("Shelved", "initiative", { status: "dropped" }),
+    group("Left open", "goal", { parentId: "Shelved" as Group["id"] }),
   ],
 };
 
 describe("questionTargets", () => {
-  it("lists live initiatives in order, each followed by its goals, with orphaned goals last", () => {
+  it("lists live initiatives in order, each followed by its goals, and no goal without one", () => {
     const { options } = questionTargets(projection, undefined);
     expect(options.map((option) => option.path)).toEqual([
       "Build",
@@ -41,14 +42,12 @@ describe("questionTargets", () => {
       "Build / Faster CI",
       "Ship",
       "Ship / Launch",
-      "Stray",
     ]);
     expect(options.map((option) => option.kind)).toEqual([
       "initiative",
       "goal",
       "goal",
       "initiative",
-      "goal",
       "goal",
     ]);
   });
@@ -72,6 +71,14 @@ describe("questionTargets", () => {
     expect(options.some((option) => option.id === "Old")).toBe(false);
   });
 
+  it("treats an open goal of a closed initiative as closed", () => {
+    expect(questionTargets(projection, "Left open" as GroupId).current).toMatchObject({
+      kind: "group",
+      settled: true,
+      option: { path: "Shelved / Left open" },
+    });
+  });
+
   it("calls a tag unavailable when the environment's groups do not hold it or it is a folder", () => {
     expect(questionTargets(projection, "Deleted" as GroupId).current).toEqual({
       kind: "unavailable",
@@ -79,9 +86,12 @@ describe("questionTargets", () => {
     expect(questionTargets(projection, "Folder" as GroupId).current).toEqual({
       kind: "unavailable",
     });
+  });
+
+  it("calls a tag unknown, not unavailable, before the environment's groups load", () => {
     expect(questionTargets(undefined, "Launch" as GroupId)).toEqual({
       options: [],
-      current: { kind: "unavailable" },
+      current: { kind: "unknown" },
     });
   });
 });

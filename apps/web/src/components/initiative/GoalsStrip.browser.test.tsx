@@ -22,7 +22,6 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom } from "effect/reactivity";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -50,7 +49,6 @@ import {
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { useToolSidebarStore } from "../../toolSidebarStore";
-import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
 import { useWaitingToolStore } from "../questions/waitingToolState";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
@@ -60,20 +58,6 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-// The page's Needs you reads the Waiting tool's rows; a writable atom stands in for them.
-const waitingRows = vi.hoisted(() => ({
-  atom: null as unknown as Atom.Writable<WaitingToolLists>,
-}));
-vi.mock(import("../questions/waitingToolState"), async (original) => {
-  const [actual, { NO_WAITING_ROWS }] = await Promise.all([
-    original(),
-    import("../questions/waitingTool.logic"),
-  ]);
-  const { Atom: Atoms } = await import("effect/reactivity");
-  waitingRows.atom = Atoms.make<WaitingToolLists>(NO_WAITING_ROWS).pipe(Atoms.keepAlive);
-  return { ...actual, waitingToolListsAtom: waitingRows.atom };
 });
 
 // The page's New thread goes through the shared handler; this records what it asks for.
@@ -390,6 +374,7 @@ const setup = Effect.fnUntraced(function* (
   return {
     initiativeId,
     firstId,
+    otherId,
     doneTickets,
     ticketStates,
     bump: SubscriptionRef.update(live, (value) =>
@@ -958,26 +943,6 @@ it.effect(
 it.effect("names each goal's tagged questions and opens that exact Waiting row", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ requests: true });
-    const row = (ref: string, title: string) => ({
-      key: `${ENVIRONMENT_ID}:${fixture.helper.id}:questions:key-${ref}`,
-      tab: "questions" as const,
-      thread: { environmentId: ENVIRONMENT_ID, threadId: fixture.helper.id },
-      threadKey: `${ENVIRONMENT_ID}:${fixture.helper.id}`,
-      threadTitle: "Helper thread",
-      projectId: PROJECT_ID,
-      ref,
-      itemKey: `key-${ref}`,
-      title,
-      since: null,
-      blocksThread: true,
-    });
-    appAtomRegistry.set(waitingRows.atom, {
-      ...NO_WAITING_ROWS,
-      questions: [row("Q2", "An untagged question"), row("Q1", "Which callback host?")],
-    });
-    using _rows = {
-      [Symbol.dispose]: () => appAtomRegistry.set(waitingRows.atom, NO_WAITING_ROWS),
-    };
     using _closePanel = {
       [Symbol.dispose]: () => useToolSidebarStore.getState().dispatch({ type: "close" }),
     };
@@ -1005,10 +970,10 @@ it.effect("names each goal's tagged questions and opens that exact Waiting row",
 
       await other.click();
       await expect.element(strip.getByText(/No question is tagged with this goal/)).toBeVisible();
-      await strip.getByRole("button", { name: "Clear mark" }).click();
+      await strip.getByRole("button", { name: "Clear the needs-you mark on Other goal" }).click();
       expect(fixture.commands).toContainEqual({
         type: "group.set-status",
-        groupId: expect.anything(),
+        groupId: fixture.otherId,
         status: null,
       });
 

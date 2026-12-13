@@ -207,7 +207,10 @@ export function GoalRow({
   /** Renders one line that opens the goal's details in place. */
   line?: { expanded: boolean; onToggle: () => void };
 }) {
-  const { goal, links, activityAt, status, requests, unavailable } = row;
+  const { goal, links, activityAt, status, requests, unavailable, unreadable } = row;
+  const doubts = { environmentId, unreadable, unavailable, links };
+  // The summary after the name speaks the status itself for these, so it is not said twice.
+  const summarized = requests.length > 0 || status.kind === "marked";
   const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
@@ -296,7 +299,7 @@ export function GoalRow({
   const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
   const requestList = (
     <GoalRequestList
-      {...{ goal, status, requests, unavailable, links }}
+      {...{ goal, status, requests, doubts }}
       onClearMark={
         mutation.allowed && !mutation.pending
           ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
@@ -454,19 +457,20 @@ export function GoalRow({
                 />
               }
             />
-            <TooltipPopup>{`Threads: ${derivedStatusLabel(status)}`}</TooltipPopup>
+            <TooltipPopup>{`Status: ${derivedStatusLabel(status)}`}</TooltipPopup>
           </Tooltip>
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span
               className={cn(
-                "min-w-0 max-w-[60%] shrink-0 truncate font-medium",
+                "min-w-0 truncate font-medium",
+                summarized && "max-w-[60%] shrink-0",
                 closed ? "text-muted-foreground" : "text-foreground/85",
               )}
             >
               {goal.name}
-              <span className="sr-only">{`, threads ${derivedStatusLabel(status)}`}</span>
+              {!summarized && <span className="sr-only">{`, ${derivedStatusLabel(status)}`}</span>}
             </span>
-            <GoalRequestSummary {...{ status, requests, unavailable, links }} />
+            <GoalRequestSummary {...{ status, requests, doubts }} />
           </span>
           {statusLabel && recordedStatus !== "needs_you" && (
             <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>

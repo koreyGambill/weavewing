@@ -14,7 +14,7 @@ import { focusWaitingThread } from "./waitingToolState";
 export function openThreadQuestions(
   ref: ScopedThreadRef,
   arriving = false,
-  row?: { readonly tab: WaitingTab; readonly key: string },
+  row?: { readonly tab: WaitingTab; readonly key: string; readonly questionId?: string },
 ) {
   // The side area attaches Waiting to the selected thread: a focused side chat's, say.
   const attachedTo = readSelectedThreadRef(arriving ? ref : readSideAreaContext().route);

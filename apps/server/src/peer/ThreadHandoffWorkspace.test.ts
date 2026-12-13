@@ -3496,6 +3496,65 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("imports a peer's question without the goal tag the peer sent", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { box } = yield* serveBox(machines, workspaceCapable, []);
+      const messages = [{ role: "user" as const, text: "Continue", createdAt: now }];
+      const json = new TextEncoder().encode(JSON.stringify(messages));
+      const historyBlob = yield* stageOn(box, json);
+      // A peer that skips its own export strip still cannot plant a group id here.
+      const recordsBlob = yield* stageOn(
+        box,
+        new TextEncoder().encode(
+          JSON.stringify({
+            ...emptyRecords,
+            questions: [
+              {
+                id: "Q1",
+                prompt: "Which callback host?",
+                options: [],
+                recommendedOptionIds: [],
+                multiSelect: false,
+                state: "open",
+                createdAt: now,
+                closedAt: null,
+                answer: null,
+                answeredBy: null,
+                replacedBy: null,
+                targetGroupId: "00000000-0000-4000-8000-0000000000aa",
+              },
+            ],
+          }),
+        ),
+      );
+
+      const landed = yield* Context.get(box, ThreadHandoff.ThreadHandoff).receive(
+        {
+          projectId,
+          title: "Ship the handoff",
+          history: {
+            sha256: NodeCrypto.createHash("sha256").update(json).digest("hex"),
+            messageCount: 1,
+          },
+          historyBlob,
+          recordsBlob,
+        },
+        { environmentId: laptop.environmentId, threadId: sourceThreadId, title: "x" },
+        { sessionId: "laptop-session", label: "Laptop", access: "full-access" },
+        "default",
+      );
+
+      const arrived = yield* Context.get(box, ThreadWorkspace.ThreadWorkspace).get({
+        threadId: landed.targetThreadId,
+      });
+      assert.deepStrictEqual(
+        arrived.questions.map((question) => [question.id, "targetGroupId" in question]),
+        [["Q1", false]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("refuses a conversation holding more messages than it declares, while counting", () =>
     Effect.gen(function* () {
       const machines = yield* makeMachines;

@@ -1434,6 +1434,8 @@ it.effect("accepts only an open initiative or goal here as a question's target",
     yield* createProject(projectId);
     const groups = yield* Groups.GroupService;
     const pausedInitiative = fourth;
+    const closedInitiative = GroupId.make("00000000-0000-4000-8000-000000000008");
+    const orphanedGoal = GroupId.make("00000000-0000-4000-8000-000000000009");
     yield* groups.dispatch({
       commandId: CommandId.make("seed-question-targets"),
       commands: [
@@ -1456,12 +1458,28 @@ it.effect("accepts only an open initiative or goal here as a question's target",
           kind: "initiative",
         },
         { type: "group.set-status", groupId: pausedInitiative, status: "paused" },
+        {
+          type: "group.create",
+          groupId: closedInitiative,
+          name: "Shipped",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
+        {
+          type: "group.create",
+          groupId: orphanedGoal,
+          kind: "goal",
+          parentId: closedInitiative,
+          name: "Left open",
+        },
+        { type: "group.set-status", groupId: closedInitiative, status: "done" },
       ],
     });
     const targets = yield* QuestionTargets.QuestionTargets;
     for (const open of [first, goalId, pausedInitiative]) yield* targets.require(open);
     const missing = GroupId.make("00000000-0000-4000-8000-0000000000ff");
-    for (const refused of [second, third, missing]) {
+    // An open goal of a finished initiative asks nothing more of anyone.
+    for (const refused of [second, third, missing, closedInitiative, orphanedGoal]) {
       const error = yield* Effect.flip(targets.require(refused));
       // One reason for a closed, plain or missing group, so a refusal tells nothing about which.
       assert.propertyVal(error, "reason", "group-not-found");
