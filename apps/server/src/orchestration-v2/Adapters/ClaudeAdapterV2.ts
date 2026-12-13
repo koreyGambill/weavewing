@@ -13638,31 +13638,40 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   onCompactedSessionStart: (hookInput, _toolUseId, { signal }) =>
                     runPromise(
                       hookInput.hook_event_name === "SessionStart" && hookInput.source === "compact"
-                        ? threadRecord
-                            .compactionRestore(turnInput.threadId, {
+                        ? Effect.gen(function* () {
+                            // This process outlives the turn that opened it, so judge the turn
+                            // compacting now, or the latest one when compaction runs between turns.
+                            const current =
+                              (yield* Ref.get(activeTurn))?.input ??
+                              (yield* Ref.get(queryContext))?.lastTurn?.input ??
+                              turnInput;
+                            return yield* threadRecord.compactionRestore(turnInput.threadId, {
                               check:
                                 mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined &&
                                 claudeAllowsThreadRecordProposals(mcpOverrides.allowedTools) &&
-                                ThreadRecord.asksForMissingInstructions(turnInput.appThread),
-                            })
-                            .pipe(
-                              Effect.map((text) =>
-                                text === ""
-                                  ? {}
-                                  : {
-                                      hookSpecificOutput: {
-                                        hookEventName: "SessionStart" as const,
-                                        additionalContext: text,
-                                      },
+                                ThreadRecord.asksForMissingInstructions(
+                                  current.appThread,
+                                  current.message,
+                                ),
+                            });
+                          }).pipe(
+                            Effect.map((text) =>
+                              text === ""
+                                ? {}
+                                : {
+                                    hookSpecificOutput: {
+                                      hookEventName: "SessionStart" as const,
+                                      additionalContext: text,
                                     },
-                              ),
-                              Effect.catch((cause) =>
-                                Effect.logWarning(
-                                  "Could not restore the Claude thread record",
-                                  cause,
-                                ).pipe(Effect.as({})),
-                              ),
-                            )
+                                  },
+                            ),
+                            Effect.catch((cause) =>
+                              Effect.logWarning(
+                                "Could not restore the Claude thread record",
+                                cause,
+                              ).pipe(Effect.as({})),
+                            ),
+                          )
                         : Effect.succeed({}),
                       { signal },
                     ),

@@ -3,6 +3,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
+  ScheduledTaskId,
   THREAD_RECORD_MAX_PROPOSALS,
   ThreadRecordEntry,
   type ThreadRecordDraft,
@@ -137,8 +138,10 @@ it.effect("tells the agent after compaction not to propose into a full proposal 
     }
     const restored = yield* record.compactionRestore(threadId, { check: true });
     expect(restored).toContain(
-      `already holds its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, so propose nothing new and retire nothing`,
+      `already holds its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, so do not call \`thread_record_add\``,
     );
+    // A full queue never asks for an addition.
+    expect(restored).not.toMatch(/Propose it with|reports the record's limit/);
     // Only the count reaches the model; unconfirmed wording stays out of the restore.
     expect(restored).not.toMatch(/Proposal \d/);
     expect(restored).not.toContain("Keep the exact wording.");
@@ -155,27 +158,30 @@ it.effect("fails the compaction restore for a deleted thread", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it("asks for missing instructions only in threads the user works in directly", () => {
+it("asks for missing instructions only during a user's turn in a thread they work in", () => {
   const lineage = {
     parentThreadId: null,
     relationshipToParent: null,
     rootThreadId: ThreadId.make("record-root"),
   };
   const parentThreadId = ThreadId.make("record-parent");
-  expect(ThreadRecord.asksForMissingInstructions({ lineage })).toBe(true);
+  const user = { origin: { kind: "user" as const } };
+  const asks = ThreadRecord.asksForMissingInstructions;
+  expect(asks({ lineage }, user)).toBe(true);
+  expect(asks({ lineage }, {})).toBe(true);
   expect(
-    ThreadRecord.asksForMissingInstructions({
-      lineage: { ...lineage, parentThreadId, relationshipToParent: "subagent" },
-    }),
+    asks({ lineage: { ...lineage, parentThreadId, relationshipToParent: "subagent" } }, user),
   ).toBe(false);
-  expect(ThreadRecord.asksForMissingInstructions({ lineage: { ...lineage, sideChat: true } })).toBe(
-    false,
-  );
+  expect(asks({ lineage: { ...lineage, sideChat: true } }, user)).toBe(false);
   expect(
-    ThreadRecord.asksForMissingInstructions({
-      lineage: { ...lineage, contextArchive: { fromRunOrdinal: 0, throughRunOrdinal: 3 } },
-    }),
+    asks(
+      { lineage: { ...lineage, contextArchive: { fromRunOrdinal: 0, throughRunOrdinal: 3 } } },
+      user,
+    ),
   ).toBe(false);
+  expect(asks({ lineage }, { scheduledTaskId: ScheduledTaskId.make("task-1") })).toBe(false);
+  expect(asks({ lineage }, { origin: { kind: "scheduled-task", title: "Nightly" } })).toBe(false);
+  expect(asks({ lineage }, { origin: { kind: "wake", detail: "Timer" } })).toBe(false);
 });
 
 const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (

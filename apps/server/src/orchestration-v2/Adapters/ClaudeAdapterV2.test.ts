@@ -53,6 +53,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@weave/contracts";
 import { mcpAppFromToolItem } from "@weave/shared/toolOutput";
@@ -12425,6 +12426,108 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepEqual(yield* prompt(), hookOutput("Only failures."));
         yield* Ref.set(entries, []);
         assert.deepEqual(yield* prompt(), {});
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect.each([
+    ["user", "scheduled"],
+    ["scheduled", "user"],
+  ] as const)(
+    "judges the compaction check by the turn compacting in a reused session (%s, then %s)",
+    ([first, second]) =>
+      Effect.gen(function* () {
+        const checks: Array<boolean> = [];
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provide(
+            Layer.mock(ThreadRecord)({
+              compactionRestore: (_threadId, { check }) => {
+                checks.push(check);
+                return Effect.succeed("Restored record.");
+              },
+            }),
+          ),
+        );
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("record-env"),
+          threadId: harness.threadId,
+          providerSessionId: "record-session",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-token",
+          browserToolsAvailable: false,
+        });
+        const now = yield* DateTime.now;
+        const turn = (kind: "user" | "scheduled", ordinal: number) => {
+          const input = makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`record-reuse-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Continue the rollout.",
+            attachments: [],
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "full-access" },
+          });
+          return kind === "user"
+            ? input
+            : {
+                ...input,
+                message: {
+                  ...input.message,
+                  scheduledTaskId: ScheduledTaskId.make("record-nightly"),
+                  origin: { kind: "scheduled-task" as const, title: "Nightly rollout check" },
+                },
+              };
+        };
+        const compact = Effect.fnUntraced(function* () {
+          const hook = harness
+            .getOpenedOptions()
+            ?.hooks?.SessionStart?.find((entry) => entry.matcher === "compact")?.hooks[0];
+          if (!hook) return yield* Effect.die("Expected the compaction hook");
+          return yield* Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "SessionStart",
+                source: "compact",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          );
+        });
+
+        yield* harness.runtime.startTurn(turn(first, 1));
+        const opened = harness.getOpenedOptions();
+        yield* compact();
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+        // Between turns the latest turn decides.
+        yield* compact();
+        yield* harness.runtime.startTurn(turn(second, 2));
+        assert.strictEqual(harness.getOpenedOptions(), opened);
+        assert.lengthOf(harness.processQueues, 1);
+        const output = yield* compact();
+        assert.deepEqual(output, {
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: "Restored record.",
+          },
+        });
+        assert.deepEqual(checks, [first === "user", first === "user", second === "user"]);
       }).pipe(
         Effect.scoped,
         Effect.provide(

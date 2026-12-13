@@ -32,6 +32,7 @@ import {
   RunAttemptId,
   type RuntimeRequestId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   ThreadRecordError,
   TurnItemId,
@@ -4702,6 +4703,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "deleted thread",
     "delegated thread",
     "no Weave MCP",
+    "scheduled turn",
   ] as const)("attempts one post-compaction restore with %s", (outcome) => {
     const warnings: Array<string> = [];
     const logger = Logger.make(({ logLevel, message }) => {
@@ -4924,6 +4926,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               },
             }
           : {}),
+        ...(outcome === "scheduled turn"
+          ? {
+              message: {
+                ...base.message,
+                scheduledTaskId: ScheduledTaskId.make("context-nightly"),
+                origin: { kind: "scheduled-task" as const, title: "Nightly check" },
+              },
+            }
+          : {}),
         modelSelection,
       };
       yield* harness.runtime.startTurn(turn);
@@ -4949,7 +4960,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       if (deleted) assert.include(warnings, "Could not read the Codex thread record");
       // Only a top-level thread with Weave's MCP server attached can propose what its summary kept.
       assert.deepEqual(restoreChecks, [
-        outcome !== "delegated thread" && outcome !== "no Weave MCP",
+        outcome !== "delegated thread" &&
+          outcome !== "no Weave MCP" &&
+          outcome !== "scheduled turn",
       ]);
     }).pipe(
       Effect.provide(

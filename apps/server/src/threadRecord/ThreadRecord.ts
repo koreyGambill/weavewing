@@ -6,6 +6,7 @@ import {
   THREAD_RECORD_MAX_TOKENS,
   isDelegatedAppThread,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextTransfer,
   ThreadRecordEntry,
   ThreadRecordDraft,
@@ -43,15 +44,20 @@ type PromptDeliveryKey = {
 };
 
 /**
- * Whether a thread's compaction restore asks for missing standing instructions: only threads the
- * user works in directly, never delegated, side-chat or archived context threads.
+ * Whether a compaction restore asks for missing standing instructions: only during a turn in a
+ * thread the user works in directly, never a delegated, side-chat or archived context thread, and
+ * never a scheduled, automation or wake turn, which no one is present to confirm.
  */
 export const asksForMissingInstructions = (
   thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  message: Pick<OrchestrationV2ConversationMessage, "origin" | "scheduledTaskId">,
 ): boolean =>
   !isDelegatedAppThread(thread) &&
   thread.lineage.sideChat !== true &&
-  thread.lineage.contextArchive === undefined;
+  thread.lineage.contextArchive === undefined &&
+  message.scheduledTaskId === undefined &&
+  message.origin?.kind !== "scheduled-task" &&
+  message.origin?.kind !== "wake";
 
 export class ThreadRecord extends Context.Service<
   ThreadRecord,

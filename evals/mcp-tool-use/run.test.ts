@@ -809,6 +809,14 @@ it("restores the record after compaction with the check only for a top-level thr
       .find((text) => text.includes("SessionStart hook additional context")) ?? "";
   assert.include(reminder(fullQueue), "<weave_record_check>");
   assert.include(reminder(fullQueue), "its limit of 6 unconfirmed proposals");
+  assert.notInclude(reminder(fullQueue), "Propose it with");
+  assert.notInclude(
+    reminder({
+      ...fullQueue,
+      setup: { ...fullQueue.setup, sideChat: { parentThreadId: "thread-parent", digest: [] } },
+    }),
+    "weave_record_check",
+  );
   // Proposals reach the model only as a count.
   assert.notInclude(reminder(fullQueue), "on-call engineer");
   assert.notInclude(
