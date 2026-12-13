@@ -114,6 +114,8 @@ function MoreInitiatives({ rest, className }: { rest: readonly Group[]; classNam
         align="start"
         width="sm"
         padding="compact"
+        onPointerDown={stop}
+        onContextMenu={stop}
         onClick={stop}
         onDoubleClick={stop}
       >
