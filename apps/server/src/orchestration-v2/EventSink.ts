@@ -968,7 +968,7 @@ const layerBase: Layer.Layer<
               threadId: input.threadId,
               planId: input.pendingProviderSwitchPlanId,
               outcome: "completed",
-            });
+            }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
             if (!finished) {
               return yield* Effect.fail(
                 new Error("The provider switch reservation is no longer current."),
