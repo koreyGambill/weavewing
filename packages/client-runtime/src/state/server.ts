@@ -1363,6 +1363,18 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverGetDatabaseStorage,
     idleTtlMs: 0,
   });
+  const wingTools = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:wing-tools",
+    tag: WS_METHODS.serverGetWingTools,
+    idleTtlMs: 0,
+  });
+  /** Whether Bitwing is found and turned on there; false while loading or on older servers. */
+  const bitwingOn = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const result = get(wingTools({ environmentId, input: {} }));
+      return result._tag === "Success" && result.value.bitwing.state === "on";
+    }).pipe(Atom.withLabel(`environment-data:server:bitwing-on:${environmentId}`)),
+  );
   // Keyed by a JSON array of environment ids so one notice can list every machine.
   const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
     const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
@@ -1415,6 +1427,8 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     databaseStorage,
     databaseCompactionRecommendations,
+    wingTools,
+    bitwingOn,
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",
       tag: WS_METHODS.serverReclaimDatabaseSpace,
