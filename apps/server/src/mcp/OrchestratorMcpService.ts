@@ -4316,11 +4316,13 @@ const make = Effect.gen(function* () {
               commands.push({ type: "group.set-lead", groupId, threadId: null });
               break;
             case "create_goal": {
+              const { groups } = yield* service
+                .list()
+                .pipe(Effect.mapError(threadManagementFailure));
+              const byId = new Map(groups.map((group) => [group.id, group]));
+              if (byId.get(input.initiativeId)?.kind !== "initiative")
+                return yield* failure("invalid_request", "initiativeId must be an initiative.");
               if (input.parentGoalId !== undefined) {
-                const { groups } = yield* service
-                  .list()
-                  .pipe(Effect.mapError(threadManagementFailure));
-                const byId = new Map(groups.map((group) => [group.id, group]));
                 let ancestor = byId.get(input.parentGoalId);
                 while (ancestor !== undefined && ancestor.kind === "goal")
                   ancestor = ancestor.parentId === null ? undefined : byId.get(ancestor.parentId);

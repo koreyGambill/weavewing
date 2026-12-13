@@ -533,6 +533,13 @@ describe("orchestrator MCP toolkit", () => {
             name: "Wrong initiative",
           });
           expect(misplaced.isError).toBe(true);
+          const goalAsInitiative = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: GroupId.make("8d5e5f2a-af3a-4c77-9f6d-4a5b6c7d8e9f"),
+            initiativeId: goalId,
+            name: "Goal passed as initiative",
+          });
+          expect(goalAsInitiative.isError).toBe(true);
           const list = yield* invoke("weave_group_list", { leadThreadId: parentThreadId });
           expect(list.structuredContent).toMatchObject({
             groups: [
