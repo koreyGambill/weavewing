@@ -1,0 +1,105 @@
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { type Decision, type DecisionList, type EnvironmentId, ThreadId } from "@weave/contracts";
+import { expect, it, vi } from "vite-plus/test";
+
+import "~/index.css";
+
+import { render } from "../../../test/render";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { useDecisionFocusRequest } from "../decisions/decisionReveal";
+import { useWaitingOnYouStrip } from "./useWaitingOnYouStrip";
+
+const server = vi.hoisted(() => ({ list: null as DecisionList | null }));
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((atom: unknown) => ({
+    data: atom === null ? null : server.list,
+    error: null,
+    refresh: () => {},
+  })) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../decisions/decisionState"), async (original) => ({
+  ...(await original()),
+  decisionsList: (() => "decisions:list") as never,
+}));
+vi.mock(import("../../state/threadQuestions"), async (original) => ({
+  ...(await original()),
+  useThreadQuestionsWorkspace: () => ({
+    workspace: null,
+    sentNotes: [],
+    refresh: () => {},
+    error: null,
+  }),
+}));
+
+const threadId = ThreadId.make("thread-1");
+const threadRef = scopeThreadRef("env-1" as EnvironmentId, threadId);
+const now = "2026-12-13T12:00:00.000Z";
+const decision = (fields: Pick<Decision, "id" | "text" | "state">): Decision => ({
+  scope: { kind: "thread" },
+  expiry: { kind: "replaced" },
+  source: { threadId },
+  createdAt: now,
+  updatedAt: now,
+  ...fields,
+});
+const listWith = (decisions: ReadonlyArray<Decision>): DecisionList => ({
+  decisions,
+  scopes: [{ scope: { kind: "thread" }, threadCount: 1 }],
+  replaced: [],
+});
+
+// The strip as the composer shows it: its toggle, and its list once open.
+function Strip() {
+  const strip = useWaitingOnYouStrip({
+    threadRef,
+    environmentId: threadRef.environmentId,
+    // No question, task or answer has ever waited here, so the thread has no mirrored counts.
+    enabled: false,
+    waiting: undefined,
+    waitingCounts: undefined,
+    refreshKey: "",
+  });
+  const focus = useDecisionFocusRequest(threadRef);
+  return (
+    <div>
+      {strip?.title}
+      {strip?.children}
+      <output aria-label="Focus request">{focus ?? ""}</output>
+    </div>
+  );
+}
+
+it("lists a decision awaiting confirmation and opens it in the Decisions panel", async () => {
+  server.list = listWith([
+    decision({ id: "D-2", text: "Deploys go through staging.", state: "confirmed" }),
+    decision({ id: "D-3", text: "Benchmarks run on the shared runner.", state: "awaiting" }),
+  ]);
+  const show = vi.fn();
+  useThreadContextSidebarStore.setState({ show });
+  await using screen = await render(<Strip />, { router: false });
+
+  await screen.getByRole("button", { name: "Show Waiting: 1 decision to confirm" }).click();
+  await expect.element(screen.getByRole("region", { name: "Decisions" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^Confirm D-2/ }))
+    .not.toBeInTheDocument();
+  await screen
+    .getByRole("button", {
+      name: "Confirm D-3 in Decisions: Benchmarks run on the shared runner.",
+    })
+    .click();
+  expect(show).toHaveBeenCalledWith("decisions", { thread: threadRef });
+  await expect.element(screen.getByRole("status", { name: "Focus request" })).toHaveTextContent("D-3");
+
+  // Confirmed elsewhere: the list stops reporting it as awaiting, so the strip leaves.
+  server.list = listWith([
+    decision({ id: "D-3", text: "Benchmarks run on the shared runner.", state: "confirmed" }),
+  ]);
+  await screen.rerender(<Strip />);
+  await expect.element(screen.getByRole("button", { name: /Waiting/ })).not.toBeInTheDocument();
+});
