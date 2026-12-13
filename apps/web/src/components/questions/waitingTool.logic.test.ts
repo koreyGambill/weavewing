@@ -51,6 +51,24 @@ const refs = (rows: ReadonlyArray<{ readonly threadKey: string; readonly ref: st
   rows.map((row) => `${row.threadKey.split(":")[1]}/${row.ref}`);
 
 describe("waitingToolLists", () => {
+  it("skips empty threads before sorting and keeps threads with only answers", () => {
+    let timestampReads = 0;
+    const empty = {
+      ...thread("empty", 1),
+      get updatedAt() {
+        timestampReads++;
+        return "2026-01-01T00:00:00Z";
+      },
+    };
+    const answered = thread("answered", 2, {
+      waitingAnswers: [
+        { ref: "A1" as TrackedAnswerWaitingRow["ref"], title: "Ready", state: "answered" },
+      ],
+    });
+    expect(refs(waitingToolLists([empty, answered], [ENV]).answers)).toEqual(["answered/A1"]);
+    expect(timestampReads).toBe(0);
+  });
+
   const lists = waitingToolLists(
     [
       thread("older", 1, {
