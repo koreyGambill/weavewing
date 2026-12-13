@@ -1349,13 +1349,14 @@ it.effect("checkpoints every open goal and leaves out closed goals and other env
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
       UPDATE orchestration_group_projection
-      SET payload_json = json_set(payload_json, '$.status', 'blocked')
+      SET payload_json = json_set(
+        payload_json, '$.status', 'blocked', '$.statusReason', 'Vendor <down>'
+      )
       WHERE group_id = ${third}
     `;
-    assert.include(
-      (yield* groups.goalCurationContext(parentThread, turn)).checkpoint,
-      `${third} "Rollback" [blocked,`,
-    );
+    const blocked = (yield* groups.goalCurationContext(parentThread, turn)).checkpoint;
+    assert.include(blocked, `${third} "Rollback" [blocked,`);
+    assert.include(blocked, String.raw`reason: "Vendor \u003cdown\u003e"`);
 
     yield* groups.dispatch({
       commandId: CommandId.make("drop-rollback"),

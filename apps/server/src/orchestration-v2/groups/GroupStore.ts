@@ -158,6 +158,7 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
         initiative: Schema.String,
         goal: Group,
         status: Schema.NullOr(Schema.String),
+        reason: Schema.NullOr(Schema.String),
         helpers: Schema.Array(
           Schema.Struct({
             title: Schema.String,
@@ -205,6 +206,7 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       'initiative', json_extract(initiative.payload_json, '$.name'),
       'goal', json(goal.payload_json),
       'status', json_extract(goal.payload_json, '$.status'),
+      'reason', json_extract(goal.payload_json, '$.statusReason'),
       'helpers', json((
         SELECT json_group_array(json_object(
           'title', thread.title,
@@ -243,9 +245,9 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       )
   `.pipe(NodeSqliteClient.readOnly);
   const goals = yield* decodeGoalInventory(row!.goals);
-  return goals.map(({ initiative, goal, status, helpers }): InventoryGoal => ({
+  return goals.map(({ initiative, goal, status, reason, helpers }): InventoryGoal => ({
     initiative,
-    goal: { ...goal, status },
+    goal: { ...goal, status, reason },
     helpers: helpers.map((helper) => {
       const activity = helperActivity(helper.status);
       return {
