@@ -16,6 +16,7 @@ import {
   HourglassIcon,
   WorkflowIcon,
   ScaleIcon,
+  TicketIcon,
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -38,6 +39,7 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   throughput: GaugeIcon,
   "work-map": WorkflowIcon,
   "thread-map": MapIcon,
+  bitwing: TicketIcon,
   usage: ChartNoAxesColumnIcon,
   settings: SettingsIcon,
   "shortcut-reference": SlashIcon,

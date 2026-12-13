@@ -1,0 +1,62 @@
+import { WS_METHODS, type BitwingTicketDetail, type EnvironmentId } from "@weave/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
+
+import { connectionAtomRuntime } from "../connection/runtime";
+import { formatEnvironmentQueryError } from "./query";
+
+// Each read runs the server's bitwing CLI, so the panel mounts these only while it is shown and
+// nothing polls; Refresh asks again.
+const queryOptions = { staleTimeMs: 30_000, idleTtlMs: 60_000 };
+
+export const bitwingTickets = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "bitwing:tickets",
+  tag: WS_METHODS.bitwingTickets,
+  ...queryOptions,
+});
+
+export const bitwingTicket = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "bitwing:ticket",
+  tag: WS_METHODS.bitwingTicket,
+  ...queryOptions,
+});
+
+export const bitwingGroups = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "bitwing:groups",
+  tag: WS_METHODS.bitwingGroups,
+  ...queryOptions,
+});
+
+export interface BitwingThreadTicket {
+  readonly ticket: BitwingTicketDetail | null;
+  readonly pending: boolean;
+  readonly error: string | null;
+}
+
+const NO_THREAD_TICKETS = Atom.make<ReadonlyArray<BitwingThreadTicket>>([]).pipe(
+  Atom.withLabel("bitwing:thread-tickets:none"),
+);
+
+const threadTicketsFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((keys: string) =>
+    Atom.make((get): ReadonlyArray<BitwingThreadTicket> =>
+      keys.split(" ").map((key) => {
+        const result = get(bitwingTicket({ environmentId, input: { key } }));
+        return {
+          ticket: AsyncResult.getOrElse(result, () => null),
+          pending: result.waiting || result._tag === "Initial",
+          error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+        };
+      }),
+    ).pipe(Atom.withLabel("bitwing:thread-tickets")),
+  ),
+);
+
+/** Each ticket a thread links, read one by one so a missing ticket does not hide the rest. */
+export function bitwingThreadTickets(
+  target: { readonly environmentId: EnvironmentId; readonly keys: ReadonlyArray<string> } | null,
+) {
+  return target === null || target.keys.length === 0
+    ? NO_THREAD_TICKETS
+    : threadTicketsFamily(target.environmentId)(target.keys.join(" "));
+}

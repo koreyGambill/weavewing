@@ -1,0 +1,73 @@
+import type { BitwingGroup } from "@weave/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { groupRows, statusBadge, ticketMatches } from "./bitwingTool.logic";
+
+const group = (key: string, status: string, parent?: string, title = key): BitwingGroup => ({
+  key,
+  title,
+  status,
+  complete: false,
+  ticketCount: 0,
+  openTicketCount: 0,
+  updatedAt: "2026-12-01T00:00:00Z",
+  ...(parent ? { parent } : {}),
+});
+
+const tree = [
+  group("G-1", "in_flight"),
+  group("G-2", "done", "G-1"),
+  group("G-3", "triage", "G-2", "Wing tools"),
+  group("G-4", "ready", "G-1"),
+  group("G-5", "cancelled"),
+  group("G-6", "triage", "G-99"),
+];
+
+const keysWithDepth = (rows: ReturnType<typeof groupRows>) =>
+  rows.map((row) => `${"  ".repeat(row.depth)}${row.group.key}`);
+
+describe("groupRows", () => {
+  it("orders groups as a tree and lifts open children of hidden closed groups", () => {
+    expect(keysWithDepth(groupRows(tree, { includeClosed: false, search: "" }))).toEqual([
+      "G-1",
+      "  G-3",
+      "  G-4",
+      "G-6",
+    ]);
+  });
+
+  it("shows closed groups when asked", () => {
+    expect(keysWithDepth(groupRows(tree, { includeClosed: true, search: "" }))).toEqual([
+      "G-1",
+      "  G-2",
+      "    G-3",
+      "  G-4",
+      "G-5",
+      "G-6",
+    ]);
+  });
+
+  it("lists only matching groups, flat, while searching", () => {
+    expect(keysWithDepth(groupRows(tree, { includeClosed: false, search: "wing TOOLS" }))).toEqual([
+      "G-3",
+    ]);
+    expect(groupRows(tree, { includeClosed: false, search: "G-5" })).toEqual([]);
+  });
+});
+
+describe("ticketMatches", () => {
+  it("needs every term in the key or title", () => {
+    const ticket = { key: "BW-42", title: "Bitwing panel" };
+    expect(ticketMatches(ticket, "bw-42 panel")).toBe(true);
+    expect(ticketMatches(ticket, "panel overwing")).toBe(false);
+    expect(ticketMatches({ key: "BW-7" }, "")).toBe(true);
+  });
+});
+
+describe("statusBadge", () => {
+  it("labels statuses in words and colors open and closed work consistently", () => {
+    expect(statusBadge("in_flight")).toEqual({ label: "in flight", variant: "info" });
+    expect(statusBadge("done").variant).toBe("success");
+    expect(statusBadge("triage").variant).toBe("outline");
+  });
+});
