@@ -1,8 +1,11 @@
 import {
   BITWING_TICKET_LIST_LIMIT,
   BitwingError,
+  BitwingGroupKey,
+  BitwingTicketKey,
   type BitwingGroup,
   type BitwingGroupList,
+  type BitwingGroupListInput,
   type BitwingTicketDetail,
   type BitwingTicketInput,
   type BitwingTicketList,
@@ -13,25 +16,30 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as ProcessRunner from "../processRunner.ts";
 import * as WingTools from "../wingTools/WingTools.ts";
 
+const WorkflowState = Schema.Struct({
+  label: Schema.String,
+  turn: Schema.optional(Schema.String),
+});
 const ListedTicket = Schema.Struct({
-  id: Schema.String,
+  id: BitwingTicketKey,
   title: Schema.String,
   status: Schema.String,
   priority: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   labels: Schema.optional(Schema.Array(Schema.String)),
-  group: Schema.optional(Schema.String),
+  group: Schema.optional(BitwingGroupKey),
   turn: Schema.optional(Schema.String),
+  workflow_metadata: Schema.optional(WorkflowState),
   updated_at: Schema.String,
 });
 const ShownTicket = Schema.Struct({
   ...ListedTicket.fields,
   body: Schema.optional(Schema.String),
   created_at: Schema.String,
-  workflow_metadata: Schema.optional(Schema.Struct({ label: Schema.String })),
   comments: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -53,7 +61,7 @@ interface TreeGroup {
   readonly groups?: ReadonlyArray<TreeGroup> | undefined;
 }
 const TreeGroup: Schema.Codec<TreeGroup> = Schema.Struct({
-  id: Schema.String,
+  id: BitwingGroupKey,
   title: Schema.String,
   status: Schema.String,
   complete: Schema.optional(Schema.Boolean),
@@ -66,6 +74,14 @@ const decodeShownTicket = Schema.decodeUnknownEffect(Schema.fromJsonString(Shown
 const decodeTreeGroup = Schema.decodeUnknownEffect(TreeGroup);
 
 const CLOSED_STATUSES = new Set(["done", "cancelled"]);
+const MAX_CONCURRENT_RUNS = 4;
+
+/** The CLI vanished after detection; any other start failure is a real error. */
+const isMissingCommand = (error: ProcessRunner.ProcessSpawnError) =>
+  typeof error.cause === "object" &&
+  error.cause !== null &&
+  "code" in error.cause &&
+  error.cause.code === "ENOENT";
 const failed = (cause: unknown) => new BitwingError({ reason: "failed", cause });
 
 /** Bitwing prints one JSON value per line, and nothing for an empty result. */
@@ -88,23 +104,43 @@ const summary = (ticket: typeof ListedTicket.Type): BitwingTicketSummary => ({
   ...(ticket.priority ? { priority: ticket.priority } : {}),
   ...(ticket.repo ? { repo: ticket.repo } : {}),
   ...(ticket.group ? { group: ticket.group } : {}),
-  ...(ticket.turn ? { turn: ticket.turn } : {}),
+  ...((ticket.turn ?? ticket.workflow_metadata?.turn)
+    ? { turn: ticket.turn ?? ticket.workflow_metadata?.turn }
+    : {}),
 });
+
+interface GroupCounts {
+  readonly ticketCount: number;
+  readonly openTicketCount: number;
+}
+
+/** Counts a group's tickets with its child groups', as `ticket list --group` lists them. */
+function countTickets(group: TreeGroup): GroupCounts {
+  const own = group.tickets ?? [];
+  return (group.groups ?? []).map(countTickets).reduce(
+    (total, child) => ({
+      ticketCount: total.ticketCount + child.ticketCount,
+      openTicketCount: total.openTicketCount + child.openTicketCount,
+    }),
+    {
+      ticketCount: own.length,
+      openTicketCount: own.filter((ticket) => !CLOSED_STATUSES.has(ticket.status)).length,
+    },
+  );
+}
 
 function flattenGroups(
   groups: ReadonlyArray<TreeGroup>,
   parent: string | undefined,
 ): ReadonlyArray<BitwingGroup> {
   return groups.flatMap((group) => {
-    const tickets = group.tickets ?? [];
     return [
       {
         key: group.id,
         title: group.title,
         status: group.status,
         complete: group.complete ?? false,
-        ticketCount: tickets.length,
-        openTicketCount: tickets.filter((ticket) => !CLOSED_STATUSES.has(ticket.status)).length,
+        ...countTickets(group),
         updatedAt: group.updated_at,
         ...(parent ? { parent } : {}),
       },
@@ -123,17 +159,21 @@ export class Bitwing extends Context.Service<
     readonly ticket: (
       input: BitwingTicketInput,
     ) => Effect.Effect<BitwingTicketDetail, BitwingError>;
-    readonly groups: () => Effect.Effect<BitwingGroupList, BitwingError>;
+    readonly groups: (
+      input: BitwingGroupListInput,
+    ) => Effect.Effect<BitwingGroupList, BitwingError>;
   }
 >()("weave/bitwing/Bitwing") {}
 
 const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner.ProcessRunner;
   const wingTools = yield* WingTools.WingTools;
+  // Each read is a process; a thread that mentions many tickets must not start them all at once.
+  const permits = yield* Semaphore.make(MAX_CONCURRENT_RUNS);
   const run = Effect.fn("Bitwing.run")(function* (args: ReadonlyArray<string>) {
     const command = yield* wingTools.bitwingExecutable;
     if (command === null) return yield* new BitwingError({ reason: "off" });
-    const result = yield* processes
+    const exit = yield* processes
       .run({
         command,
         args: [...args, "-o", "json"],
@@ -142,18 +182,23 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.catchTags({
-          ProcessSpawnError: (cause) => Effect.fail(new BitwingError({ reason: "off", cause })),
+          ProcessSpawnError: (cause) =>
+            Effect.fail(
+              new BitwingError({ reason: isMissingCommand(cause) ? "off" : "failed", cause }),
+            ),
           ProcessStdinError: (cause) => Effect.fail(failed(cause)),
           ProcessOutputLimitError: (cause) => Effect.fail(failed(cause)),
           ProcessReadError: (cause) => Effect.fail(failed(cause)),
           ProcessTimeoutError: (cause) => Effect.fail(failed(cause)),
         }),
+        permits.withPermits(1),
+        Effect.exit,
       );
-    // Bitwing may have been turned off while the CLI ran; its answer must not outlive that.
+    // Bitwing may have been turned off while the CLI ran; nothing it said may outlive that.
     if ((yield* wingTools.bitwingExecutable) === null) {
       return yield* new BitwingError({ reason: "off" });
     }
-    return result;
+    return yield* exit;
   });
 
   return Bitwing.of({
@@ -175,7 +220,7 @@ const make = Effect.gen(function* () {
     ticket: Effect.fn("Bitwing.ticket")(function* (input) {
       const result = yield* run(["ticket", "show", `--id=${input.key}`]);
       if (result.code !== 0) {
-        return yield* result.stderr.includes("not found")
+        return yield* new RegExp(`\\bticket ${input.key} not found\\b`, "i").test(result.stderr)
           ? new BitwingError({ reason: "not-found" })
           : failed(result.stderr);
       }
@@ -194,8 +239,8 @@ const make = Effect.gen(function* () {
         })),
       };
     }),
-    groups: Effect.fn("Bitwing.groups")(function* () {
-      const result = yield* run(["group", "tree"]);
+    groups: Effect.fn("Bitwing.groups")(function* (input) {
+      const result = yield* run(["group", "tree", ...(input.includeClosed ? ["--all"] : [])]);
       if (result.code !== 0) return yield* failed(result.stderr);
       const rows = yield* parseLines(result.stdout);
       const roots = yield* Effect.forEach(rows, (row) =>

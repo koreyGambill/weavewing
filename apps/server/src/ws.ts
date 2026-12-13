@@ -2474,7 +2474,7 @@ export const layerWsRpc = (
         [WS_METHODS.calendarAgenda]: (input) => calendar.agenda(input),
         [WS_METHODS.bitwingTickets]: (input) => bitwing.tickets(input),
         [WS_METHODS.bitwingTicket]: (input) => bitwing.ticket(input),
-        [WS_METHODS.bitwingGroups]: () => bitwing.groups(),
+        [WS_METHODS.bitwingGroups]: (input) => bitwing.groups(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>

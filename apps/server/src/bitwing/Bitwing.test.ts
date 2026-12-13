@@ -1,7 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import { BITWING_TICKET_LIST_LIMIT, type BitwingError } from "@weave/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProcessRunner from "../processRunner.ts";
@@ -13,6 +15,8 @@ interface Reply {
   readonly stderr?: string;
   readonly code?: number;
   readonly missing?: boolean;
+  readonly spawnError?: string;
+  readonly timedOut?: boolean;
 }
 
 const listed = (id: number, status = "triage") => ({
@@ -28,34 +32,46 @@ const listed = (id: number, status = "triage") => ({
   updated_at: "2026-12-02T00:00:00Z",
 });
 
+const answerWith = (input: ProcessRunner.ProcessRunInput, answer: Reply) => {
+  if (answer.missing || answer.spawnError)
+    return Effect.fail(
+      new ProcessRunner.ProcessSpawnError({
+        command: input.command,
+        argumentCount: input.args.length,
+        cause: Object.assign(new Error("spawn failed"), { code: answer.spawnError ?? "ENOENT" }),
+      }),
+    );
+  if (answer.timedOut)
+    return Effect.fail(
+      new ProcessRunner.ProcessTimeoutError({
+        command: input.command,
+        argumentCount: input.args.length,
+        timeoutMs: 10_000,
+      }),
+    );
+  return Effect.succeed({
+    stdout: answer.stdout ?? "",
+    stderr: answer.stderr ?? "",
+    code: ChildProcessSpawner.ExitCode(answer.code ?? 0),
+    timedOut: false,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+    stdoutInvalidUtf8: false,
+    stderrInvalidUtf8: false,
+  });
+};
+
 const harness = (
   executable: string | null | (() => string | null),
   reply: (args: ReadonlyArray<string>) => Reply,
+  before: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
       run: (input) => {
         calls.push({ command: input.command, args: input.args });
-        const answer = reply(input.args);
-        if (answer.missing)
-          return Effect.fail(
-            new ProcessRunner.ProcessSpawnError({
-              command: input.command,
-              argumentCount: input.args.length,
-              cause: new Error("ENOENT"),
-            }),
-          );
-        return Effect.succeed({
-          stdout: answer.stdout ?? "",
-          stderr: answer.stderr ?? "",
-          code: ChildProcessSpawner.ExitCode(answer.code ?? 0),
-          timedOut: false,
-          stdoutTruncated: false,
-          stderrTruncated: false,
-          stdoutInvalidUtf8: false,
-          stderrInvalidUtf8: false,
-        });
+        return before.pipe(Effect.flatMap(() => answerWith(input, reply(input.args))));
       },
     });
     const context = yield* Layer.build(
@@ -137,14 +153,14 @@ it.effect("flattens the nested group tree with parents and open ticket counts", 
     const h = yield* harness("bitwing", () => ({
       stdout: `${JSON.stringify(root)}\n${JSON.stringify(lone)}\n`,
     }));
-    const { groups } = yield* h.bitwing.groups();
+    const { groups } = yield* h.bitwing.groups({});
     expect(groups).toEqual([
       {
         key: "G-1",
         title: "Root",
         status: "in_flight",
         complete: false,
-        ticketCount: 2,
+        ticketCount: 3,
         openTicketCount: 1,
         updatedAt: "2026-12-03T00:00:00Z",
       },
@@ -211,14 +227,14 @@ it.effect("reports a missing ticket, a mismatched key and unreadable output", ()
     reply = { stdout: JSON.stringify({ id: "BW-1" }) };
     expect(yield* reason(h.bitwing.tickets({}))).toBe("failed");
     reply = { code: 2, stderr: "database locked" };
-    expect(yield* reason(h.bitwing.groups())).toBe("failed");
+    expect(yield* reason(h.bitwing.groups({}))).toBe("failed");
   }).pipe(Effect.scoped),
 );
 
 it.effect("runs nothing while Bitwing is off and reads a missing CLI as off", () =>
   Effect.gen(function* () {
     const off = yield* harness(null, () => ({ stdout: "" }));
-    const error = yield* Effect.flip(off.bitwing.groups());
+    const error = yield* Effect.flip(off.bitwing.groups({}));
     expect(error.reason).toBe("off");
     expect(off.calls).toEqual([]);
     const missing = yield* harness("bitwing", () => ({ missing: true }));
@@ -238,5 +254,102 @@ it.effect("discards a result that finishes after Bitwing is turned off", () =>
     );
     expect((yield* Effect.flip(h.bitwing.tickets({}))).reason).toBe("off");
     expect(h.calls).toHaveLength(1);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs at most four Bitwing commands at once", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    let running = 0;
+    let most = 0;
+    const h = yield* harness(
+      "bitwing",
+      () => ({ stdout: JSON.stringify(listed(1)) }),
+      Effect.gen(function* () {
+        running++;
+        most = Math.max(most, running);
+        yield* Deferred.await(gate);
+        running--;
+      }),
+    );
+    const lookups = yield* Effect.forkChild(
+      Effect.forEach(
+        Array.from({ length: 10 }, () => h.bitwing.ticket({ key: "BW-1" })),
+        (lookup) => lookup,
+        { concurrency: "unbounded" },
+      ),
+    );
+    for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+    expect(running).toBe(4);
+    yield* Deferred.succeed(gate, undefined);
+    yield* Fiber.join(lookups);
+    expect(most).toBe(4);
+    expect(h.calls).toHaveLength(10);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reports malformed keys from the CLI as a failure, not a defect", () =>
+  Effect.gen(function* () {
+    const h = yield* harness("bitwing", (args) =>
+      args[0] === "group"
+        ? { stdout: JSON.stringify({ id: "X-1", title: "t", status: "triage", updated_at: "" }) }
+        : { stdout: JSON.stringify({ ...listed(1), id: "OTHER-1" }) },
+    );
+    expect((yield* Effect.flip(h.bitwing.tickets({}))).reason).toBe("failed");
+    expect((yield* Effect.flip(h.bitwing.groups({}))).reason).toBe("failed");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reads who a ticket waits on from its workflow state", () =>
+  Effect.gen(function* () {
+    const shown = {
+      ...listed(5),
+      workflow_metadata: { name: "triage", label: "triage", order: 10, turn: "agent" },
+    };
+    const h = yield* harness("bitwing", () => ({ stdout: JSON.stringify(shown) }));
+    expect((yield* h.bitwing.ticket({ key: "BW-5" })).turn).toBe("agent");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reports off for a command that fails after Bitwing is turned off", () =>
+  Effect.gen(function* () {
+    let on = true;
+    const h = yield* harness(
+      () => (on ? "bitwing" : null),
+      () => {
+        on = false;
+        return { timedOut: true };
+      },
+    );
+    expect((yield* Effect.flip(h.bitwing.groups({}))).reason).toBe("off");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("calls a ticket missing only when Bitwing says that ticket is not found", () =>
+  Effect.gen(function* () {
+    let stderr = "error: config file not found";
+    const h = yield* harness("bitwing", () => ({ code: 1, stderr }));
+    expect((yield* Effect.flip(h.bitwing.ticket({ key: "BW-7" }))).reason).toBe("failed");
+    stderr = "Ticket BW-7 not found";
+    expect((yield* Effect.flip(h.bitwing.ticket({ key: "BW-7" }))).reason).toBe("not-found");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks for cancelled groups only when closed groups are wanted", () =>
+  Effect.gen(function* () {
+    const h = yield* harness("bitwing", () => ({ stdout: "" }));
+    yield* h.bitwing.groups({ includeClosed: true });
+    yield* h.bitwing.groups({});
+    expect(h.calls.map((call) => call.args)).toEqual([
+      ["group", "tree", "--all", "-o", "json"],
+      ["group", "tree", "-o", "json"],
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reads a CLI that cannot start for another reason as a failure, not off", () =>
+  Effect.gen(function* () {
+    const h = yield* harness("bitwing", () => ({ spawnError: "EACCES" }));
+    expect((yield* Effect.flip(h.bitwing.tickets({}))).reason).toBe("failed");
   }).pipe(Effect.scoped),
 );

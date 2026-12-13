@@ -556,6 +556,7 @@ import {
 import {
   BitwingError,
   BitwingGroupList,
+  BitwingGroupListInput,
   BitwingTicketDetail,
   BitwingTicketInput,
   BitwingTicketList,
@@ -2908,7 +2909,7 @@ const WsBitwingTicketRpc = Rpc.make(WS_METHODS.bitwingTicket, {
   error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
 });
 const WsBitwingGroupsRpc = Rpc.make(WS_METHODS.bitwingGroups, {
-  payload: Schema.Struct({}),
+  payload: BitwingGroupListInput,
   success: BitwingGroupList,
   error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
 });

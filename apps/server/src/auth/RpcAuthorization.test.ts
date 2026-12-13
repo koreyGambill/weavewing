@@ -1185,3 +1185,14 @@ it.effect("channel creation requires operate scope on the existing dispatch RPC"
     expect(seen).toEqual(["channel.create"]);
   }),
 );
+
+it("lets readers browse Bitwing and guards each read on the client too", () => {
+  for (const method of [
+    WS_METHODS.bitwingTickets,
+    WS_METHODS.bitwingTicket,
+    WS_METHODS.bitwingGroups,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
+  }
+});

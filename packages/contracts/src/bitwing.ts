@@ -5,6 +5,9 @@ export type BitwingTicketKey = typeof BitwingTicketKey.Type;
 export const BitwingGroupKey = Schema.String.check(Schema.isPattern(/^G-\d+$/));
 export type BitwingGroupKey = typeof BitwingGroupKey.Type;
 
+/** The longest search Bitwing is asked for. */
+export const BITWING_SEARCH_MAX_LENGTH = 200;
+
 /** The most tickets one list returns; `total` says how many matched. */
 export const BITWING_TICKET_LIST_LIMIT = 200;
 
@@ -26,7 +29,7 @@ export type BitwingTicketSummary = typeof BitwingTicketSummary.Type;
 
 export const BitwingTicketListInput = Schema.Struct({
   /** Bitwing's plaintext search over key, title and body; a `-term` excludes. */
-  search: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  search: Schema.optional(Schema.String.check(Schema.isMaxLength(BITWING_SEARCH_MAX_LENGTH))),
   /** Only this group and its child groups. */
   group: Schema.optional(BitwingGroupKey),
   /** Include done and cancelled tickets. */
@@ -66,12 +69,18 @@ export const BitwingGroup = Schema.Struct({
   title: Schema.String,
   status: Schema.String,
   complete: Schema.Boolean,
-  /** Tickets directly in this group, not its children. */
+  /** Tickets in this group and its child groups, as opening the group lists them. */
   ticketCount: Schema.Number,
   openTicketCount: Schema.Number,
   updatedAt: Schema.String,
 });
 export type BitwingGroup = typeof BitwingGroup.Type;
+
+export const BitwingGroupListInput = Schema.Struct({
+  /** Include cancelled groups; done groups are always listed. */
+  includeClosed: Schema.optional(Schema.Boolean),
+});
+export type BitwingGroupListInput = typeof BitwingGroupListInput.Type;
 
 export const BitwingGroupList = Schema.Struct({ groups: Schema.Array(BitwingGroup) });
 export type BitwingGroupList = typeof BitwingGroupList.Type;
