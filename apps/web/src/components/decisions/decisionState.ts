@@ -39,6 +39,16 @@ export const decisionsRestore = createEnvironmentRpcCommand(connectionAtomRuntim
   tag: WS_METHODS.decisionsRestore,
 });
 
+export const decisionsAuthor = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Add decision",
+  tag: WS_METHODS.decisionsAuthor,
+});
+
+export const decisionsRescope = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Change decision scope",
+  tag: WS_METHODS.decisionsRescope,
+});
+
 // Other threads confirm and withdraw decisions that reach this one, so the view refreshes.
 export const decisionsOverview = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "decisions:overview",

@@ -609,6 +609,249 @@ it.effect("rejects settling a decision twice, unknown scopes and past expiry dat
   }).pipe(Effect.provide(layer)),
 );
 
+const errorCode = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
+  Effect.flip(effect).pipe(Effect.map((error) => error.code));
+
+const userDecision = (threadId: ThreadId) => ({
+  threadId,
+  text: "Release notes name every breaking change.",
+  expiry: { kind: "replaced" } as const,
+});
+
+it.effect("puts the user's own decision in force at once, from no question", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const source = ThreadId.make("decision-author-source");
+    const sibling = ThreadId.make("decision-author-sibling");
+    yield* createThread(source);
+    yield* createThread(sibling);
+
+    const authored = yield* decisions.author({
+      ...userDecision(source),
+      condition: "unless the change is internal",
+      scope: { kind: "thread" },
+    });
+    expect(authored).toMatchObject({
+      state: "confirmed",
+      scope: { kind: "thread" },
+      condition: "unless the change is internal",
+      source: { threadId: source },
+    });
+    expect(authored.source).not.toHaveProperty("questionId");
+    expect((yield* decisions.inForce(source)).map(({ id }) => id)).toEqual([authored.id]);
+    expect(yield* decisions.inForce(sibling)).toEqual([]);
+    expect((yield* decisions.overview({ threadId: source })).awaiting).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("gives the user's decision a wider scope only at the reach the user accepted", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const source = ThreadId.make("decision-author-wide-source");
+    const sibling = ThreadId.make("decision-author-wide-sibling");
+    yield* createThread(source);
+    yield* createThread(sibling);
+    const project = (yield* decisions.list({ threadId: source })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!;
+    const before = (yield* decisions.list({ threadId: source })).decisions;
+
+    expect(
+      yield* errorCode(decisions.author({ ...userDecision(source), scope: project.scope })),
+    ).toBe("widen");
+    yield* createThread(ThreadId.make("decision-author-wide-newcomer"));
+    expect(
+      yield* errorCode(
+        decisions.author({
+          ...userDecision(source),
+          scope: project.scope,
+          widening: { threadCount: project.threadCount },
+        }),
+      ),
+    ).toBe("widen");
+    expect((yield* decisions.list({ threadId: source })).decisions).toEqual(before);
+
+    const widened = yield* decisions.author({
+      ...userDecision(source),
+      scope: project.scope,
+      widening: { threadCount: project.threadCount + 1 },
+    });
+    expect(widened).toMatchObject({ state: "confirmed", scope: project.scope });
+    expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([widened.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses a user's decision for a missing thread, another project or a past date", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-author-errors");
+    const outsider = ThreadId.make("decision-author-outsider");
+    yield* createThread(threadId);
+    yield* createThread(outsider, "other-project");
+    const otherProject = (yield* decisions.list({ threadId: outsider })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!;
+    const past = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
+
+    expect(
+      yield* errorCode(
+        decisions.author({
+          ...userDecision(ThreadId.make("missing")),
+          scope: { kind: "thread" },
+        }),
+      ),
+    ).toBe("not_found");
+    expect(
+      yield* errorCode(
+        decisions.author({
+          ...userDecision(threadId),
+          scope: otherProject.scope,
+          widening: { threadCount: otherProject.threadCount },
+        }),
+      ),
+    ).toBe("scope");
+    expect(
+      yield* errorCode(
+        decisions.author({
+          ...userDecision(threadId),
+          scope: { kind: "thread" },
+          expiry: { kind: "date", at: past },
+        }),
+      ),
+    ).toBe("expiry");
+    expect((yield* decisions.list({ threadId })).decisions).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("moves a decision in force to a new scope by replacing it, keeping the old reach", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const source = ThreadId.make("decision-rescope-source");
+    const sibling = ThreadId.make("decision-rescope-sibling");
+    yield* createThread(source);
+    yield* createThread(sibling);
+    const project = (yield* decisions.list({ threadId: source })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!;
+    const recorded = yield* decisions.create(proposal(source));
+    const original = yield* decisions.confirm({ id: recorded.id });
+
+    expect(
+      yield* errorCode(
+        decisions.rescope({ id: original.id, from: original.scope, scope: project.scope }),
+      ),
+    ).toBe("widen");
+    const widened = yield* decisions.rescope({
+      id: original.id,
+      from: original.scope,
+      scope: project.scope,
+      widening: { threadCount: project.threadCount },
+    });
+    expect(widened).toMatchObject({
+      state: "confirmed",
+      scope: project.scope,
+      text: original.text,
+      condition: original.condition,
+      expiry: original.expiry,
+      source: { threadId: source },
+      replaces: original.id,
+    });
+    expect(widened.source).not.toHaveProperty("questionId");
+    expect(widened.id).not.toBe(original.id);
+    const { decisions: recordedNow } = yield* decisions.list({ threadId: source });
+    expect(recordedNow.find(({ id }) => id === original.id)).toMatchObject({
+      state: "replaced",
+      scope: { kind: "thread" },
+      replacedBy: widened.id,
+    });
+    expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([widened.id]);
+
+    const narrowed = yield* decisions.rescope({
+      id: widened.id,
+      from: widened.scope,
+      scope: { kind: "thread" },
+    });
+    expect(narrowed).toMatchObject({ scope: { kind: "thread" }, replaces: widened.id });
+    expect(yield* decisions.inForce(sibling)).toEqual([]);
+    expect((yield* decisions.inForce(source)).map(({ id }) => id)).toEqual([narrowed.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses, without writing, to rescope from stale input or a decision out of force", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("decision-rescope-refusals");
+    const doomed = ThreadId.make("decision-rescope-doomed");
+    const outsider = ThreadId.make("decision-rescope-outsider");
+    yield* createThread(threadId);
+    yield* createThread(doomed);
+    yield* createThread(outsider, "other-project");
+    const scopes = (yield* decisions.list({ threadId })).scopes;
+    const project = scopes.find(({ scope }) => scope.kind === "project")!;
+    const everywhere = scopes.find(({ scope }) => scope.kind === "everywhere")!;
+    const otherProject = (yield* decisions.list({ threadId: outsider })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!;
+    const rows = sql<{ number: number; payload_json: string }>`
+      SELECT number, payload_json FROM decisions ORDER BY number`;
+    const refused = (input: Parameters<typeof decisions.rescope>[0], code: string) =>
+      Effect.gen(function* () {
+        const before = yield* rows;
+        expect(yield* errorCode(decisions.rescope(input))).toBe(code);
+        expect(yield* rows).toEqual(before);
+      });
+    const confirmed = (thread: ThreadId) =>
+      Effect.flatMap(decisions.create(proposal(thread)), ({ id }) => decisions.confirm({ id }));
+    const widen = { scope: project.scope, widening: { threadCount: project.threadCount } };
+
+    const inForce = yield* confirmed(threadId);
+    yield* refused({ id: inForce.id, from: project.scope, ...widen }, "state");
+    yield* refused({ id: inForce.id, from: inForce.scope, scope: inForce.scope }, "scope");
+    yield* refused(
+      {
+        id: inForce.id,
+        from: inForce.scope,
+        scope: otherProject.scope,
+        widening: { threadCount: otherProject.threadCount },
+      },
+      "scope",
+    );
+    yield* refused(
+      {
+        id: inForce.id,
+        from: inForce.scope,
+        scope: everywhere.scope,
+        widening: { threadCount: project.threadCount },
+      },
+      "widen",
+    );
+
+    const awaiting = yield* decisions.create(proposal(threadId));
+    yield* refused({ id: awaiting.id, from: awaiting.scope, ...widen }, "state");
+
+    const withdrawn = yield* confirmed(threadId);
+    yield* decisions.withdraw({ id: withdrawn.id });
+    yield* refused({ id: withdrawn.id, from: withdrawn.scope, ...widen }, "state");
+
+    const moved = yield* decisions.rescope({ id: inForce.id, from: inForce.scope, ...widen });
+    yield* refused({ id: inForce.id, from: inForce.scope, ...widen }, "state");
+    expect(moved.replaces).toBe(inForce.id);
+
+    const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    const dated = yield* Effect.flatMap(
+      decisions.create({ ...proposal(threadId), expiry: { kind: "date", at } }),
+      ({ id }) => decisions.confirm({ id }),
+    );
+    const orphan = yield* confirmed(doomed);
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${doomed}`;
+    yield* refused({ id: orphan.id, from: orphan.scope, ...widen }, "not_found");
+    yield* TestClock.adjust("2 hours");
+    yield* refused({ id: dated.id, from: dated.scope, ...widen }, "state");
+    yield* refused({ id: "D-99", from: { kind: "thread" }, ...widen }, "not_found");
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("offers no group scope, even to a group's thread, and lapses on its date", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
