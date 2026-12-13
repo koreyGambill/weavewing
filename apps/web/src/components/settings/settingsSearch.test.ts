@@ -237,6 +237,13 @@ describe("searchSettings", () => {
 });
 
 describe("settings search targets", () => {
+  it("opens Wing tools from the default all-environments scope", () => {
+    const wing = searchSettings("bitwing").find((item) => item.id === "tools-wing")!;
+    const target = getSettingsSearchTargetScope(wing.targetId ?? wing.id)!;
+    expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(target.scope, "environment")).toBe(true);
+  });
+
   it("requires an environment for the resolved telemetry export destination", () => {
     const result = searchSettings("OpenTelemetry export").find(
       (item) => item.id === "telemetry-export",

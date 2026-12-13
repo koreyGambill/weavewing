@@ -100,3 +100,4 @@ export * from "./bitwing.ts";
 export * from "./throughput.ts";
 export * from "./connectionAttempts.ts";
 export * from "./workMap.ts";
+export * from "./wingTools.ts";

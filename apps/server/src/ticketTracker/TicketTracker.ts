@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ProcessRunner from "../processRunner.ts";
+import { WingTools } from "../wingTools/WingTools.ts";
 
 const bitwingKey = /^BW-\d+$/;
 const State = Schema.Struct({
@@ -59,15 +60,17 @@ export class TicketTracker extends Context.Service<
 
 const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner.ProcessRunner;
+  const wingTools = yield* WingTools;
   const run = Effect.fn("TicketTracker.bitwing")(function* (args: ReadonlyArray<string>) {
+    const command = yield* wingTools.bitwingExecutable;
+    if (command === null) return null;
     return yield* processes
-      .run({ command: "bitwing", args, timeout: "5 seconds", maxOutputBytes: 1024 * 1024 })
+      .run({ command, args, timeout: "5 seconds", maxOutputBytes: 1024 * 1024 })
       .pipe(Effect.orElseSucceed(() => null));
   });
   const lookup = Effect.fn("TicketTracker.lookup")(function* (
     key: string,
   ): Effect.fn.Return<TicketData | null> {
-    // ProcessRunner resolves PATH and treats a missing optional CLI as unavailable.
     const result = yield* run(["ticket", "show", "-i", key, "-o", "json"]);
     if (result === null || result.code !== 0) return null;
     const decoded = decodeTicket(result.stdout);
@@ -119,6 +122,8 @@ const make = Effect.gen(function* () {
   return TicketTracker.of({
     get: Effect.fn("TicketTracker.get")(function* (key, fresh = false) {
       if (!bitwingKey.test(key)) return null;
+      // Checked before the cache, so turning Bitwing off takes effect at once and caches nothing.
+      if ((yield* wingTools.bitwingExecutable) === null) return null;
       if (fresh) yield* Cache.invalidate(cache, key);
       return yield* Cache.get(cache, key);
     }),

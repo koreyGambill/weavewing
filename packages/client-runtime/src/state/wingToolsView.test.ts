@@ -1,0 +1,86 @@
+import {
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
+  authScopeRequiredResponse,
+  EnvironmentAuthorizationError,
+  type ServerConfig,
+} from "@weave/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { describe, expect, it } from "@effect/vitest";
+import { resolveWingToolsView } from "./server.ts";
+
+const session = (scopes: NonNullable<AuthSessionState["scopes"]>) =>
+  AsyncResult.success<AuthSessionState>({
+    authenticated: true,
+    auth: {
+      policy: "remote-reachable",
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "test",
+    },
+    scopes,
+    permissions: scopes,
+  });
+const config = (wingTools?: boolean) =>
+  ({
+    environment: { capabilities: wingTools === undefined ? {} : { wingTools } },
+  }) as unknown as Pick<ServerConfig, "environment">;
+const on = AsyncResult.success({ bitwing: { state: "on" as const, version: "v1" } });
+
+describe("resolveWingToolsView", () => {
+  it("never asks an older server or a connection without read access for status", () => {
+    let asked = 0;
+    const status = () => {
+      asked++;
+      return on;
+    };
+    expect(
+      resolveWingToolsView({
+        config: config(),
+        session: session([AuthOrchestrationReadScope]),
+        status,
+      }),
+    ).toEqual({ kind: "unsupported" });
+    expect(resolveWingToolsView({ config: config(true), session: session([]), status })).toEqual({
+      kind: "denied",
+    });
+    expect(
+      resolveWingToolsView({
+        config: null,
+        session: session([AuthOrchestrationReadScope]),
+        status,
+      }),
+    ).toEqual({ kind: "loading" });
+    expect(
+      resolveWingToolsView({ config: config(true), session: AsyncResult.initial(), status }),
+    ).toEqual({ kind: "loading" });
+    expect(asked).toBe(0);
+  });
+
+  it("separates loading, ready, refused and unreachable status requests", () => {
+    const view = (status: AsyncResult.AsyncResult<typeof on.value, unknown>) =>
+      resolveWingToolsView({
+        config: config(true),
+        session: session([AuthOrchestrationReadScope]),
+        status: () => status,
+      });
+    expect(view(AsyncResult.initial())).toEqual({ kind: "loading" });
+    expect(view(on)).toEqual({ kind: "ready", status: on.value });
+    expect(
+      view(
+        AsyncResult.failure(
+          Cause.fail(
+            new EnvironmentAuthorizationError({
+              ...authScopeRequiredResponse(AuthOrchestrationReadScope),
+              message: "denied",
+            }),
+          ),
+        ),
+      ),
+    ).toEqual({ kind: "denied" });
+    expect(view(AsyncResult.failure(Cause.fail(new Error("socket closed"))))).toEqual({
+      kind: "unreachable",
+    });
+  });
+});

@@ -9,15 +9,16 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
 } from "@weave/contracts";
+import type { WingToolsView } from "@weave/client-runtime/state/server";
 import {
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
 } from "@weave/client-runtime/providerSkills";
 
-export type ToolsTab = "skills" | "mcp";
+export type ToolsTab = "skills" | "mcp" | "wing";
 
 export function validateToolsSearch(raw: Record<string, unknown>): { tab?: ToolsTab } {
-  return raw.tab === "mcp" || raw.tab === "skills" ? { tab: raw.tab } : {};
+  return raw.tab === "mcp" || raw.tab === "skills" || raw.tab === "wing" ? { tab: raw.tab } : {};
 }
 
 /** Where a skill lives, the groups the Skills tab shows in order. */
@@ -655,5 +656,56 @@ export function parseMcpServerJson(text: string): McpServerDraft | null {
     command,
     args: formatArgs([...commandArgs, ...args]),
     env: toVariables(server.env ?? server.environment),
+  };
+}
+
+export interface BitwingRow {
+  readonly badge: string | null;
+  readonly description: string;
+  readonly checked: boolean;
+  readonly switchable: boolean;
+  /** Whether "Check again" can run: the server serves wing tools and this connection may read them. */
+  readonly recheckable: boolean;
+}
+
+/** What the Wing tools tab shows for Bitwing on one machine. */
+export function bitwingRow(view: WingToolsView, machine: string, canWrite: boolean): BitwingRow {
+  const row = { badge: null, checked: false, switchable: false, recheckable: false };
+  switch (view.kind) {
+    case "loading":
+      return { ...row, description: `Checking ${machine} for Bitwing…` };
+    case "unsupported":
+      return { ...row, description: `Update ${machine} to manage wing tools there.` };
+    case "denied":
+      return {
+        ...row,
+        description: `This connection lacks permission to read wing tools on ${machine}.`,
+      };
+    case "unreachable":
+      return {
+        ...row,
+        description: `Could not get Bitwing's status from ${machine}. Reconnect it, then check again.`,
+        recheckable: true,
+      };
+  }
+  const { state, version } = view.status.bitwing;
+  if (state === "missing") {
+    return {
+      ...row,
+      badge: "Not found",
+      description: `Bitwing is not on ${machine}'s PATH. Install it there with Bitwing's own installer, then check again. Weavewing does not install it.`,
+      recheckable: true,
+    };
+  }
+  const readOnly = canWrite ? "" : ` This connection lacks permission to change it.`;
+  return {
+    badge: version ?? null,
+    checked: state === "on",
+    switchable: canWrite,
+    recheckable: true,
+    description:
+      state === "on"
+        ? `Weavewing asks the Bitwing CLI on ${machine} for the status of tickets linked to threads and groups. It was installed outside Weavewing, so Weavewing never updates or removes it.${readOnly}`
+        : `Bitwing is installed on ${machine} and turned off, so Weavewing does not ask it about tickets. Your tickets and links are kept.${readOnly}`,
   };
 }

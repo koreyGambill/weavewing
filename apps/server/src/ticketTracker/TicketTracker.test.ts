@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProcessRunner from "../processRunner.ts";
+import { WingTools } from "../wingTools/WingTools.ts";
 import * as TicketTracker from "./TicketTracker.ts";
 import ticket from "./fixtures/ticket.json" with { type: "json" };
 import contract from "./fixtures/contract.json" with { type: "json" };
@@ -13,6 +14,8 @@ const harness = Effect.gen(function* () {
   let reads = 0;
   let output = JSON.stringify(ticket);
   let missing = false;
+  let executable: string | null = "/opt/bitwing/bin/bitwing";
+  let spawned: string | null = null;
   const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
     run: (input) => {
       if (missing)
@@ -23,6 +26,7 @@ const harness = Effect.gen(function* () {
             cause: new Error("ENOENT"),
           }),
         );
+      spawned = input.command;
       if (input.args[0] === "ticket" && input.args[1] === "show") reads++;
       return Effect.succeed({
         stdout:
@@ -41,7 +45,10 @@ const harness = Effect.gen(function* () {
       });
     },
   });
-  const context = yield* Layer.build(TicketTracker.layer.pipe(Layer.provide(runner)));
+  const wingTools = Layer.mock(WingTools)({ bitwingExecutable: Effect.sync(() => executable) });
+  const context = yield* Layer.build(
+    TicketTracker.layer.pipe(Layer.provide(runner), Layer.provide(wingTools)),
+  );
   return {
     tracker: Context.get(context, TicketTracker.TicketTracker),
     reads: () => reads,
@@ -50,6 +57,10 @@ const harness = Effect.gen(function* () {
     },
     missing: () => {
       missing = true;
+    },
+    spawned: () => spawned,
+    turn: (on: boolean) => {
+      executable = on ? "/opt/bitwing/bin/bitwing" : null;
     },
   };
 });
@@ -118,5 +129,22 @@ it.effect("reports unavailable for absent Bitwing, invalid JSON, or mismatched k
     h.missing();
     yield* TestClock.adjust("31 seconds");
     expect(yield* h.tracker.get("BW-42")).toBeNull();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs the Bitwing that Weavewing resolved and follows the switch past the cache", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    expect(yield* h.tracker.get("BW-42")).not.toBeNull();
+    expect(h.spawned()).toBe("/opt/bitwing/bin/bitwing");
+    h.turn(false);
+    expect(yield* h.tracker.get("BW-42")).toBeNull();
+    expect(yield* h.tracker.get("BW-43")).toBeNull();
+    h.turn(true);
+    expect((yield* h.tracker.get("BW-42"))?.key).toBe("BW-42");
+    expect(h.reads()).toBe(1);
+    h.output(JSON.stringify({ ...ticket, id: "BW-43" }));
+    expect((yield* h.tracker.get("BW-43"))?.key).toBe("BW-43");
+    expect(h.reads()).toBe(2);
   }).pipe(Effect.scoped),
 );

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  bitwingRow,
+  validateToolsSearch,
   mcpServerDraftFrom,
   mcpServerFromDraft,
   mcpServerForTarget,
@@ -470,4 +472,46 @@ it("preserves different destination headers in a URL-only bulk edit", () => {
       mcpServerTransportForTarget(blankRename.transport, blankInitial, initial, renamedFrom),
     ).toThrow("each environment");
   }
+});
+
+describe("Wing tools", () => {
+  it("opens the Wing tools tab from a link", () => {
+    expect(validateToolsSearch({ tab: "wing" })).toEqual({ tab: "wing" });
+    expect(validateToolsSearch({ tab: "other" })).toEqual({});
+  });
+
+  it("explains every state that leaves the Bitwing switch unusable", () => {
+    const rows = (["loading", "unsupported", "denied", "unreachable"] as const).map((kind) =>
+      bitwingRow({ kind }, "laptop", true),
+    );
+    expect(rows.map((row) => [row.switchable, row.checked])).toEqual([
+      [false, false],
+      [false, false],
+      [false, false],
+      [false, false],
+    ]);
+    expect(new Set(rows.map((row) => row.description)).size).toBe(4);
+    expect(rows.map((row) => row.recheckable)).toEqual([false, false, false, true]);
+    const missing = bitwingRow(
+      { kind: "ready", status: { bitwing: { state: "missing" } } },
+      "laptop",
+      true,
+    );
+    expect(missing).toMatchObject({ badge: "Not found", switchable: false, recheckable: true });
+  });
+
+  it("lets only a connection with settings access switch a detected Bitwing", () => {
+    const on = { kind: "ready", status: { bitwing: { state: "on", version: "v1" } } } as const;
+    expect(bitwingRow(on, "laptop", true)).toMatchObject({
+      badge: "v1",
+      checked: true,
+      switchable: true,
+    });
+    const readOnly = bitwingRow(on, "laptop", false);
+    expect(readOnly).toMatchObject({ checked: true, switchable: false });
+    expect(readOnly.description).toContain("lacks permission to change it");
+    expect(
+      bitwingRow({ kind: "ready", status: { bitwing: { state: "off" } } }, "laptop", true),
+    ).toMatchObject({ checked: false, switchable: true });
+  });
 });

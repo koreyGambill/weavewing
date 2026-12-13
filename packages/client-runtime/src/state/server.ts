@@ -1,4 +1,7 @@
 import {
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
+  EnvironmentAuthorizationError,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerConfig,
@@ -9,7 +12,9 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   shouldRecommendDatabaseCompaction,
+  sessionGrantsScope,
   type UsageSummary,
+  type WingToolsStatus,
   WS_METHODS,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
@@ -60,6 +65,7 @@ import {
 import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -86,6 +92,37 @@ export type ServerUpdateState =
       readonly targetVersion: string;
       readonly message: string;
     };
+
+/** What a client can show for an environment's wing tools. */
+export type WingToolsView =
+  | { readonly kind: "loading" }
+  /** The server predates wing tools. */
+  | { readonly kind: "unsupported" }
+  /** This connection lacks orchestration:read there. */
+  | { readonly kind: "denied" }
+  /** The status request failed, for example because the connection dropped. */
+  | { readonly kind: "unreachable" }
+  | { readonly kind: "ready"; readonly status: WingToolsStatus };
+
+const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
+/** Reads `status` only when the server serves wing tools and the session may read them. */
+export function resolveWingToolsView(input: {
+  readonly config: Pick<ServerConfig, "environment"> | null;
+  readonly session: AsyncResult.AsyncResult<AuthSessionState, unknown>;
+  readonly status: () => AsyncResult.AsyncResult<WingToolsStatus, unknown>;
+}): WingToolsView {
+  const { config, session } = input;
+  if (config === null || session._tag !== "Success") return { kind: "loading" };
+  if (config.environment.capabilities.wingTools !== true) return { kind: "unsupported" };
+  if (!sessionGrantsScope(session.value, AuthOrchestrationReadScope)) return { kind: "denied" };
+  const result = input.status();
+  if (result._tag === "Success") return { kind: "ready", status: result.value };
+  if (result._tag === "Initial") return { kind: "loading" };
+  return isEnvironmentAuthorizationError(Cause.squash(result.cause))
+    ? { kind: "denied" }
+    : { kind: "unreachable" };
+}
 
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
@@ -1363,6 +1400,31 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverGetDatabaseStorage,
     idleTtlMs: 0,
   });
+  const wingToolsStatus = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:wing-tools-status",
+    tag: WS_METHODS.serverGetWingTools,
+  });
+  const sessions = createEnvironmentSessionAtoms(runtime);
+  /**
+   * Wing tool status on one environment. It subscribes only when the server serves it and this
+   * connection may read it, so older servers and restricted connections send nothing.
+   */
+  const wingTools = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      resolveWingToolsView({
+        config: get(configValueAtom(environmentId)),
+        session: get(sessions.sessionStateAtom(environmentId)),
+        status: () => get(wingToolsStatus({ environmentId, input: {} })),
+      }),
+    ).pipe(Atom.withLabel(`environment-data:server:wing-tools:${environmentId}`)),
+  );
+  /** Whether Bitwing is found and turned on there; false in every other state. */
+  const bitwingOn = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const view = get(wingTools(environmentId));
+      return view.kind === "ready" && view.status.bitwing.state === "on";
+    }).pipe(Atom.withLabel(`environment-data:server:bitwing-on:${environmentId}`)),
+  );
   // Keyed by a JSON array of environment ids so one notice can list every machine.
   const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
     const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
@@ -1415,6 +1477,13 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     databaseStorage,
     databaseCompactionRecommendations,
+    wingTools,
+    bitwingOn,
+    refreshWingTools: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:refresh-wing-tools",
+      tag: WS_METHODS.serverRefreshWingTools,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",
       tag: WS_METHODS.serverReclaimDatabaseSpace,
