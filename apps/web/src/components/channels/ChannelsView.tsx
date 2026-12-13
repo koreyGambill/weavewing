@@ -34,6 +34,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   BellOffIcon,
+  CalendarClockIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
@@ -59,7 +60,9 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { useSideAreaThreadRef } from "../threadToolsHost";
-import { useThreadShell } from "../../state/entities";
+import { useThreadShell, useThreadTitles } from "../../state/entities";
+import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
+import { channelSender, channelSenderThread } from "./channelSender";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
@@ -717,6 +720,13 @@ function PostList({
       return true;
     })
     .toReversed();
+  const environmentId = props.entry.environmentId;
+  const senderThreads = visible.flatMap((post) => {
+    const thread = channelSenderThread(post.author, environmentId);
+    return thread ? [thread] : [];
+  });
+  const threadTitles = useThreadTitles(senderThreads);
+  const taskTitles = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
   if (visible.length === 0) return <SideToolEmpty>No posts match this view.</SideToolEmpty>;
   const days = visible.map((post) => {
     const date = new Date(post.createdAt);
@@ -730,23 +740,31 @@ function PostList({
     (!hasOlder || posts.some((post) => post.id <= (readThrough ?? 0)))
       ? visible.find((post) => post.id > (readThrough ?? 0) && !publishedIds?.has(post.id))?.id
       : undefined;
-  return visible.map((post, index) => (
-    <div key={post.id} data-channel-post={post.id} className="min-w-0">
-      {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
-        <div className="border-b px-3 py-1 text-xs text-muted-foreground">{days[index]?.label}</div>
-      ) : null}
-      {post.id === newId ? <NewLine /> : null}
-      <PostMessage
-        environmentId={props.entry.environmentId}
-        channelId={props.entry.channel.id}
-        mustAcknowledge={props.entry.channel.settings.mustAcknowledge}
-        canWrite={props.canWrite}
-        mutate={props.mutate}
-        post={post}
-        snoozed={isChannelPostSnoozed(post, now)}
-      />
-    </div>
-  ));
+  return visible.map((post, index) => {
+    const sender = channelSender(post.author, environmentId, threadTitles, taskTitles);
+    return (
+      <div key={post.id} data-channel-post={post.id} className="min-w-0">
+        {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
+          <div className="border-b px-3 py-1 text-xs text-muted-foreground">
+            {days[index]?.label}
+          </div>
+        ) : null}
+        {post.id === newId ? <NewLine /> : null}
+        <PostMessage
+          environmentId={props.entry.environmentId}
+          channelId={props.entry.channel.id}
+          mustAcknowledge={props.entry.channel.settings.mustAcknowledge}
+          canWrite={props.canWrite}
+          mutate={props.mutate}
+          post={post}
+          senderName={sender.name}
+          senderKind={sender.kind}
+          senderId={sender.id}
+          snoozed={isChannelPostSnoozed(post, now)}
+        />
+      </div>
+    );
+  });
 }
 
 function NewLine() {
@@ -824,6 +842,9 @@ const PostMessage = memo(function PostMessage({
   channelId,
   mustAcknowledge,
   post,
+  senderName,
+  senderKind,
+  senderId,
   snoozed,
   canWrite,
   mutate,
@@ -832,6 +853,9 @@ const PostMessage = memo(function PostMessage({
   channelId: Entry["channel"]["id"];
   mustAcknowledge: boolean;
   post: ChannelPost;
+  senderName: string;
+  senderKind: ReturnType<typeof channelSender>["kind"];
+  senderId: string | null;
   snoozed: boolean;
 }) {
   const preview = channelMarkdownPreview(post.body);
@@ -841,9 +865,13 @@ const PostMessage = memo(function PostMessage({
   const [deleting, setDeleting] = useState(false);
   const [linkPrompt, setLinkPrompt] = useState<FeedDestination | null>(null);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
-  const { copyToClipboard } = useCopyToClipboard({
+  const { copyToClipboard } = useCopyToClipboard<"post" | "sender">({
     target: "post",
-    onCopy: () => toastManager.add({ type: "success", title: "Copied post" }),
+    onCopy: (kind) =>
+      toastManager.add({
+        type: "success",
+        title: kind === "sender" ? "Copied sender ID" : "Copied post",
+      }),
     onError: (error) =>
       toastManager.add({ type: "error", title: "Could not copy", description: error.message }),
   });
@@ -890,10 +918,13 @@ const PostMessage = memo(function PostMessage({
     canWrite && post.alert && !post.alert.dismissedAt && (needsAck || !snoozed);
   const SenderIcon =
     eventKind?.Icon ??
-    (post.author.kind === "agent" ? BotIcon : post.author.kind === "user" ? UserIcon : BellIcon);
-  const author =
-    post.author.kind === "user" && post.author.id === "local-user" ? "Local user" : post.author.id;
-  const copyPost = () => copyToClipboard(`${post.title}\n\n${post.body}`);
+    {
+      Agent: BotIcon,
+      "Scheduled task": CalendarClockIcon,
+      System: BellIcon,
+      User: UserIcon,
+    }[senderKind];
+  const copyPost = () => copyToClipboard(`${post.title}\n\n${post.body}`, "post");
   const toggleFlag = () => void action({ type: post.flagged ? "unflag" : "flag" });
   const flagLabel = post.flagged ? "Unflag post" : "Flag post";
   const repeatCount = post.alert?.repeatCount ?? 0;
@@ -910,6 +941,7 @@ const PostMessage = memo(function PostMessage({
       <div className="min-w-0">
         <div className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground">
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+            <span className="sr-only">{senderKind} sender: </span>
             {post.event && eventKind ? (
               <span className="min-w-0 font-semibold text-foreground">
                 <span>{eventKind.label}</span> <span aria-hidden>·</span>{" "}
@@ -925,8 +957,15 @@ const PostMessage = memo(function PostMessage({
                   post.event.subject
                 )}
               </span>
+            ) : senderId ? (
+              <Tooltip>
+                <TooltipTrigger render={<span className="min-w-0 font-semibold text-foreground" />}>
+                  {senderName}
+                </TooltipTrigger>
+                <TooltipPopup className="max-w-xs wrap-anywhere">{senderId}</TooltipPopup>
+              </Tooltip>
             ) : (
-              <span className="min-w-0 font-semibold text-foreground">{author}</span>
+              <span className="min-w-0 font-semibold text-foreground">{senderName}</span>
             )}
             <SideToolTime value={post.createdAt} utc={utc} />
           </div>
@@ -995,6 +1034,11 @@ const PostMessage = memo(function PostMessage({
                   </MenuItem>
                 ) : null}
                 <MenuItem onClick={copyPost}>Copy</MenuItem>
+                {senderId ? (
+                  <MenuItem onClick={() => copyToClipboard(senderId, "sender")}>
+                    Copy sender ID
+                  </MenuItem>
+                ) : null}
                 {thread ? (
                   <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem>
                 ) : null}

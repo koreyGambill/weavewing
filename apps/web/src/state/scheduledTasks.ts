@@ -20,6 +20,15 @@ export const scheduledTaskSummariesByEnvironmentAtom = Atom.make((get) => {
   return byEnvironment as ReadonlyMap<EnvironmentId, ReadonlyArray<ScheduledTaskSummary>>;
 }).pipe(Atom.withLabel("web-scheduled-task-summaries-by-environment"));
 
+/** Indexes titles once per summary update so Feed rows can look up senders by machine and ID. */
+export const scheduledTaskTitlesByEnvironmentAtom = Atom.make((get) => {
+  const byEnvironment = new Map<EnvironmentId, ReadonlyMap<string, string>>();
+  for (const [environmentId, tasks] of get(scheduledTaskSummariesByEnvironmentAtom)) {
+    byEnvironment.set(environmentId, new Map(tasks.map(({ id, title }) => [id, title])));
+  }
+  return byEnvironment;
+});
+
 /** Keeps every permitted environment's summary stream open for the app's lifetime. */
 export function startScheduledTasksSubscription(registry: AtomRegistry.AtomRegistry): () => void {
   return registry.mount(scheduledTaskSummariesByEnvironmentAtom);

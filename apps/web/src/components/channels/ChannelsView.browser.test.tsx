@@ -32,6 +32,7 @@ import { act, render } from "../../../test/render";
 import { openChannels, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
 import type { WaitingThreads } from "../waiting/threadList/waitingThreads.logic";
 
@@ -103,7 +104,11 @@ function post(id: number, fields?: Partial<ChannelPost>): ChannelPost {
 }
 
 /** Mounts the app with the Feed open on `channels`, answering posts from `posts`. */
-async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPost[]) {
+async function mountFeed(
+  channels: readonly Channel[],
+  posts: readonly ChannelPost[],
+  thread = threadWithHistory("feed-host", 1),
+) {
   const stack = new AsyncDisposableStack();
   try {
     const dispatched: ChannelDispatchInput[] = [];
@@ -164,7 +169,6 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useChannelSelection.setState(useChannelSelection.getInitialState());
-    const thread = threadWithHistory("feed-host", 1);
     stack.use(installFakeEnvironment([thread]));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
@@ -242,6 +246,42 @@ it("confirms a copied post with a toast", async () => {
   await page.getByRole("menuitem", { name: "Copy" }).click();
   await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("Nightly backup\n\nAll good"));
   await expect.element(page.getByText("Copied post")).toBeVisible();
+});
+
+it("names Feed agents and scheduled tasks from their environment and copies the source ID", async () => {
+  const threadId = "thread:project:backup:9d1c7337-4d40-4bb9-96af-463eca37e122";
+  const taskId = "scheduled-task:c2a0b0e1-a800-4fef-aeb9-df6384f59faa";
+  using summaries = answerStream(WS_METHODS.scheduledTasksSubscribeSummaries);
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTaskSummariesLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, { title: "Archive completed", author: { kind: "system", id: `task:${taskId}` } }),
+      post(2, { title: "Release verified", author: { kind: "agent", id: threadId } }),
+      post(3, { title: "Old report", author: { kind: "agent", id: "thread:deleted" } }),
+      post(4, { title: "Backup approved", author: { kind: "user", id: "Ada Rivera" } }),
+    ],
+    { ...threadWithHistory(threadId, 1), title: "Release engineer" },
+  );
+  await using _app = mounted.stack;
+  await act(() =>
+    summaries.emit({
+      tasks: [{ id: taskId, title: "Nightly archive", threadId: null, enabled: true }],
+    }),
+  );
+  const task = mounted.feed.getByRole("article").filter({ hasText: "Archive completed" });
+  await expect.element(task.getByText("Nightly archive")).toBeVisible();
+  await expect.element(task.getByText("Scheduled task sender:")).toBeInTheDocument();
+  await expect.element(mounted.feed.getByText("Release engineer")).toBeVisible();
+  await expect.element(mounted.feed.getByText("Unknown agent")).toBeVisible();
+  await expect.element(mounted.feed.getByText("Ada Rivera")).toBeVisible();
+  expect(task.element().textContent).not.toContain(taskId);
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await task.getByRole("button", { name: "Actions for Archive completed" }).click();
+  await page.getByRole("menuitem", { name: "Copy sender ID" }).click();
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(`task:${taskId}`);
 });
 
 it("marks a muted channel in the channel list", async () => {
