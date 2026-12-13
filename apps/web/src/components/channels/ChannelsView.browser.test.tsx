@@ -691,7 +691,14 @@ it("opens an event post's thread inside the app, never outside", async () => {
 });
 
 it("turns Only this thread off when no thread sits beside the Feed", async () => {
-  const mounted = await mountFeed([feed], [post(1, { title: "Unrelated report" })]);
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, { title: "Older unfiltered report" }),
+      ...Array.from({ length: 49 }, (_, index) => post(index + 2)),
+      post(51, { title: "Unrelated report" }),
+    ],
+  );
   await using _app = mounted.stack;
   await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
@@ -708,6 +715,15 @@ it("turns Only this thread off when no thread sits beside the Feed", async () =>
   await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: null }));
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
   expect(chip.query()).toBeNull();
+  const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
+  await act(() => {
+    viewport.scrollTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await expect.element(mounted.feed.getByText("Older unfiltered report")).toBeVisible();
+  const older = mounted.postQueries.find((query) => query.before === 2);
+  expect(older).toBeDefined();
+  expect(older?.threadId).toBeUndefined();
 });
 
 it("marks a channel read from a thread view that shows none of its posts", async () => {
