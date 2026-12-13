@@ -987,7 +987,9 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             assert.isTrue(
               groups.every((group) => NodeUtil.isDeepStrictEqual(group.homeProject, home)),
             );
-            const confirmations = new Map(groups.map((group) => [group.id, group.confirmed?.by]));
+            const confirmations = new Map(
+              groups.map((group) => [String(group.id), group.confirmed?.by]),
+            );
             assert.isUndefined(confirmations.get(goal), "another thread's confirmation is dropped");
             assert.deepEqual(confirmations.get(leadGoal), {
               kind: "thread",
