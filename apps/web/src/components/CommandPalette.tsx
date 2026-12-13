@@ -2525,8 +2525,16 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: `action:renew-link:${link.from}:${link.to}`,
       searchTerms: ["renew", "link", "expired", "environment", link.fromLabel, link.toLabel],
-      title: `Renew ${link.fromLabel}'s link to ${link.toLabel}`,
-      description: link.refused ? `${link.toLabel} refused it` : "Expired",
+      title:
+        link.lacksFullAccessTo.length === 0
+          ? `Renew ${link.fromLabel}'s link to ${link.toLabel}`
+          : `View ${link.fromLabel}'s link to ${link.toLabel}`,
+      description: [
+        link.refused ? `${link.toLabel} refused it` : "Expired",
+        ...(link.lacksFullAccessTo.length === 0
+          ? []
+          : [`renew from a device with full access to ${link.lacksFullAccessTo.join(" and ")}`]),
+      ].join(" · "),
       icon: <Link2OffIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/settings/connections" });

@@ -9,7 +9,12 @@ import {
   createPeerLinkEnvironmentAtoms,
   peerLinksNeedingRenewal,
 } from "@weave/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, type EnvironmentId, type ScopedThreadRef } from "@weave/contracts";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -126,6 +131,8 @@ export interface LinkNeedingRenewal {
   readonly toLabel: string;
   readonly refused: boolean;
   readonly expiresAtMs: number;
+  /** The ends this app lacks full access to; renewing needs it on both, so empty means here. */
+  readonly lacksFullAccessTo: ReadonlyArray<string>;
 }
 
 /**
@@ -137,18 +144,27 @@ export function useLinksNeedingRenewal(
 ): ReadonlyArray<LinkNeedingRenewal> {
   const results = useAtomValue(peerLinkListsAtom(environmentIdsKey(environmentIds)));
   const identities = useEnvironmentIdentities();
+  const manageable = useEnvironmentsWithScope(identities, AuthAccessWriteScope);
   const now = DateTime.makeUnsafe(minuteTickMs(useNowMinute()));
   const nameOf = (environmentId: EnvironmentId, fallback: string) =>
     identities.find((identity) => identity.environmentId === environmentId)?.label ?? fallback;
   return environmentIds.flatMap((from, index) => {
     const links = AsyncResult.getOrElse(results[index]!, () => null)?.links ?? [];
-    return peerLinksNeedingRenewal(links, now).map((link) => ({
-      from,
-      fromLabel: nameOf(from, from),
-      to: link.environmentId,
-      toLabel: nameOf(link.environmentId, link.label),
-      refused: link.status === "unauthorized",
-      expiresAtMs: DateTime.toEpochMillis(link.expiresAt),
-    }));
+    return peerLinksNeedingRenewal(links, now).map((link) => {
+      const fromLabel = nameOf(from, from);
+      const toLabel = nameOf(link.environmentId, link.label);
+      return {
+        from,
+        fromLabel,
+        to: link.environmentId,
+        toLabel,
+        refused: link.status === "unauthorized",
+        expiresAtMs: DateTime.toEpochMillis(link.expiresAt),
+        lacksFullAccessTo: [
+          ...(manageable.has(from) ? [] : [fromLabel]),
+          ...(manageable.has(link.environmentId) ? [] : [toLabel]),
+        ],
+      };
+    });
   });
 }

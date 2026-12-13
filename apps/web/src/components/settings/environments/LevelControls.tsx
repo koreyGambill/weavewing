@@ -127,6 +127,8 @@ export function SquareChangeStatus({
   readonly square: ReachSquare;
 }) {
   const key = squareKey(square.from.id, square.to.id);
+  // A line the wizard or nothing has changed yet shows its outcome on the map.
+  if ((change.placeOf.get(key) ?? "map") !== change.place) return null;
   if (change.pending?.key === key) {
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs" role="status">

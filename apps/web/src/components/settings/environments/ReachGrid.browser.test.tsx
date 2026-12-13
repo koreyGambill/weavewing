@@ -9,10 +9,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
+import { fakeSquareChange } from "../../../../test/fakeSquareChange";
 import { render } from "../../../../test/render";
 import { buildReachModel, type ReachServerInput, squareKey } from "./reachModel.logic";
 import { ReachGrid } from "./ReachGrid";
-import type { SquareChangeState } from "./useSquareChange";
 
 const WSL = EnvironmentId.make("grid-wsl");
 const MAC = EnvironmentId.make("grid-mac");
@@ -48,17 +48,7 @@ const phone: AuthClientSession = {
 
 function setup() {
   const request = vi.fn();
-  const change: SquareChangeState = {
-    pending: null,
-    busyKey: null,
-    errors: new Map(),
-    request,
-    confirm: vi.fn(),
-    cancel: vi.fn(),
-    applyNow: vi.fn(),
-    uncertain: new Set(),
-    linkAgain: vi.fn(),
-  };
+  const change = fakeSquareChange(request);
   const model = buildReachModel({
     servers: [
       server({ environmentId: WSL, label: "WSL", sessions: [phone] }),
@@ -119,6 +109,7 @@ describe("ReachGrid", () => {
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({ from: expect.objectContaining({ label: "Mac mini" }) }),
       "renew",
+      "grid",
     );
   });
 
@@ -157,7 +148,6 @@ describe("ReachGrid", () => {
   });
 
   it("shows no expiry or renewal in the popup of an uncertain line", async () => {
-    const { change: base } = setup();
     const model = buildReachModel({
       servers: [
         server({ environmentId: WSL, label: "WSL" }),
@@ -184,7 +174,7 @@ describe("ReachGrid", () => {
     const key = [...model.squares.entries()].find(
       ([, square]) => square.from.label === "Mac mini" && square.to.label === "WSL",
     )![0];
-    const change = { ...base, uncertain: new Set([key]) };
+    const change = fakeSquareChange(vi.fn(), { uncertain: new Set([key]) });
     await using _screen = await render(<ReachGrid model={model} change={change} />);
 
     await userEvent.click(page.getByRole("button", { name: "From Mac mini to WSL: Uncertain" }));
@@ -234,11 +224,13 @@ describe("ReachGrid", () => {
   });
 
   it("claims no level for a line whose relink was left uncertain", async () => {
-    const { model, change } = setup();
+    const { model } = setup();
     const square = [...model.squares.values()].find(
       (candidate) => candidate.from.label === "Mac mini" && candidate.to.label === "WSL",
     )!;
-    const uncertain = { ...change, uncertain: new Set([squareKey(square.from.id, square.to.id)]) };
+    const uncertain = fakeSquareChange(vi.fn(), {
+      uncertain: new Set([squareKey(square.from.id, square.to.id)]),
+    });
     await using screen = await render(<ReachGrid model={model} change={uncertain} />);
 
     await userEvent.click(page.getByRole("button", { name: "From Mac mini to WSL: Uncertain" }));
@@ -265,6 +257,7 @@ describe("ReachGrid", () => {
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({ from: expect.objectContaining({ label: "Phone" }) }),
       "none",
+      "grid",
     );
   });
 

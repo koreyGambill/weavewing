@@ -52,6 +52,7 @@ const expiredLink = (overrides: Partial<LinkNeedingRenewal> = {}): LinkNeedingRe
   toLabel: "Beta",
   refused: false,
   expiresAtMs: 1_000,
+  lacksFullAccessTo: [],
   ...overrides,
 });
 
@@ -86,6 +87,30 @@ describe("useExpiredLinkBanner", () => {
       </RegistryProvider>,
     );
     await expect.element(screen.getByText("Beta refused Alpha's link")).toBeVisible();
+  });
+
+  it("says where to renew when this app lacks full access to an end, and still opens Settings", async () => {
+    setup({ links: [expiredLink({ lacksFullAccessTo: ["Beta"] })] });
+    await using screen = await render(
+      <RegistryProvider>
+        <Harness environmentId={ALPHA} />
+      </RegistryProvider>,
+      { router: "/banner-alpha/thread-1" },
+    );
+
+    await expect.element(screen.getByText("Alpha's link to Beta expired")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "Agents here cannot reach it. Renew it from a device with full access to Beta.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Renew in Settings" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "View in Settings" }));
+    expect(screen.router?.state.location.pathname).toBe("/settings/connections");
   });
 
   it("does not read peer links or show a notice without access:read", async () => {

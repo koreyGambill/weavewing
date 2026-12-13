@@ -35,11 +35,12 @@ function routesOf(model: ReachModel, source: ReachParty) {
 
 export function EnvironmentMap({
   model,
-  change,
+  change: pageChange,
 }: {
   readonly model: ReachModel;
   readonly change: SquareChangeState;
 }) {
+  const change = pageChange.at("map");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const sources = model.rows.filter((party) => party.kind === "app" || party.kind === "server");
   const needsRenewal = (party: ReachParty) =>

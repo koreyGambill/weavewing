@@ -4,11 +4,16 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
+import { fakeSquareChange } from "../../../../test/fakeSquareChange";
 import { render } from "../../../../test/render";
 import { EnvironmentMap } from "./EnvironmentMap";
-import { buildReachModel, type ReachServerInput } from "./reachModel.logic";
+import {
+  buildReachModel,
+  planSquareChange,
+  type ReachServerInput,
+  squareKey,
+} from "./reachModel.logic";
 import { TrustedTogether } from "./TrustedTogether";
-import type { SquareChangeState } from "./useSquareChange";
 
 const ALPHA = EnvironmentId.make("map-alpha");
 const BETA = EnvironmentId.make("map-beta");
@@ -49,17 +54,7 @@ const link = (
 
 function setup(alphaToBeta: Partial<PeerLinkSummary>, alpha: Partial<ReachServerInput> = {}) {
   const request = vi.fn();
-  const change: SquareChangeState = {
-    pending: null,
-    busyKey: null,
-    errors: new Map(),
-    request,
-    confirm: vi.fn(),
-    cancel: vi.fn(),
-    applyNow: vi.fn(),
-    uncertain: new Set(),
-    linkAgain: vi.fn(),
-  };
+  const change = fakeSquareChange(request);
   const model = buildReachModel({
     servers: [
       server({
@@ -93,6 +88,7 @@ describe("EnvironmentMap", () => {
         to: expect.objectContaining({ label: "Beta" }),
       }),
       "renew",
+      "map",
     );
 
     await userEvent.click(app);
@@ -141,6 +137,37 @@ describe("EnvironmentMap", () => {
   });
 });
 
+describe("a Renew confirm", () => {
+  it("shows only where Renew was clicked, though the link is on the map and in Trusted together", async () => {
+    const { model } = setup({ status: "expired" });
+    const square = [...model.squares.values()].find(
+      (candidate) => candidate.from.label === "Alpha" && candidate.to.label === "Beta",
+    )!;
+    const key = squareKey(square.from.id, square.to.id);
+    const plan = planSquareChange(square, "renew");
+    if (plan.kind !== "confirm") throw new Error("an expired link's renewal asks first");
+    const cancel = vi.fn();
+    const change = fakeSquareChange(vi.fn(), {
+      pending: { key, plan },
+      placeOf: new Map([[key, "trusted"]]),
+      cancel,
+    });
+    await using _screen = await render(
+      <>
+        <EnvironmentMap model={model} change={change} />
+        <TrustedTogether model={model} change={change} />
+      </>,
+    );
+
+    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Confirm" }).all()).toHaveLength(1);
+    await expect.element(page.getByText(plan.sentence!)).toBeVisible();
+    expect(page.getByText(plan.sentence!).all()).toHaveLength(1);
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+});
+
 describe("TrustedTogether", () => {
   it("names a pair kept apart by an expired link and offers Renew", async () => {
     const { model, change, request } = setup({ status: "expired" });
@@ -157,6 +184,7 @@ describe("TrustedTogether", () => {
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({ from: expect.objectContaining({ label: "Alpha" }) }),
       "renew",
+      "trusted",
     );
   });
 

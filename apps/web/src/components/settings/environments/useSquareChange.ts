@@ -27,7 +27,16 @@ import {
 
 type ConfirmablePlan = Exclude<SquareChangePlan, { readonly kind: "blocked" }>;
 
+/** A part of the page that offers changes to a line; a line can show in several at once. */
+export type ChangePlace = "map" | "trusted" | "grid" | "detail";
+
 export interface SquareChangeState {
+  /** Where this view's requests come from and its confirm strips show. */
+  readonly place: ChangePlace;
+  /** The same state for another part of the page. */
+  readonly at: (place: ChangePlace) => SquareChangeState;
+  /** Where each line's latest change was asked for, so its confirm and outcome show only there. */
+  readonly placeOf: ReadonlyMap<string, ChangePlace>;
   /** A change waiting for its confirm click, with the sentence that says what it does. */
   readonly pending: { readonly key: string; readonly plan: ConfirmablePlan } | null;
   readonly busyKey: string | null;
@@ -63,6 +72,11 @@ export function useSquareChange(): SquareChangeState {
   const [pending, setPending] = useState<SquareChangeState["pending"]>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  const [placeOf, setPlaceOf] = useState<ReadonlyMap<string, ChangePlace>>(new Map());
+  const setPlace = (key: string, place: ChangePlace) =>
+    setPlaceOf((current) =>
+      current.get(key) === place ? current : new Map(current).set(key, place),
+    );
   const [uncertain, setUncertain] = useState<
     ReadonlyMap<
       string,
@@ -192,10 +206,11 @@ export function useSquareChange(): SquareChangeState {
 
   // The square stays in hand until its confirm click, so the confirm acts on what was shown.
   const [pendingSquare, setPendingSquare] = useState<ReachSquare | null>(null);
-  const request = (square: ReachSquare, target: SquareTarget) => {
+  const request = (square: ReachSquare, target: SquareTarget, place: ChangePlace) => {
     if (inFlight.current) return;
     const plan = planSquareChange(square, target);
     const key = keyOf(square);
+    setPlace(key, place);
     if (plan.kind === "blocked") {
       setError(key, plan.reason);
       return;
@@ -222,7 +237,8 @@ export function useSquareChange(): SquareChangeState {
   };
 
   // For a caller that already showed what will happen, such as the Connect wizard's summary.
-  const applyNow = async (square: ReachSquare, target: SquareTarget) => {
+  const applyNow = async (square: ReachSquare, target: SquareTarget, place: ChangePlace) => {
+    setPlace(keyOf(square), place);
     const plan = planSquareChange(square, target);
     if (plan.kind !== "blocked") return run(square, plan);
     setError(keyOf(square), plan.reason);
@@ -241,15 +257,20 @@ export function useSquareChange(): SquareChangeState {
       });
   };
 
-  return {
+  const uncertainKeys = new Set(uncertain.keys());
+  const at = (place: ChangePlace): SquareChangeState => ({
+    place,
+    at,
+    placeOf,
     pending,
     busyKey,
     errors,
-    uncertain: new Set(uncertain.keys()),
-    request,
+    uncertain: uncertainKeys,
+    request: (square, target) => request(square, target, place),
     confirm,
     cancel,
-    applyNow,
+    applyNow: (square, target) => applyNow(square, target, place),
     linkAgain,
-  };
+  });
+  return at("map");
 }

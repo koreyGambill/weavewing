@@ -93,11 +93,12 @@ const KEY_STEPS: Record<string, readonly [number, number]> = {
  */
 export function ReachGrid({
   model,
-  change,
+  change: pageChange,
 }: {
   readonly model: ReachModel;
   readonly change: SquareChangeState;
 }) {
+  const change = pageChange.at("grid");
   const [store] = useState(createPopupStore);
   const [active, setActive] = useState({ row: 0, column: 0 });
   const cells = useRef(new Map<string, HTMLButtonElement>());
