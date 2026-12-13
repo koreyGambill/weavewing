@@ -799,6 +799,7 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverGetWingTools: "server.getWingTools",
+  serverRefreshWingTools: "server.refreshWingTools",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksLink: "peerLinks.link",
@@ -1144,6 +1145,11 @@ const WsServerGetWingToolsRpc = Rpc.make(WS_METHODS.serverGetWingTools, {
   payload: Schema.Struct({}),
   success: WingToolsStatus,
   stream: true,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerRefreshWingToolsRpc = Rpc.make(WS_METHODS.serverRefreshWingTools, {
+  payload: Schema.Struct({}),
   error: EnvironmentAuthorizationError,
 });
 
@@ -3016,6 +3022,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetWingToolsRpc,
+  WsServerRefreshWingToolsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,

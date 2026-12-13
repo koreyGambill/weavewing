@@ -59,8 +59,8 @@ const harness = Effect.gen(function* () {
       missing = true;
     },
     spawned: () => spawned,
-    turnOff: () => {
-      executable = null;
+    turn: (on: boolean) => {
+      executable = on ? "/opt/bitwing/bin/bitwing" : null;
     },
   };
 });
@@ -132,13 +132,19 @@ it.effect("reports unavailable for absent Bitwing, invalid JSON, or mismatched k
   }).pipe(Effect.scoped),
 );
 
-it.effect("runs the Bitwing that Weavewing resolved and stops while Bitwing is off", () =>
+it.effect("runs the Bitwing that Weavewing resolved and follows the switch past the cache", () =>
   Effect.gen(function* () {
     const h = yield* harness;
     expect(yield* h.tracker.get("BW-42")).not.toBeNull();
     expect(h.spawned()).toBe("/opt/bitwing/bin/bitwing");
-    h.turnOff();
-    expect(yield* h.tracker.get("BW-42", true)).toBeNull();
+    h.turn(false);
+    expect(yield* h.tracker.get("BW-42")).toBeNull();
+    expect(yield* h.tracker.get("BW-43")).toBeNull();
+    h.turn(true);
+    expect((yield* h.tracker.get("BW-42"))?.key).toBe("BW-42");
     expect(h.reads()).toBe(1);
+    h.output(JSON.stringify({ ...ticket, id: "BW-43" }));
+    expect((yield* h.tracker.get("BW-43"))?.key).toBe("BW-43");
+    expect(h.reads()).toBe(2);
   }).pipe(Effect.scoped),
 );

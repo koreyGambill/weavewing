@@ -1124,7 +1124,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "tools-wing",
     title: "Wing tools",
     to: "/settings/tools",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: ["bitwing tickets tracker integration turn on off cli detect installed"],
   },
   {

@@ -324,8 +324,10 @@ const layerContextRecordsProvided = ContextRecords.layer.pipe(
 const layerMonitoringSnapshotProvided = MonitoringSnapshot.layer.pipe(
   Layer.provide(layerContextRecordsProvided),
 );
+/** One instance shares Bitwing detection between ticket lookups, the server's RPCs and side tools. */
+export const layerWingToolsProvided = WingTools.layer.pipe(Layer.provide(ProcessRunner.layer));
 const layerTicketTrackerProvided = TicketTracker.layer.pipe(
-  Layer.provide(WingTools.layer),
+  Layer.provide(layerWingToolsProvided),
   Layer.provide(ProcessRunner.layer),
 );
 export const layerThreadWorkspaceProvided = ThreadWorkspace.layer.pipe(

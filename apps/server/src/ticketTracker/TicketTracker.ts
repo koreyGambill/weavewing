@@ -122,6 +122,8 @@ const make = Effect.gen(function* () {
   return TicketTracker.of({
     get: Effect.fn("TicketTracker.get")(function* (key, fresh = false) {
       if (!bitwingKey.test(key)) return null;
+      // Checked before the cache, so turning Bitwing off takes effect at once and caches nothing.
+      if ((yield* wingTools.bitwingExecutable) === null) return null;
       if (fresh) yield* Cache.invalidate(cache, key);
       return yield* Cache.get(cache, key);
     }),

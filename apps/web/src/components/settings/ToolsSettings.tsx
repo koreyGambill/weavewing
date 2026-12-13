@@ -52,6 +52,7 @@ import {
   skillReachesSomeProviders,
   type SkillRow,
   type ToolsTab,
+  bitwingRow,
   withSkillDisabled,
 } from "./toolsSettings.logic";
 import { useScopedSettings, useScopedSettingsWriteAllowed } from "./useScopedSettings";
@@ -248,7 +249,9 @@ export function ToolsSettings({
           <Toggle value="wing">Wing tools</Toggle>
         </ToggleGroup>
       </div>
-      {unsupported.length > 0 ? (
+      {tab === "wing" ? (
+        <WingToolsPanel persist={persist} />
+      ) : unsupported.length > 0 ? (
         <SettingsSection title="Update environment">
           <SettingsRow
             title="Tools settings need a newer server"
@@ -260,8 +263,6 @@ export function ToolsSettings({
           key={JSON.stringify([search.project, search.machine, search.checkout])}
           persist={persist}
         />
-      ) : tab === "wing" ? (
-        <WingToolsPanel persist={persist} />
       ) : (
         <SkillsPanel persist={persist} />
       )}
@@ -902,17 +903,21 @@ function WingToolsPanel({
   const writers = useEnvironmentsWithScope(targets, AuthSettingsWriteScope);
   return (
     <SettingsSection {...searchableSetting("tools-wing")} title="Wing tools">
-      {targets.map((target) => (
-        <BitwingSettingsRow
-          key={target.environmentId}
-          machine={target.label}
-          environmentId={target.environmentId}
-          canSwitch={writers.has(target.environmentId)}
-          onEnabledChange={(enabled) =>
-            persist(() => ({ wingTools: { bitwing: { enabled } } }), undefined, [target])
-          }
-        />
-      ))}
+      {targets.length === 0 ? (
+        <SettingsRow title="Bitwing" description="Connect an environment to manage wing tools." />
+      ) : (
+        targets.map((target) => (
+          <BitwingSettingsRow
+            key={target.environmentId}
+            machine={target.label}
+            environmentId={target.environmentId}
+            canWrite={writers.has(target.environmentId)}
+            onEnabledChange={(enabled) =>
+              persist(() => ({ wingTools: { bitwing: { enabled } } }), undefined, [target])
+            }
+          />
+        ))
+      )}
     </SettingsSection>
   );
 }
@@ -920,77 +925,102 @@ function WingToolsPanel({
 function BitwingSettingsRow({
   machine,
   environmentId,
-  canSwitch,
+  canWrite,
   onEnabledChange,
 }: {
   readonly machine: string;
   readonly environmentId: EnvironmentId;
-  readonly canSwitch: boolean;
+  readonly canWrite: boolean;
   readonly onEnabledChange: (enabled: boolean) => Promise<boolean>;
 }) {
-  const result = useAtomValue(serverEnvironment.wingTools({ environmentId, input: {} }));
+  const row = bitwingRow(
+    useAtomValue(serverEnvironment.wingTools(environmentId)),
+    machine,
+    canWrite,
+  );
+  const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
+    label: "check for wing tools",
+  });
   const [confirmingOff, setConfirmingOff] = useState(false);
-  const status = result._tag === "Success" ? result.value.bitwing : null;
-  const description =
-    result._tag === "Failure"
-      ? `Update ${machine} to manage wing tools there.`
-      : status === null
-        ? `Checking ${machine} for Bitwing…`
-        : status.state === "missing"
-          ? `Bitwing is not on ${machine}'s PATH. Install it there with Bitwing's own installer, then reopen this page. Weavewing does not install it.`
-          : status.state === "on"
-            ? `Weavewing uses the Bitwing CLI on ${machine} for ticket status on threads and groups and for the Bitwing side tool. It was installed outside Weavewing, so Weavewing never updates or removes it.`
-            : `Bitwing is installed on ${machine} and turned off here. Your tickets and links are kept.`;
+  const [rechecking, setRechecking] = useState(false);
+  const switchRef = useRef<HTMLElement>(null);
+  // A change from another window can turn Bitwing off while this one is still asking.
+  const confirming = confirmingOff && row.checked;
+  const cancel = () => {
+    setConfirmingOff(false);
+    switchRef.current?.focus();
+  };
   return (
     <SettingsRow
+      serverScoped
       title={
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate">Bitwing</span>
-          {status?.state === "missing" ? (
+          {row.badge ? (
             <Badge variant="outline" size="sm">
-              Not found
-            </Badge>
-          ) : status?.version ? (
-            <Badge variant="outline" size="sm">
-              {status.version}
+              {row.badge}
             </Badge>
           ) : null}
         </span>
       }
-      description={description}
-      className={status?.state === "on" ? undefined : "[&_h3]:text-muted-foreground"}
+      description={row.description}
+      className={row.checked ? undefined : "[&_h3]:text-muted-foreground"}
+      onKeyDown={(event) => {
+        if (!confirming || event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }}
       control={
-        <Switch
-          aria-label="Bitwing"
-          checked={status?.state === "on" || confirmingOff}
-          disabled={!canSwitch || status === null || status.state === "missing"}
-          onCheckedChange={(enabled) => {
-            if (enabled) void onEnabledChange(true);
-            else setConfirmingOff(true);
-          }}
-        />
+        <>
+          {row.recheckable ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={rechecking}
+              onClick={async () => {
+                setRechecking(true);
+                await recheck({ environmentId, input: {} });
+                setRechecking(false);
+              }}
+            >
+              {rechecking ? "Checking…" : "Check again"}
+            </Button>
+          ) : null}
+          <Switch
+            ref={switchRef}
+            aria-label={`Bitwing on ${machine}`}
+            checked={row.checked}
+            disabled={!row.switchable}
+            onCheckedChange={(enabled) => {
+              if (enabled) void onEnabledChange(true);
+              else if (confirming) cancel();
+              else setConfirmingOff(true);
+            }}
+          />
+        </>
       }
     >
-      {confirmingOff ? (
+      {confirming ? (
         <div
           role="group"
-          aria-label="Turn off Bitwing"
+          aria-label={`Turn off Bitwing on ${machine}`}
           className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
         >
           <p>
-            Turning Bitwing off on {machine} hides ticket status on threads and groups and closes
-            the Bitwing side tool. Your Bitwing tickets, the links you added in Weavewing and the
-            Bitwing CLI stay as they are, and turning it back on restores them.
+            Turning Bitwing off on {machine} stops Weavewing from asking it about tickets, so
+            tickets linked to threads and groups show as unavailable. Your Bitwing tickets, the
+            links in Weavewing and the Bitwing CLI stay as they are.
           </p>
           <div className="flex justify-end gap-2">
-            <Button size="xs" variant="outline" onClick={() => setConfirmingOff(false)}>
+            <Button size="xs" variant="outline" onClick={cancel}>
               Keep Bitwing
             </Button>
             <Button
               size="xs"
               variant="destructive-outline"
               onClick={() => {
-                setConfirmingOff(false);
+                cancel();
                 void onEnabledChange(false);
               }}
             >

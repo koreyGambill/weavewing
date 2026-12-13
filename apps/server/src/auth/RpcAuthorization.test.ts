@@ -1,4 +1,5 @@
 import {
+  requiredScopesForServerSettingsPatch,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
@@ -134,6 +135,16 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.developmentEnvironmentsSelectCheckout)).toBe(
       AuthOrchestrationOperateScope,
     );
+  });
+
+  it("lets readers see and recheck wing tools but keeps the on and off switch behind settings scope", () => {
+    for (const method of [WS_METHODS.serverGetWingTools, WS_METHODS.serverRefreshWingTools]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
+    }
+    expect(
+      requiredScopesForServerSettingsPatch({ wingTools: { bitwing: { enabled: false } } }),
+    ).toEqual([AuthSettingsWriteScope]);
   });
 
   it("allows imported transcript observation with read scope", () => {
