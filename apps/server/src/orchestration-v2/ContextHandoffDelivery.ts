@@ -8,7 +8,9 @@ import type {
 } from "@weave/contracts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@weave/provider-core/server/failure";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
@@ -22,6 +24,17 @@ import {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+export const fingerprintInlineHandoff = Effect.fn("orchestrationV2.fingerprintInlineHandoff")(
+  function* (
+    itemIds: ReadonlyArray<OrchestrationV2HistoricalMessage["itemId"]>,
+    renderedContext: string,
+  ) {
+    const bytes = new TextEncoder().encode(JSON.stringify([itemIds, renderedContext]));
+    const digest = yield* Digest.Digest;
+    return Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+  },
+);
 
 /** The items a delivery carried. A record that names its sources stores only what it omitted. */
 export const deliveredItemIds = (
@@ -415,9 +428,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         readonly persist: (
           handoff: OrchestrationV2ContextHandoff,
         ) => Effect.Effect<void, PersistError>;
-        /** Authorizes the exact selection before each route can write history. */
+        /** Authorizes the selection and any rendered inline history before the route writes. */
         readonly authorize?: (
           proposal: ContextHandoffProposal,
+          renderedInlineContext: string | undefined,
         ) => Effect.Effect<void, AuthorizationError>;
         readonly reportCarry?: (
           handoff: OrchestrationV2ContextHandoff,
@@ -506,8 +520,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     ) {
       return yield* new ContextHandoffDeliveryUncertainError();
     }
-    const authorize = (selected: Selected, route: ContextHandoffRoute) =>
-      input.authorize?.(plan.proposal(selected, route)) ?? Effect.void;
+    const authorize = (
+      selected: Selected,
+      route: ContextHandoffRoute,
+      renderedInlineContext?: string,
+    ) => input.authorize?.(plan.proposal(selected, route), renderedInlineContext) ?? Effect.void;
     if (inject !== undefined) {
       const selected = plan.select("native");
       if (selected === undefined) return yield* fail;
@@ -526,10 +543,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     }
     const selected = plan.select("inline");
     if (selected === undefined) return yield* fail;
-    yield* authorize(selected, "inline");
+    const context = renderHistory(selected.messages, selected.context);
+    yield* authorize(selected, "inline", context);
     yield* persist("pending", selected);
     return {
-      context: renderHistory(selected.messages, selected.context),
+      context,
       delivered: persist("inline", selected).pipe(Effect.andThen(reportDelivered(selected))),
       unsent,
       deferred: false,

@@ -19,6 +19,7 @@ import {
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
 } from "@weave/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,6 +42,7 @@ import {
   deliverContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds,
+  fingerprintInlineHandoff,
   previewContextHandoffs,
   type ContextHandoffProposal,
 } from "./ContextHandoffDelivery.ts";
@@ -868,6 +870,65 @@ describe("handoff delivery", () => {
       assert.equal(second.context, "");
       assert.lengthOf(history, 3);
     }),
+  );
+
+  it.effect("binds inline approval to the ordered IDs and exact rendered history", () =>
+    Effect.gen(function* () {
+      let approvedDigest: string | undefined;
+      let writes = 0;
+      const deliver = (record: OrchestrationV2ContextHandoff) =>
+        deliverContextHandoffs({
+          handoffs: [record],
+          providerThread,
+          budget: 16_000,
+          alreadyDeliveredItemIds: new Set<string>(),
+          readSources,
+          authorize: Effect.fnUntraced(function* (proposal, renderedInlineContext) {
+            assert.isDefined(renderedInlineContext);
+            const fingerprint = yield* fingerprintInlineHandoff(
+              proposal.carriedItemIds,
+              renderedInlineContext!,
+            );
+            if (approvedDigest === undefined) approvedDigest = fingerprint;
+            else if (approvedDigest !== fingerprint) return yield* Effect.fail("changed history");
+          }),
+          persist: () =>
+            Effect.sync(() => {
+              writes++;
+            }),
+        });
+      const initial = yield* deliver(handoff);
+      assert.isDefined(approvedDigest);
+      assert.equal(
+        yield* fingerprintInlineHandoff(
+          messages.map(({ itemId }) => itemId),
+          initial.context,
+        ),
+        approvedDigest,
+      );
+      assert.notEqual(
+        yield* fingerprintInlineHandoff(
+          messages.toReversed().map(({ itemId }) => itemId),
+          initial.context,
+        ),
+        approvedDigest,
+      );
+      assert.equal(writes, 1);
+
+      const edited = { ...messages[0]!, text: "Replaced text under the same item id." };
+      const history = handoff.history!;
+      const records = [
+        { ...handoff, history: { ...history, messages: [edited, messages[1]!] } },
+        { ...handoff, history: { ...history, coverage: "Revised handoff envelope." } },
+      ];
+      for (const record of records) {
+        assert.deepEqual(
+          yield* deliver(record).pipe(Effect.result),
+          Result.fail("changed history"),
+        );
+      }
+      assert.equal(writes, 1);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
   it.effect("previews the smaller selection on explicit native fallback", () =>
