@@ -99,6 +99,7 @@ export class EventSinkProviderSwitchStaleError extends Schema.TaggedError<EventS
 }
 
 const isGroupError = Schema.is(GroupError);
+const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
@@ -1410,7 +1411,7 @@ const layerBase: Layer.Layer<
         commitCommandEffect(input).pipe(
           Effect.mapError((cause) =>
             isEventSinkRunNotRunningError(cause) ||
-            cause instanceof EventSinkProviderSwitchStaleError ||
+            isEventSinkProviderSwitchStaleError(cause) ||
             isGroupError(cause)
               ? cause
               : new EventSinkWriteError({
