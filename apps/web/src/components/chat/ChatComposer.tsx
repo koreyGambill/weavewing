@@ -4155,6 +4155,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       threadRef={scopeThreadRef(environmentId, activeThreadId)}
                       usage={contextWindow}
                       measured={contextBreakdown}
+                      running={phase === "running" || phase === "connecting"}
                       cost={threadCost}
                       settings={settings}
                       compactionOverrides={activeThread?.compactionOverrides}

@@ -718,10 +718,21 @@ it("opens the initiative chip over the tools panel and respects the setting and 
 
 it("draws a thread in three initiatives once, with chips that filter the list", async () => {
   await using stack = new AsyncDisposableStack();
-  const { grouped, keyOf } = await mountGroupsFixture(stack, {
+  const {
+    grouped,
+    loose: otherThread,
+    keyOf,
+    router,
+  } = await mountGroupsFixture(stack, {
     moreInitiatives: true,
     emptyInitiative: true,
   });
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: otherThread.id },
+    }),
+  );
   const alsoHere = page.getByRole("button", { name: "Show only initiative Also here" });
   const beta = page.getByRole("button", { name: "Show only initiative Beta" });
   await expect.element(alsoHere).toBeVisible();
@@ -730,6 +741,30 @@ it("draws a thread in three initiatives once, with chips that filter the list", 
     document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`)!,
   );
   await expect.element(row.getByText("+1", { exact: true })).toBeVisible();
+  const more = row.getByRole("button", { name: "1 more initiative" });
+  const threadPath = router.state.location.pathname;
+  await act(() => (beta.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Tab}");
+  await expect.element(more).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  const overflow = page.getByRole("dialog", { name: "Hidden initiatives" });
+  await expect.element(overflow.getByText("Gamma", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(overflow).not.toBeInTheDocument();
+  await expect.element(more).toHaveFocus();
+  // The row shift guard can swallow a pointer press immediately after mounting.
+  await act(() => (more.element() as HTMLElement).click());
+  const hiddenName = overflow.getByText("Gamma", { exact: true });
+  await expect.element(hiddenName).toBeVisible();
+  await hiddenName.click();
+  const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+  await act(() => {
+    hiddenName.element().dispatchEvent(menu);
+  });
+  expect(menu.defaultPrevented).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  expect(router.state.location.pathname).toBe(threadPath);
   await expect
     .element(page.getByRole("button", { name: "Show only initiative Gamma" }))
     .not.toBeInTheDocument();

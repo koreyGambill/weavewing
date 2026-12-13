@@ -32,6 +32,7 @@ import { act, render } from "../../../test/render";
 import { openChannels, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
 import type { WaitingThreads } from "../waiting/threadList/waitingThreads.logic";
 
@@ -103,7 +104,11 @@ function post(id: number, fields?: Partial<ChannelPost>): ChannelPost {
 }
 
 /** Mounts the app with the Feed open on `channels`, answering posts from `posts`. */
-async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPost[]) {
+async function mountFeed(
+  channels: readonly Channel[],
+  posts: readonly ChannelPost[],
+  thread = threadWithHistory("feed-host", 1),
+) {
   const stack = new AsyncDisposableStack();
   try {
     const dispatched: ChannelDispatchInput[] = [];
@@ -164,7 +169,6 @@ async function mountFeed(channels: readonly Channel[], posts: readonly ChannelPo
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useChannelSelection.setState(useChannelSelection.getInitialState());
-    const thread = threadWithHistory("feed-host", 1);
     stack.use(installFakeEnvironment([thread]));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
@@ -244,6 +248,42 @@ it("confirms a copied post with a toast", async () => {
   await expect.element(page.getByText("Copied post")).toBeVisible();
 });
 
+it("names Feed agents and scheduled tasks from their environment and copies the source ID", async () => {
+  const threadId = "thread:project:backup:9d1c7337-4d40-4bb9-96af-463eca37e122";
+  const taskId = "scheduled-task:c2a0b0e1-a800-4fef-aeb9-df6384f59faa";
+  using summaries = answerStream(WS_METHODS.scheduledTasksSubscribeSummaries);
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTaskSummariesLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, { title: "Archive completed", author: { kind: "system", id: `task:${taskId}` } }),
+      post(2, { title: "Release verified", author: { kind: "agent", id: threadId } }),
+      post(3, { title: "Old report", author: { kind: "agent", id: "thread:deleted" } }),
+      post(4, { title: "Backup approved", author: { kind: "user", id: "Ada Rivera" } }),
+    ],
+    { ...threadWithHistory(threadId, 1), title: "Release engineer" },
+  );
+  await using _app = mounted.stack;
+  await act(() =>
+    summaries.emit({
+      tasks: [{ id: taskId, title: "Nightly archive", threadId: null, enabled: true }],
+    }),
+  );
+  const task = mounted.feed.getByRole("article").filter({ hasText: "Archive completed" });
+  await expect.element(task.getByText("Nightly archive")).toBeVisible();
+  await expect.element(task.getByText("Scheduled task sender:")).toBeInTheDocument();
+  await expect.element(mounted.feed.getByText("Release engineer")).toBeVisible();
+  await expect.element(mounted.feed.getByText("Unknown agent")).toBeVisible();
+  await expect.element(mounted.feed.getByText("Ada Rivera")).toBeVisible();
+  expect(task.element().textContent).not.toContain(taskId);
+  using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await task.getByRole("button", { name: "Actions for Archive completed" }).click();
+  await page.getByRole("menuitem", { name: "Copy sender ID" }).click();
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(`task:${taskId}`);
+});
+
 it("marks a muted channel in the channel list", async () => {
   const muted: Channel = {
     ...feed,
@@ -276,11 +316,12 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
       threadId: null,
       dismissedAt: null,
       snoozedUntil: null,
-      repeatCount: 0,
+      repeatCount: 2,
     },
   });
   const mounted = await mountFeed([alerts], [alert]);
   await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("3 occurrences")).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
   await mounted.feed.getByRole("button", { name: "Snooze", exact: true }).click();
   await page
@@ -313,9 +354,7 @@ it("keeps rendered posts when an unrelated channel list update arrives", async (
   expect(postRenders()).toBeGreaterThanOrEqual(20);
   const before = postRenders();
   await mounted.emitChannels([{ ...feed }, { ...other, unreadCount: 3 }]);
-  await expect
-    .element(mounted.feed.getByRole("button", { name: "Builds Unread posts" }))
-    .toBeVisible();
+  await expect.element(mounted.feed.getByRole("button", { name: "Builds 3 unread" })).toBeVisible();
   expect(postRenders()).toBe(before);
 });
 
@@ -453,6 +492,119 @@ it("shows Feed post tables without the chat table copy button", async () => {
   expect(mounted.feed.getByRole("button", { name: "Copy table" }).query()).toBeNull();
 });
 
+describe("a wide post table", () => {
+  const columns = [
+    "Host",
+    "Volume",
+    "Snapshot",
+    "Started",
+    "Finished",
+    "Size",
+    "Delta",
+    "Retention",
+    "Verified by",
+  ];
+  const row = [
+    "build-runner-west-2",
+    "/srv/postgres/primary-cluster",
+    "nightly-2026-12-01T03:00Z",
+    "03:00:04",
+    "03:41:52",
+    "184.6 GiB",
+    "+2.3 GiB",
+    "keep 30 days",
+    "restore-drill-checker",
+  ];
+  const body = [
+    "Nightly snapshot finished on every host.",
+    "",
+    `| ${columns.join(" | ")} |`,
+    `| ${columns.map(() => "---").join(" | ")} |`,
+    `| ${row.join(" | ")} |`,
+    "",
+  ].join("\n");
+
+  it("fades a collapsed preview's table at the clipped edge", async () => {
+    const drillLog = Array.from(
+      { length: 14 },
+      (_, step) => `- Restore drill step ${step + 1} matched the manifest checksums.`,
+    ).join("\n");
+    const mounted = await mountFeed(
+      [feed],
+      [post(1, { title: "Snapshot report", body: `${body}\n${drillLog}\n` })],
+    );
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByRole("button", { name: "Show full" })).toBeVisible();
+    const firstCell = mounted.feed.getByText("build-runner-west-2");
+    await expect.element(firstCell).toBeInTheDocument();
+    const article = firstCell.element().closest("article")!;
+    const tableViewport = firstCell.element().closest("[data-slot=scroll-area-viewport]");
+    expect(tableViewport).not.toBeNull();
+    expect(tableViewport!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      article.getBoundingClientRect().right,
+    );
+    expect(tableViewport!.scrollWidth).toBeGreaterThan(tableViewport!.clientWidth);
+    await vi.waitFor(() =>
+      expect(getComputedStyle(tableViewport!).maskImage).toContain("gradient"),
+    );
+    expect(article.querySelector("[data-slot=scroll-area-scrollbar]")).toBeNull();
+  });
+
+  it("scrolls sideways inside the post without widening the scrollback", async () => {
+    const mounted = await mountFeed([feed], [post(1, { title: "Snapshot report", body })]);
+    await using _app = mounted.stack;
+    const lastCell = mounted.feed.getByRole("cell", { name: "restore-drill-checker" });
+    await expect.element(lastCell).toBeInTheDocument();
+    const scrollback = mounted.feed.getByLabelText("Channel scrollback").element();
+    const article = lastCell.element().closest("article");
+    expect(article).not.toBeNull();
+    expect(article!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      scrollback.getBoundingClientRect().right,
+    );
+    const tableViewport = lastCell.element().closest("[data-slot=scroll-area-viewport]");
+    expect(tableViewport).not.toBeNull();
+    expect(tableViewport!.scrollWidth).toBeGreaterThan(tableViewport!.clientWidth);
+    tableViewport!.scrollLeft = tableViewport!.scrollWidth;
+    await vi.waitFor(() =>
+      expect(lastCell.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+        scrollback.getBoundingClientRect().right,
+      ),
+    );
+    await expect
+      .element(mounted.feed.getByRole("button", { name: "Actions for Snapshot report" }))
+      .toBeInTheDocument();
+  });
+});
+
+it("fades the channel list where it scrolls", async () => {
+  const channels = Array.from({ length: 30 }, (_, index) => ({
+    ...feed,
+    id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}` as Channel["id"],
+    slug: `host-${index}`,
+    name: `Host ${index} backups`,
+  }));
+  const mounted = await mountFeed(channels, [post(1)]);
+  await using _app = mounted.stack;
+  const list = mounted.feed.getByRole("navigation", { name: "Channel list" });
+  await expect.element(list.getByRole("button", { name: "Host 29 backups" })).toBeInTheDocument();
+  const viewport = list.element().querySelector("[data-slot=scroll-area-viewport]");
+  expect(viewport).not.toBeNull();
+  expect(viewport!.scrollHeight).toBeGreaterThan(viewport!.clientHeight);
+  await vi.waitFor(() => expect(getComputedStyle(viewport!).maskImage).toContain("gradient"));
+  list.getByRole("button", { name: "Host 1 backups" }).element().focus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(list.getByRole("button", { name: "Host 2 backups" })).toHaveFocus();
+});
+
+// macOS turns a physical Ctrl-click into a context menu. Exercise Ctrl on the click event itself.
+function ctrlClick(link: Locator) {
+  return act(() => {
+    link
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+  });
+}
+
 describe("post body links", () => {
   const body =
     "See [https://good.example/login](https://evil.test/login) and [mail](mailto:a@example.test).";
@@ -466,7 +618,7 @@ describe("post body links", () => {
 
   it.each([
     ["a click", (link: Locator) => link.click()],
-    ["a Ctrl click", (link: Locator) => link.click({ modifiers: ["Control"] })],
+    ["a Ctrl-modified click event", ctrlClick],
     ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
     ["a middle click", (link: Locator) => link.click({ button: "middle" })],
     [
@@ -503,7 +655,11 @@ describe("post body links", () => {
   it("gives the browser no address to follow, open in a tab or drag", async () => {
     const mounted = await mountLinkPost();
     await using _app = mounted.stack;
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
     const element = mounted.link.element();
+    await mounted.link.click({ button: "right" });
+    expect(page.getByRole("dialog").query()).toBeNull();
+    expect(opened).not.toHaveBeenCalled();
     expect(element.hasAttribute("href")).toBe(false);
     expect(element.hasAttribute("target")).toBe(false);
     expect(mounted.feed.getByRole("link", { name: "mail" }).query()).toBeNull();
@@ -552,7 +708,7 @@ describe("a post's own link", () => {
     await expect.element(button).toBeVisible();
     expect(button.element().closest("a[href]")).toBeNull();
     await button.click({ button: "middle" });
-    await button.click({ modifiers: ["Control"] });
+    await ctrlClick(button);
     await page
       .getByRole("dialog", { name: "evil.test" })
       .getByRole("button", { name: "Cancel" })
@@ -679,12 +835,20 @@ it("opens an event post's thread inside the app, never outside", async () => {
 });
 
 it("turns Only this thread off when no thread sits beside the Feed", async () => {
-  const mounted = await mountFeed([feed], [post(1, { title: "Unrelated report" })]);
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, { title: "Older unfiltered report" }),
+      ...Array.from({ length: 49 }, (_, index) => post(index + 2)),
+      post(51, { title: "Unrelated report" }),
+    ],
+  );
   await using _app = mounted.stack;
   await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
   const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
   await expect.element(chip).toBeVisible();
+  await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
   // A side area locked to a thread in another environment has no thread beside this channel.
   const elsewhere = {
     environmentId: "environment:elsewhere" as typeof ENVIRONMENT_ID,
@@ -695,7 +859,15 @@ it("turns Only this thread off when no thread sits beside the Feed", async () =>
   await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: null }));
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
   expect(chip.query()).toBeNull();
-  expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined();
+  const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
+  await act(() => {
+    viewport.scrollTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await expect.element(mounted.feed.getByText("Older unfiltered report")).toBeVisible();
+  const older = mounted.postQueries.find((query) => query.before === 2);
+  expect(older).toBeDefined();
+  expect(older?.threadId).toBeUndefined();
 });
 
 it("marks a channel read from a thread view that shows none of its posts", async () => {
@@ -781,7 +953,7 @@ describe("a post video's original", () => {
 
   it.each([
     ["a click", (link: Locator) => link.click()],
-    ["a Ctrl click", (link: Locator) => link.click({ modifiers: ["Control"] })],
+    ["a Ctrl-modified click event", ctrlClick],
     ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
     ["a middle click", (link: Locator) => link.click({ button: "middle" })],
     [

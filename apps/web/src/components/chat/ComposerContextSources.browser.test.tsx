@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { deriveLatestContextWindowSnapshot } from "@weave/client-runtime/state/context-window";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
   EnvironmentId,
@@ -7,8 +8,10 @@ import {
   RunId,
   ThreadId,
   type DefaultContextPreview,
+  type ProviderTurnContextBreakdown,
   type ScopedThreadRef,
 } from "@weave/contracts";
+import { DEFAULT_UNIFIED_SETTINGS } from "@weave/contracts/settings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -26,6 +29,8 @@ const state = vi.hoisted(() => ({
   shellAtom: null as Atom.Writable<TestShell | null, TestShell | null> | null,
 }));
 
+vi.mock(import("./ComposerCompaction"), () => ({ ComposerCompaction: () => <></> }));
+vi.mock(import("./ThreadDetailsUsage"), () => ({ ThreadCostDetails: () => <></> }));
 vi.mock(import("../../connection/runtime"), () => ({
   connectionAtomRuntime: {} as never,
 }));
@@ -64,6 +69,7 @@ vi.mock(import("@weave/client-runtime/state/runtime"), async (importOriginal) =>
 }));
 
 import { act, render } from "../../../test/render";
+import { ComposerContextRing } from "./ComposerContextRing";
 import { ComposerContextSources } from "./ComposerContextSources";
 
 const threadRef: ScopedThreadRef = {
@@ -165,9 +171,10 @@ function setup(
   const registry = AtomRegistry.make();
   return {
     registry,
-    wrap: (usedTokens: number, narrow = false, measured = false) => {
+    scopedRef,
+    wrap: (usedTokens: number, narrow = false, section: "sources" | "history" = "sources") => {
       const content = (
-        <ComposerContextSources threadRef={scopedRef} usedTokens={usedTokens} measured={measured} />
+        <ComposerContextSources threadRef={scopedRef} usedTokens={usedTokens} section={section} />
       );
       return (
         <RegistryContext.Provider value={registry}>
@@ -177,6 +184,70 @@ function setup(
     },
   };
 }
+
+it("loads Overview on demand and distinguishes measured sources from estimates", async () => {
+  const { registry, scopedRef } = setup(makePreview());
+  const usage = deriveLatestContextWindowSnapshot([], {
+    usedTokens: 42_000,
+    maxTokens: 200_000,
+    updatedAt: "2026-12-03T00:02:00.000Z",
+  });
+  const container = document.createElement("div");
+  container.className = "fixed bottom-8 right-8";
+  const ring = (measured?: ProviderTurnContextBreakdown) => (
+    <RegistryContext.Provider value={registry}>
+      <ComposerContextRing
+        threadRef={scopedRef}
+        usage={usage}
+        {...(measured === undefined ? {} : { measured })}
+        cost={null}
+        providerInstanceId={null}
+        settings={DEFAULT_UNIFIED_SETTINGS}
+        compactDisabledReason={null}
+        onCompact={() => {}}
+      />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(ring(), { container });
+
+  expect(state.fetchCount).toBe(0);
+  await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
+  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  await expect.element(overview.getByText("Trigger unreported")).toBeVisible();
+  await expect.element(overview.getByText("-58,240")).toBeVisible();
+  await expect.element(overview.getByText("Turn 2 to 3, in tokens")).toBeVisible();
+  await expect.element(overview.getByText("Estimated", { exact: true })).toBeVisible();
+  expect(state.fetchCount).toBe(1);
+
+  await screen.rerender(
+    ring({
+      measuredAt: "2026-12-03T00:02:00.000Z",
+      totalTokens: 42_000,
+      windowTokens: 200_000,
+      autoCompactThreshold: 167_000,
+      categories: {
+        systemPrompt: 2_000,
+        tools: 3_000,
+        mcp: 15_000,
+        instructions: 8_000,
+        skills: 1_000,
+        agents: 0,
+        conversation: 13_000,
+        other: 0,
+      },
+      deferredTokens: 0,
+      mcpServers: [],
+    }),
+  );
+  await expect.element(overview.getByText("About 167,000 tokens")).toBeVisible();
+  await expect.element(overview.getByText("Measured by Claude")).toBeVisible();
+  await expect.element(overview.getByText("MCP", { exact: true })).toBeVisible();
+  await expect.element(overview.getByText("Conversation", { exact: true })).toBeVisible();
+  await expect.element(overview.getByText("Instructions", { exact: true })).not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("tab", { name: "History" }));
+  await expect.element(page.getByRole("button", { name: "Turn 3" })).toBeVisible();
+});
 
 it("shows the plain Started at total when matched, stays visible on non-reconciling estimates, and toggles details via keyboard", async () => {
   const { wrap } = setup(makePreview());
@@ -228,48 +299,32 @@ it("shows the plain Started at total when matched, stays visible on non-reconcil
   await expect.element(screen.getByText("Started at")).not.toBeInTheDocument();
 });
 
-it("renders per-turn rows newest first, supports keyboard/click exact detail selection, and exposes a focusable scroll region", async () => {
+it("selects reported turns with keyboard and pointer and shows exact usage", async () => {
   const { wrap } = setup(makePreview());
-  await using screen = await render(wrap(100_240));
+  await using screen = await render(wrap(100_240, true, "history"));
+  const latest = screen.getByRole("button", { name: "Turn 3" });
+  const earlier = screen.getByRole("button", { name: "Turn 2" });
+  await expect.element(latest).toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(earlier);
+  await expect.element(earlier).toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByText("100,240 tokens", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Change vs. turn 1")).toBeVisible();
+  await expect.element(screen.getByText("+24,100")).toBeVisible();
+  await expect.element(screen.getByText("96%")).toBeVisible();
+  await expect.element(screen.getByText("96,120 of 100,240 tokens")).toBeVisible();
 
-  const region = screen.getByRole("region", { name: "Context by turn" }).element() as HTMLElement;
-  expect(region.tabIndex).toBe(0);
-  await act(async () => {
-    region.focus();
-  });
-  expect(document.activeElement).toBe(region);
-
-  const list = screen.getByRole("list", { name: "Context by turn" }).element();
-  const rowButtons = [...list.querySelectorAll("li > button")] as HTMLElement[];
-  expect(rowButtons).toHaveLength(3);
-  expect(rowButtons[0]?.textContent).toBe("#342k-58k25%");
-  expect(rowButtons[0]?.getAttribute("aria-label")).toBe(
-    "Turn 3: 42,000 context (-58,240), 10,500 of 42,000 input cached (25%)",
-  );
-  expect(rowButtons[1]?.textContent).toBe("#2100k+24k96%");
-  expect(rowButtons[2]?.textContent).toBe("#176k+47k-");
-
-  // Keyboard activation reveals the exact summary inline without hover, and toggles off again.
-  await act(async () => {
-    rowButtons[1]!.focus();
-  });
+  const older = screen.getByRole("button", { name: "Older turn" });
+  (older.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
-  expect(rowButtons[1]?.getAttribute("aria-pressed")).toBe("true");
-  expect(screen.container.querySelector("[data-turn-context-detail]")?.textContent).toBe(
-    "Turn 2: 100,240 context (+24,100), 96,120 of 100,240 input cached (96%)",
-  );
-
-  await userEvent.keyboard(" ");
-  expect(rowButtons[1]?.getAttribute("aria-pressed")).toBe("false");
-  expect(screen.container.querySelector("[data-turn-context-detail]")).toBeNull();
-
-  // Hovering still opens the portal tooltip.
-  await userEvent.hover(rowButtons[1]!);
   await expect
-    .element(
-      page.getByText("Turn 2: 100,240 context (+24,100), 96,120 of 100,240 input cached (96%)"),
-    )
-    .toBeVisible();
+    .element(screen.getByRole("button", { name: "Turn 1" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(older).toHaveFocus();
+  await expect.element(older).toHaveAttribute("aria-disabled", "true");
+  const region = screen.getByRole("region", { name: "Context by turn" });
+  (region.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(earlier).toHaveAttribute("aria-pressed", "true");
 });
 
 it("refreshes settled turns while the popup stays open without refetching mid-turn", async () => {
@@ -280,7 +335,7 @@ it("refreshes settled turns while the popup stays open without refetching mid-tu
     },
   });
   const { registry, wrap } = setup(turn1Preview);
-  await using screen = await render(wrap(76_140));
+  await using screen = await render(wrap(76_140, false, "history"));
   const list = () => screen.getByRole("list", { name: "Context by turn" }).element();
   expect(list().querySelectorAll("li")).toHaveLength(1);
   expect(state.fetchCount).toBe(1);
@@ -312,7 +367,10 @@ it("refreshes settled turns while the popup stays open without refetching mid-tu
   });
   await vi.waitFor(() => expect(list().querySelectorAll("li")).toHaveLength(2));
   expect(state.fetchCount).toBe(2);
-  expect(list().querySelectorAll("li")[0]?.textContent).toBe("#2100k+24k96%");
+  expect(list().querySelectorAll("li")[0]?.textContent).toBe("#2100k");
+  await expect
+    .element(screen.getByRole("button", { name: "Turn 1" }))
+    .toHaveAttribute("aria-pressed", "true");
 
   // Turn 3 runs with turn 4 already queued behind it: shell.latestRun presents queued turn 4,
   // while runtime.activeRunId tracks active turn 3. Settling turn 3 must still refresh while open.
@@ -344,7 +402,7 @@ it("refreshes settled turns while the popup stays open without refetching mid-tu
   });
   await vi.waitFor(() => expect(list().querySelectorAll("li")).toHaveLength(3));
   expect(state.fetchCount).toBe(3);
-  expect(list().querySelectorAll("li")[0]?.textContent).toBe("#3112k+12k94%");
+  expect(list().querySelectorAll("li")[0]?.textContent).toBe("#3112k");
 });
 
 it("windows a 250-turn list and updates mounted rows on scroll", async () => {
@@ -360,7 +418,7 @@ it("windows a 250-turn list and updates mounted rows on scroll", async () => {
       turnContext: { providerThreadId: activeProviderThreadId, turns },
     }),
   );
-  await using screen = await render(wrap(269_000, true));
+  await using screen = await render(wrap(269_000, true, "history"));
   const list = screen.getByRole("list", { name: "Context by turn" }).element();
   const scroller = screen.container.querySelector<HTMLElement>("[data-turn-context-scroll]")!;
 
@@ -368,9 +426,9 @@ it("windows a 250-turn list and updates mounted rows on scroll", async () => {
   expect(initialRows.length).toBeLessThanOrEqual(20);
   expect(initialRows[0]?.textContent).toContain("#250");
   expect(list.textContent).not.toContain("#1");
-  expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+  expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
 
-  scroller.scrollTop = 2_400;
+  scroller.scrollLeft = 120 * 72;
   await vi.waitFor(() => {
     expect(list.textContent).not.toContain("#250");
     expect(list.textContent).toContain("#130");
@@ -383,7 +441,7 @@ it("windows a 250-turn list and updates mounted rows on scroll", async () => {
 it("omits the per-turn list when turnContext is absent or belongs to another provider thread", async () => {
   const { turnContext: _omitted, ...legacyPreview } = makePreview();
   const legacy = setup(legacyPreview);
-  await using screen = await render(legacy.wrap(100_240));
+  await using screen = await render(legacy.wrap(100_240, false, "history"));
   await expect
     .element(screen.getByRole("list", { name: "Context by turn" }))
     .not.toBeInTheDocument();
@@ -397,20 +455,9 @@ it("omits the per-turn list when turnContext is absent or belongs to another pro
     }),
   );
   await act(async () => {
-    await screen.rerender(mismatched.wrap(100_240));
+    await screen.rerender(mismatched.wrap(100_240, false, "history"));
   });
   await expect
     .element(screen.getByRole("list", { name: "Context by turn" }))
     .not.toBeInTheDocument();
-});
-
-it("leaves the estimate out when Claude measured the context, keeping Started at and the turns", async () => {
-  const { wrap } = setup(makePreview());
-  await using screen = await render(wrap(100_240));
-  await expect.element(screen.getByText("What's using it, estimated")).toBeVisible();
-
-  await screen.rerender(wrap(100_240, false, true));
-  expect(screen.container.textContent).not.toContain("estimated");
-  await expect.element(screen.getByRole("button", { name: /Started at/ })).toBeVisible();
-  await expect.element(screen.getByRole("region", { name: "Context by turn" })).toBeVisible();
 });

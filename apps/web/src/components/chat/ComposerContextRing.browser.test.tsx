@@ -102,10 +102,12 @@ it("guards the connection setting separately from Compact and resets only the ov
     target = instanceId,
     compactionOverrides = remembered,
     threadId = scope.threadId,
+    running = false,
   ) => (
     <ComposerContextRing
       threadRef={{ ...scope, threadId }}
       usage={usage}
+      running={running}
       cost={null}
       providerInstanceId={target}
       reportingInstanceId={instanceId}
@@ -134,6 +136,24 @@ it("guards the connection setting separately from Compact and resets only the ov
   container.className = "fixed bottom-8 right-8";
   await using screen = await render(popup(), { container });
   await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
+  const overview = page.getByRole("tab", { name: "Overview" });
+  const latest = page.getByRole("tab", { name: "Latest" });
+  await expect.element(overview).toHaveAttribute("aria-selected", "true");
+  await expect
+    .element(page.getByRole("tabpanel", { name: "Overview" }).getByRole("button"))
+    .not.toBeInTheDocument();
+  (overview.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(latest).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(latest).toHaveAttribute("aria-selected", "true");
+  await screen.rerender(popup(instanceId, remembered, scope.threadId, true));
+  await expect
+    .element(page.getByRole("tab", { name: "Current" }))
+    .toHaveAttribute("aria-selected", "true");
+  await screen.rerender(popup());
+  await userEvent.click(page.getByRole("tab", { name: "Compaction" }));
+
   await userEvent.click(page.getByRole("combobox", { name: "Apply compaction setting to" }));
   await userEvent.click(page.getByRole("option", { name: "Connection default", exact: true }));
   const reset = page.getByRole("button", { name: "Reset default" });
@@ -220,8 +240,10 @@ it("guards the connection setting separately from Compact and resets only the ov
   const limitInput = page.getByRole("textbox", { name: "Limit (tokens)" });
   await userEvent.fill(limitInput, "110000");
   await screen.rerender(popup(instanceId, remembered, ThreadId.make("another-compaction-thread")));
-  await expect.element(limitInput).toHaveValue("90000");
+  await expect.element(limitInput).not.toBeInTheDocument();
   await screen.rerender(popup());
+  await userEvent.click(page.getByRole("button", { name: /^Context:/ }));
+  await userEvent.click(page.getByRole("tab", { name: "Compaction" }));
   await expect.element(limitInput).toHaveValue("90000");
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _restoreViewport = {

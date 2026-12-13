@@ -42,6 +42,7 @@ export const channelsAtom = Atom.make((get) => {
       return AsyncResult.getOrElse(result, () => []).map((channel) => ({
         channel,
         environmentId,
+        machineLabel: machines ? (machines.get(environmentId) ?? environmentId) : null,
         label: machines
           ? `${channel.name} · ${machines.get(environmentId) ?? environmentId}`
           : channel.name,

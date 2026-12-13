@@ -664,6 +664,7 @@ export function workTab(value: unknown): WorkTab | undefined {
 /** A section of a merged view, named `<view>:<section>`. */
 export type ViewSectionId =
   | `initiative:${string}`
+  | `thread-map:${string}`
   | "checklist:answers"
   | "links:links"
   | "links:threads"

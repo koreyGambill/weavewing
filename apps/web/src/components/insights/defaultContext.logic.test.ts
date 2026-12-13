@@ -237,8 +237,8 @@ describe("turnListWindow", () => {
     expect(turnListWindow(20, 100, 20, 160, 6, 20)).toEqual({
       start: 0,
       end: 20,
-      topSpacerPx: 0,
-      bottomSpacerPx: 0,
+      beforePx: 0,
+      afterPx: 0,
     });
   });
 
@@ -246,20 +246,20 @@ describe("turnListWindow", () => {
     expect(turnListWindow(250, 0, 20, 160, 6, 20)).toEqual({
       start: 0,
       end: 14,
-      topSpacerPx: 0,
-      bottomSpacerPx: 236 * 20,
+      beforePx: 0,
+      afterPx: 236 * 20,
     });
     expect(turnListWindow(250, 2_000, 20, 160, 6, 20)).toEqual({
       start: 94,
       end: 114,
-      topSpacerPx: 94 * 20,
-      bottomSpacerPx: 136 * 20,
+      beforePx: 94 * 20,
+      afterPx: 136 * 20,
     });
     expect(turnListWindow(250, 99_999, 20, 160, 6, 20)).toEqual({
       start: 236,
       end: 250,
-      topSpacerPx: 236 * 20,
-      bottomSpacerPx: 0,
+      beforePx: 236 * 20,
+      afterPx: 0,
     });
   });
 });

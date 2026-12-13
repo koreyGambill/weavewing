@@ -33,7 +33,7 @@ vi.mock(import("../../state/threadWorkspace"), async () => {
     threadBriefUpdate: { permissionAtom: () => (state.writable ? allowed : denied) } as never,
   };
 });
-vi.mock(import("../chat/ComposerContextSources"), () => ({ ComposerContextSources: () => null }));
+vi.mock(import("../chat/ComposerContextSources"), () => ({ ComposerContextSources: () => <></> }));
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: (() => state.update) as never,
 }));
@@ -147,6 +147,7 @@ it("opens the brief from the context popup", async () => {
     />,
   );
   await userEvent.click(screen.getByRole("button", { name: /^Context:/ }));
+  await userEvent.click(page.getByRole("tab", { name: "Handoff" }));
   await userEvent.click(page.getByRole("button", { name: "Open thread brief" }));
   expect(useToolSidebarStore.getState().revealSection).toBe("details:brief");
 });

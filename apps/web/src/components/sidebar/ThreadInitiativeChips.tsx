@@ -2,13 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentId, Group, ThreadId } from "@weave/contracts";
 import { TargetIcon } from "lucide-react";
-import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { groupProjectionsAtom } from "../../state/groups";
 import { initiativesByThread } from "../initiative/goals";
 import { Badge } from "../ui/badge";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const SHOWN = 2;
@@ -22,7 +23,7 @@ export function useThreadInitiatives(thread: { environmentId: EnvironmentId; id:
   );
 }
 
-function stop(event: PointerEvent | KeyboardEvent) {
+function stop(event: MouseEvent | KeyboardEvent) {
   event.stopPropagation();
 }
 
@@ -99,11 +100,33 @@ export function ThreadInitiativeChips({
 
 function MoreInitiatives({ rest, className }: { rest: readonly Group[]; className: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger render={<Badge size="sm" variant="outline" className={className} />}>
+    <Popover>
+      <PopoverTrigger
+        aria-label={`${rest.length} more ${rest.length === 1 ? "initiative" : "initiatives"}`}
+        onClick={stop}
+        onPointerDown={stop}
+        render={<Badge size="sm" variant="outline" className={className} render={<button />} />}
+      >
         +{rest.length}
-      </TooltipTrigger>
-      <TooltipPopup>{rest.map((initiative) => initiative.name).join(", ")}</TooltipPopup>
-    </Tooltip>
+      </PopoverTrigger>
+      <PopoverPopup
+        aria-label="Hidden initiatives"
+        align="start"
+        width="sm"
+        padding="compact"
+        onPointerDown={stop}
+        onContextMenu={stop}
+        onClick={stop}
+        onDoubleClick={stop}
+      >
+        <ul className="space-y-1 text-xs">
+          {rest.map((initiative) => (
+            <li key={initiative.id} className="wrap-anywhere">
+              {initiative.name}
+            </li>
+          ))}
+        </ul>
+      </PopoverPopup>
+    </Popover>
   );
 }
