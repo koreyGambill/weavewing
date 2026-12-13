@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
+  CommandId,
   EventId,
   ProjectId,
   ProviderInstanceId,
@@ -19,6 +20,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { createPendingAttachmentId, sweepStalePendingAttachments } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   cancelPendingProviderSwitch,
@@ -216,6 +219,78 @@ it.effect("retires only the exact settled sending reservation", () =>
     assert.isNull(yield* readPendingProviderSwitch(threadId));
     assert.isFalse(yield* claimPendingProviderSwitch({ ...freshPlan, draft }));
   }).pipe(Effect.provide(memoryServices)),
+);
+
+it.effect("commits switch adoption and retires its exact reservation together", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* seedThread();
+    const plan = {
+      threadId,
+      planId: "approved-native",
+      draftFingerprint: yield* fingerprintProviderSwitchDraft(draft),
+      historyRevision: "history",
+      proposal: nativeProposal,
+    };
+    assert.isTrue(yield* savePendingProviderSwitch(plan));
+    const adoption = {
+      threadId,
+      commandId: CommandId.make("send-approved-native"),
+      commandType: "message.dispatch",
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("adopt-destination"),
+          type: "thread.provider-switched" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            providerInstanceId: draft.target.instanceId,
+            modelSelection: draft.target,
+          },
+        },
+      ],
+      pendingProviderSwitchPlanId: plan.planId,
+    };
+    assert.isTrue(Result.isFailure(yield* sink.commitCommand(adoption).pipe(Effect.result)));
+    assert.equal((yield* projections.getThread(threadId)).providerInstanceId, sourceProvider);
+    assert.isTrue(yield* claimPendingProviderSwitch({ ...plan, draft }));
+    assert.isTrue(
+      Result.isFailure(
+        yield* sink
+          .commitCommand({ ...adoption, pendingProviderSwitchPlanId: "stale-plan" })
+          .pipe(Effect.result),
+      ),
+    );
+    assert.equal((yield* projections.getThread(threadId)).providerInstanceId, sourceProvider);
+    assert.equal((yield* readPendingProviderSwitch(threadId))?.status, "sending");
+
+    const accepted = yield* sink.commitCommand(adoption);
+    assert.isTrue(accepted.committed);
+    assert.isNull(yield* readPendingProviderSwitch(threadId));
+    assert.equal(
+      (yield* projections.getThread(threadId)).providerInstanceId,
+      draft.target.instanceId,
+    );
+
+    const next = { ...plan, planId: "next-switch" };
+    assert.isTrue(yield* savePendingProviderSwitch(next));
+    const replayed = yield* sink.commitCommand(adoption);
+    assert.isFalse(replayed.committed);
+    assert.deepEqual(replayed.receipt, accepted.receipt);
+    assert.equal((yield* readPendingProviderSwitch(threadId))?.planId, next.planId);
+  }).pipe(
+    Effect.provide(
+      EventSink.layer.pipe(
+        Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+        Layer.provideMerge(Sqlite.layerMemory),
+        Layer.merge(draftServices),
+      ),
+    ),
+  ),
 );
 
 it.effect("rejects an existing plan when its thread is deleted", () =>

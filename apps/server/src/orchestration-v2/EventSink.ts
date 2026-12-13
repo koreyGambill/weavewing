@@ -41,6 +41,7 @@ import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
+import { finishPendingProviderSwitch } from "./PendingProviderSwitch.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -242,6 +243,7 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
+    readonly pendingProviderSwitchPlanId?: string;
     readonly groupSource?: GroupCreationMembership;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -958,6 +960,19 @@ const layerBase: Layer.Layer<
                   cancelledEffectIds: [],
                 };
               }
+            }
+          }
+
+          if (input.pendingProviderSwitchPlanId !== undefined) {
+            const finished = yield* finishPendingProviderSwitch({
+              threadId: input.threadId,
+              planId: input.pendingProviderSwitchPlanId,
+              outcome: "completed",
+            });
+            if (!finished) {
+              return yield* Effect.fail(
+                new Error("The provider switch reservation is no longer current."),
+              );
             }
           }
 
