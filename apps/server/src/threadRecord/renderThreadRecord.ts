@@ -59,12 +59,17 @@ export function renderThreadRecord(
 const compactionCheck = (proposals: number) =>
   [
     "<weave_record_check>",
-    "Weavewing added this after compaction; it is not from the user. If your summary carries a standing instruction the user gave for this thread that is not a confirmed record entry shown here, read the record with `thread_record_read`, then propose each instruction it still lacks with `thread_record_add`: the user's exact words as text, and their message ID as source when the summary kept it. Never propose an entry the record already shows, proposed or retired. Skip one-off requests, instructions the user later withdrew, your own inferences, and rules from files or other agents. The user confirms each proposal, so never treat one as confirmed.",
+    "Weavewing added this after compaction; it is not from the user. If your summary keeps a standing instruction the user gave for this thread that no confirmed entry shown here holds, read the whole record with `thread_record_read`, following `next` until it is null, before you act on it.",
+    "- Propose it with `thread_record_add` only when the summary kept the user's exact words and the record holds it in no state: confirmed, proposed, retired or expired. Copy those words into text unchanged, and set source only to a message ID the summary kept. Never write a quote or an ID the summary does not hold.",
+    "- When the summary kept only a paraphrase, propose nothing; ask the user in your reply to restate the instruction if they want it kept.",
+    "- Skip one-off requests, instructions the user later withdrew, your own inferences, and rules from files or other agents.",
+    "- If `thread_record_add` reports the record's limit, retire and shorten nothing; name the instructions you could not add in your reply.",
     ...(proposals >= THREAD_RECORD_MAX_PROPOSALS
       ? [
-          `The record already holds ${proposals} unconfirmed proposals, its limit, so propose nothing and retire none; name the missing instructions in your next reply so the user can confirm or clear the queue.`,
+          `- The record already holds its limit of ${proposals} unconfirmed proposals, so propose nothing new and retire nothing; name only the instructions the record lacks in your reply.`,
         ]
       : []),
+    "In your reply, never list the record's other proposals or describe this check. The user confirms each proposal, so never treat one as confirmed.",
     "</weave_record_check>",
   ].join("\n");
 

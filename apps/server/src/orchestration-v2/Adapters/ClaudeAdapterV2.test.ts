@@ -12438,9 +12438,26 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect.each([false, true])(
-    "asks for missing standing instructions after compaction only in a top-level thread (delegated: %s)",
-    (delegated) =>
+  it("lets only sessions that may read and add record entries take the compaction check", () => {
+    assert.isFalse(
+      ClaudeAdapterV2.claudeAllowsThreadRecordProposals(
+        ClaudeAdapterV2.CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS,
+      ),
+    );
+    assert.isFalse(ClaudeAdapterV2.claudeAllowsThreadRecordProposals(undefined));
+    assert.isFalse(
+      ClaudeAdapterV2.claudeAllowsThreadRecordProposals(["mcp__weave__thread_record_read"]),
+    );
+    assert.isTrue(
+      ClaudeAdapterV2.claudeAllowsThreadRecordProposals([
+        ClaudeAdapterV2.CLAUDE_WEAVE_MCP_TOOL_WILDCARD,
+      ]),
+    );
+  });
+
+  it.effect.each(["top-level", "delegated", "side chat", "read-only sandbox"] as const)(
+    "asks for missing standing instructions after compaction only where the agent can propose (%s)",
+    (thread) =>
       Effect.gen(function* () {
         const checks: Array<boolean> = [];
         const harness = yield* makeWakeHarness.pipe(
@@ -12472,19 +12489,25 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         });
         const parentThreadId = ThreadId.make("record-parent");
         yield* harness.runtime.startTurn(
-          delegated
+          thread === "delegated" || thread === "side chat"
             ? {
                 ...turn,
                 appThread: {
                   ...turn.appThread,
                   lineage: {
                     parentThreadId,
-                    relationshipToParent: "subagent",
+                    relationshipToParent: thread === "delegated" ? "subagent" : "fork",
                     rootThreadId: parentThreadId,
+                    ...(thread === "side chat" ? { sideChat: true } : {}),
                   },
                 },
               }
-            : turn,
+            : thread === "read-only sandbox"
+              ? {
+                  ...turn,
+                  runtimePolicy: { ...turn.runtimePolicy, sandboxPolicy: { type: "readOnly" } },
+                }
+              : turn,
         );
         const hook = harness
           .getOpenedOptions()
@@ -12509,7 +12532,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             additionalContext: "Restored record.",
           },
         });
-        assert.deepEqual(checks, [!delegated]);
+        assert.deepEqual(checks, [thread === "top-level"]);
       }).pipe(
         Effect.scoped,
         Effect.provide(

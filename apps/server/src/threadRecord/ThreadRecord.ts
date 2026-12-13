@@ -4,6 +4,8 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
+  isDelegatedAppThread,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ContextTransfer,
   ThreadRecordEntry,
   ThreadRecordDraft,
@@ -39,6 +41,17 @@ type PromptDeliveryKey = {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string;
 };
+
+/**
+ * Whether a thread's compaction restore asks for missing standing instructions: only threads the
+ * user works in directly, never delegated, side-chat or archived context threads.
+ */
+export const asksForMissingInstructions = (
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+): boolean =>
+  !isDelegatedAppThread(thread) &&
+  thread.lineage.sideChat !== true &&
+  thread.lineage.contextArchive === undefined;
 
 export class ThreadRecord extends Context.Service<
   ThreadRecord,

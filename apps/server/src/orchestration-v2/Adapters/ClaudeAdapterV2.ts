@@ -2905,6 +2905,19 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__question_update",
 ];
 
+const CLAUDE_THREAD_RECORD_PROPOSAL_TOOLS = [
+  "mcp__weave__thread_record_read",
+  "mcp__weave__thread_record_add",
+];
+
+/** Whether the session may read the record and propose to it without being denied. */
+export const claudeAllowsThreadRecordProposals = (
+  allowedTools: ReadonlyArray<string> | undefined,
+) =>
+  allowedTools !== undefined &&
+  (allowedTools.includes(CLAUDE_WEAVE_MCP_TOOL_WILDCARD) ||
+    CLAUDE_THREAD_RECORD_PROPOSAL_TOOLS.every((tool) => allowedTools.includes(tool)));
+
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_WEAVE_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
@@ -13628,8 +13641,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         ? threadRecord
                             .compactionRestore(turnInput.threadId, {
                               check:
-                                mcpOverrides.mcpServers?.["weave"] !== undefined &&
-                                !isDelegatedAppThread(turnInput.appThread),
+                                mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined &&
+                                claudeAllowsThreadRecordProposals(mcpOverrides.allowedTools) &&
+                                ThreadRecord.asksForMissingInstructions(turnInput.appThread),
                             })
                             .pipe(
                               Effect.map((text) =>

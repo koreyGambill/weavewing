@@ -110,6 +110,7 @@ it.effect(
       const empty = yield* record.compactionRestore(threadId, { check: true });
       expect(empty).toMatch(/^<weave_record_check>\n[\s\S]+\n<\/weave_record_check>$/);
       expect(empty).toContain("thread_record_add");
+      expect(empty).toContain("reports the record's limit, retire and shorten nothing");
       expect(empty).not.toContain("unconfirmed proposals");
       expect(yield* record.compactionRestore(threadId, { check: false })).toBe("");
 
@@ -136,8 +137,11 @@ it.effect("tells the agent after compaction not to propose into a full proposal 
     }
     const restored = yield* record.compactionRestore(threadId, { check: true });
     expect(restored).toContain(
-      `holds ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, its limit, so propose nothing and retire none`,
+      `already holds its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, so propose nothing new and retire nothing`,
     );
+    // Only the count reaches the model; unconfirmed wording stays out of the restore.
+    expect(restored).not.toMatch(/Proposal \d/);
+    expect(restored).not.toContain("Keep the exact wording.");
   }).pipe(Effect.provide(layer)),
 );
 
@@ -150,6 +154,30 @@ it.effect("fails the compaction restore for a deleted thread", () =>
     expect(error.code).toBe("not_found");
   }).pipe(Effect.provide(layer)),
 );
+
+it("asks for missing instructions only in threads the user works in directly", () => {
+  const lineage = {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: ThreadId.make("record-root"),
+  };
+  const parentThreadId = ThreadId.make("record-parent");
+  expect(ThreadRecord.asksForMissingInstructions({ lineage })).toBe(true);
+  expect(
+    ThreadRecord.asksForMissingInstructions({
+      lineage: { ...lineage, parentThreadId, relationshipToParent: "subagent" },
+    }),
+  ).toBe(false);
+  expect(ThreadRecord.asksForMissingInstructions({ lineage, delegatedFrom: null })).toBe(true);
+  expect(ThreadRecord.asksForMissingInstructions({ lineage: { ...lineage, sideChat: true } })).toBe(
+    false,
+  );
+  expect(
+    ThreadRecord.asksForMissingInstructions({
+      lineage: { ...lineage, contextArchive: { fromRunOrdinal: 0, throughRunOrdinal: 3 } },
+    }),
+  ).toBe(false);
+});
 
 const createThread = Effect.fn("ThreadRecord.test.createThread")(function* (
   threadId: ThreadId,

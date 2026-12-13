@@ -2222,7 +2222,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     .compactionRestore(turnInput.threadId, {
                       check:
                         (yield* mcpSessions.read(turnInput.threadId)) !== undefined &&
-                        !isDelegatedAppThread(turnInput.appThread),
+                        ThreadRecord.asksForMissingInstructions(turnInput.appThread),
                     })
                     .pipe(
                       Effect.catch((cause) =>
