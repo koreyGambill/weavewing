@@ -437,7 +437,15 @@ export const previewContextHandoffs = Effect.fn("orchestrationV2.previewContextH
     if (plan.type === "skip") return plan;
     const selected = plan.select(input.route);
     if (selected === undefined) return { type: "insufficient" as const };
-    return { type: "ready" as const, ...plan.proposal(selected, input.route) };
+    return {
+      type: "ready" as const,
+      ...plan.proposal(selected, input.route),
+      /** What the route would send, rendered as delivery renders it. */
+      payload: (): ContextHandoffRenderedPayload =>
+        input.route === "native"
+          ? { route: "native", items: historyResponseItems(selected.messages, selected.context) }
+          : { route: "inline", context: renderHistory(selected.messages, selected.context) },
+    };
   },
 );
 

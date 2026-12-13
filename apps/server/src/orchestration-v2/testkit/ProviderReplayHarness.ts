@@ -306,7 +306,10 @@ export function layerWithRegistry<Error>(
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
-  | ThreadCommandExecutor.ThreadCommandExecutor,
+  | ThreadCommandExecutor.ThreadCommandExecutor
+  | ProviderTurnStartService.ProviderTurnStartServiceV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
+  | SqlClient.SqlClient,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
   const layerServerConfig = Layer.effect(
@@ -614,6 +617,9 @@ export function layerWithRegistry<Error>(
     layerContinuationWorkerProvided,
     layerCommandOutputHubProvided,
     ThreadCommandExecutor.layer,
+    layerProviderTurnStartServiceProvided,
+    layerProvidedRegistry,
+    layerDatabase,
   ).pipe(
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

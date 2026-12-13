@@ -712,6 +712,8 @@ export interface ProjectionStoreV2Shape {
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
+    /** For a run not yet recorded: when its message would be, so earlier messages read as before. */
+    planned?: { readonly plannedMessageAt: DateTime.Utc },
   ) => Effect.Effect<
     Pick<
       OrchestrationV2ThreadProjection,
@@ -5609,7 +5611,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
     );
 
-    const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (threadId, runId) =>
+    const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (
+      threadId,
+      runId,
+      planned,
+    ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -5696,10 +5702,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       OR json_array_length(payload_json, '$.attachments') > 0)
               ) AS present
             `;
+            const tracksUserChanges = (thread.waiting ?? []).some(
+              (item) => item.userChangedAt !== undefined,
+            );
             const previousUserMessage =
-              messageIds.length > 0 &&
-              (thread.waiting ?? []).some((item) => item.userChangedAt !== undefined)
+              planned !== undefined && tracksUserChanges
                 ? yield* sql<{ at: string | null }>`
+                    SELECT MAX(created_at) AS at FROM orchestration_v2_projection_messages
+                    WHERE thread_id = ${threadId} AND role = 'user'
+                      AND json_extract(payload_json, '$.createdBy') = 'user'
+                      AND COALESCE(json_extract(payload_json, '$.origin.kind'), 'user') = 'user'
+                      AND lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) <> '/compact'
+                      AND trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) NOT GLOB '/goal*'
+                      AND created_at < ${DateTime.formatIso(planned.plannedMessageAt)}
+                  `
+                : messageIds.length > 0 && tracksUserChanges
+                  ? yield* sql<{ at: string | null }>`
                     SELECT MAX(created_at) AS at FROM orchestration_v2_projection_messages
                     WHERE thread_id = ${threadId} AND role = 'user'
                       AND json_extract(payload_json, '$.createdBy') = 'user'
@@ -5713,7 +5731,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         WHERE thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
                       )
                   `
-                : [];
+                  : [];
             const previousUserMessageAt = previousUserMessage[0]?.at ?? null;
             return {
               previousUserMessageAt:

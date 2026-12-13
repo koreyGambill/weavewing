@@ -46,6 +46,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -78,6 +79,7 @@ import * as EffectOutbox from "../EffectOutbox.ts";
 import * as ProjectionReplay from "./ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderTurnStart from "../ProviderTurnStartService.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
@@ -1067,8 +1069,13 @@ describe("context carry on a provider switch", () => {
       readonly started: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     };
+    /** Codex accepts injected history, so a switch tries the native route first. */
+    readonly codexInjects?: boolean;
+    /** Plan the first switch before sending it, recording what planning changed. */
+    readonly planFirstSwitch?: boolean;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
+    const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1099,6 +1106,7 @@ describe("context carry on a provider switch", () => {
         modelSelection: CODEX_MODEL_SELECTION,
         responseByRunOrdinal: {},
         capturedTurns,
+        ...(input.codexInjects === true ? { injectedHistory } : {}),
         readModelContextWindow: (selection, _cwd, threadCompaction) =>
           Effect.succeed(
             input.connectionCompactionLimit === undefined
@@ -1119,13 +1127,13 @@ describe("context carry on a provider switch", () => {
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const dispatch = (
+      const sendCommand = (
         prompt: string,
         modelSelection: ModelSelection,
         contextCarry?: OrchestrationV2ContextCarry,
         queue = false,
       ) =>
-        orchestrator.dispatch({
+        ({
           type: "message.dispatch",
           commandId: CommandId.make(`context-carry:${prompt}`),
           threadId: carryThreadId,
@@ -1138,11 +1146,100 @@ describe("context carry on a provider switch", () => {
           creationSource: "web",
           dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
           ...(contextCarry === undefined ? {} : { contextCarry }),
-        });
+        }) satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+      const dispatch = (...args: Parameters<typeof sendCommand>) =>
+        orchestrator.dispatch(sendCommand(...args));
       const settle = Effect.gen(function* () {
         yield* waitForIdle(carryThreadId);
         yield* worker.drain();
       });
+      const sql = yield* SqlClient.SqlClient;
+      // Every table's rows, so planning is shown to change no stored state at all.
+      const storedState = Effect.gen(function* () {
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name
+        `;
+        const rows: Record<string, string> = {};
+        for (const { name } of tables)
+          rows[name] = JSON.stringify(
+            yield* sql.unsafe(
+              // The worker settles the previous turn's effects in the background; planning adds none.
+              name === "orchestration_v2_effect_outbox"
+                ? `SELECT effect_id, payload_json FROM "${name}" ORDER BY effect_id`
+                : `SELECT * FROM "${name}"`,
+            ),
+          );
+        return rows;
+      });
+      const providerCalls = Effect.all([Ref.get(capturedTurns), Ref.get(injectedHistory)]);
+      const planSwitch = Effect.fn("ContextCarryTest.planSwitch")(function* (
+        command: ReturnType<typeof sendCommand>,
+      ) {
+        const stateBefore = yield* storedState;
+        const callsBefore = yield* providerCalls;
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        const adapter = yield* (yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2).get(
+          CODEX_MODEL_SELECTION.instanceId,
+        );
+        const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const planned = yield* Effect.gen(function* () {
+          const staying = yield* orchestrator.planProviderSwitch({
+            ...command,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+          });
+          const planning = yield* orchestrator.planProviderSwitch(command);
+          assert.isNotNull(planning);
+          const plan = (planId: string) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const session = yield* adapter.openSession({
+                  threadId: carryThreadId,
+                  providerSessionId: ProviderSessionId.make("context-carry:planning"),
+                  modelSelection: CODEX_MODEL_SELECTION,
+                  runtimePolicy: {
+                    cwd,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    approvalPolicy: "never",
+                    sandboxPolicy: { type: "readOnly" },
+                  },
+                });
+                return yield* turnStart.planSwitch({
+                  threadId: carryThreadId,
+                  planId,
+                  runId: planning!.runId,
+                  planned: planning!.events,
+                  session,
+                });
+              }),
+            );
+          const first = yield* plan("plan-a");
+          const again = yield* plan("plan-a");
+          return { staying, first, again, otherPlan: yield* plan("plan-b") };
+        }).pipe(Effect.provideService(Tracer.Tracer, tracer));
+        return {
+          plan: planned.first,
+          repeatable: JSON.stringify(planned.first) === JSON.stringify(planned.again),
+          staying: planned.staying,
+          otherPlan: planned.otherPlan,
+          statements: spans.flatMap((span) => {
+            const text = span.attributes.get("db.query.text");
+            return typeof text === "string" ? [text.trim()] : [];
+          }),
+          changedTables: Object.entries(yield* storedState).flatMap(([name, rows]) =>
+            rows === stateBefore[name] ? [] : [name],
+          ),
+          calledProvider: JSON.stringify(yield* providerCalls) !== JSON.stringify(callsBefore),
+        };
+      });
+      let planned: Effect.Success<ReturnType<typeof planSwitch>> | undefined;
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("context-carry-create"),
@@ -1184,6 +1281,9 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
+        if (input.planFirstSwitch === true) {
+          planned = yield* planSwitch(sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch));
+        }
         yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
       }
       if (input.interruptWhileSummarizing !== undefined) {
@@ -1209,6 +1309,8 @@ describe("context carry on a provider switch", () => {
       }
       return {
         cwd,
+        planned,
+        injected: yield* Ref.get(injectedHistory),
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1311,6 +1413,83 @@ describe("context carry on a provider switch", () => {
             (item) => item.runId === switched.id && item.type === "error",
           ),
         );
+      }),
+  );
+
+  it.live.each([
+    { label: "inline", codexInjects: false },
+    { label: "native", codexInjects: true },
+  ])(
+    "plans a switch that omits history exactly as delivery then carries it, without writing: $label",
+    ({ codexInjects }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `plan-matches-delivery-${codexInjects ? "native" : "inline"}`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          codexInjects,
+          planFirstSwitch: true,
+        });
+        const planned = result.planned!;
+        assert.deepEqual(planned.changedTables, []);
+        assert.isAbove(planned.statements.length, 0);
+        assert.deepEqual(
+          planned.statements.filter((statement) =>
+            /^(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i.test(statement),
+          ),
+          [],
+        );
+        assert.isFalse(planned.calledProvider);
+        assert.isNull(planned.staying);
+        assert.isTrue(planned.repeatable);
+        assert.deepEqual(
+          planned.plan.routes.map(({ route, outcome }) => ({ route, outcome })),
+          codexInjects
+            ? [
+                { route: "native", outcome: "ready" },
+                { route: "inline", outcome: "ready" },
+              ]
+            : [{ route: "inline", outcome: "ready" }],
+        );
+        const [first] = planned.plan.routes;
+        const [otherFirst] = planned.otherPlan.routes;
+        assert.isTrue(first?.outcome === "ready" && otherFirst?.outcome === "ready");
+        if (first?.outcome !== "ready" || otherFirst?.outcome !== "ready") return;
+        // The digest binds the plan identity as well as the payload.
+        assert.notEqual(first.payloadDigest, otherFirst.payloadDigest);
+        assert.deepEqual(first.proposal.carriedItemIds, otherFirst.proposal.carriedItemIds);
+
+        const { record, carry } = handoffOf(result.projection);
+        assert.deepEqual(
+          [...first.proposal.carriedItemIds].sort(),
+          [...deliveredItemIds(record)].sort(),
+        );
+        const { coverage } = first.proposal;
+        assert.isAbove(coverage.omittedMessages, 0);
+        assert.equal(
+          coverage.omittedMessages + coverage.omittedToolItems + coverage.unavailableItems,
+          carry?.omittedItems,
+        );
+        const { mode, coveredItems, omittedItems, omittedToolItems, fellBack } =
+          first.proposal.carry;
+        assert.deepEqual(
+          { mode, coveredItems, omittedItems, omittedToolItems, fellBack },
+          {
+            mode: carry?.mode,
+            coveredItems: carry?.coveredItems,
+            omittedItems: carry?.omittedItems,
+            omittedToolItems: carry?.omittedToolItems,
+            fellBack: carry?.fellBack,
+          },
+        );
+        if (codexInjects) {
+          assert.isAbove(result.injected.length, 0);
+          assert.lengthOf(result.codexTurns, 1);
+          assert.notInclude(result.codexTurns[0]!.text, "ANSWER-6 ");
+        } else {
+          for (const marker of ["Request 1\n", "ANSWER-6 "])
+            assert.include(result.codexTurns[0]!.text, marker);
+        }
       }),
   );
 

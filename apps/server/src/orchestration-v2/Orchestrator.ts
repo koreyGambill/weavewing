@@ -529,6 +529,20 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /**
+   * Plans an immediate provider-switch send under the thread lock without committing anything.
+   * Returns the run it would start and the events it would record, or null when the send would
+   * not start a run that carries a switch record.
+   */
+  readonly planProviderSwitch: (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) => Effect.Effect<
+    {
+      readonly runId: RunId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    } | null,
+    OrchestratorV2Error
+  >;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -19826,6 +19840,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    planProviderSwitch: Effect.fn("OrchestratorV2.planProviderSwitch")(function* (command) {
+      if (
+        command.dispatchMode.type !== "start_immediately" ||
+        command.restartContinuationOfRunId !== undefined ||
+        command.manualContinuationOfRunId !== undefined ||
+        command.usageLimitContinuationOfRunId !== undefined
+      )
+        return null;
+      const { events } = yield* threadDispatch.withLock(
+        command.threadId,
+        dispatchOnce(command, []),
+      );
+      const run = events.find(
+        (event) => event.type === "run.created" && event.payload.status !== "queued",
+      );
+      if (run?.type !== "run.created") return null;
+      const switches = events.some(
+        (event) =>
+          event.type === "context-handoff.updated" &&
+          event.payload.targetRunId === run.payload.id &&
+          event.payload.history?.carry !== undefined,
+      );
+      return switches ? { runId: run.payload.id, events } : null;
+    }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,
