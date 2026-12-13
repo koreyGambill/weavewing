@@ -12,10 +12,12 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 
 import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
+  sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -131,6 +133,47 @@ describe("AttachmentClaims", () => {
         entry.startsWith("pending-"),
       );
       expect(pendingFiles).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("identifies expired uploads without claiming the remaining draft files", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const attachments = yield* Effect.forEach(["keep.png", "old.png", "older.png"], (name) =>
+        stagePendingUpload({ name, bytes: new Uint8Array([1]), mimeType: "image/png" }),
+      );
+      const now = new Date("2026-12-12T12:00:00Z");
+      NodeFS.utimesSync(
+        NodePath.join(config.attachmentsDir, attachments[0]!.id + ".png"),
+        now,
+        now,
+      );
+      const expired = new Date(now.getTime() - 25 * 60 * 60 * 1_000);
+      for (const attachment of attachments.slice(1)) {
+        NodeFS.utimesSync(
+          NodePath.join(config.attachmentsDir, attachment.id + ".png"),
+          expired,
+          expired,
+        );
+      }
+      expect(
+        sweepStalePendingAttachments({
+          attachmentsDir: config.attachmentsDir,
+          nowMs: now.getTime(),
+        }).deleted,
+      ).toBe(2);
+
+      const outcome = yield* claimPendingAttachments({
+        threadId: "pending-switch-draft",
+        attachments,
+      }).pipe(Effect.result);
+      expect(Result.isFailure(outcome)).toBe(true);
+      if (Result.isFailure(outcome)) {
+        expect(outcome.failure).toMatchObject({
+          missingAttachments: attachments.slice(1).map(({ id, name }) => ({ id, name })),
+        });
+      }
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([attachments[0]!.id + ".png"]);
     }).pipe(Effect.provide(layerTest)),
   );
 

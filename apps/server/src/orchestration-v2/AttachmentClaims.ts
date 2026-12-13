@@ -13,6 +13,7 @@ import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   planAttachmentClaim,
   resolveAttachmentPath,
+  resolveAttachmentPathById,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -21,6 +22,9 @@ export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimErro
   "AttachmentClaimError",
   {
     message: Schema.String,
+    missingAttachments: Schema.optional(
+      Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -40,6 +44,30 @@ export interface ClaimedAttachments {
 export function attachmentIsPendingUpload(attachment: ChatAttachment): boolean {
   return parseThreadSegmentFromAttachmentId(attachment.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
 }
+
+/** Checks draft uploads without claiming them or extending their lifetime. */
+export const validateDraftUploads = Effect.fn("AttachmentClaims.validateDraftUploads")(function* (
+  attachments: ReadonlyArray<ChatAttachment>,
+) {
+  const pending = attachments.filter(attachmentIsPendingUpload);
+  if (pending.length === 0) return;
+  const config = yield* ServerConfig.ServerConfig;
+  const missingAttachments = pending
+    .filter(
+      (attachment) =>
+        resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: attachment.id,
+        }) === null,
+    )
+    .map(({ id, name }) => ({ id, name }));
+  if (missingAttachments.length > 0) {
+    return yield* new AttachmentClaimError({
+      message: `Attachments removed or expired: ${missingAttachments.map(({ name }) => name).join(", ")}.`,
+      missingAttachments,
+    });
+  }
+});
 
 /** Remove partial claims only before dispatch, or after proving they were not accepted. */
 export const releaseClaimedAttachments = Effect.fn("AttachmentClaims.releaseClaimedAttachments")(
@@ -81,6 +109,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
     if (!input.attachments.some(attachmentIsPendingUpload)) {
       return { attachments: input.attachments, claimedPaths: [] } satisfies ClaimedAttachments;
     }
+    yield* validateDraftUploads(input.attachments);
     const serverConfig = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const claimedPaths: string[] = [];
