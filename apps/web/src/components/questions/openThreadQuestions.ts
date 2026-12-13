@@ -3,21 +3,25 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
+import type { WaitingTab } from "./waitingTool.logic";
 import { focusWaitingThread } from "./waitingToolState";
 
 /**
- * Opens Waiting on the first question of the thread that owns it, wherever the request came from.
- * Pass `arriving` when the caller is also navigating to `ref`, so the view settles on arrival
- * instead of closing with the route change. This keeps a cross-thread pending question reachable
- * from every "waiting on you" indicator, even one shown while another thread is in view.
+ * Opens Waiting on the thread's first question, or on `row` when the caller names one. Pass
+ * `arriving` when also navigating to `ref`, so the view settles on arrival instead of closing with
+ * the route change, keeping a cross-thread question reachable from any "waiting on you" indicator.
  */
-export function openThreadQuestions(ref: ScopedThreadRef, arriving = false) {
+export function openThreadQuestions(
+  ref: ScopedThreadRef,
+  arriving = false,
+  row?: { readonly tab: WaitingTab; readonly key: string },
+) {
   // The side area attaches Waiting to the selected thread: a focused side chat's, say.
   const attachedTo = readSelectedThreadRef(arriving ? ref : readSideAreaContext().route);
   useToolSidebarStore
     .getState()
     .dispatch({ type: "show", view: "questions", thread: ref, arriving });
-  focusWaitingThread(ref, attachedTo);
+  focusWaitingThread(ref, attachedTo, row);
 }
 
 /**

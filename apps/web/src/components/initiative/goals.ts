@@ -10,52 +10,37 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@weave/client-runtime/state/models";
+import {
+  distinctRequests,
+  goalRequestIndex,
+  goalUnavailableLinks,
+  type GoalRequest,
+  type GoalRequestThread,
+} from "./goalRequests";
 
-export type GoalThread = Pick<
-  EnvironmentThreadShell,
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "waiting"
-  | "waitingCounts"
-  | "runtime"
-  | "updatedAt"
->;
+export type GoalThread = Pick<EnvironmentThreadShell, "runtime" | "updatedAt">;
 
 export function sameThread(a: ScopedThreadRef | null | undefined, b: ScopedThreadRef) {
   return a?.environmentId === b.environmentId && a.threadId === b.threadId;
 }
 
-function needsUser(thread: GoalThread | undefined) {
-  return Boolean(
-    thread?.hasPendingApprovals ||
-    thread?.hasPendingUserInput ||
-    (thread?.waitingCounts?.question ??
-      thread?.waiting?.some(
-        (item) => item.kind === "question" && item.state === "open" && !item.sent,
-      )),
-  );
-}
-
 /**
- * Derives a goal's status from its linked threads. A link whose `shell` is `undefined` has no
- * current data (not loaded yet, or its environment is not live), so it never counts as finished:
- * the goal reads "unknown" unless known threads already show it needs the user, is working, or failed.
+ * A goal's status: tagged questions outrank a recorded `active`, and `needs_you` with none reads
+ * "marked". Links only say whether helpers work, failed or finished, never what waits on the user.
+ * A link with no current `shell` never counts as finished, so the goal reads "unknown" instead.
  */
 export function goalStatus(
   goal: Pick<Group, "status">,
-  lead: GoalThread | undefined,
   links: ReadonlyArray<{ relation: GroupMembership["relation"]; shell: GoalThread | undefined }>,
+  requests: readonly GoalRequest[],
 ) {
   if (goal.status === "done" || goal.status === "dropped") return { kind: goal.status, count: 0 };
+  if (requests.length) return { kind: "on you" as const, count: requests.length };
+  if (goal.status === "needs_you") return { kind: "marked" as const, count: 0 };
   if (goal.status === "active") return { kind: "active" as const, count: 0 };
-  if (goal.status === "needs_you") return { kind: "on you" as const, count: 0 };
   const helpers = links.filter((link) => link.relation === "member").map((link) => link.shell);
-  if (needsUser(lead) || helpers.some(needsUser)) return { kind: "on you" as const, count: 0 };
-  if (links.some((link) => link.relation === "watches" && needsUser(link.shell))) {
-    return { kind: "blocked" as const, count: 0 };
-  }
-  const count = helpers.filter((thread) => threadRuntimeIsActive(thread?.runtime)).length;
-  if (count) return { kind: "working" as const, count };
+  const working = helpers.filter((thread) => threadRuntimeIsActive(thread?.runtime)).length;
+  if (working) return { kind: "working" as const, count: working };
   if (helpers.some((thread) => thread?.runtime?.status === "failed"))
     return { kind: "failed" as const, count: 0 };
   if (links.some((link) => link.shell === undefined)) return { kind: "unknown" as const, count: 0 };
@@ -131,9 +116,7 @@ export function goalLinkedThreads(projection: GroupProjection, initiative: Group
     .map((link) => link.thread);
 }
 
-export function initiativeGoals<
-  T extends GoalThread & Pick<EnvironmentThreadShell, "environmentId" | "id">,
->(
+export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
   projection: GroupProjection,
   initiative: Group,
   threads: readonly T[],
@@ -148,7 +131,7 @@ export function initiativeGoals<
   // A shell from an environment that is not live may be a stale cache, so status ignores it.
   const current = (ref: ScopedThreadRef | null) =>
     ref && liveEnvironments.has(ref.environmentId) ? lookup(ref) : undefined;
-  const lead = current(initiative.leadThread);
+  const index = goalRequestIndex(threads, liveEnvironments);
   const goals = projection.groups.filter(
     (goal) => goal.kind === "goal" && goal.parentId === initiative.id,
   );
@@ -166,16 +149,67 @@ export function initiativeGoals<
         .filter((link) => link.groupId === goal.id)
         .toSorted((a, b) => a.order - b.order)
         .map((link) => ({ link, relation: link.relation, shell: lookup(link.thread) }));
-      const status = goalStatus(
-        goal,
-        lead,
-        links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
+      const currentLinks = links.map(({ link, relation }) => ({
+        thread: link.thread,
+        relation,
+        shell: current(link.thread),
+      }));
+      // A tag on a finished goal is stale, so it no longer asks anything of the user.
+      const requests = goalFinished(goal.status) ? [] : (index.byGroup.get(goal.id) ?? []);
+      const unavailable = goalUnavailableLinks(
+        currentLinks.map(({ thread, shell }) => ({ thread, loaded: shell !== undefined })),
+        liveEnvironments,
+        index,
       );
-      return { goal, links, activityAt, status };
+      const status = goalStatus(goal, currentLinks, requests);
+      return { goal, links, activityAt, status, requests, unavailable };
     });
 }
 
+/**
+ * Open questions tagged with the initiative itself or any of its open goals, each Waiting row once.
+ * A question tagged only with the initiative stays here and never reaches a goal line.
+ */
+export function initiativeRequests(
+  projection: GroupProjection,
+  initiative: Group,
+  threads: ReadonlyArray<GoalRequestThread>,
+  liveEnvironments: ReadonlySet<EnvironmentId>,
+) {
+  const index = goalRequestIndex(threads, liveEnvironments);
+  const ids = [
+    initiative.id,
+    ...projection.groups
+      .filter(
+        (goal) =>
+          goal.kind === "goal" && goal.parentId === initiative.id && !goalFinished(goal.status),
+      )
+      .map((goal) => goal.id),
+  ];
+  return distinctRequests(ids.map((id) => index.byGroup.get(id) ?? []));
+}
+
 export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];
+
+/**
+ * The goals strip's summary of open goals. `onYou` counts distinct tagged questions, each Waiting
+ * row once however many goals it is tagged with; `incomplete` says a linked thread could not be
+ * read, so `onYou` may be short. Goals marked needs you with nothing tagged count apart as
+ * `marked`, and the other recorded statuses count as before.
+ */
+export function goalStripCounts(
+  rows: ReadonlyArray<Pick<InitiativeGoalRow, "goal" | "status" | "requests" | "unavailable">>,
+) {
+  const open = rows.filter((row) => !goalFinished(row.goal.status));
+  return {
+    onYou: distinctRequests(open.map((row) => row.requests)).length,
+    incomplete: open.some((row) => row.unavailable.length > 0),
+    marked: open.filter((row) => row.status.kind === "marked").length,
+    recorded: goalStatusCounts(
+      open.filter((row) => row.goal.status !== "needs_you").map((row) => row.goal),
+    ),
+  };
+}
 
 const initiativesByThreadCache = new WeakMap<
   GroupProjection,

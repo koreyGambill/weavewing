@@ -65,14 +65,20 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
 }));
 
 /**
- * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks. The
- * tool lists that thread: as `current` when it will be attached to it, else as a picked thread.
+ * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks, or on
+ * `row` when the caller names one. The tool lists that thread: as `current` when it will be
+ * attached to it, else as a picked thread. A named row the list does not show falls back to the
+ * thread's first question.
  */
-export function focusWaitingThread(thread: ScopedThreadRef, attachedTo: ScopedThreadRef | null) {
+export function focusWaitingThread(
+  thread: ScopedThreadRef,
+  attachedTo: ScopedThreadRef | null,
+  row?: { readonly tab: WaitingTab; readonly key: string },
+) {
   setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
   useWaitingToolStore.setState({
-    tab: "questions",
-    openKey: null,
+    tab: row?.tab ?? "questions",
+    openKey: row?.key ?? null,
     focusThreadKey: scopedThreadKey(thread),
   });
 }

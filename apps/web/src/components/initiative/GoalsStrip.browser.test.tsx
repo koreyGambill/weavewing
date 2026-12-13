@@ -15,6 +15,7 @@ import {
   type GroupProjection,
   type GroupTrackerLink,
   GroupTrackerLinkId,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
@@ -50,6 +51,7 @@ import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
+import { useWaitingToolStore } from "../questions/waitingToolState";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -116,6 +118,11 @@ const setup = Effect.fnUntraced(function* (
     secondLead?: boolean;
     /** Leaves the initiative without goals. */
     bare?: boolean;
+    /**
+     * Links the helper to First goal (recorded active) with a question and a task waiting, gives
+     * the lead its own question, and marks Other goal needs you with nothing linked waiting.
+     */
+    requests?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -126,11 +133,50 @@ const setup = Effect.fnUntraced(function* (
     initiativesEnabled: options.enabled ?? true,
     onboardingCompletedAt: timestamp,
   });
-  const lead = { ...threadWithHistory("lead", 1), title: "Lead thread" };
-  const helper = { ...threadWithHistory("helper", 1), title: "Helper thread" };
   const initiativeId = GroupId.make(randomUUID());
   const firstId = GroupId.make(randomUUID());
   const otherId = GroupId.make(randomUUID());
+  const tagged = (ref: string, title: string, tag?: GroupId): WaitingItemSummary => ({
+    kind: "question",
+    ref,
+    key: `key-${ref}`,
+    title,
+    state: "open",
+    since: timestamp,
+    ...(tag ? { targetGroupId: tag } : {}),
+  });
+  const waitingOn = (...items: WaitingItemSummary[]) => ({
+    shell: {
+      waiting: items,
+      waitingCounts: {
+        question: items.filter((item) => item.kind === "question").length,
+        task: items.filter((item) => item.kind === "task").length,
+      },
+    },
+  });
+  const lead = {
+    ...threadWithHistory("lead", 1),
+    title: "Lead thread",
+    ...(options.requests ? waitingOn(tagged("Q7", "Which release train?", initiativeId)) : {}),
+  };
+  const helper = {
+    ...threadWithHistory("helper", 1),
+    title: "Helper thread",
+    ...(options.requests
+      ? waitingOn(
+          tagged("Q1", "Which callback host?", firstId),
+          tagged("Q2", "An untagged question"),
+          {
+            kind: "task",
+            ref: "T1",
+            key: "key-T1",
+            title: "Revoke the old token",
+            state: "open",
+            since: timestamp,
+          },
+        )
+      : {}),
+  };
   const group = (id: GroupId, name: string): Group => ({
     id,
     name,
@@ -162,11 +208,12 @@ const setup = Effect.fnUntraced(function* (
         ...group(firstId, "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
-        ...(options.active ? { status: "active" as const } : {}),
+        ...(options.active || options.requests ? { status: "active" as const } : {}),
       },
       {
         ...group(otherId, "Other goal"),
         order: 1,
+        ...(options.requests ? { status: "needs_you" as const, statusChangedAt: timestamp } : {}),
         ...(options.confirmed
           ? {
               confirmed: {
@@ -190,6 +237,12 @@ const setup = Effect.fnUntraced(function* (
       }),
     ),
   };
+  if (options.requests)
+    initial.memberships.push({
+      ...initial.memberships[1]!,
+      id: GroupMembershipId.make(randomUUID()),
+      groupId: firstId,
+    });
   if (options.wider) {
     const relatedId = GroupId.make(randomUUID());
     initial.groups.push({
@@ -730,34 +783,9 @@ it.effect(
     }),
 );
 
-function waitOnQuestions(fixture: { helper: { id: ThreadId } }): Disposable {
-  const question = (threadId: ThreadId, title: string) => ({
-    key: `${threadId}:q`,
-    tab: "questions" as const,
-    thread: { environmentId: ENVIRONMENT_ID, threadId },
-    threadKey: `${ENVIRONMENT_ID}:${threadId}`,
-    threadTitle: `Thread ${threadId}`,
-    projectId: PROJECT_ID,
-    ref: "Q1",
-    itemKey: "q",
-    title,
-    since: null,
-    blocksThread: true,
-  });
-  appAtomRegistry.set(waitingRows.atom, {
-    ...NO_WAITING_ROWS,
-    questions: [
-      question(fixture.helper.id, "Ship the narrow layout?"),
-      question(ThreadId.make("stranger"), "A question from elsewhere"),
-    ],
-  });
-  return { [Symbol.dispose]: () => appAtomRegistry.set(waitingRows.atom, NO_WAITING_ROWS) };
-}
-
 it.effect("shows threads, the lead, questions waiting on you and related initiatives", () =>
   Effect.gen(function* () {
-    using fixture = yield* setup({ wider: true });
-    using _questions = waitOnQuestions(fixture);
+    using fixture = yield* setup({ wider: true, requests: true });
     yield* Effect.promise(async () => {
       await using app = await openApp(fixture.pageUrl);
       const threads = page.getByRole("region", { name: "Threads" });
@@ -776,12 +804,13 @@ it.effect("shows threads, the lead, questions waiting on you and related initiat
       await expect.element(related.getByText("shares 1 thread")).toBeVisible();
 
       const needsYou = page.getByRole("region", { name: "Needs you" });
-      await expect.element(needsYou.getByText("Ship the narrow layout?")).toBeVisible();
-      await expect.element(needsYou.getByText("A question from elsewhere")).not.toBeInTheDocument();
+      await expect.element(needsYou.getByText("Q1 Which callback host?")).toBeVisible();
+      await expect.element(needsYou.getByText("Q7 Which release train?")).toBeVisible();
+      await expect.element(needsYou.getByText(/An untagged question/)).not.toBeInTheDocument();
       using _closePanel = {
         [Symbol.dispose]: () => useToolSidebarStore.getState().dispatch({ type: "close" }),
       };
-      await needsYou.getByRole("button", { name: /Ship the narrow layout\?/ }).click();
+      await needsYou.getByRole("button", { name: /Which callback host\?/ }).click();
       await expect
         .poll(() => app.appRouter.state.location.pathname)
         .toBe(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
@@ -793,13 +822,12 @@ it.effect(
   "lays the initiative out in two columns when wide and one reading column when narrow",
   () =>
     Effect.gen(function* () {
-      using fixture = yield* setup({ wider: true });
-      using _questions = waitOnQuestions(fixture);
+      using fixture = yield* setup({ wider: true, requests: true });
       yield* Effect.promise(async () => {
         await using _app = await openApp(fixture.pageUrl);
         await expect
           .element(
-            page.getByRole("region", { name: "Needs you" }).getByText("Ship the narrow layout?"),
+            page.getByRole("region", { name: "Needs you" }).getByText("Q1 Which callback host?"),
           )
           .toBeVisible();
         const box = (name: string) =>
@@ -925,4 +953,80 @@ it.effect(
         });
       });
     }),
+);
+
+it.effect("names each goal's tagged questions and opens that exact Waiting row", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    const row = (ref: string, title: string) => ({
+      key: `${ENVIRONMENT_ID}:${fixture.helper.id}:questions:key-${ref}`,
+      tab: "questions" as const,
+      thread: { environmentId: ENVIRONMENT_ID, threadId: fixture.helper.id },
+      threadKey: `${ENVIRONMENT_ID}:${fixture.helper.id}`,
+      threadTitle: "Helper thread",
+      projectId: PROJECT_ID,
+      ref,
+      itemKey: `key-${ref}`,
+      title,
+      since: null,
+      blocksThread: true,
+    });
+    appAtomRegistry.set(waitingRows.atom, {
+      ...NO_WAITING_ROWS,
+      questions: [row("Q2", "An untagged question"), row("Q1", "Which callback host?")],
+    });
+    using _rows = {
+      [Symbol.dispose]: () => appAtomRegistry.set(waitingRows.atom, NO_WAITING_ROWS),
+    };
+    using _closePanel = {
+      [Symbol.dispose]: () => useToolSidebarStore.getState().dispatch({ type: "close" }),
+    };
+    yield* Effect.promise(async () => {
+      await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      const summary = strip.getByRole("button", { name: /^Goals/ });
+      await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
+      await expect.element(summary.getByText("1 marked", { exact: true })).toBeVisible();
+      await summary.click();
+
+      const first = goalLine("First goal");
+      await expect
+        .element(first.getByText("Q1 Which callback host?", { exact: true }))
+        .toBeVisible();
+      expect(first.element().textContent).not.toContain("more");
+      const other = goalLine("Other goal");
+      await expect
+        .element(other.getByText("Marked needs you · no question tagged", { exact: true }))
+        .toBeVisible();
+      expect(other.element().querySelector('[data-slot="badge"]')).toBeNull();
+      await expect.element(strip.getByText(/Which release train/)).not.toBeInTheDocument();
+      await expect.element(strip.getByText(/An untagged question/)).not.toBeInTheDocument();
+      await expect.element(strip.getByText(/Revoke the old token/)).not.toBeInTheDocument();
+
+      await other.click();
+      await expect.element(strip.getByText(/No question is tagged with this goal/)).toBeVisible();
+      await strip.getByRole("button", { name: "Clear mark" }).click();
+      expect(fixture.commands).toContainEqual({
+        type: "group.set-status",
+        groupId: expect.anything(),
+        status: null,
+      });
+
+      await first.click();
+      const waiting = strip.getByRole("list", { name: "Waiting on you" });
+      await waiting.getByRole("button", { name: /Q1 Which callback host\?/ }).click();
+      await expect
+        .poll(() => app.appRouter.state.location.pathname)
+        .toBe(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
+      const key = `${ENVIRONMENT_ID}:${fixture.helper.id}:questions:key-Q1`;
+      expect(useWaitingToolStore.getState()).toMatchObject({ tab: "questions", openKey: key });
+      await expect
+        .poll(() =>
+          [...document.querySelectorAll('[data-waiting-row][aria-expanded="true"]')].map((row) =>
+            row.getAttribute("data-waiting-row"),
+          ),
+        )
+        .toEqual([key]);
+    });
+  }),
 );

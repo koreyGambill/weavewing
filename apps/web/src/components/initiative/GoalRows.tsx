@@ -30,6 +30,7 @@ import {
   type goalStatus,
   type InitiativeGoalRow,
 } from "./goals";
+import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { useGoalMutation } from "./state";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
@@ -146,7 +147,8 @@ export function GoalEditor({
 
 const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> = {
   "on you": "bg-warning",
-  blocked: "bg-warning",
+  // Hollow: marked, but nothing linked waits.
+  marked: "border border-warning",
   failed: "bg-error",
   working: "bg-info",
   active: "bg-info",
@@ -175,9 +177,16 @@ export function GoalStatusBadge({
 }
 
 function derivedStatusLabel(status: ReturnType<typeof goalStatus>) {
-  return status.kind === "working"
-    ? `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`
-    : status.kind;
+  switch (status.kind) {
+    case "working":
+      return `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`;
+    case "on you":
+      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
+    case "marked":
+      return "marked needs you, no question tagged";
+    default:
+      return status.kind;
+  }
 }
 
 export function GoalRow({
@@ -198,7 +207,7 @@ export function GoalRow({
   /** Renders one line that opens the goal's details in place. */
   line?: { expanded: boolean; onToggle: () => void };
 }) {
-  const { goal, links, activityAt, status } = row;
+  const { goal, links, activityAt, status, requests, unavailable } = row;
   const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
@@ -285,6 +294,16 @@ export function GoalRow({
     </Menu>
   );
   const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
+  const requestList = (
+    <GoalRequestList
+      {...{ goal, status, requests, unavailable, links }}
+      onClearMark={
+        mutation.allowed && !mutation.pending
+          ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
+          : undefined
+      }
+    />
+  );
   const details = (
     <>
       {(updatedAt || confirmed || stale) && (
@@ -437,16 +456,21 @@ export function GoalRow({
             />
             <TooltipPopup>{`Threads: ${derivedStatusLabel(status)}`}</TooltipPopup>
           </Tooltip>
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate font-medium",
-              closed ? "text-muted-foreground" : "text-foreground/85",
-            )}
-          >
-            {goal.name}
-            <span className="sr-only">{`, threads ${derivedStatusLabel(status)}`}</span>
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span
+              className={cn(
+                "min-w-0 max-w-[60%] shrink-0 truncate font-medium",
+                closed ? "text-muted-foreground" : "text-foreground/85",
+              )}
+            >
+              {goal.name}
+              <span className="sr-only">{`, threads ${derivedStatusLabel(status)}`}</span>
+            </span>
+            <GoalRequestSummary {...{ status, requests, unavailable, links }} />
           </span>
-          {statusLabel && <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>}
+          {statusLabel && recordedStatus !== "needs_you" && (
+            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+          )}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -473,6 +497,7 @@ export function GoalRow({
         </button>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
+            {requestList}
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1 text-xs text-muted-foreground">
                 {notes || <p>No notes yet.</p>}
@@ -492,9 +517,7 @@ export function GoalRow({
         <div className="flex items-center gap-1">
           <span
             className={
-              status.kind === "on you" || status.kind === "blocked"
-                ? "text-warning-foreground"
-                : "text-muted-foreground"
+              status.kind === "on you" ? "text-warning-foreground" : "text-muted-foreground"
             }
           >
             {derivedStatusLabel(status)}
@@ -502,6 +525,7 @@ export function GoalRow({
           {menu}
         </div>
       </div>
+      {requestList}
       {notes}
       {details}
     </article>

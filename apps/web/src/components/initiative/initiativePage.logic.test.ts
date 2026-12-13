@@ -9,11 +9,9 @@ import {
   type GroupMembership,
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import type { WaitingToolRow } from "../questions/waitingTool.logic";
 import {
   closeOffer,
   initiativeProjects,
-  initiativeQuestions,
   initiativeThreadRows,
   relatedInitiatives,
   type InitiativeThreadShell,
@@ -88,31 +86,6 @@ describe("initiative threads", () => {
       shell("lead", 1),
     ]);
     expect(rows).toEqual({ active: [], settled: [] });
-  });
-});
-
-describe("initiative questions", () => {
-  const question = (threadId: string): WaitingToolRow => ({
-    key: threadId,
-    tab: "questions",
-    thread: { environmentId, threadId: ThreadId.make(threadId) },
-    threadKey: `${environmentId}:${threadId}`,
-    threadTitle: threadId,
-    projectId: home,
-    ref: "Q1",
-    itemKey: "q",
-    title: `Question from ${threadId}`,
-    since: null,
-    blocksThread: false,
-  });
-
-  it("keeps only questions from the initiative's threads and its lead", () => {
-    const rows = initiativeQuestions(
-      [question("helper"), question("stranger"), question("lead")],
-      { memberships: [member(initiativeId, "helper")] },
-      initiative,
-    );
-    expect(rows.map((row) => row.thread.threadId)).toEqual(["helper", "lead"]);
   });
 });
 
