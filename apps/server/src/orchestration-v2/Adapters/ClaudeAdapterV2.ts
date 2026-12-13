@@ -13625,24 +13625,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   onCompactedSessionStart: (hookInput, _toolUseId, { signal }) =>
                     runPromise(
                       hookInput.hook_event_name === "SessionStart" && hookInput.source === "compact"
-                        ? threadRecord.preview(turnInput.threadId).pipe(
-                            Effect.map(({ text }) =>
-                              text === ""
-                                ? {}
-                                : {
-                                    hookSpecificOutput: {
-                                      hookEventName: "SessionStart" as const,
-                                      additionalContext: text,
+                        ? threadRecord
+                            .compactionRestore(turnInput.threadId, {
+                              check:
+                                mcpOverrides.mcpServers?.["weave"] !== undefined &&
+                                !isDelegatedAppThread(turnInput.appThread),
+                            })
+                            .pipe(
+                              Effect.map((text) =>
+                                text === ""
+                                  ? {}
+                                  : {
+                                      hookSpecificOutput: {
+                                        hookEventName: "SessionStart" as const,
+                                        additionalContext: text,
+                                      },
                                     },
-                                  },
-                            ),
-                            Effect.catch((cause) =>
-                              Effect.logWarning(
-                                "Could not restore the Claude thread record",
-                                cause,
-                              ).pipe(Effect.as({})),
-                            ),
-                          )
+                              ),
+                              Effect.catch((cause) =>
+                                Effect.logWarning(
+                                  "Could not restore the Claude thread record",
+                                  cause,
+                                ).pipe(Effect.as({})),
+                              ),
+                            )
                         : Effect.succeed({}),
                       { signal },
                     ),

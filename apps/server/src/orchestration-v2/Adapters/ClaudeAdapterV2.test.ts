@@ -12438,25 +12438,104 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect.each([false, true])(
+    "asks for missing standing instructions after compaction only in a top-level thread (delegated: %s)",
+    (delegated) =>
+      Effect.gen(function* () {
+        const checks: Array<boolean> = [];
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provide(
+            Layer.mock(ThreadRecord)({
+              compactionRestore: (_threadId, { check }) => {
+                checks.push(check);
+                return Effect.succeed("Restored record.");
+              },
+            }),
+          ),
+        );
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("record-env"),
+          threadId: harness.threadId,
+          providerSessionId: "record-session",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-token",
+          browserToolsAvailable: false,
+        });
+        const turn = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("record-attempt"),
+          text: "Perform the work.",
+          attachments: [],
+        });
+        const parentThreadId = ThreadId.make("record-parent");
+        yield* harness.runtime.startTurn(
+          delegated
+            ? {
+                ...turn,
+                appThread: {
+                  ...turn.appThread,
+                  lineage: {
+                    parentThreadId,
+                    relationshipToParent: "subagent",
+                    rootThreadId: parentThreadId,
+                  },
+                },
+              }
+            : turn,
+        );
+        const hook = harness
+          .getOpenedOptions()
+          ?.hooks?.SessionStart?.find((entry) => entry.matcher === "compact")?.hooks[0];
+        if (!hook) return yield* Effect.die("Expected the compaction hook");
+        const output = yield* Effect.promise(() =>
+          hook(
+            {
+              hook_event_name: "SessionStart",
+              source: "compact",
+              session_id: WAKE_NATIVE_SESSION,
+              transcript_path: "/transcript.jsonl",
+              cwd: "/workspace",
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepEqual(output, {
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: "Restored record.",
+          },
+        });
+        assert.deepEqual(checks, [!delegated]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
       Effect.gen(function* () {
         const recordText = yield* Ref.make("A standing instruction.");
+        const checks: Array<boolean> = [];
         const harness = yield* makeWakeHarness.pipe(
           Effect.provide(
             Layer.mock(ThreadRecord)({
-              preview: () =>
-                Ref.get(recordText).pipe(
-                  Effect.map((text) => ({
-                    text,
-                    header: "",
-                    estimatedTokens: 8,
-                    headerTokens: 0,
-                    entries: [],
-                    budget: { maxTokens: 2_000, estimatedTokens: 8 },
-                  })),
-                ),
+              compactionRestore: (_threadId, { check }) => {
+                checks.push(check);
+                return Ref.get(recordText);
+              },
             }),
           ),
         );
@@ -12506,6 +12585,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           });
           yield* Ref.set(recordText, "");
           assert.deepEqual(yield* invoke("compact"), {});
+          // Without Weave's MCP server the agent could not propose, so it gets no check.
+          assert.deepEqual(checks, [false, false]);
         }
         yield* Queue.offer(
           harness.sdkMessages,

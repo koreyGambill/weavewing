@@ -3,6 +3,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
+  THREAD_RECORD_MAX_PROPOSALS,
   ThreadRecordEntry,
   type ThreadRecordDraft,
 } from "@weave/contracts";
@@ -95,6 +96,58 @@ it.effect("delimits record data without changing the stored wording", () =>
     expect(preview.estimatedTokens).toBe(
       preview.headerTokens + preview.entries.reduce((sum, item) => sum + item.estimatedTokens, 0),
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "asks after compaction for missing instructions only when the thread can propose them",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("record-compaction-check");
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* createThread(threadId);
+
+      const empty = yield* record.compactionRestore(threadId, { check: true });
+      expect(empty).toMatch(/^<weave_record_check>\n[\s\S]+\n<\/weave_record_check>$/);
+      expect(empty).toContain("thread_record_add");
+      expect(empty).not.toContain("unconfirmed proposals");
+      expect(yield* record.compactionRestore(threadId, { check: false })).toBe("");
+
+      yield* record.add({ threadId, entry: draft }, "user");
+      const proposed = yield* record.add(
+        { threadId, entry: { ...draft, label: "Pending wording" } },
+        "agent",
+      );
+      const { text: confirmed } = yield* record.preview(threadId);
+      const restored = yield* record.compactionRestore(threadId, { check: true });
+      expect(restored.startsWith(`${confirmed}\n\n<weave_record_check>`)).toBe(true);
+      expect(restored).not.toContain(proposed.label);
+      expect(yield* record.compactionRestore(threadId, { check: false })).toBe(confirmed);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("tells the agent after compaction not to propose into a full proposal queue", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-compaction-full-queue");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    for (let index = 0; index < THREAD_RECORD_MAX_PROPOSALS; index++) {
+      yield* record.add({ threadId, entry: { ...draft, label: `Proposal ${index}` } }, "agent");
+    }
+    const restored = yield* record.compactionRestore(threadId, { check: true });
+    expect(restored).toContain(
+      `holds ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, its limit, so propose nothing and retire none`,
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("fails the compaction restore for a deleted thread", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const error = yield* record
+      .compactionRestore(ThreadId.make("record-compaction-missing"), { check: true })
+      .pipe(Effect.flip);
+    expect(error.code).toBe("not_found");
   }).pipe(Effect.provide(layer)),
 );
 

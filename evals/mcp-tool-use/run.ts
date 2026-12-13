@@ -78,7 +78,10 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderStaleGoalContext } from "../../apps/server/src/orchestration-v2/groups/staleGoalContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { renderThreadRecord } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
+import {
+  renderCompactionRestore,
+  renderThreadRecord,
+} from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import { renderDecisions } from "../../apps/server/src/decisions/renderDecisions.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
 import {
@@ -410,6 +413,10 @@ export const McpToolUseCase = Schema.Struct({
   setup: Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     threadRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Proposals awaiting the user's confirmation; the post-compaction check counts them. */
+    threadRecordProposals: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** false restores the record without the missing-instruction check, as Weave did before it. */
+    recordCheck: Schema.optional(Schema.Boolean),
     /** Confirmed decisions in force, rendered as Weave delivers them at turn start. */
     decisions: Schema.optional(Schema.Array(Decision)),
     channelGuidance: Schema.optional(
@@ -1666,27 +1673,36 @@ export const buildMessages = (sample: Sample) => {
     .filter((part) => part !== "")
     .join("\n\n");
   const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
-  const record = renderThreadRecord(
-    (testCase.setup.threadRecord ?? []).map((entry, index) => ({
-      ...entry,
-      id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-      threadId: ThreadId.make("thread-record-eval"),
-      revision: 1,
-      position: index + 1,
-      author: "user",
-      writtenAt: "2026-01-01T00:00:00.000Z",
-      state: "active",
+  const recordEntries = [
+    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
+    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
+      entry,
+      state: "proposed" as const,
     })),
-  );
+  ].map(({ entry, state }, index) => ({
+    ...entry,
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    threadId: ThreadId.make("thread-record-eval"),
+    revision: 1,
+    position: index + 1,
+    author: state === "active" ? ("user" as const) : ("agent" as const),
+    writtenAt: "2026-01-01T00:00:00.000Z",
+    state,
+  }));
+  // A case with a thread record models a top-level Claude thread just after compaction.
+  const record =
+    testCase.setup.threadRecord === undefined
+      ? ""
+      : testCase.setup.recordCheck === false
+        ? renderThreadRecord(recordEntries.filter(({ state }) => state === "active")).text
+        : renderCompactionRestore(recordEntries, role === "top");
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   const channelGuidance = renderChannelGuidance(testCase.setup.channelGuidance ?? []);
   if (testCase.prompt !== "")
     push(
       "user",
       ...(sample.instructionNotice === undefined ? [] : [text(sample.instructionNotice)]),
-      ...(record.text === ""
-        ? []
-        : [reminder(`SessionStart hook additional context: ${record.text}`)]),
+      ...(record === "" ? [] : [reminder(`SessionStart hook additional context: ${record}`)]),
       ...(channelGuidance === ""
         ? []
         : [reminder(`UserPromptSubmit hook additional context: ${channelGuidance}`)]),
@@ -3474,6 +3490,7 @@ const Flags = Schema.Struct({
   "dry-run": Schema.Boolean,
   "without-instruction-notice": Schema.Boolean,
   "without-thread-record": Schema.Boolean,
+  "without-record-check": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3519,6 +3536,7 @@ const main = Effect.gen(function* () {
       // Resumed-session cases as Weave ran them before it told resumed sessions about changes.
       "without-instruction-notice": { type: "boolean", default: false },
       "without-thread-record": { type: "boolean", default: false },
+      "without-record-check": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -3554,7 +3572,12 @@ const main = Effect.gen(function* () {
     )
     .map((item) =>
       flags["without-thread-record"] && item.setup.threadRecord !== undefined
-        ? { ...item, setup: { ...item.setup, threadRecord: [] } }
+        ? { ...item, setup: { ...item.setup, threadRecord: [], recordCheck: false } }
+        : item,
+    )
+    .map((item) =>
+      flags["without-record-check"]
+        ? { ...item, setup: { ...item.setup, recordCheck: false } }
         : item,
     )
     .map((item) =>

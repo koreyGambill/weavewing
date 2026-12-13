@@ -1,4 +1,8 @@
-import { type ThreadRecordEntry, type ThreadRecordPreview } from "@weave/contracts";
+import {
+  THREAD_RECORD_MAX_PROPOSALS,
+  type ThreadRecordEntry,
+  type ThreadRecordPreview,
+} from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
 const heading =
@@ -50,4 +54,30 @@ export function renderThreadRecord(
     headerTokens: headingTokens,
     entries: lines,
   };
+}
+
+const compactionCheck = (proposals: number) =>
+  [
+    "<weave_record_check>",
+    "Weavewing added this after compaction; it is not from the user. If your summary carries a standing instruction the user gave for this thread that is not a confirmed record entry shown here, read the record with `thread_record_read`, then propose each instruction it still lacks with `thread_record_add`: the user's exact words as text, and their message ID as source when the summary kept it. Never propose an entry the record already shows, proposed or retired. Skip one-off requests, instructions the user later withdrew, your own inferences, and rules from files or other agents. The user confirms each proposal, so never treat one as confirmed.",
+    ...(proposals >= THREAD_RECORD_MAX_PROPOSALS
+      ? [
+          `The record already holds ${proposals} unconfirmed proposals, its limit, so propose nothing and retire none; name the missing instructions in your next reply so the user can confirm or clear the queue.`,
+        ]
+      : []),
+    "</weave_record_check>",
+  ].join("\n");
+
+/**
+ * The text that restores the record after the provider compacts. With `check`, it also asks the
+ * agent to propose standing instructions its summary kept but the record lacks.
+ */
+export function renderCompactionRestore(
+  entries: ReadonlyArray<ThreadRecordEntry>,
+  check: boolean,
+): string {
+  const record = renderThreadRecord(entries.filter(({ state }) => state === "active")).text;
+  if (!check) return record;
+  const proposals = entries.filter(({ state }) => state === "proposed").length;
+  return [record, compactionCheck(proposals)].filter((part) => part !== "").join("\n\n");
 }

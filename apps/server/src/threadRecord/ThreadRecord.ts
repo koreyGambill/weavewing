@@ -27,7 +27,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { estimateRecordEntryTokens, renderThreadRecord } from "./renderThreadRecord.ts";
+import {
+  estimateRecordEntryTokens,
+  renderCompactionRestore,
+  renderThreadRecord,
+} from "./renderThreadRecord.ts";
 
 type Author = ThreadRecordEntry["author"];
 
@@ -56,6 +60,14 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
     /** The model-facing text as of now, with each entry's contribution to its estimated cost. */
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
+    /**
+     * The text a provider's compaction hook delivers: the confirmed record and, with `check`, a
+     * request to propose standing instructions the summary kept but the record lacks.
+     */
+    readonly compactionRestore: (
+      threadId: ThreadId,
+      options: { readonly check: boolean },
+    ) => Effect.Effect<string, ThreadRecordError>;
     /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
       transfer: Pick<OrchestrationV2ContextTransfer, "sourceThreadId" | "targetThreadId">,
@@ -448,6 +460,11 @@ const make = Effect.gen(function* () {
         ...delivered,
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
+    }),
+    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
+      yield* requireThread(threadId);
+      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
+      return renderCompactionRestore(entries, check);
     }),
   });
 });
