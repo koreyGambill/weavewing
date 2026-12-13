@@ -2972,6 +2972,10 @@ it.effect("migrates a legacy file once and persists mark annotations outside the
       JSON.stringify({ formatVersion: 2, workspace: { ...fixture, threadId } }),
     );
     const original = yield* h.fs.readFileString(file);
+    const preview = yield* h.service.previewTrackedMessages(threadId, [trackedMessage("legacy")]);
+    expect(preview.asks).toMatchObject([{ id: "A1", state: "owed" }]);
+    expect(yield* h.fs.readFileString(file)).toBe(original);
+    expect(yield* h.fs.exists(`${file}.format2.bak`)).toBe(false);
     const first = yield* h.service.get({ threadId });
     expect(first.revision).toBe(fixture.revision);
     expect(first.questions).toEqual([]);

@@ -796,7 +796,10 @@ const make = Effect.gen(function* () {
     yield* requireThread(threadId);
     return yield* deliverAnswers(yield* load(threadId), scan);
   });
-  const load = Effect.fn("ThreadWorkspace.load")(function* (threadId: ThreadId) {
+  const load = Effect.fn("ThreadWorkspace.load")(function* (
+    threadId: ThreadId,
+    mode: "write_repairs" | "read_only" = "write_repairs",
+  ) {
     const contents = yield* fs.readFileString(filePath(threadId)).pipe(
       Effect.catchIf(
         (e) => e.reason._tag === "NotFound",
@@ -826,13 +829,17 @@ const make = Effect.gen(function* () {
             original?._tag === "Success" ? original.success.workspace : undefined,
           ),
         }));
-        if (items.some((item, index) => item.details !== workspace.items[index]!.details))
-          workspace = yield* write({ ...workspace, items });
+        if (items.some((item, index) => item.details !== workspace.items[index]!.details)) {
+          const repaired = { ...workspace, items };
+          workspace = mode === "read_only" ? repaired : yield* write(repaired);
+        }
       }
       return yield* submittedAnswers(workspace);
     }
     const old = yield* decodeOld(contents).pipe(Effect.mapError(storage));
     if (old.workspace.threadId !== threadId) return yield* storage("Thread identity mismatch.");
+    const workspace = migrateWorkspace(old.workspace, DateTime.formatIso(yield* DateTime.now));
+    if (mode === "read_only") return yield* submittedAnswers(workspace);
     yield* fs
       .writeFileString(`${filePath(threadId)}.format2.bak`, contents, { flag: "wx", mode: 0o600 })
       .pipe(
@@ -842,7 +849,6 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(storage),
       );
-    const workspace = migrateWorkspace(old.workspace, DateTime.formatIso(yield* DateTime.now));
     yield* migrateAnnotations(threadId, contents).pipe(
       Effect.provide(services),
       Effect.mapError(storage),
@@ -1225,6 +1231,7 @@ const make = Effect.gen(function* () {
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
     delivered: boolean,
     editing: boolean,
+    mode: "write_repairs" | "read_only" = "write_repairs",
   ) {
     const userMessages = messages.filter(
       (message) =>
@@ -1240,7 +1247,7 @@ const make = Effect.gen(function* () {
     const delegated =
       userMessages.some((message) => message.context?.trackedAsk !== undefined) &&
       isDelegatedAppThread(yield* requireThread(threadId));
-    const current = yield* load(threadId);
+    const current = yield* load(threadId, mode);
     const next = { ...current };
     let changed = false;
     for (const message of userMessages) {
@@ -1423,9 +1430,9 @@ const make = Effect.gen(function* () {
       threadId,
       messages,
     ) {
-      const plan = yield* planTrackedMessages(threadId, messages, true, false);
+      const plan = yield* planTrackedMessages(threadId, messages, true, false, "read_only");
       return {
-        workspaceRevision: (plan?.current ?? (yield* load(threadId))).revision,
+        workspaceRevision: (plan?.current ?? (yield* load(threadId, "read_only"))).revision,
         asks: plan?.asks ?? [],
       };
     }, lock.withPermit),
