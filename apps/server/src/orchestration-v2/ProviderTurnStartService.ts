@@ -296,42 +296,56 @@ const withPlannedEvents = (
   projection: TurnStartProjection,
   events: ReadonlyArray<OrchestrationV2DomainEvent>,
   runId: RunId,
-): TurnStartProjection =>
-  events.reduce<TurnStartProjection>((next, event) => {
+): TurnStartProjection => {
+  const next: { -readonly [Key in keyof TurnStartProjection]: TurnStartProjection[Key] } = {
+    ...projection,
+  };
+  for (const event of events) {
     switch (event.type) {
       case "run.created":
       case "run.updated":
-        return { ...next, runs: upsertById(next.runs, event.payload) };
+        next.runs = upsertById(next.runs, event.payload);
+        break;
       case "run-attempt.created":
       case "run-attempt.updated":
-        return { ...next, attempts: upsertById(next.attempts, event.payload) };
+        next.attempts = upsertById(next.attempts, event.payload);
+        break;
       case "node.updated":
-        return { ...next, nodes: upsertById(next.nodes, event.payload) };
+        next.nodes = upsertById(next.nodes, event.payload);
+        break;
       case "message.updated":
-        return { ...next, messages: upsertById(next.messages, event.payload) };
+        next.messages = upsertById(next.messages, event.payload);
+        break;
       case "provider-thread.updated":
-        return { ...next, providerThreads: upsertById(next.providerThreads, event.payload) };
+        next.providerThreads = upsertById(next.providerThreads, event.payload);
+        break;
       case "context-handoff.updated":
-        return { ...next, contextHandoffs: upsertById(next.contextHandoffs, event.payload) };
+        next.contextHandoffs = upsertById(next.contextHandoffs, event.payload);
+        break;
       case "context-transfer.created":
       case "context-transfer.updated":
-        return { ...next, contextTransfers: upsertById(next.contextTransfers, event.payload) };
+        next.contextTransfers = upsertById(next.contextTransfers, event.payload);
+        break;
       case "checkpoint-scope.created":
-        return { ...next, checkpointScopes: upsertById(next.checkpointScopes, event.payload) };
+        next.checkpointScopes = upsertById(next.checkpointScopes, event.payload);
+        break;
       case "turn-item.updated":
-        return event.payload.runId === runId
-          ? { ...next, turnItems: upsertById(next.turnItems, event.payload) }
-          : next;
-      default:
-        return "payload" in event &&
-          event.type.startsWith("thread.") &&
-          event.type !== "thread.pull-request-link-updated" &&
-          event.type !== "thread.visit-recorded" &&
-          event.threadId === next.thread.id
-          ? { ...next, thread: event.payload as TurnStartProjection["thread"] }
-          : next;
+        if (event.payload.runId === runId) {
+          next.turnItems = upsertById(next.turnItems, event.payload);
+        }
+        break;
+      case "thread.created":
+      case "thread.metadata-updated":
+      case "thread.runtime-mode-updated":
+      case "thread.interaction-mode-updated":
+      case "thread.model-selection-updated":
+      case "thread.provider-switched":
+        if (event.threadId === next.thread.id) next.thread = event.payload;
+        break;
     }
-  }, projection);
+  }
+  return next;
+};
 
 interface SwitchPromptInput {
   readonly projection: Effect.Success<
@@ -903,14 +917,12 @@ export const layer: Layer.Layer<
         attempt,
         providerThread,
         message,
-        messagesById,
         manualResume,
         resumeSource,
         inputMessages,
         checkpointScope,
         rewind,
         archivedRunIds,
-        isPendingForRun,
         handoffs,
         sideChatHandoff,
         rewindSummaryFor,
@@ -1337,14 +1349,12 @@ export const layer: Layer.Layer<
         attempt,
         providerThread,
         message,
-        messagesById,
         manualResume,
         resumeSource,
         inputMessages,
         checkpointScope,
         rewind,
         archivedRunIds,
-        isPendingForRun,
         handoffs,
         sideChatHandoff,
         rewindSummaryFor,
