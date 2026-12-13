@@ -4315,19 +4315,34 @@ const make = Effect.gen(function* () {
             case "clear_lead":
               commands.push({ type: "group.set-lead", groupId, threadId: null });
               break;
-            case "create_goal":
+            case "create_goal": {
+              if (input.parentGoalId !== undefined) {
+                const { groups } = yield* service
+                  .list()
+                  .pipe(Effect.mapError(threadManagementFailure));
+                const byId = new Map(groups.map((group) => [group.id, group]));
+                let ancestor = byId.get(input.parentGoalId);
+                while (ancestor !== undefined && ancestor.kind === "goal")
+                  ancestor = ancestor.parentId === null ? undefined : byId.get(ancestor.parentId);
+                if (byId.get(input.parentGoalId)?.kind !== "goal" || ancestor?.id !== input.initiativeId)
+                  return yield* failure(
+                    "invalid_request",
+                    "parentGoalId must be a goal in the initiative named by initiativeId.",
+                  );
+              }
               commands.push({
                 type: "group.create",
                 groupId,
                 name: input.name,
                 kind: "goal",
-                parentId: input.initiativeId,
+                parentId: input.parentGoalId ?? input.initiativeId,
               });
               if (input.notes !== undefined)
                 commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               if (input.trackerLink !== undefined)
                 commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
               break;
+            }
             case "create_initiative": {
               const memberIds = new Set([
                 ...(input.leadThreadId === undefined ? [] : [input.leadThreadId]),
