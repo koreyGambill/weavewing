@@ -1,10 +1,11 @@
-import type {
-  OrchestrationV2ContextCarry,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ContextHandoffSource,
-  OrchestrationV2HandoffCarry,
-  OrchestrationV2HistoricalMessage,
-  OrchestrationV2ProviderThread,
+import {
+  TurnItemId,
+  type OrchestrationV2ContextCarry,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextHandoffSource,
+  type OrchestrationV2HandoffCarry,
+  type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2ProviderThread,
 } from "@weave/contracts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@weave/provider-core/server/failure";
@@ -25,14 +26,18 @@ import {
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
 
+const encodeInlineHandoff = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Tuple([Schema.Array(TurnItemId), Schema.String])),
+);
+
 export const fingerprintInlineHandoff = Effect.fn("orchestrationV2.fingerprintInlineHandoff")(
   function* (
     itemIds: ReadonlyArray<OrchestrationV2HistoricalMessage["itemId"]>,
     renderedContext: string,
   ) {
-    const bytes = new TextEncoder().encode(JSON.stringify([itemIds, renderedContext]));
+    const encoded = yield* encodeInlineHandoff([itemIds, renderedContext]);
     const digest = yield* Digest.Digest;
-    return Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+    return Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(encoded)));
   },
 );
 

@@ -883,15 +883,16 @@ describe("handoff delivery", () => {
           budget: 16_000,
           alreadyDeliveredItemIds: new Set<string>(),
           readSources,
-          authorize: Effect.fnUntraced(function* (proposal, renderedInlineContext) {
-            assert.isDefined(renderedInlineContext);
-            const fingerprint = yield* fingerprintInlineHandoff(
-              proposal.carriedItemIds,
-              renderedInlineContext!,
-            );
-            if (approvedDigest === undefined) approvedDigest = fingerprint;
-            else if (approvedDigest !== fingerprint) return yield* Effect.fail("changed history");
-          }),
+          authorize: (proposal, renderedInlineContext) =>
+            Effect.gen(function* () {
+              assert.isDefined(renderedInlineContext);
+              const fingerprint = yield* fingerprintInlineHandoff(
+                proposal.carriedItemIds,
+                renderedInlineContext!,
+              );
+              if (approvedDigest === undefined) approvedDigest = fingerprint;
+              else if (approvedDigest !== fingerprint) return yield* Effect.fail("changed history");
+            }).pipe(Effect.provide(NodeCrypto.layer)),
           persist: () =>
             Effect.sync(() => {
               writes++;
