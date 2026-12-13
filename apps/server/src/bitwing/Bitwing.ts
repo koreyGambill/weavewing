@@ -19,7 +19,7 @@ import * as ProcessRunner from "../processRunner.ts";
 export class BitwingExecutable extends Context.Service<
   BitwingExecutable,
   { readonly bitwingExecutable: Effect.Effect<string | null> }
->()("weave/bitwing/BitwingExecutable") {}
+>()("weave/bitwing/Bitwing/BitwingExecutable") {}
 
 /** Resolves `bitwing` from the server's PATH; a missing CLI then reads as off. */
 export const pathExecutableLayer = Layer.succeed(BitwingExecutable, {
@@ -153,8 +153,11 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.catchTags({
           ProcessSpawnError: (cause) => Effect.fail(new BitwingError({ reason: "off", cause })),
+          ProcessStdinError: (cause) => Effect.fail(failed(cause)),
+          ProcessOutputLimitError: (cause) => Effect.fail(failed(cause)),
+          ProcessReadError: (cause) => Effect.fail(failed(cause)),
+          ProcessTimeoutError: (cause) => Effect.fail(failed(cause)),
         }),
-        Effect.mapError((cause) => (cause instanceof BitwingError ? cause : failed(cause))),
       );
   });
 

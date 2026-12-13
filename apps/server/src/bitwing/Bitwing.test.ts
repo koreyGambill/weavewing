@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { BITWING_TICKET_LIST_LIMIT } from "@weave/contracts";
+import { BITWING_TICKET_LIST_LIMIT, type BitwingError } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -192,7 +192,7 @@ it.effect("reports a missing ticket, a mismatched key and unreadable output", ()
   Effect.gen(function* () {
     let reply: Reply = { code: 1, stderr: "ticket BW-7 not found" };
     const h = yield* harness("bitwing", () => reply);
-    const reason = (effect: Effect.Effect<unknown, { readonly reason: string }>) =>
+    const reason = <A>(effect: Effect.Effect<A, BitwingError>) =>
       effect.pipe(
         Effect.flip,
         Effect.map((error) => error.reason),
