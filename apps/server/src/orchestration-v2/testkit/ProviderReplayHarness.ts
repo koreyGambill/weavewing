@@ -308,8 +308,7 @@ export function layerWithRegistry<Error>(
   | CommandOutputRecorder.CommandOutputRecorder
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ProviderTurnStartService.ProviderTurnStartServiceV2
-  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
-  | SqlClient.SqlClient,
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
   const layerServerConfig = Layer.effect(
@@ -619,7 +618,6 @@ export function layerWithRegistry<Error>(
     ThreadCommandExecutor.layer,
     layerProviderTurnStartServiceProvided,
     layerProvidedRegistry,
-    layerDatabase,
   ).pipe(
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

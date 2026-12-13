@@ -1076,6 +1076,7 @@ describe("context carry on a provider switch", () => {
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    const layerDatabase = SqlitePersistence.layerMemory;
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1319,22 +1320,29 @@ describe("context carry on a provider switch", () => {
       };
     }).pipe(
       Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          {
-            name: `context-carry-${input.name}`,
-            runtimePolicyOverride: {
-              cwd,
-              approvalPolicy: "never",
-              sandboxPolicy: { type: "readOnly" },
+        Layer.merge(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: `context-carry-${input.name}`,
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "readOnly" },
+              },
             },
-          },
-          layerRegistry,
-          {
-            ...(input.textGenerationLayer === undefined
-              ? {}
-              : { textGenerationLayer: input.textGenerationLayer }),
-            ...(input.serverSettings === undefined ? {} : { serverSettings: input.serverSettings }),
-          },
+            layerRegistry,
+            {
+              ...(input.textGenerationLayer === undefined
+                ? {}
+                : { textGenerationLayer: input.textGenerationLayer }),
+              ...(input.serverSettings === undefined
+                ? {}
+                : { serverSettings: input.serverSettings }),
+              databaseLayer: layerDatabase,
+            },
+          ),
+          // The harness and the planning checks read the same database.
+          layerDatabase,
         ),
       ),
     );
