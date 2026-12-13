@@ -287,13 +287,6 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   await expect.element(editor).toHaveTextContent("Draft beside the map");
   const panelNode = panel.element();
 
-  await act(() => openCommandPalette());
-  const palette = page.getByTestId("command-palette");
-  await palette.getByRole("combobox").fill("Open in Workmap");
-  await palette.getByRole("option", { name: "Open in Workmap", exact: true }).click();
-  await expect.element(target(loose.title)).toHaveAttribute("data-selected");
-  expect(panel.element()).toBe(panelNode);
-
   const leadRow = page.getByRole("button", { name: new RegExp(`^${lead.title}`) });
   // The sidebar's shift guard drops pointer presses on rows that just moved.
   await act(() => {
@@ -304,6 +297,18 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
   await expect.element(target(lead.title)).toHaveAttribute("data-selected");
   await expect.element(target(loose.title)).not.toHaveAttribute("data-selected");
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
+  await expect.element(editor).toHaveTextContent("Draft beside the map");
+  expect(timeline.scrollTop).toBe(scrollTop);
+  expect(panel.element()).toBe(panelNode);
+
+  await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill("Open in Workmap");
+  await palette.getByRole("option", { name: "Open in Workmap", exact: true }).click();
+  await expect.element(palette).not.toBeInTheDocument();
+  await expect.element(target(lead.title)).not.toHaveAttribute("data-selected");
+  await expect.element(target(loose.title)).toHaveAttribute("data-selected");
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
   await expect.element(editor).toHaveTextContent("Draft beside the map");
   expect(timeline.scrollTop).toBe(scrollTop);
