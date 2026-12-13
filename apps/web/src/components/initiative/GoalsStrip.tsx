@@ -25,6 +25,7 @@ import {
   initiativeGoals,
   sameThread,
   siblingOrders,
+  visibleGoalRows,
   type InitiativeGoalRow,
 } from "./goals";
 import {
@@ -213,7 +214,8 @@ function InitiativeGoals({
   const [showFinished, setShowFinished] = useState(
     finished.some((row) => row.goal.id === focusedGoal),
   );
-  const shown = showFinished ? rows : rows.filter((row) => !goalFinished(row.goal.status));
+  const visible = visibleGoalRows(rows, showFinished);
+  const shown = visible.map(({ row }) => row);
   const [history, setHistory] = useState(false);
   const [adding, setAdding] = useState(false);
   const canEdit = useCanEditGoals(environmentId);
@@ -266,10 +268,10 @@ function InitiativeGoals({
       ) : (
         <>
           <ul className="m-0 p-0">
-            {shown.map((row) => (
+            {visible.map(({ row, context }) => (
               <GoalRow
                 key={row.goal.id}
-                {...{ row, initiative, environmentId, threads }}
+                {...{ row, initiative, environmentId, threads, context }}
                 {...siblingOrders(shown, row)}
                 line={{
                   expanded: expanded === row.goal.id,

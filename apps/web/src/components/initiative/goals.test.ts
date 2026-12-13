@@ -17,6 +17,9 @@ import {
   initiativeGoals,
   goalStatusCounts,
   subgoalFinishOffer,
+  subgoalProgress,
+  subgoalSummary,
+  visibleGoalRows,
   type GoalThread,
 } from "./goals";
 
@@ -359,7 +362,7 @@ describe("nested goals", () => {
         dismissed,
       );
     expect(offer(tree, 2)).toBeNull();
-    expect(offer(tree, 3)).toEqual({ count: 1, signature: id(4) });
+    expect(offer(tree, 3)).toEqual({ count: 1, done: 1, dropped: 0, signature: id(4) });
     const finishedChildren = tree.map((goal) =>
       goal.id === id(3) ? { ...goal, status: "done" as const } : goal,
     );
@@ -374,5 +377,47 @@ describe("nested goals", () => {
         2,
       ),
     ).toBeNull();
+  });
+  it("words subgoal progress and the finish offer without counting dropped as done", () => {
+    const goals = (...statuses: Group["status"][]) =>
+      statuses.map((status, index) => group(index + 2, "goal", 1, index, status));
+    expect(subgoalProgress(goals("done", null, "dropped"))).toEqual({
+      done: 1,
+      dropped: 1,
+      total: 3,
+      label: "1/3 done · 1 dropped",
+      detail: "1 of 3 subgoals done, 1 dropped, 1 open",
+    });
+    expect(subgoalProgress(goals("done", "done")).label).toBe("2/2 done");
+    expect(subgoalSummary({ done: 2, dropped: 0 })).toBe("Both subgoals are done.");
+    expect(subgoalSummary({ done: 1, dropped: 0 })).toBe("Its subgoal is done.");
+    expect(subgoalSummary({ done: 3, dropped: 0 })).toBe("All 3 subgoals are done.");
+    expect(subgoalSummary({ done: 1, dropped: 2 })).toBe(
+      "Its subgoals are settled: 1 done, 2 dropped.",
+    );
+    expect(subgoalSummary({ done: 0, dropped: 2 })).toBe(
+      "Its subgoals are settled: none done, 2 dropped.",
+    );
+  });
+
+  it("keeps open subgoals visible under dimmed finished ancestors when finished goals are hidden", () => {
+    const groups = [
+      initiative,
+      group(2, "goal", 1, 0, "done"),
+      group(3, "goal", 2, 0, "dropped"),
+      group(4, "goal", 3, 0),
+      group(5, "goal", 2, 1, "done"),
+      group(6, "goal", 1, 1),
+    ];
+    const rows = initiativeGoals(projection(groups), initiative, [], new Set([environmentId]));
+    const names = (showFinished: boolean) =>
+      visibleGoalRows(rows, showFinished).map(({ row, context }) => [row.goal.name, context]);
+    expect(names(false)).toEqual([
+      ["G2", true],
+      ["G3", true],
+      ["G4", false],
+      ["G6", false],
+    ]);
+    expect(names(true)).toEqual(rows.map(({ goal }) => [goal.name, false]));
   });
 });

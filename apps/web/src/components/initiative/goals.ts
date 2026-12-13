@@ -136,6 +136,28 @@ export function initiativeGoalTree(groups: readonly Group[], initiative: Group) 
   return children(initiative.id, 0);
 }
 
+/** How a goal's subgoals stand. Dropped subgoals are counted apart, never as done. */
+export function subgoalProgress(subgoals: readonly Pick<Group, "status">[]) {
+  const done = subgoals.filter((goal) => goal.status === "done").length;
+  const dropped = subgoals.filter((goal) => goal.status === "dropped").length;
+  const total = subgoals.length;
+  const open = total - done - dropped;
+  return {
+    done,
+    dropped,
+    total,
+    label: `${done}/${total} done${dropped ? ` · ${dropped} dropped` : ""}`,
+    detail: `${done} of ${total} subgoals done${dropped ? `, ${dropped} dropped` : ""}${open ? `, ${open} open` : ""}`,
+  };
+}
+
+/** The finish offer's first sentence, naming dropped subgoals so none reads as a success. */
+export function subgoalSummary({ done, dropped }: { done: number; dropped: number }) {
+  if (dropped > 0) return `Its subgoals are settled: ${done || "none"} done, ${dropped} dropped.`;
+  if (done === 1) return "Its subgoal is done.";
+  return done === 2 ? "Both subgoals are done." : `All ${done} subgoals are done.`;
+}
+
 /**
  * Whether to offer finishing an open goal whose subgoals are all done or dropped. A dismissal holds
  * only for the set of subgoals it was made against.
@@ -143,14 +165,45 @@ export function initiativeGoalTree(groups: readonly Group[], initiative: Group) 
 export function subgoalFinishOffer(
   row: Pick<InitiativeGoalRow, "goal" | "subgoals">,
   dismissed: string | null,
-): { readonly count: number; readonly signature: string } | null {
+) {
   if (goalFinished(row.goal.status) || row.subgoals.length === 0) return null;
   if (!row.subgoals.every((goal) => goalFinished(goal.status))) return null;
   const signature = row.subgoals
     .map((goal) => goal.id)
     .toSorted()
     .join(",");
-  return signature === dismissed ? null : { count: row.subgoals.length, signature };
+  if (signature === dismissed) return null;
+  const { done, dropped } = subgoalProgress(row.subgoals);
+  return { count: row.subgoals.length, done, dropped, signature };
+}
+
+/**
+ * The rows to show. With finished goals hidden, a finished goal still shows as context, dimmed and
+ * outside the counts, when an open goal sits somewhere beneath it.
+ */
+export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
+  rows: readonly R[],
+  showFinished: boolean,
+) {
+  if (showFinished) return rows.map((row) => ({ row, context: false }));
+  const byId = new Map(rows.map((row) => [row.goal.id, row]));
+  const ancestors = new Set<string>();
+  for (const row of rows) {
+    if (goalFinished(row.goal.status)) continue;
+    for (
+      let parent = byId.get(row.goal.parentId!);
+      parent;
+      parent = byId.get(parent.goal.parentId!)
+    )
+      ancestors.add(parent.goal.id);
+  }
+  return rows.flatMap((row) =>
+    !goalFinished(row.goal.status)
+      ? [{ row, context: false }]
+      : ancestors.has(row.goal.id)
+        ? [{ row, context: true }]
+        : [],
+  );
 }
 
 /** Every thread linked to one of the initiative's goals, for loading their data. */
