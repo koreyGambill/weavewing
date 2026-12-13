@@ -89,6 +89,15 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
   }
 }
 
+export class EventSinkProviderSwitchStaleError extends Schema.TaggedError<EventSinkProviderSwitchStaleError>()(
+  "EventSinkProviderSwitchStaleError",
+  { commandId: CommandId },
+) {
+  override get message(): string {
+    return "The provider switch reservation is no longer current. Preview the switch again.";
+  }
+}
+
 const isGroupError = Schema.is(GroupError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 
@@ -262,7 +271,7 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error | EventSinkRunNotRunningError | GroupError
+    EventSinkV2Error | EventSinkRunNotRunningError | EventSinkProviderSwitchStaleError | GroupError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -970,9 +979,7 @@ const layerBase: Layer.Layer<
               outcome: "completed",
             }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
             if (!finished) {
-              return yield* Effect.fail(
-                new Error("The provider switch reservation is no longer current."),
-              );
+              return yield* new EventSinkProviderSwitchStaleError({ commandId: input.commandId });
             }
           }
 
@@ -1402,7 +1409,9 @@ const layerBase: Layer.Layer<
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError((cause) =>
-            isEventSinkRunNotRunningError(cause) || isGroupError(cause)
+            isEventSinkRunNotRunningError(cause) ||
+            cause instanceof EventSinkProviderSwitchStaleError ||
+            isGroupError(cause)
               ? cause
               : new EventSinkWriteError({
                   commandId: input.commandId,

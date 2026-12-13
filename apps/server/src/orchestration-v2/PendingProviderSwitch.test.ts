@@ -255,7 +255,10 @@ it.effect("commits switch adoption and retires its exact reservation together", 
       ],
       pendingProviderSwitchPlanId: plan.planId,
     };
-    assert.isTrue(Result.isFailure(yield* sink.commitCommand(adoption).pipe(Effect.result)));
+    assert.instanceOf(
+      yield* sink.commitCommand(adoption).pipe(Effect.flip),
+      EventSink.EventSinkProviderSwitchStaleError,
+    );
     assert.equal((yield* projections.getThread(threadId)).providerInstanceId, sourceProvider);
     assert.isTrue(yield* claimPendingProviderSwitch({ ...plan, draft }));
     assert.isTrue(
