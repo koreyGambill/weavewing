@@ -9,6 +9,7 @@ import type {
 } from "@weave/contracts";
 
 import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
+import { initiativeGoalTree } from "../../components/initiative/goals";
 
 /** A wait older than this marks its thread stalled. */
 export const WORKMAP_STALL_LIMIT_MS = 60 * 60 * 1000;
@@ -476,25 +477,23 @@ export function buildInitiativeRows({
         }
         if (scope && inScope.size === 0) return [];
         const assigned = new Set<string>();
-        const goals = attached
-          .filter((group) => group.kind === "goal")
-          .toSorted(compareGroups)
-          .map((goal) => {
-            const lead =
-              goal.leadThread ?? (isFinishedGoal(goal.status) ? null : initiative.leadThread);
-            const leadKey = lead ? scopedThreadKey(lead) : null;
-            const keys = new Set(leadKey ? [leadKey] : []);
-            for (const key of memberKeys.get(goal.id) ?? []) keys.add(key);
-            return {
-              goal,
-              leadKey,
-              threads: [...keys].flatMap((key) => {
-                assigned.add(key);
-                const thread = inScope.get(key);
-                return thread ? [thread] : [];
-              }),
-            };
-          });
+        const goals = initiativeGoalTree(attached, initiative).map(({ goal, depth }) => {
+          const lead =
+            goal.leadThread ?? (isFinishedGoal(goal.status) ? null : initiative.leadThread);
+          const leadKey = lead ? scopedThreadKey(lead) : null;
+          const keys = new Set(leadKey ? [leadKey] : []);
+          for (const key of memberKeys.get(goal.id) ?? []) keys.add(key);
+          return {
+            goal,
+            depth,
+            leadKey,
+            threads: [...keys].flatMap((key) => {
+              assigned.add(key);
+              const thread = inScope.get(key);
+              return thread ? [thread] : [];
+            }),
+          };
+        });
         return [
           {
             key: groupKey(environmentId, initiative.id),

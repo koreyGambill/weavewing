@@ -10,10 +10,13 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   GOAL_CONFIRMATION_LIMIT_MS,
+  goalInitiative,
+  goalLinkedThreads,
   goalStale,
   goalStatus,
   initiativeGoals,
   goalStatusCounts,
+  subgoalFinishOffer,
   type GoalThread,
 } from "./goals";
 
@@ -270,5 +273,106 @@ describe("goal staleness", () => {
     const [row] = initiativeGoals(projection, initiative, [shell], new Set([environmentId]));
     expect(row?.activityAt).toBe(later(hour));
     expect(goalStale(row!.goal, row!.activityAt, now)).toBe(true);
+  });
+});
+
+describe("nested goals", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const at = "2026-12-09T00:00:00.000Z";
+  const id = (n: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${n}`);
+  const group = (
+    n: number,
+    kind: Group["kind"],
+    parent: number | null,
+    order: number,
+    status: Group["status"] = null,
+  ): Group => ({
+    id: id(n),
+    name: `G${n}`,
+    parentId: parent === null ? null : id(parent),
+    homeProject: { environmentId, projectId: ProjectId.make("project-1") },
+    kind,
+    order,
+    notes: "",
+    notesEditedAt: null,
+    status,
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+  });
+  const initiative = group(1, "initiative", null, 0, "active");
+  const helper = ThreadId.make("nested-helper");
+  const projection = (groups: Group[]): GroupProjection => ({
+    sequence: 1,
+    groups,
+    memberships: [
+      {
+        id: GroupMembershipId.make("00000000-0000-4000-8000-000000000009"),
+        groupId: id(4),
+        thread: { environmentId, threadId: helper },
+        relation: "member",
+        order: 0,
+        addedBy: { kind: "user" },
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+  });
+  const tree = [
+    initiative,
+    group(5, "goal", 1, 1),
+    group(2, "goal", 1, 0),
+    group(4, "goal", 3, 0, "done"),
+    group(3, "goal", 2, 0),
+    group(6, "goal", 2, 1, "dropped"),
+  ];
+
+  it("lists subgoals after their parent with depth, keeping every open goal", () => {
+    const rows = initiativeGoals(projection(tree), initiative, [], new Set([environmentId]));
+    expect(rows.map(({ goal, depth }) => [goal.name, depth])).toEqual([
+      ["G2", 0],
+      ["G3", 1],
+      ["G4", 2],
+      ["G6", 1],
+      ["G5", 0],
+    ]);
+    expect(goalStatusCounts(rows.map(({ goal }) => goal))).toEqual([
+      { status: null, count: 3, label: "open" },
+      { status: "done", count: 1, label: "done" },
+      { status: "dropped", count: 1, label: "dropped" },
+    ]);
+    expect(goalLinkedThreads(projection(tree), initiative)).toEqual([
+      { environmentId, threadId: helper },
+    ]);
+    expect(goalInitiative(tree, tree[3]!)?.id).toBe(initiative.id);
+  });
+
+  it("offers to finish a parent only once every subgoal is finished, until dismissed", () => {
+    const rows = (groups: Group[]) =>
+      initiativeGoals(projection(groups), initiative, [], new Set([environmentId]));
+    const offer = (groups: Group[], goal: number, dismissed: string | null = null) =>
+      subgoalFinishOffer(
+        rows(groups).find((row) => row.goal.id === id(goal))!,
+        dismissed,
+      );
+    expect(offer(tree, 2)).toBeNull();
+    expect(offer(tree, 3)).toEqual({ count: 1, signature: id(4) });
+    const finishedChildren = tree.map((goal) =>
+      goal.id === id(3) ? { ...goal, status: "done" as const } : goal,
+    );
+    const ready = offer(finishedChildren, 2);
+    expect(ready?.count).toBe(2);
+    expect(offer(finishedChildren, 2, ready!.signature)).toBeNull();
+    expect(offer([...finishedChildren, group(7, "goal", 2, 2)], 2, ready!.signature)).toBeNull();
+    expect(offer(finishedChildren, 5)).toBeNull();
+    expect(
+      offer(
+        finishedChildren.map((goal) => (goal.id === id(2) ? { ...goal, status: "done" } : goal)),
+        2,
+      ),
+    ).toBeNull();
   });
 });

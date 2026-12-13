@@ -272,7 +272,7 @@ export function GoalRow({
                   void mutation.change({
                     type: "group.move",
                     groupId,
-                    parentId: initiative.id,
+                    parentId: goal.parentId ?? initiative.id,
                     order,
                   });
               }}
