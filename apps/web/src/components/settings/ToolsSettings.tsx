@@ -52,6 +52,7 @@ import {
   skillReachesSomeProviders,
   type SkillRow,
   type ToolsTab,
+  type BitwingAccess,
   bitwingRow,
   withSkillDisabled,
 } from "./toolsSettings.logic";
@@ -901,6 +902,8 @@ function WingToolsPanel({
     ...new Map(useToolsTargets().map((target) => [target.environmentId, target])).values(),
   ];
   const writers = useEnvironmentsWithScope(targets, AuthSettingsWriteScope);
+  const { scope } = useSettingsScope();
+  const projectScope = scope.kind === "project" || scope.kind === "checkout";
   return (
     <SettingsSection {...searchableSetting("tools-wing")} title="Wing tools">
       {targets.length === 0 ? (
@@ -911,7 +914,8 @@ function WingToolsPanel({
             key={target.environmentId}
             machine={target.label}
             environmentId={target.environmentId}
-            canWrite={writers.has(target.environmentId)}
+            access={projectScope ? "project" : writers.has(target.environmentId) ? "write" : "read"}
+            showMachine={targets.length > 1}
             onEnabledChange={(enabled) =>
               persist(() => ({ wingTools: { bitwing: { enabled } } }), undefined, [target])
             }
@@ -925,26 +929,30 @@ function WingToolsPanel({
 function BitwingSettingsRow({
   machine,
   environmentId,
-  canWrite,
+  access,
+  showMachine,
   onEnabledChange,
 }: {
   readonly machine: string;
   readonly environmentId: EnvironmentId;
-  readonly canWrite: boolean;
+  readonly access: BitwingAccess;
+  readonly showMachine: boolean;
   readonly onEnabledChange: (enabled: boolean) => Promise<boolean>;
 }) {
-  const row = bitwingRow(
-    useAtomValue(serverEnvironment.wingTools(environmentId)),
-    machine,
-    canWrite,
-  );
+  const row = bitwingRow(useAtomValue(serverEnvironment.wingTools(environmentId)), machine, access);
+  const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
   const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
     label: "check for wing tools",
   });
   const [confirmingOff, setConfirmingOff] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const switchRef = useRef<HTMLElement>(null);
+  const [seenChecked, setSeenChecked] = useState(row.checked);
   // A change from another window can turn Bitwing off while this one is still asking.
+  if (seenChecked !== row.checked) {
+    setSeenChecked(row.checked);
+    if (!row.checked) setConfirmingOff(false);
+  }
   const confirming = confirmingOff && row.checked;
   const cancel = () => {
     setConfirmingOff(false);
@@ -952,10 +960,12 @@ function BitwingSettingsRow({
   };
   return (
     <SettingsRow
-      serverScoped
       title={
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate">Bitwing</span>
+          {showMachine ? (
+            <span className="truncate text-muted-foreground">on {machine}</span>
+          ) : null}
           {row.badge ? (
             <Badge variant="outline" size="sm">
               {row.badge}
@@ -973,10 +983,11 @@ function BitwingSettingsRow({
       }}
       control={
         <>
-          {row.recheckable ? (
+          {row.recheckable && canRecheck ? (
             <Button
               size="xs"
               variant="ghost"
+              aria-label={`Check again for Bitwing on ${machine}`}
               disabled={rechecking}
               onClick={async () => {
                 setRechecking(true);
@@ -993,8 +1004,10 @@ function BitwingSettingsRow({
             checked={row.checked}
             disabled={!row.switchable}
             onCheckedChange={(enabled) => {
-              if (enabled) void onEnabledChange(true);
-              else if (confirming) cancel();
+              if (enabled) {
+                setConfirmingOff(false);
+                void onEnabledChange(true);
+              } else if (confirming) cancel();
               else setConfirmingOff(true);
             }}
           />

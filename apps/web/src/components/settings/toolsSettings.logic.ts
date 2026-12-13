@@ -668,8 +668,15 @@ export interface BitwingRow {
   readonly recheckable: boolean;
 }
 
+/** `project`: a project or checkout is selected, and this switch covers the whole machine. */
+export type BitwingAccess = "write" | "read" | "project";
+
 /** What the Wing tools tab shows for Bitwing on one machine. */
-export function bitwingRow(view: WingToolsView, machine: string, canWrite: boolean): BitwingRow {
+export function bitwingRow(
+  view: WingToolsView,
+  machine: string,
+  access: BitwingAccess,
+): BitwingRow {
   const row = { badge: null, checked: false, switchable: false, recheckable: false };
   switch (view.kind) {
     case "loading":
@@ -697,11 +704,16 @@ export function bitwingRow(view: WingToolsView, machine: string, canWrite: boole
       recheckable: true,
     };
   }
-  const readOnly = canWrite ? "" : ` This connection lacks permission to change it.`;
+  const readOnly =
+    access === "write"
+      ? ""
+      : access === "project"
+        ? ` This switch covers all of ${machine}; choose All projects to change it.`
+        : ` This connection lacks permission to change it.`;
   return {
     badge: version ?? null,
     checked: state === "on",
-    switchable: canWrite,
+    switchable: access === "write",
     recheckable: true,
     description:
       state === "on"

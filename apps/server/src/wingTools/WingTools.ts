@@ -82,7 +82,12 @@ const make = Effect.gen(function* () {
 
   const refresh = probing
     .withPermitsIfAvailable(1)(
-      detect().pipe(Effect.flatMap((found) => SubscriptionRef.set(detection, Option.some(found)))),
+      // Bounded by the probe's own timeout, and other callers wait on its result.
+      Effect.uninterruptible(
+        detect().pipe(
+          Effect.flatMap((found) => SubscriptionRef.set(detection, Option.some(found))),
+        ),
+      ),
     )
     .pipe(
       // A caller that arrives mid-probe waits for that probe instead of starting another.
@@ -92,11 +97,11 @@ const make = Effect.gen(function* () {
       Effect.withSpan("WingTools.refresh"),
     );
 
-  const current = Effect.gen(function* () {
+  const current: Effect.Effect<Detection> = Effect.gen(function* () {
     const known = yield* SubscriptionRef.get(detection);
     if (Option.isSome(known)) return known.value;
     yield* refresh;
-    return Option.getOrThrow(yield* SubscriptionRef.get(detection));
+    return yield* current;
   });
 
   const bitwingExecutable = Effect.gen(function* () {

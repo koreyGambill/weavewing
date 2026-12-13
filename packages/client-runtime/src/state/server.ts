@@ -12,7 +12,6 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   shouldRecommendDatabaseCompaction,
-  sessionGrantsScope,
   type UsageSummary,
   type WingToolsStatus,
   WS_METHODS,
@@ -65,7 +64,7 @@ import {
 import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
+import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -104,6 +103,14 @@ export type WingToolsView =
   | { readonly kind: "unreachable" }
   | { readonly kind: "ready"; readonly status: WingToolsStatus };
 
+/** Restarts a subscription that ended in failure; a live or loading one is left alone. */
+export function restartIfFailed(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>,
+) {
+  if (registry.get(atom)._tag === "Failure") registry.refresh(atom);
+}
+
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 /** Reads `status` only when the server serves wing tools and the session may read them. */
@@ -113,9 +120,13 @@ export function resolveWingToolsView(input: {
   readonly status: () => AsyncResult.AsyncResult<WingToolsStatus, unknown>;
 }): WingToolsView {
   const { config, session } = input;
-  if (config === null || session._tag !== "Success") return { kind: "loading" };
+  if (config === null) return { kind: "loading" };
   if (config.environment.capabilities.wingTools !== true) return { kind: "unsupported" };
-  if (!sessionGrantsScope(session.value, AuthOrchestrationReadScope)) return { kind: "denied" };
+  if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return { kind: "denied" };
+  // A failed recheck keeps the last session it read, so the row does not flicker.
+  if (Option.isNone(AsyncResult.value(session))) {
+    return session._tag === "Failure" ? { kind: "unreachable" } : { kind: "loading" };
+  }
   const result = input.status();
   if (result._tag === "Success") return { kind: "ready", status: result.value };
   if (result._tag === "Initial") return { kind: "loading" };
@@ -1483,6 +1494,9 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:refresh-wing-tools",
       tag: WS_METHODS.serverRefreshWingTools,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+      // A failed status stream has ended, so a recheck starts it again to see the new result.
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => restartIfFailed(registry, wingToolsStatus({ environmentId, input: {} }))),
     }),
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",
