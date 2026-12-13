@@ -621,8 +621,12 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
           AND stream_id = ${lead.threadId} AND event_type <> 'thread.created'`;
         yield* sql`UPDATE orchestration_v2_projection_threads
           SET active_provider_thread_id = NULL,
-            payload_json = json_set(json_remove(payload_json, '$.limitRecovery', '$.lineage'),
-              '$.activeProviderThreadId', NULL)
+            payload_json = json_set(json_remove(payload_json, '$.limitRecovery'),
+              '$.activeProviderThreadId', NULL,
+              '$.lineage', json_object(
+                'rootThreadId', thread_id,
+                'parentThreadId', NULL,
+                'relationshipToParent', NULL))
           WHERE thread_id = ${lead.threadId}`;
         yield* pruneLeadGroups(lead);
       }

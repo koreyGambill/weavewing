@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { readGroupProjection } from "../src/orchestration-v2/groups/GroupStore.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
@@ -276,6 +277,20 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
           assert.deepEqual(yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads`, [
             { thread_id: "running-thread" },
           ]);
+          const shellIndex = yield* Effect.gen(function* () {
+            const projections = yield* ProjectionStore.ProjectionStoreV2;
+            return yield* projections.listActiveShellIndex();
+          }).pipe(Effect.provide(ProjectionStore.layer));
+          assert.deepEqual(
+            shellIndex.map((entry) => entry.lineage),
+            [
+              {
+                rootThreadId: ThreadId.make("running-thread"),
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+            ],
+          );
           assert.deepEqual(yield* sql`SELECT run_id FROM orchestration_v2_projection_runs`, []);
           assert.deepEqual(
             yield* sql`SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`,
