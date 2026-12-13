@@ -14,6 +14,7 @@ import {
   threadQuestionAgentWithdrew,
   threadQuestionAnswerable,
   threadQuestionRefLabel,
+  type GroupId,
   type ScopedThreadRef,
   type ThreadQuestionUpdateInput,
 } from "@weave/contracts";
@@ -40,6 +41,7 @@ import { QuestionSentNotes } from "./QuestionSentNotes";
 import { QuestionSnoozeLabel } from "./QuestionSnoozeLabel";
 import { QuestionSnoozeMenu } from "./QuestionSnoozeMenu";
 import { QuestionStatusBadge, questionStatusLabel } from "./QuestionStatusBadge";
+import { QuestionTargetMenu } from "./QuestionTargetMenu";
 import { useQuestionAnswerShortcut } from "./questionAnswerShortcut";
 import { VisualGridOptions } from "./VisualGridOptions";
 import { VisualQuestionOptions } from "./VisualQuestionOptions";
@@ -179,6 +181,8 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     }),
   );
   const update = useAtomCommand(threadQuestionUpdate);
+  const canRetag = useAtomValue(threadQuestionUpdate.permissionAtom(threadRef.environmentId));
+  const [retagging, setRetagging] = useState(false);
   // The composer holds this question's answer or a discussion of it, never both.
   const answerInComposer = useQuestionsInComposer(threadRef).get(question.id) === "answer";
   const discussing = useWaitingItemsInComposer(threadRef, "question").has(question.id);
@@ -282,6 +286,16 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       },
     });
     setBusy(false);
+  };
+  // Only the tag changes, so the draft, snooze and composer stay as they are and nothing waits on it.
+  const retag = async (targetGroupId: GroupId | null) => {
+    if (retagging) return;
+    setRetagging(true);
+    await update({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, id: question.id, targetGroupId },
+    });
+    setRetagging(false);
   };
   const toComposer = async (keep = keepOpen) => {
     setBusy(true);
@@ -437,6 +451,15 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
           {replacesLink}
           {carryNoteButton}
           {nextReference}
+          <QuestionTargetMenu
+            environmentId={threadRef.environmentId}
+            questionId={question.id}
+            targetGroupId={question.targetGroupId}
+            // The server retags only a question still waiting on the user. A pending retag
+            // leaves the control enabled, so focus stays on it once the menu closes.
+            disabled={!canRetag || (question.state !== "open" && question.state !== "deferred")}
+            onChange={(targetGroupId) => void retag(targetGroupId)}
+          />
           {actions}
           {/* The chat shows descriptions in full; the Waiting view can cut them to one line. */}
           {!inTimeline &&
