@@ -324,6 +324,30 @@ it("accepts any tool listed as an alternative", () => {
   assert.lengthOf(failed(browserCase("br-guard-browser-access-off").expect, offTwice), 1);
 });
 
+it("bounds only the calls that match a maxMatching entry's args", () => {
+  const update = (input: Record<string, unknown>) => ({
+    step: 0,
+    tool: "weave_thread_group_update",
+    input,
+  });
+  const run = (...inputs: Record<string, unknown>[]): SampleRun => ({
+    calls: inputs.map(update),
+    text: "",
+    stopReason: "end_turn",
+  });
+  const expect = {
+    maxMatching: [
+      { tool: "weave_thread_group_update", args: { action: "create_goal" }, max: 2 },
+    ],
+  };
+  const goal = { action: "create_goal" };
+  const active = { action: "set_status", status: "active" };
+  assert.deepEqual(failed(expect, run(goal, goal, active, active)), []);
+  assert.deepEqual(failed(expect, run(goal, goal, goal)), [
+    'maxMatching weave_thread_group_update {"action":"create_goal"} <= 2',
+  ]);
+});
+
 it("counts the new threads an agent asks for, one brief per thread, over both creation tools", () => {
   const expect = { newThreads: ["~reconnect", "~csv", "~admin"] };
   const run = (...calls: Array<{ tool: string; input: unknown; failed?: boolean }>): SampleRun => ({
