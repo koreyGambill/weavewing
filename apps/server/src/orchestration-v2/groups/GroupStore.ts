@@ -116,12 +116,29 @@ export const initiativeLeadPredicate = (sql: SqlClient.SqlClient) => sql`
   AND json_extract(payload_json, '$.delegatedFrom') IS NULL
 `;
 
-/** Indexed lookup of the lead's open goals and their links in one read. */
+/** Indexed lookup of the lead's open goals, subgoals after their parent, and their links. */
 export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
   sql: SqlClient.SqlClient,
   lead: ScopedThreadRef,
 ) {
   const [row] = yield* sql<{ readonly goals: string }>`
+    WITH RECURSIVE tree (group_id, payload_json, path) AS (
+      SELECT goal.group_id, goal.payload_json,
+        printf('%010d %s/%010d %s', json_extract(initiative.payload_json, '$.order'),
+          initiative.group_id, json_extract(goal.payload_json, '$.order'), goal.group_id)
+      FROM orchestration_group_projection AS initiative
+      JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
+      WHERE initiative.kind = 'initiative'
+        AND initiative.lead_thread_id = ${lead.threadId}
+        AND initiative.lead_environment_id = ${lead.environmentId}
+        AND goal.kind = 'goal'
+      UNION ALL
+      SELECT child.group_id, child.payload_json,
+        tree.path || printf('/%010d %s', json_extract(child.payload_json, '$.order'), child.group_id)
+      FROM tree
+      JOIN orchestration_group_projection AS child ON child.parent_id = tree.group_id
+      WHERE child.kind = 'goal'
+    )
     SELECT json_group_array(json_object(
       'goal', json(goal.payload_json),
       'memberships', json((
@@ -130,15 +147,9 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
         FROM orchestration_group_membership_projection AS membership
         WHERE membership.group_id = goal.group_id
       ))
-    ) ORDER BY json_extract(initiative.payload_json, '$.order'), initiative.group_id,
-      json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
-    FROM orchestration_group_projection AS initiative
-    JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
-    WHERE initiative.kind = 'initiative'
-      AND initiative.lead_thread_id = ${lead.threadId}
-      AND initiative.lead_environment_id = ${lead.environmentId}
-      AND goal.kind = 'goal'
-      AND COALESCE(json_extract(goal.payload_json, '$.status'), 'active') IN ('active', 'needs_you')
+    ) ORDER BY goal.path) AS goals
+    FROM tree AS goal
+    WHERE COALESCE(json_extract(goal.payload_json, '$.status'), 'active') IN ('active', 'needs_you')
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${lead.threadId}
