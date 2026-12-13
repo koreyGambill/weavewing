@@ -134,8 +134,7 @@ function finishedEvents(
     )
       ancestors.push(parent);
     const initiative = ancestors.find((ancestor) => ancestor.kind === "initiative");
-    const threadId =
-      localThread(group) ?? (group.kind === "goal" ? localThread(initiative) : null);
+    const threadId = localThread(group) ?? (group.kind === "goal" ? localThread(initiative) : null);
     const children = after.groups.filter(
       (child) => child.parentId === group.id && child.kind === "goal",
     );

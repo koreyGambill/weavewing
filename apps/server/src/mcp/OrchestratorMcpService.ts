@@ -4324,7 +4324,10 @@ const make = Effect.gen(function* () {
                 let ancestor = byId.get(input.parentGoalId);
                 while (ancestor !== undefined && ancestor.kind === "goal")
                   ancestor = ancestor.parentId === null ? undefined : byId.get(ancestor.parentId);
-                if (byId.get(input.parentGoalId)?.kind !== "goal" || ancestor?.id !== input.initiativeId)
+                if (
+                  byId.get(input.parentGoalId)?.kind !== "goal" ||
+                  ancestor?.id !== input.initiativeId
+                )
                   return yield* failure(
                     "invalid_request",
                     "parentGoalId must be a goal in the initiative named by initiativeId.",

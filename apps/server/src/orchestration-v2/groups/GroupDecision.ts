@@ -85,7 +85,7 @@ export class GroupDecision {
   }
 
   private initiativeOf(groupId: GroupId | null) {
-    for (let group = groupId === null ? undefined : this.groups.get(groupId); group; ) {
+    for (let group = groupId === null ? undefined : this.groups.get(groupId); group;) {
       if (group.kind === "initiative") return group.id;
       group = group.parentId === null ? undefined : this.groups.get(group.parentId);
     }
@@ -368,7 +368,8 @@ export class GroupDecision {
         this.placeGroups(this.siblings(current));
         let nextOrder = current.order;
         // Goals left without an initiative become plain groups, subgoals flattened beside them.
-        const demote = (child: Group) => child.kind === "goal" && !this.goalParent(current.parentId);
+        const demote = (child: Group) =>
+          child.kind === "goal" && !this.goalParent(current.parentId);
         for (const child of children.flatMap((child) =>
           demote(child) ? this.goalSubtree(child) : [child],
         )) {
