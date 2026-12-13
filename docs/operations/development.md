@@ -73,6 +73,11 @@ stopped. It may use substantial disk space before pruning. It rebuilds
 recent projects and their stopped threads. It drops scheduled tasks, pending work, auth sessions,
 and links to other environments, so the dev server never runs the developer's agents or reaches
 their other machines. Raise `--projects` and `--threads-per-project` for more data.
+Pass `--keep-lead <thread-id>` to include a specific lead even if it is running.
+The dev copy keeps the lead as an inactive thread with its initiatives, goals, and questions,
+including referenced HTML mocks. It omits the lead's turn history and runtime state.
+If you pass `--source` for this mode, keep the source environment ID, thread workspace, and
+referenced mocks beside that database in the usual userdata layout.
 Refresh `statev2.sqlite`, not `state.sqlite`: the server copies the V1 `state.sqlite` only when
 `statev2.sqlite` is missing. Bring `secrets` and `settings.json` only when the flow under test
 needs them. Copy data in, never symlink it; data flows into the worktree, never back out.

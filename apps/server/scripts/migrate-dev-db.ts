@@ -1,5 +1,13 @@
 #!/usr/bin/env node
 
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The dev CLI uses the workspace filename hash and generates a local environment ID.
+import * as NodeCrypto from "node:crypto";
+import { ThreadWorkspace } from "@weave/contracts";
+import { toSafeThreadAttachmentSegment } from "@weave/shared/attachmentIds";
+import {
+  parseAttachmentFileExtension,
+  parseThreadSegmentFromAttachmentId,
+} from "../src/attachmentStore.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The default home is picked with a synchronous exists check.
@@ -120,6 +128,7 @@ export class MigrateDevDbPhaseError extends Schema.TaggedError<MigrateDevDbPhase
 export interface RunMigrateDevDbInput {
   readonly baseDir?: string | undefined;
   readonly source?: string | undefined;
+  readonly keepLead?: string | undefined;
   readonly projects: number;
   readonly threadsPerProject: number;
 }
@@ -338,7 +347,136 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
   yield* sql`DETACH DATABASE src`;
 });
 
-const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigrateDevDbInput) {
+const copyLeadWorkspace = Effect.fn("copyLeadWorkspace")(function* (
+  sourceDir: string,
+  stateDir: string,
+  threadId: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const name = `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`;
+  const relativeWorkspace = path.join("thread-workspaces", name);
+  const readSourceFile = Effect.fn("readLeadSourceFile")(function* (relative: string) {
+    const file = path.join(sourceDir, relative);
+    if (!(yield* fs.exists(file))) return undefined;
+    if ((yield* fs.realPath(file)) !== file) {
+      return yield* Effect.die(`Refusing to read linked fixture data at '${file}'.`);
+    }
+    return file;
+  });
+  const writeStateFile = Effect.fn("writeLeadStateFile")(function* (
+    relative: string,
+    contents: string,
+  ) {
+    const dir = path.join(stateDir, path.dirname(relative));
+    yield* fs.makeDirectory(dir, { recursive: true });
+    if ((yield* fs.realPath(dir)) !== dir) {
+      return yield* Effect.die(`Refusing to write linked fixture data at '${dir}'.`);
+    }
+    const file = path.join(stateDir, relative);
+    const staging = yield* fs.makeTempFileScoped({ directory: dir });
+    yield* fs.writeFileString(staging, contents, { mode: 0o600 });
+    yield* fs.rename(staging, file);
+  }, Effect.scoped);
+
+  const workspaceFile = yield* readSourceFile(relativeWorkspace);
+  if (workspaceFile === undefined) return;
+  const decode = Schema.decodeEffect(
+    Schema.fromJsonString(
+      Schema.Struct({
+        formatVersion: Schema.Literals([1, 2, 3]),
+        workspace: Schema.Struct({
+          threadId: ThreadWorkspace.fields.threadId,
+          revision: ThreadWorkspace.fields.revision,
+          questions: ThreadWorkspace.fields.questions,
+          designGroups: ThreadWorkspace.fields.designGroups,
+          updatedAt: ThreadWorkspace.fields.updatedAt,
+        }),
+      }),
+    ),
+  );
+  const { workspace } = yield* fs.readFileString(workspaceFile).pipe(Effect.flatMap(decode));
+  if (workspace.threadId !== threadId) {
+    return yield* Effect.die("Lead workspace belongs to a different thread.");
+  }
+
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  const mocks = new Set(
+    workspace.questions.flatMap((question) =>
+      (question.visual?.options ?? question.design?.options ?? []).map(
+        (option) => option.mockAttachmentId,
+      ),
+    ),
+  );
+  for (const id of mocks) {
+    if (
+      id === undefined ||
+      segment === null ||
+      !/^[a-zA-Z0-9_-]+$/.test(id) ||
+      parseThreadSegmentFromAttachmentId(id) !== segment ||
+      parseAttachmentFileExtension(id) !== "html"
+    )
+      continue;
+    const relative = path.join("attachments", `${id}.html`);
+    const sourceFile = yield* readSourceFile(relative);
+    if (sourceFile !== undefined) {
+      yield* writeStateFile(relative, yield* fs.readFileString(sourceFile));
+    }
+  }
+
+  const encode = Schema.encodeEffect(Schema.fromJsonString(ThreadWorkspace));
+  const questions = workspace.questions.map(
+    ({ snooze: _snooze, sentInMessageId: _sent, discussedInMessageId: _discussion, ...question }) =>
+      question,
+  );
+  const encoded = yield* encode({
+    ...workspace,
+    questions,
+    items: [],
+    artifacts: [],
+    summaryNotes: "",
+    childPreamble: "",
+  });
+  yield* writeStateFile(relativeWorkspace, `{"formatVersion":3,"workspace":${encoded}}`);
+});
+
+interface LeadFixture {
+  readonly threadId: string;
+  readonly sourceId: string;
+  readonly destinationId: string;
+}
+
+const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixture) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TEMP TABLE lead_initiatives AS
+    SELECT group_id FROM orchestration_group_projection
+    WHERE kind = 'initiative' AND lead_thread_id = ${lead.threadId}
+      AND lead_environment_id = ${lead.sourceId}`;
+  yield* sql`DELETE FROM orchestration_group_projection
+    WHERE group_id NOT IN (SELECT group_id FROM lead_initiatives)
+      AND (parent_id IS NULL OR parent_id NOT IN (SELECT group_id FROM lead_initiatives))`;
+  yield* sql`DELETE FROM orchestration_group_membership_projection
+    WHERE group_id NOT IN (SELECT group_id FROM orchestration_group_projection)
+      OR thread_environment_id <> ${lead.sourceId} OR thread_id <> ${lead.threadId}`;
+  yield* sql`DELETE FROM orchestration_initiative_history`;
+  yield* sql`DELETE FROM orchestration_group_events`;
+  yield* sql`UPDATE orchestration_group_membership_projection SET thread_environment_id = ${lead.destinationId}`;
+  for (const [table, fields] of [
+    ["orchestration_group_projection", ["leadThread", "homeProject", "confirmed.by"]],
+    ["orchestration_group_membership_projection", ["thread", "addedBy"]],
+  ] as const) {
+    for (const field of fields) {
+      const key = `$.${field}.environmentId`;
+      yield* sql`UPDATE ${sql(table)} SET payload_json = json_set(payload_json, ${key}, ${lead.destinationId})
+        WHERE json_extract(payload_json, ${key}) = ${lead.sourceId}`;
+    }
+  }
+});
+
+const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
+  input: RunMigrateDevDbInput,
+  lead?: LeadFixture,
+) {
   const sql = yield* SqlClient.SqlClient;
 
   // Usage-limit recovery also depends on settings; exclude latest-run failures and recovery choices.
@@ -373,6 +511,15 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
     GROUP BY f.root_id, root.project_id
     HAVING SUM(f.thread_id IN (SELECT thread_id FROM live_threads)) = 0`;
 
+  if (lead !== undefined) {
+    const [thread] = yield* sql`SELECT root.thread_id
+      FROM orchestration_v2_projection_threads root JOIN projection_projects p USING (project_id)
+      WHERE root.thread_id = ${lead.threadId} AND p.deleted_at IS NULL AND ${rootIsVisible(sql)}`;
+    if (thread === undefined) {
+      return yield* Effect.die(`Lead thread '${lead.threadId}' is missing, archived, or deleted.`);
+    }
+  }
+
   yield* sql`CREATE TEMP TABLE kept_projects AS
     SELECT p.project_id
     FROM projection_projects p
@@ -382,7 +529,8 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
       GROUP BY project_id
     ) q ON q.project_id = p.project_id
     WHERE p.deleted_at IS NULL
-    ORDER BY (q.last_stopped_at IS NULL) ASC,
+    ORDER BY (p.project_id IS (SELECT project_id FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${lead?.threadId ?? null})) DESC, (q.last_stopped_at IS NULL) ASC,
       COALESCE(q.last_stopped_at, p.updated_at) DESC
     LIMIT ${input.projects}`;
 
@@ -404,6 +552,11 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
       )
       WHERE recency_rank <= ${input.threadsPerProject}
     )`;
+
+  if (lead !== undefined) {
+    yield* sql`INSERT INTO kept_threads SELECT ${lead.threadId}
+      WHERE ${lead.threadId} NOT IN (SELECT thread_id FROM kept_threads)`;
+  }
 
   const threadTables = yield* sql<{ name: string }>`
     SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c
@@ -448,6 +601,31 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
         WHERE EXISTS (
           SELECT 1 FROM json_each(scripts_json) AS script
           WHERE json_extract(script.value, '$.runOnSettle') IS NOT NULL)`;
+      if (lead !== undefined) {
+        // Keep a reviewable thread shell without the provider state that boot recovery consumes.
+        for (const { name } of threadTables) {
+          if (
+            name === "orchestration_v2_projection_threads" ||
+            name === "orchestration_group_membership_projection"
+          )
+            continue;
+          yield* sql`DELETE FROM ${sql(name)} WHERE thread_id = ${lead.threadId}`;
+        }
+        yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
+          WHERE source_thread_id = ${lead.threadId} OR target_thread_id = ${lead.threadId}`;
+        yield* sql`DELETE FROM projection_thread_sessions`;
+        yield* sql`DELETE FROM orchestration_v2_command_receipts`;
+        yield* sql`DELETE FROM orchestration_v2_projection_provider_session_bindings`;
+        yield* sql`DELETE FROM ${sql(PROVIDER_SESSIONS_TABLE)}`;
+        yield* sql`DELETE FROM orchestration_events WHERE aggregate_kind = 'thread'
+          AND stream_id = ${lead.threadId} AND event_type <> 'thread.created'`;
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET active_provider_thread_id = NULL,
+            payload_json = json_set(json_remove(payload_json, '$.limitRecovery', '$.lineage'),
+              '$.activeProviderThreadId', NULL)
+          WHERE thread_id = ${lead.threadId}`;
+        yield* pruneLeadGroups(lead);
+      }
       for (const table of CLEARED_TABLES) {
         yield* sql`DELETE FROM ${sql(table)}`;
       }
@@ -552,6 +730,37 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
 
   yield* fs.makeDirectory(stateDir, { recursive: true });
 
+  const canonicalStateDir = path.join(canonicalBaseDir, "userdata");
+  const sourceStateDir = path.dirname(canonicalSourcePath);
+  const lead = yield* Effect.gen(function* () {
+    if (input.keepLead === undefined) return undefined;
+    if ((yield* fs.realPath(stateDir)) !== canonicalStateDir) {
+      return yield* Effect.die(
+        "The dev userdata directory must be local to the selected base directory.",
+      );
+    }
+    const sourceIdPath = path.join(sourceStateDir, "environment-id");
+    if ((yield* fs.realPath(sourceIdPath)) !== sourceIdPath) {
+      return yield* Effect.die("The source environment ID must be local to the source database.");
+    }
+    const sourceId = (yield* fs.readFileString(sourceIdPath)).trim();
+    const destinationPath = path.join(canonicalStateDir, "environment-id");
+    if (!(yield* fs.exists(destinationPath))) {
+      yield* fs.writeFileString(destinationPath, `${NodeCrypto.randomUUID()}\n`, {
+        flag: "wx",
+        mode: 0o600,
+      });
+    }
+    if ((yield* fs.realPath(destinationPath)) !== destinationPath) {
+      return yield* Effect.die("The dev environment ID must be local to the destination database.");
+    }
+    const destinationId = (yield* fs.readFileString(destinationPath)).trim();
+    if (!sourceId || !destinationId || sourceId === destinationId) {
+      return yield* Effect.die("The source and dev environment IDs must be distinct and nonempty.");
+    }
+    return { threadId: input.keepLead, sourceId, destinationId };
+  });
+
   const wrapPhase =
     (phase: MigrateDevDbPhaseError["phase"], phaseDatabasePath: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -591,7 +800,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     yield* Console.log(
       `Pruning to ${input.projects} projects, ${input.threadsPerProject} stopped threads each...`,
     );
-    const result = yield* pruneSnapshot(input).pipe(
+    const result = yield* pruneSnapshot(input, lead).pipe(
       Effect.provide(
         ProjectionStore.layer.pipe(
           Layer.provideMerge(NodeSqliteClient.layer({ filename: snapshotPath })),
@@ -603,6 +812,11 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     yield* Console.log(`Compacting into ${databasePath}...`);
     // A server may have started during pruning; re-check before replacing its database.
     yield* ensureNotInUse(databasePath);
+    if (lead !== undefined) {
+      yield* copyLeadWorkspace(sourceStateDir, canonicalStateDir, lead.threadId).pipe(
+        wrapPhase("compact", databasePath),
+      );
+    }
     yield* removeDatabaseFiles(databasePath);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -652,6 +866,12 @@ export const migrateDevDbCommand = Command.make(
         "How many recent stopped threads, with their forks and subagents, to keep per project. A family with more threads than this is skipped.",
       ),
     ),
+    keepLead: Flag.String("keep-lead").pipe(
+      Flag.optional,
+      Flag.withDescription(
+        "Keep this thread ID as an inactive lead with its initiatives and questions.",
+      ),
+    ),
     baseDir: Flag.String("base-dir").pipe(
       Flag.optional,
       Flag.withDescription("Isolated .weave directory. Defaults to the current worktree's .weave."),
@@ -661,13 +881,14 @@ export const migrateDevDbCommand = Command.make(
       Flag.withDescription("Source database. Defaults to ~/.weave/userdata/statev2.sqlite."),
     ),
   },
-  ({ projects, threadsPerProject, baseDir, source }) =>
+  ({ projects, threadsPerProject, baseDir, source, keepLead }) =>
     Effect.gen(function* () {
       const result = yield* runMigrateDevDb({
         projects,
         threadsPerProject,
         baseDir: Option.getOrUndefined(baseDir),
         source: Option.getOrUndefined(source),
+        keepLead: Option.getOrUndefined(keepLead),
       });
       yield* Console.log("");
       yield* Console.log(

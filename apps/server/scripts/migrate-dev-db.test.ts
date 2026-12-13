@@ -1,10 +1,16 @@
+import { EnvironmentId, ThreadId } from "@weave/contracts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fixture uses the persisted workspace filename hash.
+import * as NodeCrypto from "node:crypto";
+import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { readGroupProjection } from "../src/orchestration-v2/groups/GroupStore.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { runMigrateDevDb } from "./migrate-dev-db.ts";
@@ -149,6 +155,169 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
 });
 
 it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
+  it.effect("copies an inactive lead, its local groups, and only its referenced mock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sourceDir = yield* fs.makeTempDirectoryScoped();
+      const destDir = yield* fs.makeTempDirectoryScoped();
+      const source = yield* createFixtureSource(sourceDir);
+      const sourceState = path.dirname(source);
+      const destinationState = path.join(destDir, "userdata");
+      yield* fs.makeDirectory(destinationState);
+      yield* fs.writeFileString(path.join(sourceState, "environment-id"), "source-id");
+      yield* fs.writeFileString(path.join(destinationState, "environment-id"), "dev-id");
+      yield* withDatabase(
+        source,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const initiative = "00000000-0000-4000-8000-000000000001";
+          const goal = "00000000-0000-4000-8000-000000000002";
+          const remote = "00000000-0000-4000-8000-000000000003";
+          const updatedAt = "2026-08-01T00:00:00.000Z";
+          const common = {
+            name: "Fixture",
+            parentId: null,
+            order: 0,
+            notes: "",
+            notesEditedAt: null,
+            status: "active",
+            statusChangedAt: null,
+            briefRef: null,
+            trackerLinks: [],
+            homeProject: { projectId: "project-kept", environmentId: "source-id" },
+            createdAt: updatedAt,
+            updatedAt,
+          };
+          const thread = { threadId: "running-thread", environmentId: "source-id" };
+          yield* sql`INSERT INTO orchestration_group_projection (group_id, payload_json) VALUES
+            (${initiative}, ${JSON.stringify({ ...common, id: initiative, kind: "initiative", leadThread: thread })}),
+            (${goal}, ${JSON.stringify({ ...common, id: goal, kind: "goal", parentId: initiative, leadThread: null })}),
+            (${remote}, ${JSON.stringify({ ...common, id: remote, kind: "initiative", leadThread: { ...thread, environmentId: "remote-id" } })})`;
+          const membership = "00000000-0000-4000-8000-000000000004";
+          yield* sql`INSERT INTO orchestration_group_membership_projection
+            (membership_id, group_id, thread_id, thread_environment_id, payload_json)
+            VALUES (${membership}, ${goal}, 'running-thread', 'source-id', ${JSON.stringify({
+              id: membership,
+              groupId: goal,
+              thread,
+              relation: "member",
+              order: 0,
+              addedBy: { kind: "user" },
+              createdAt: updatedAt,
+              updatedAt,
+            })})`;
+        }),
+      );
+      const workspaceName =
+        NodeCrypto.createHash("sha256").update("running-thread").digest("hex") + ".json";
+      const mockId = "running-thread-00000000-0000-4000-8000-000000000001-html";
+      yield* fs.makeDirectory(path.join(sourceState, "thread-workspaces"));
+      yield* fs.makeDirectory(path.join(sourceState, "attachments"));
+      yield* fs.writeFileString(
+        path.join(sourceState, "attachments", mockId + ".html"),
+        "<p>Mock</p>",
+      );
+      yield* fs.writeFileString(
+        path.join(sourceState, "attachments", "unrelated.html"),
+        "<p>Other</p>",
+      );
+      yield* fs.writeFileString(
+        path.join(sourceState, "thread-workspaces", workspaceName),
+        JSON.stringify({
+          formatVersion: 3,
+          workspace: {
+            threadId: "running-thread",
+            revision: 1,
+            updatedAt: null,
+            questions: [
+              {
+                id: "Q1",
+                prompt: "Which picture?",
+                options: [{ id: "mock", label: "Mock", description: "" }],
+                recommendedOptionIds: [],
+                multiSelect: false,
+                visual: { options: [{ optionId: "mock", mockAttachmentId: mockId }] },
+                state: "open",
+                createdAt: "2026-08-01T00:00:00.000Z",
+                closedAt: null,
+                answer: null,
+                answeredBy: null,
+                replacedBy: null,
+              },
+            ],
+          },
+        }),
+      );
+      const script = NodeURL.fileURLToPath(new URL("./migrate-dev-db.ts", import.meta.url));
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const output = yield* spawner.string(
+        ChildProcess.make(
+          process.execPath,
+          [
+            script,
+            "--source",
+            source,
+            "--base-dir",
+            destDir,
+            "--keep-lead",
+            "running-thread",
+            "--threads-per-project",
+            "0",
+          ],
+          { env: { HOME: sourceDir }, extendEnv: false },
+        ),
+      );
+      assert.include(output, "Dev database ready");
+      yield* withDatabase(
+        path.join(destinationState, "statev2.sqlite"),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepEqual(yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads`, [
+            { thread_id: "running-thread" },
+          ]);
+          assert.deepEqual(yield* sql`SELECT run_id FROM orchestration_v2_projection_runs`, []);
+          assert.deepEqual(
+            yield* sql`SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`,
+            [],
+          );
+          const scope = {
+            environmentId: EnvironmentId.make("dev-id"),
+            threadId: ThreadId.make("running-thread"),
+          };
+          const { groups } = yield* readGroupProjection(sql);
+          assert.sameMembers(
+            groups.map((group) => group.kind),
+            ["initiative", "goal"],
+          );
+          const initiative = groups.find((group) => group.kind === "initiative");
+          const goal = groups.find((group) => group.kind === "goal");
+          assert.deepEqual(initiative?.leadThread, scope);
+          assert.equal(goal?.parentId, initiative?.id);
+          assert.isTrue(
+            groups.every((group) => group.homeProject.environmentId === scope.environmentId),
+          );
+          const { memberships } = yield* readGroupProjection(sql, scope);
+          assert.deepEqual(
+            memberships.map((membership) => membership.thread),
+            [scope],
+          );
+          assert.deepEqual(yield* sql`SELECT status FROM orchestration_v2_effect_outbox`, []);
+          assert.deepEqual(yield* sql`SELECT session_id FROM auth_sessions`, []);
+          assert.deepEqual(yield* sql`SELECT task_id FROM scheduled_tasks`, []);
+          assert.deepEqual(yield* sql`SELECT environment_id FROM peer_environment_links`, []);
+        }),
+      );
+      assert.include(
+        yield* fs.readFileString(path.join(destinationState, "thread-workspaces", workspaceName)),
+        "Which picture?",
+      );
+      assert.deepEqual(yield* fs.readDirectory(path.join(destinationState, "attachments")), [
+        mockId + ".html",
+      ]);
+    }),
+  );
+
   it.effect("keeps stopped and settled thread families and clears pending work", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
