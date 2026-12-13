@@ -13,7 +13,6 @@ import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapt
 import { ContextHandoffBudgetError } from "@weave/provider-core/server/failure";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
@@ -39,6 +38,15 @@ export type ContextHandoffRenderedPayload =
   | { readonly route: "inline"; readonly context: string }
   | { readonly route: "native"; readonly items: ReturnType<typeof historyResponseItems> };
 
+class ContextHandoffFingerprintError extends Schema.TaggedError<ContextHandoffFingerprintError>()(
+  "ContextHandoffFingerprintError",
+  {},
+) {
+  override get message() {
+    return "Could not verify the prepared handoff.";
+  }
+}
+
 const encodeHandoffPayload = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Tuple([HandoffApprovalBinding, Schema.Array(TurnItemId), Schema.Json]),
@@ -51,9 +59,11 @@ export const fingerprintHandoffPayload = Effect.fn("orchestrationV2.fingerprintH
     itemIds: ReadonlyArray<OrchestrationV2HistoricalMessage["itemId"]>,
     payload: ContextHandoffRenderedPayload,
   ) {
-    const encoded = yield* encodeHandoffPayload([binding, itemIds, payload]);
+    const encoded = yield* encodeHandoffPayload([binding, itemIds, payload]).pipe(
+      Effect.mapError(() => new ContextHandoffFingerprintError()),
+    );
     const digest = yield* Digest.Digest;
-    return Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(encoded)));
+    return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(encoded));
   },
 );
 

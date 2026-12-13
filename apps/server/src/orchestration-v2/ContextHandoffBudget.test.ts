@@ -963,6 +963,23 @@ describe("handoff delivery", () => {
       }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
+  it.effect("does not attach rendered history to fingerprint failures", () =>
+    Effect.gen(function* () {
+      const privateText = "Private thread record";
+      const error = yield* fingerprintHandoffPayload(
+        {
+          planId: "plan",
+          threadId,
+          target: { instanceId: providerThread.providerInstanceId, model: "" },
+        },
+        [messages[0]!.itemId],
+        { route: "inline", context: privateText },
+      ).pipe(Effect.flip);
+      assert.equal(error.message, "Could not verify the prepared handoff.");
+      assert.notProperty(error, "cause");
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+
   it.effect("previews the smaller selection on explicit native fallback", () =>
     Effect.gen(function* () {
       const tool = {
