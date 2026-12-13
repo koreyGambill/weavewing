@@ -53,6 +53,7 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { useThreadActions } from "./useThreadActions";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
+import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -142,6 +143,7 @@ export function useThreadActionMenu(input: {
         canFind: onFind !== undefined,
         canOpenChanges: onOpenChanges !== undefined,
         showThreadTools: true,
+        canOpenInWorkmap: canOpenThreadInWorkmap(thread),
         canOpenSideChat: onOpenSideChat !== undefined,
         branch: thread.branch ?? null,
         projectFilter: null,
@@ -210,6 +212,9 @@ export function useThreadActionMenu(input: {
             .show(action === "todos" ? "checklist" : "automations", { thread: threadRef });
           return;
         }
+        case "open-in-workmap":
+          openThreadInWorkmap(threadRef);
+          return;
         case "changes":
           onOpenChanges?.();
           return;

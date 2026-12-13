@@ -10,7 +10,7 @@ import {
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
-import { useToolSidebarStore } from "../../toolSidebarStore";
+import { openInitiativeInWorkmap } from "../../views/workmap/openInWorkmap";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
@@ -114,13 +114,7 @@ function WorkmapButton({
     <button
       type="button"
       className="shrink-0 cursor-pointer px-3 py-1 text-xs text-muted-foreground hover:underline"
-      onClick={() =>
-        useToolSidebarStore.getState().dispatch({
-          type: "show",
-          view: "thread-map",
-          section: `thread-map:${environmentId}:${initiative.id}`,
-        })
-      }
+      onClick={() => openInitiativeInWorkmap(environmentId, initiative.id)}
     >
       Open in Workmap
     </button>
