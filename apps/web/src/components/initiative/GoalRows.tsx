@@ -11,6 +11,7 @@ import {
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useState, type ReactNode } from "react";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
@@ -20,6 +21,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } fro
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ThreadSymbol } from "../ThreadTitle";
 import {
@@ -216,7 +218,17 @@ export function GoalRow({
     goal.notesEditedAt !== null && goal.notesEditedAt !== confirmed?.at ? goal.notesEditedAt : null;
   const recordedStatus: string | null = goal.status;
   const statusLabel = goalStatusLabel(recordedStatus);
-  const menu = mutation.allowed && (
+  const { copyToClipboard } = useCopyToClipboard({
+    target: "goal name",
+    onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Could not copy goal name",
+        description: error.message,
+      }),
+  });
+  const menu = (
     <Menu>
       <MenuTrigger
         render={
@@ -225,7 +237,6 @@ export function GoalRow({
             variant="ghost-muted"
             aria-label={`Actions for ${goal.name}`}
             title="Goal actions"
-            disabled={mutation.pending}
           />
         }
       >
@@ -234,52 +245,63 @@ export function GoalRow({
       <MenuPopup align="end">
         <MenuGroup>
           <MenuGroupLabel className="max-w-64 break-words">{goal.name}</MenuGroupLabel>
-          <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
-          <MenuItem onClick={() => setLinking(true)}>Link thread</MenuItem>
-          <MenuItem
-            onClick={() =>
-              void mutation.change({
-                type: "group.set-status",
-                groupId,
-                status: closed ? null : "done",
-              })
-            }
-          >
-            {closed ? "Reopen" : "Mark done"}
-          </MenuItem>
-          {!closed && (
-            <MenuItem
-              onClick={() =>
-                void mutation.change({
-                  type: "group.set-status",
-                  groupId,
-                  status: "dropped",
-                })
-              }
-            >
-              Drop
-            </MenuItem>
-          )}
-          {[
-            { label: "Move up", order: previousOrder },
-            { label: "Move down", order: nextOrder },
-          ].map(({ label, order }) => (
-            <MenuItem
-              key={label}
-              disabled={order === undefined}
-              onClick={() => {
-                if (order !== undefined)
+          <MenuItem onClick={() => copyToClipboard(goal.name)}>Copy name</MenuItem>
+          {mutation.allowed && (
+            <>
+              <MenuItem disabled={mutation.pending} onClick={() => setEditing(true)}>
+                Edit
+              </MenuItem>
+              <MenuItem disabled={mutation.pending} onClick={() => setLinking(true)}>
+                Link thread
+              </MenuItem>
+              <MenuItem
+                disabled={mutation.pending}
+                onClick={() =>
                   void mutation.change({
-                    type: "group.move",
+                    type: "group.set-status",
                     groupId,
-                    parentId: initiative.id,
-                    order,
-                  });
-              }}
-            >
-              {label}
-            </MenuItem>
-          ))}
+                    status: closed ? null : "done",
+                  })
+                }
+              >
+                {closed ? "Reopen" : "Mark done"}
+              </MenuItem>
+              {!closed && (
+                <MenuItem
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({
+                      type: "group.set-status",
+                      groupId,
+                      status: "dropped",
+                    })
+                  }
+                >
+                  Drop
+                </MenuItem>
+              )}
+              {[
+                { label: "Move up", order: previousOrder },
+                { label: "Move down", order: nextOrder },
+              ].map(({ label, order }) => (
+                <MenuItem
+                  key={label}
+                  disabled={mutation.pending || order === undefined}
+                  onClick={() => {
+                    if (order !== undefined)
+                      void mutation.change({
+                        type: "group.move",
+                        groupId,
+                        parentId: initiative.id,
+                        order,
+                      });
+                  }}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </>
+          )}
         </MenuGroup>
       </MenuPopup>
     </Menu>
@@ -418,11 +440,14 @@ export function GoalRow({
     const touchedAt = goalTouchedAt(goal);
     return (
       <li className="list-none text-sm">
-        <button
-          type="button"
-          aria-expanded={line.expanded}
-          onClick={line.onToggle}
-          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        {/* Not a button, so the name can be selected; a click ending a selection leaves the row. */}
+        <div
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.closest("button")) return;
+            if (window.getSelection()?.isCollapsed === false) return;
+            line.onToggle();
+          }}
+          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2.5 pe-1 hover:bg-accent/60"
         >
           <Tooltip>
             <TooltipTrigger
@@ -439,12 +464,11 @@ export function GoalRow({
           </Tooltip>
           <span
             className={cn(
-              "min-w-0 flex-1 truncate font-medium",
+              "min-w-0 flex-1 truncate font-medium select-text",
               closed ? "text-muted-foreground" : "text-foreground/85",
             )}
           >
             {goal.name}
-            <span className="sr-only">{`, threads ${derivedStatusLabel(status)}`}</span>
           </span>
           {statusLabel && <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>}
           <Tooltip>
@@ -463,14 +487,19 @@ export function GoalRow({
             </TooltipTrigger>
             <TooltipPopup>{`Notes updated or confirmed ${new Date(touchedAt).toLocaleString()}`}</TooltipPopup>
           </Tooltip>
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform",
-              !line.expanded && "-rotate-90",
-            )}
-          />
-        </button>
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-expanded={line.expanded}
+            aria-label={`${goal.name}, threads ${derivedStatusLabel(status)}`}
+            onClick={line.onToggle}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("transition-transform", !line.expanded && "-rotate-90")}
+            />
+          </Button>
+        </div>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
             <div className="flex items-start gap-2">

@@ -422,7 +422,8 @@ it.effect(
         await finished.click();
         await vi.waitFor(() =>
           expect(
-            goalLine("First goal").element().querySelector('[data-slot="badge"]')?.textContent,
+            goalLine("First goal").element().parentElement!.querySelector('[data-slot="badge"]')
+              ?.textContent,
           ).toBe("done"),
         );
         await goalAction("First goal", "Reopen");
@@ -487,11 +488,11 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await expect.element(navigation.getByRole("button", { name: /^First goal/ })).toBeVisible();
       await expect.element(navigation.getByRole("button", { name: /^Other goal/ })).toBeVisible();
       await expect.element(related.getByRole("button", { name: /^Third goal/ })).toBeVisible();
-      const first = goalLine("First goal").element();
+      const first = goalLine("First goal").element().parentElement!;
       expect(first.getBoundingClientRect().height).toBeLessThanOrEqual(32);
       expect(first.querySelector('[data-slot="badge"]')?.textContent).toBe("active");
       const other = goalLine("Other goal");
-      expect(other.element().querySelector('[data-slot="badge"]')).toBeNull();
+      expect(other.element().parentElement!.querySelector('[data-slot="badge"]')).toBeNull();
       await expect.element(strip.getByText("No notes yet.")).not.toBeInTheDocument();
       await other.click();
       await expect.element(other).toHaveAttribute("aria-expanded", "true");
@@ -503,6 +504,37 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: expect.anything() }]);
       await other.click();
       await expect.element(strip.getByText("No notes yet.")).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("selects a goal's name without toggling its line and copies the name from its menu", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true, active: true });
+    yield* Effect.promise(async () => {
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await strip.getByRole("button", { name: /^Goals/ }).click();
+      const line = goalLine("First goal");
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
+      const name = [...line.element().parentElement!.querySelectorAll("span")].find(
+        (span) => span.firstChild?.textContent === "First goal",
+      )!;
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(name);
+      // A drag ends with a click on the row while the selection is still there.
+      name.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(selection.toString()).toContain("First goal");
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
+      selection.removeAllRanges();
+      await userEvent.click(name);
+      await expect.element(line).toHaveAttribute("aria-expanded", "true");
+      await strip.getByRole("button", { name: "Actions for First goal" }).click();
+      await page.getByRole("menuitem", { name: "Copy name", exact: true }).click();
+      expect(writeText).toHaveBeenCalledWith("First goal");
+      await line.click();
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
     });
   }),
 );
@@ -664,6 +696,11 @@ it.effect("renders read-only initiative history with the shared UTC preference a
         .element(page.getByRole("textbox", { name: "Objective" }))
         .not.toBeInTheDocument();
       await expect.element(page.getByText("No objective yet.")).toBeVisible();
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+      await page.getByRole("menuitem", { name: "Copy name", exact: true }).click();
+      expect(writeText).toHaveBeenCalledWith("First goal");
       await expect
         .element(page.getByRole("combobox", { name: "Initiative status" }))
         .not.toBeInTheDocument();
