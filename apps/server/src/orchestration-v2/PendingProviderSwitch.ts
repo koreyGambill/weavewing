@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { validateDraftUploads } from "./AttachmentClaims.ts";
 
 const proposalSchema = Schema.fromJsonString(
   Schema.Struct({
@@ -120,21 +121,37 @@ export const savePendingProviderSwitch = Effect.fn("PendingProviderSwitch.save")
   return rows.length > 0;
 });
 
-/** The caller compares the current draft and history under the thread's dispatch lock. */
+/** The caller reads the current history under the thread's dispatch lock. */
 export const claimPendingProviderSwitch = Effect.fn("PendingProviderSwitch.claim")(function* (
-  binding: SwitchBinding,
+  input: SwitchIdentity & {
+    readonly draft: typeof draftSchema.Type;
+    readonly historyRevision: string;
+  },
 ) {
+  const draftFingerprint = yield* fingerprintProviderSwitchDraft(input.draft);
+  const saved = yield* readPendingProviderSwitch(input.threadId);
+  if (
+    saved?.status !== "awaiting_consent" ||
+    saved.planId !== input.planId ||
+    saved.draftFingerprint !== draftFingerprint ||
+    saved.historyRevision !== input.historyRevision
+  )
+    return false;
+
+  yield* validateDraftUploads(input.draft.attachments).pipe(
+    Effect.tapError(() => cancelPendingProviderSwitch(input)),
+  );
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly plan_id: string }>`
     UPDATE pending_provider_switches SET status = 'sending'
-    WHERE thread_id = ${binding.threadId}
-      AND plan_id = ${binding.planId}
-      AND draft_fingerprint = ${binding.draftFingerprint}
-      AND history_revision = ${binding.historyRevision}
+    WHERE thread_id = ${input.threadId}
+      AND plan_id = ${input.planId}
+      AND draft_fingerprint = ${draftFingerprint}
+      AND history_revision = ${input.historyRevision}
       AND status = 'awaiting_consent'
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${binding.threadId} AND deleted_at IS NULL
+        WHERE thread_id = ${input.threadId} AND deleted_at IS NULL
       )
     RETURNING plan_id
   `;
@@ -160,6 +177,7 @@ export const reviseUnsupportedProviderSwitch = Effect.fn("PendingProviderSwitch.
       WHERE thread_id = ${original.threadId} AND plan_id = ${original.planId}
         AND draft_fingerprint = ${original.draftFingerprint}
         AND history_revision = ${original.historyRevision} AND status = 'sending'
+        AND json_extract(proposal_json, '$.route') = 'native'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads
           WHERE thread_id = ${original.threadId} AND deleted_at IS NULL

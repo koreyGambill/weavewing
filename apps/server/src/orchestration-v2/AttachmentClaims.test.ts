@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ChatAttachmentId, type ChatAttachment } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -142,13 +143,14 @@ describe("AttachmentClaims", () => {
       const attachments = yield* Effect.forEach(["keep.png", "old.png", "older.png"], (name) =>
         stagePendingUpload({ name, bytes: new Uint8Array([1]), mimeType: "image/png" }),
       );
-      const now = new Date("2026-12-12T12:00:00Z");
+      const nowMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-12T12:00:00Z"));
+      const nowSeconds = nowMs / 1_000;
       NodeFS.utimesSync(
         NodePath.join(config.attachmentsDir, attachments[0]!.id + ".png"),
-        now,
-        now,
+        nowSeconds,
+        nowSeconds,
       );
-      const expired = new Date(now.getTime() - 25 * 60 * 60 * 1_000);
+      const expired = nowSeconds - 25 * 60 * 60;
       for (const attachment of attachments.slice(1)) {
         NodeFS.utimesSync(
           NodePath.join(config.attachmentsDir, attachment.id + ".png"),
@@ -159,7 +161,7 @@ describe("AttachmentClaims", () => {
       expect(
         sweepStalePendingAttachments({
           attachmentsDir: config.attachmentsDir,
-          nowMs: now.getTime(),
+          nowMs,
         }).deleted,
       ).toBe(2);
 

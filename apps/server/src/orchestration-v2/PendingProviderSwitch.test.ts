@@ -12,9 +12,12 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { createPendingAttachmentId, sweepStalePendingAttachments } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
@@ -32,7 +35,7 @@ const draft = {
   attachments: [
     {
       type: "file",
-      id: ChatAttachmentId.make("pending-file"),
+      id: ChatAttachmentId.make("stored-file"),
       name: "notes.txt",
       mimeType: "text/plain",
       sizeBytes: 14,
@@ -126,14 +129,16 @@ it.effect("preserves a draft-bound proposal across restart and reserves it at mo
         { ...draft, attachments: [] },
         { ...draft, carry: { mode: "summary" } },
       ] as const) {
-        const draftFingerprint = yield* fingerprintProviderSwitchDraft(changed);
-        assert.isFalse(yield* claimPendingProviderSwitch({ ...original, draftFingerprint }));
+        assert.isFalse(yield* claimPendingProviderSwitch({ ...original, draft: changed }));
       }
       assert.isFalse(
-        yield* claimPendingProviderSwitch({ ...original, historyRevision: "history:2" }),
+        yield* claimPendingProviderSwitch({ ...original, draft, historyRevision: "history:2" }),
       );
       const claims = yield* Effect.all(
-        [claimPendingProviderSwitch(original), claimPendingProviderSwitch(original)],
+        [
+          claimPendingProviderSwitch({ ...original, draft }),
+          claimPendingProviderSwitch({ ...original, draft }),
+        ],
         { concurrency: "unbounded" },
       );
       assert.sameMembers(claims, [true, false]);
@@ -141,7 +146,7 @@ it.effect("preserves a draft-bound proposal across restart and reserves it at mo
 
     yield* Effect.gen(function* () {
       assert.equal((yield* readPendingProviderSwitch(threadId))?.status, "sending");
-      assert.isFalse(yield* claimPendingProviderSwitch(original));
+      assert.isFalse(yield* claimPendingProviderSwitch({ ...original, draft }));
       assert.isFalse(yield* savePendingProviderSwitch({ ...original, planId: "new-preview" }));
       assert.isFalse(yield* cancelPendingProviderSwitch(original));
 
@@ -157,11 +162,14 @@ it.effect("preserves a draft-bound proposal across restart and reserves it at mo
         },
       };
       assert.isTrue(yield* reviseUnsupportedProviderSwitch(original, revised));
-      assert.isFalse(yield* claimPendingProviderSwitch(original));
+      assert.isFalse(yield* claimPendingProviderSwitch({ ...original, draft }));
       assert.isTrue(yield* cancelPendingProviderSwitch(revised));
       assert.isNull(yield* readPendingProviderSwitch(threadId));
     }).pipe(Effect.provide(database()));
-  }).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer])),
+  }).pipe(
+    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pending-switch-" })),
+    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+  ),
 );
 
 it.effect("rejects an existing plan when its thread is deleted", () =>
@@ -187,10 +195,63 @@ it.effect("rejects an existing plan when its thread is deleted", () =>
     const remaining = yield* sql`SELECT thread_id FROM pending_provider_switches`;
     assert.isEmpty(remaining);
     assert.isNull(yield* readPendingProviderSwitch(threadId));
-    assert.isFalse(yield* claimPendingProviderSwitch(plan));
+    assert.isFalse(yield* claimPendingProviderSwitch({ ...plan, draft }));
     assert.isFalse(yield* savePendingProviderSwitch({ ...plan, planId: "after-deletion" }));
   }).pipe(
     Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pending-switch-" })),
+    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
   ),
+);
+
+it.effect(
+  "invalidates consent when an upload expires and leaves the rest of the draft intact",
+  () =>
+    Effect.gen(function* () {
+      yield* seedThread;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const stage = (name: string) =>
+        Effect.gen(function* () {
+          const id = ChatAttachmentId.make(createPendingAttachmentId("txt"));
+          yield* fs.writeFileString(`${attachmentsDir}/${id}.txt`, "notes");
+          return { id, name, type: "file" as const, mimeType: "text/plain", sizeBytes: 5 };
+        });
+      const keep = yield* stage("keep.txt");
+      const expired = yield* stage("expired.txt");
+      const approvedDraft = { ...draft, attachments: [keep, expired] };
+      const plan = {
+        threadId,
+        planId: "preview-still-has-files",
+        draftFingerprint: yield* fingerprintProviderSwitchDraft(approvedDraft),
+        historyRevision: "history",
+        proposal: nativeProposal,
+      };
+      assert.isTrue(yield* savePendingProviderSwitch(plan));
+
+      const nowMs = DateTime.toEpochMillis(now);
+      yield* fs.utimes(`${attachmentsDir}/${keep.id}.txt`, nowMs / 1_000, nowMs / 1_000);
+      const oldSeconds = nowMs / 1_000 - 25 * 60 * 60;
+      yield* fs.utimes(`${attachmentsDir}/${expired.id}.txt`, oldSeconds, oldSeconds);
+      assert.equal(sweepStalePendingAttachments({ attachmentsDir, nowMs }).deleted, 1);
+
+      const outcome = yield* claimPendingProviderSwitch({ ...plan, draft: approvedDraft }).pipe(
+        Effect.result,
+      );
+      assert.isTrue(Result.isFailure(outcome));
+      if (Result.isFailure(outcome) && outcome.failure._tag === "AttachmentClaimError") {
+        assert.deepEqual(outcome.failure.missingAttachments, [
+          { id: expired.id, name: expired.name },
+        ]);
+      } else {
+        assert.fail("Expected the expired upload to be identified");
+      }
+      assert.isNull(yield* readPendingProviderSwitch(threadId));
+      assert.equal(approvedDraft.text, draft.text);
+      assert.deepEqual(yield* fs.readDirectory(attachmentsDir), [`${keep.id}.txt`]);
+    }).pipe(
+      Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pending-switch-" })),
+      Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+    ),
 );
