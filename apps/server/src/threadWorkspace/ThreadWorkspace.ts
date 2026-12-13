@@ -124,6 +124,18 @@ import {
   updateTrackedAsk,
 } from "./trackedAsks.ts";
 
+interface WaitingWork {
+  readonly questions: ReadonlyArray<ThreadQuestion>;
+  readonly tasks: ReadonlyArray<ListItem>;
+  readonly asks?: ReadonlyArray<TrackedAsk>;
+}
+
+const waitingWorkFrom = (workspace: Workspace) => ({
+  questions: workspace.questions,
+  tasks: workspace.items.filter(isUserTask),
+  asks: workspace.asks ?? [],
+});
+
 export class ThreadWorkspace extends Context.Service<
   ThreadWorkspace,
   {
@@ -170,6 +182,8 @@ export class ThreadWorkspace extends Context.Service<
       {
         readonly workspaceRevision: number;
         readonly asks: ReadonlyArray<TrackedAsk>;
+        readonly waitingWork: WaitingWork;
+        readonly brief: NonNullable<Workspace["brief"]> | null;
       },
       ThreadWorkspaceError
     >;
@@ -308,14 +322,7 @@ export class ThreadWorkspace extends Context.Service<
       stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
     ) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
     /** The thread's questions and user tasks, for the lines ahead of an agent's turn. */
-    readonly waitingWork: (threadId: ThreadId) => Effect.Effect<
-      {
-        readonly questions: ReadonlyArray<ThreadQuestion>;
-        readonly tasks: ReadonlyArray<ListItem>;
-        readonly asks?: ReadonlyArray<TrackedAsk>;
-      },
-      ThreadWorkspaceError
-    >;
+    readonly waitingWork: (threadId: ThreadId) => Effect.Effect<WaitingWork, ThreadWorkspaceError>;
     /** Threads whose workspace file holds questions or tasks for the user, archived included. */
     readonly waitingThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadWorkspaceError>;
     /** Each thread whose workspace file was written, as it is written. */
@@ -727,6 +734,7 @@ const make = Effect.gen(function* () {
     scan: "drafts" | "sent",
     /** The thread's records when the caller already read them. */
     loaded?: Effect.Success<ReturnType<typeof threadRecords>>,
+    mode: "write_repairs" | "read_only" = "write_repairs",
   ) {
     if (
       !workspace.questions.some(
@@ -787,7 +795,9 @@ const make = Effect.gen(function* () {
       const { sentInMessageId: _unsent, ...rest } = question;
       return delivery ? { ...rest, sentInMessageId: delivery.messageId } : rest;
     });
-    return changed ? yield* write({ ...workspace, questions }) : workspace;
+    if (!changed) return workspace;
+    const delivered = { ...workspace, questions };
+    return mode === "read_only" ? delivered : yield* write(delivered);
   });
   const read = Effect.fn("ThreadWorkspace.read")(function* (
     threadId: ThreadId,
@@ -1431,9 +1441,18 @@ const make = Effect.gen(function* () {
       messages,
     ) {
       const plan = yield* planTrackedMessages(threadId, messages, true, false, "read_only");
+      const current = plan?.current ?? (yield* load(threadId, "read_only"));
+      const projected = yield* deliverAnswers(
+        plan?.next ?? current,
+        "sent",
+        undefined,
+        "read_only",
+      );
       return {
-        workspaceRevision: (plan?.current ?? (yield* load(threadId, "read_only"))).revision,
+        workspaceRevision: current.revision,
         asks: plan?.asks ?? [],
+        waitingWork: waitingWorkFrom(projected),
+        brief: projected.brief ?? null,
       };
     }, lock.withPermit),
     recordTrackedMessages,
@@ -1675,11 +1694,7 @@ const make = Effect.gen(function* () {
     }, lock.withPermit),
     waitingWork: Effect.fn("ThreadWorkspace.waitingWork")(function* (threadId) {
       const workspace = yield* read(threadId);
-      return {
-        questions: workspace.questions,
-        tasks: workspace.items.filter(isUserTask),
-        asks: workspace.asks ?? [],
-      };
+      return waitingWorkFrom(workspace);
     }, lock.withPermit),
     markDiscussed: Effect.fn("ThreadWorkspace.markDiscussed")(function* (input) {
       const current = yield* load(input.threadId);

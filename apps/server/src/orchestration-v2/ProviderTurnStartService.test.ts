@@ -1236,7 +1236,7 @@ function makeLocalCommandHarness(input: {
     id: providerSessionId,
     driver: providerThread.driver,
     providerInstanceId: newInstanceId,
-    status: "ready",
+    status: "ready" as const,
     cwd: "/tmp/native-account-command",
     model: null,
     capabilities: {
@@ -1491,6 +1491,16 @@ function makeLocalCommandHarness(input: {
               : Effect.succeed(input.goalContext ?? ""),
         }),
         Layer.mock(ThreadWorkspace)({
+          previewTrackedMessages: () =>
+            Effect.succeed({
+              workspaceRevision: 7,
+              asks: [],
+              waitingWork: {
+                questions: input.waitingWork?.questions ?? [],
+                tasks: input.waitingWork?.tasks ?? [],
+              },
+              brief: input.brief ?? null,
+            }),
           readBrief: () => Effect.succeed(input.brief ?? null),
           waitingWork: () =>
             Effect.succeed({
@@ -1660,6 +1670,23 @@ function makeLocalCommandHarness(input: {
     newInstanceId,
     attemptId,
     projection: () => projection,
+    measureSwitchPrompt: Effect.gen(function* () {
+      const current = yield* getTurnStartContext();
+      const run = current.runs.find(({ id }) => id === runId)!;
+      const providerMessage = current.messages.find(({ id }) => id === run.userMessageId)!;
+      return yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).measureSwitchPrompt({
+        projection: current,
+        providerThread: current.providerThreads.find(({ id }) => id === run.providerThreadId)!,
+        run,
+        session: promptSession,
+        providerMessage,
+        inputMessages: [providerMessage],
+        sideChatHandoff: undefined,
+        rewindSummaryFor: () => undefined,
+        getHandoffs: () => current.contextHandoffs,
+        target: sideChatThread,
+      });
+    }).pipe(Effect.provide(layer)),
     start: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
     }).pipe(Effect.provide(layer)),
@@ -2665,6 +2692,27 @@ effectIt.effect("includes the record preview text in the first prompt of a new c
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       withInlineContext(record, "Continue the release."),
+    );
+  }),
+);
+
+effectIt.effect("measures the same brief and record as delivery without starting a session", () =>
+  Effect.gen(function* () {
+    const record = "A confirmed release record.";
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      threadRecord: record,
+      brief: historicalBriefFixture,
+    });
+    const preview = yield* harness.measureSwitchPrompt;
+    expect(preview.workspaceRevision).toBe(7);
+    expect(preview.text).toContain("<weave_thread_brief>");
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(harness.events).toEqual([]);
+
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      preview.text.replace("\n\n \n\n", "\n\n"),
     );
   }),
 );

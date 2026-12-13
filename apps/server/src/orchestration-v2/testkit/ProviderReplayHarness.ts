@@ -452,7 +452,13 @@ export function layerWithRegistry<Error>(
   const layerWorkspace = Layer.mock(ThreadWorkspace)({
     readBrief: () => Effect.succeed(null),
     waitingWork: () => Effect.succeed({ questions: [], tasks: [], asks: [] }),
-    previewTrackedMessages: () => Effect.succeed({ workspaceRevision: 0, asks: [] }),
+    previewTrackedMessages: () =>
+      Effect.succeed({
+        workspaceRevision: 0,
+        asks: [],
+        waitingWork: { questions: [], tasks: [] },
+        brief: null,
+      }),
     recordTrackedMessages: () => Effect.succeed([]),
   });
   const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(

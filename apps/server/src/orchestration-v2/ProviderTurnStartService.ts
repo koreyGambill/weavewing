@@ -211,7 +211,36 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+interface SwitchPromptInput {
+  readonly projection: Effect.Success<
+    ReturnType<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>
+  >;
+  readonly run: OrchestrationV2Run;
+  readonly session: Pick<
+    ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    "driver" | "providerSession"
+  >;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerMessage: OrchestrationV2ConversationMessage;
+  readonly inputMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly sideChatHandoff: OrchestrationV2ContextHandoff | undefined;
+  readonly rewindSummaryFor: (
+    target: OrchestrationV2ProviderThread,
+  ) => OrchestrationV2ContextHandoff | undefined;
+  readonly getHandoffs: () => ReadonlyArray<OrchestrationV2ContextHandoff>;
+}
+
 export interface ProviderTurnStartServiceV2Shape {
+  readonly measureSwitchPrompt: (
+    input: SwitchPromptInput & {
+      readonly target: OrchestrationV2ProviderThread;
+      readonly refresh?: string;
+      readonly retryingHandoff?: boolean;
+    },
+  ) => Effect.Effect<
+    { readonly text: string; readonly workspaceRevision: number },
+    ProviderTurnStartError
+  >;
   readonly start: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -327,11 +356,13 @@ export const layer: Layer.Layer<
         since: DateTime.Utc | null,
         available: WaitingKindsAvailable,
         currentMessageIds: ReadonlySet<MessageId>,
+        workspacePreview?: Effect.Success<ReturnType<ThreadWorkspace["Service"]["waitingWork"]>>,
       ) {
         const work =
-          available.questions || (userTurn && available.lists)
+          workspacePreview ??
+          (available.questions || (userTurn && available.lists)
             ? yield* workspaces.waitingWork(threadId)
-            : { questions: [], tasks: [], asks: [] };
+            : { questions: [], tasks: [], asks: [] });
         const sinceMs = since && DateTime.toEpochMillis(since);
         return weaveWaitingContext(
           waitingContextInput({
@@ -2839,24 +2870,12 @@ export const layer: Layer.Layer<
       });
     });
 
-    const preparePrompt = Effect.fn("ProviderTurnStartService.preparePrompt")(function* (input: {
-      readonly projection: Effect.Success<
-        ReturnType<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>
-      >;
-      readonly run: OrchestrationV2Run;
-      readonly session: Pick<
-        ProviderAdapter.ProviderAdapterV2SessionRuntime,
-        "driver" | "providerSession"
-      >;
-      readonly providerThread: OrchestrationV2ProviderThread;
-      readonly providerMessage: OrchestrationV2ConversationMessage;
-      readonly inputMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
-      readonly sideChatHandoff: OrchestrationV2ContextHandoff | undefined;
-      readonly rewindSummaryFor: (
-        target: OrchestrationV2ProviderThread,
-      ) => OrchestrationV2ContextHandoff | undefined;
-      readonly getHandoffs: () => ReadonlyArray<OrchestrationV2ContextHandoff>;
-    }) {
+    const preparePrompt = Effect.fn("ProviderTurnStartService.preparePrompt")(function* (
+      input: SwitchPromptInput,
+      workspacePreview?: Effect.Success<
+        ReturnType<ThreadWorkspace["Service"]["previewTrackedMessages"]>
+      >,
+    ) {
       const {
         projection,
         run,
@@ -2878,13 +2897,15 @@ export const layer: Layer.Layer<
         questions: capabilities?.has("questions") === true,
         lists: capabilities?.has("orchestration") === true,
       };
-      const tracked = inputMessages.some(
-        (input) => input.context?.trackedAsk || input.context?.discussAnswers?.length,
-      )
-        ? yield* workspaces
-            .recordTrackedMessages(projection.thread.id, inputMessages, true)
-            .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })))
-        : [];
+      const tracked =
+        workspacePreview?.asks ??
+        (inputMessages.some(
+          (input) => input.context?.trackedAsk || input.context?.discussAnswers?.length,
+        )
+          ? yield* workspaces
+              .recordTrackedMessages(projection.thread.id, inputMessages, true)
+              .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })))
+          : []);
       const projectInput = (input: OrchestrationV2ConversationMessage) => {
         const text = projectComposerContextForProvider({
           text: input.text,
@@ -2960,6 +2981,7 @@ export const layer: Layer.Layer<
               projection.previousUserMessageAt,
               available,
               new Set(inputMessages.map((message) => message.id)),
+              workspacePreview?.waitingWork,
             )
           : "";
       const goalContext =
@@ -2996,13 +3018,18 @@ export const layer: Layer.Layer<
               Effect.map(({ text }) => text),
               Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })),
             );
-      const brief = yield* workspaces
-        .readBrief(projection.thread.id)
-        .pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to read the thread brief", { cause }).pipe(Effect.as(null)),
-          ),
-        );
+      const brief =
+        workspacePreview === undefined
+          ? yield* workspaces
+              .readBrief(projection.thread.id)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to read the thread brief", { cause }).pipe(
+                    Effect.as(null),
+                  ),
+                ),
+              )
+          : workspacePreview.brief;
       const briefText = withoutInvisibleCharacters(brief?.text ?? "").trim();
       const briefContext =
         brief && briefText
@@ -3209,6 +3236,29 @@ export const layer: Layer.Layer<
     });
 
     return ProviderTurnStartServiceV2.of({
+      measureSwitchPrompt: Effect.fn("ProviderTurnStartService.measureSwitchPrompt")(
+        function* (input) {
+          const workspace = yield* workspaces
+            .previewTrackedMessages(input.projection.thread.id, input.inputMessages)
+            .pipe(
+              Effect.mapError(
+                (cause) => new ProviderTurnStartError({ runId: input.run.id, cause }),
+              ),
+            );
+          const prompt = yield* preparePrompt(input, workspace);
+          return {
+            workspaceRevision: workspace.workspaceRevision,
+            text: prompt.measuredPrompt({
+              target: input.target,
+              compact: isCompactionCommandMessage(input.providerMessage),
+              resume: false,
+              refresh: input.refresh,
+              retryingHandoff: input.retryingHandoff === true,
+            }),
+          };
+        },
+      ),
+
       start: Effect.fn("ProviderTurnStartService.start")(
         function* (input) {
           let startingRun: OrchestrationV2Run | undefined;

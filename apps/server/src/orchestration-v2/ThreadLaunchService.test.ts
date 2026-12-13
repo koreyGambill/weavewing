@@ -3231,7 +3231,13 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
         layerFiles,
         Layer.mock(DevelopmentEnvironments.DevelopmentEnvironments)({}),
         Layer.mock(ThreadWorkspace)({
-          previewTrackedMessages: () => Effect.succeed({ workspaceRevision: 0, asks: [] }),
+          previewTrackedMessages: () =>
+            Effect.succeed({
+              workspaceRevision: 0,
+              asks: [],
+              waitingWork: { questions: [], tasks: [] },
+              brief: null,
+            }),
           recordTrackedMessages: () => Effect.succeed([]),
           queuedRunDiscussNotes: () => Effect.succeed([]),
         }),
