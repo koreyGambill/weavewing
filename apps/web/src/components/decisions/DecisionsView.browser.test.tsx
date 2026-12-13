@@ -16,6 +16,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { toastManager } from "../ui/toast";
+import { clearDecisionFocusRequest, openDecisionInPanel } from "./decisionReveal";
 import { DecisionsView } from "./DecisionsView";
 
 /** A fake environment: the overview and history it serves, and the commands it was sent. */
@@ -809,4 +810,33 @@ it("sends History's Review to the awaiting card in In force", async () => {
   await expect
     .element(page.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
     .toBeVisible();
+});
+
+it("opens on a decision another surface asks for, focusing its awaiting card", async () => {
+  setup(fullOverview());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  openDecisionInPanel(threadRef, "D-24");
+
+  await expect
+    .element(page.getByRole("tab", { name: /In force/ }))
+    .toHaveAttribute("aria-selected", "true");
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).toBe(card.element().parentElement);
+});
+
+it("ignores a request for a decision that no longer awaits the user", async () => {
+  setup(fullOverview({ awaiting: [] }));
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  openDecisionInPanel(threadRef, "D-24");
+
+  await expect
+    .element(page.getByRole("tab", { name: /History/ }))
+    .toHaveAttribute("aria-selected", "true");
+  clearDecisionFocusRequest(threadRef);
 });

@@ -38,6 +38,7 @@ import { MenuItem } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
+import { clearDecisionFocusRequest, useDecisionFocusRequest } from "./decisionReveal";
 import {
   decisionsHistory,
   decisionsHistoryPage,
@@ -107,6 +108,12 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     ({ id, state }) => state === "awaiting" && awaitingIds.includes(id),
   );
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
+  const focusRequest = useDecisionFocusRequest(threadRef);
+  const focusId =
+    focusRequest !== null && awaiting.some(({ id }) => id === focusRequest) ? focusRequest : null;
+  // A request for a decision no longer awaiting matches no card, so it does nothing until the
+  // next request replaces it.
+  if (focusId !== null && tab !== "in-force") setTab("in-force");
   const [changes, setChanges] = useState<Readonly<Record<string, ViewChange>>>({});
   const [expanded, setExpanded] = useState<ReadonlyArray<string>>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -239,6 +246,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                 awaiting.length === 0 || !list.data ? null : (
                   <AwaitingSection
                     decisions={awaiting}
+                    focusId={focusId}
+                    onFocused={() => clearDecisionFocusRequest(threadRef)}
                     list={list.data}
                     threadRef={threadRef}
                     onChanged={() => {
@@ -284,11 +293,16 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
 /** The decisions this thread recorded that await the user, as the cards the chat shows. */
 function AwaitingSection({
   decisions,
+  focusId,
+  onFocused,
   list,
   threadRef,
   onChanged,
 }: {
   readonly decisions: ReadonlyArray<Decision>;
+  /** The card another surface asked to show: it is scrolled to and focused once, on mount. */
+  readonly focusId: string | null;
+  readonly onFocused: () => void;
   readonly list: DecisionList;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
@@ -303,15 +317,30 @@ function AwaitingSection({
       </h3>
       <div className="flex flex-col gap-2 border-b p-2">
         {decisions.map((decision) => (
-          <AwaitingDecisionCard
+          <div
             key={`${decision.id}:${decision.updatedAt}`}
-            elementId={`decisions-panel-${decision.id}`}
-            decision={decision}
-            scopes={list.scopes}
-            replaces={list.replaced.find(({ id }) => id === decision.replaces)}
-            threadRef={threadRef}
-            onChanged={onChanged}
-          />
+            tabIndex={-1}
+            className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            ref={
+              decision.id === focusId
+                ? (node) => {
+                    if (node === null) return;
+                    node.scrollIntoView({ block: "nearest" });
+                    node.focus({ preventScroll: true });
+                    onFocused();
+                  }
+                : undefined
+            }
+          >
+            <AwaitingDecisionCard
+              elementId={`decisions-panel-${decision.id}`}
+              decision={decision}
+              scopes={list.scopes}
+              replaces={list.replaced.find(({ id }) => id === decision.replaces)}
+              threadRef={threadRef}
+              onChanged={onChanged}
+            />
+          </div>
         ))}
       </div>
     </section>
