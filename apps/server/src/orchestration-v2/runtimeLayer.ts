@@ -18,6 +18,7 @@ import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as QuestionSnoozeWaker from "../threadWorkspace/QuestionSnoozeWaker.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
+import * as WingTools from "../wingTools/WingTools.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -323,7 +324,10 @@ const layerContextRecordsProvided = ContextRecords.layer.pipe(
 const layerMonitoringSnapshotProvided = MonitoringSnapshot.layer.pipe(
   Layer.provide(layerContextRecordsProvided),
 );
-const layerTicketTrackerProvided = TicketTracker.layer.pipe(Layer.provide(ProcessRunner.layer));
+const layerTicketTrackerProvided = TicketTracker.layer.pipe(
+  Layer.provide(WingTools.layer),
+  Layer.provide(ProcessRunner.layer),
+);
 export const layerThreadWorkspaceProvided = ThreadWorkspace.layer.pipe(
   Layer.provide(
     Layer.mergeAll(

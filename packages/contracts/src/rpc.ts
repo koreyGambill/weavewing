@@ -618,6 +618,7 @@ import {
   DevelopmentEnvironmentStartAppInput,
   DevelopmentEnvironmentStopAppInput,
 } from "./developmentEnvironmentLifecycle.ts";
+import { WingToolsStatus } from "./wingTools.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -797,6 +798,7 @@ export const WS_METHODS = {
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
+  serverGetWingTools: "server.getWingTools",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksLink: "peerLinks.link",
@@ -1134,6 +1136,13 @@ const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageC
 const WsServerGetDatabaseStorageRpc = Rpc.make(WS_METHODS.serverGetDatabaseStorage, {
   payload: Schema.Struct({}),
   success: Schema.NullOr(DatabaseStorageStatus),
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetWingToolsRpc = Rpc.make(WS_METHODS.serverGetWingTools, {
+  payload: Schema.Struct({}),
+  success: WingToolsStatus,
   stream: true,
   error: EnvironmentAuthorizationError,
 });
@@ -3006,6 +3015,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  WsServerGetWingToolsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,
