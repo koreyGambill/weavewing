@@ -2160,9 +2160,52 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
 
+  const codexPromptText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+    providerMessageTextWithAttachmentPaths({
+      text: codexSkillMentionText(message.text),
+      attachments: message.attachments,
+      resolveExtractedTextPath: (path) =>
+        DocumentText.resolveExtractedTextPath(path).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
+      resolveAttachmentPath: (attachment) =>
+        resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
+    });
+  // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
+  const codexPromptCharsLeft = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+    codexPromptText(message).pipe(Effect.map((text) => 1_048_576 - text.length));
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
+    switchPlanning: {
+      injectsHistory: true,
+      canReuseContextUsage: canReuseCodexContextUsage,
+      promptCharsLeft: codexPromptCharsLeft,
+      // The local model catalog only: config.toml overrides need the app-server, so it stays provisional.
+      cachedModelContextWindow: Effect.fn("CodexAdapterV2.cachedModelContextWindow")(
+        function* (selection, threadCompaction) {
+          if (selection.instanceId !== adapterOptions.instanceId) return undefined;
+          const baseUrl = adapterOptions.environment.OPENAI_BASE_URL?.trim();
+          if (baseUrl && !routesToNativeOpenai({ openai_base_url: baseUrl })) return undefined;
+          const home = yield* resolveCodexHomeLayout(
+            withEnvironmentCodexHome(adapterOptions.settings, adapterOptions.environment),
+          );
+          const catalog = yield* fileSystem
+            .readFileString(
+              path.join(home.effectiveHomePath ?? home.sharedHomePath, "models_cache.json"),
+            )
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const tokens = codexHandoffWindow(catalog, selection.model, {}, threadCompaction);
+          return tokens === undefined ? undefined : { tokens, provisional: true };
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      ),
+    },
     ...(adapterOptions.settings.contextRewind ? { offersContextRewind: "turn" as const } : {}),
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilitiesV2);
@@ -4024,17 +4067,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
-        const toCodexText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
-          providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(message.text),
-            attachments: message.attachments,
-            resolveExtractedTextPath: (path) =>
-              DocumentText.resolveExtractedTextPath(path).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-              ),
-            resolveAttachmentPath: (attachment) =>
-              resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
-          });
+        const toCodexText = codexPromptText;
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
           turnInput: Pick<
@@ -8780,9 +8813,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.orElseSucceed(() => undefined),
               ),
           ),
-          // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
-          promptCharsLeft: (message) =>
-            toCodexText(message).pipe(Effect.map((text) => 1_048_576 - text.length)),
+          promptCharsLeft: codexPromptCharsLeft,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {

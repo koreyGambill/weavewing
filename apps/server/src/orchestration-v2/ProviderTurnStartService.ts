@@ -255,16 +255,11 @@ const providerTurnMessage = (
 
 type SessionRuntime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
 
-/** What the switch planner knows about the destination before any session, process or RPC. */
-export interface SwitchPlanningTarget {
-  readonly driver: SessionRuntime["driver"];
-  readonly capabilities: SessionRuntime["providerSession"]["capabilities"];
-  readonly injectsHistory: boolean;
-  /** From local catalogs or settings; absent when only the live provider could say. */
-  readonly contextWindow?: { readonly tokens: number; readonly provisional: boolean };
-  readonly canReuseContextUsage?: SessionRuntime["canReuseContextUsage"];
-  readonly promptCharsLeft?: SessionRuntime["promptCharsLeft"];
-}
+/** The destination adapter as the switch planner reads it: never a session, process or RPC. */
+export type SwitchPlanningTarget = Pick<
+  ProviderAdapter.ProviderAdapterV2["Service"],
+  "driver" | "getCapabilities" | "switchPlanning"
+>;
 
 /** Why a plan may not match what delivery computes once the destination is live. */
 export type SwitchPlanProvisional =
@@ -3566,6 +3561,18 @@ export const layer: Layer.Layer<
       const policy = yield* runtimePolicy
         .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
         .pipe(Effect.mapError(failPlan));
+      const threadCompaction = yield* threadCompactionFor(projection.thread, run).pipe(
+        Effect.mapError(failPlan),
+      );
+      const sizing = input.target.switchPlanning;
+      const capabilities = yield* input.target.getCapabilities().pipe(Effect.mapError(failPlan));
+      const contextWindow =
+        sizing === undefined
+          ? undefined
+          : yield* sizing.cachedModelContextWindow(
+              run.modelSelection,
+              threadCompaction?.driver === "codex" ? threadCompaction : undefined,
+            );
       const planning = makeHandoffPlanning({
         projection,
         run,
@@ -3574,17 +3581,16 @@ export const layer: Layer.Layer<
         resumeSource,
         archivedRunIds,
         session: {
-          ...(input.target.contextWindow === undefined
+          ...(contextWindow === undefined
             ? {}
-            : { getModelContextWindow: () => input.target.contextWindow?.tokens }),
-          ...(input.target.canReuseContextUsage === undefined
+            : { getModelContextWindow: () => contextWindow.tokens }),
+          ...(sizing?.canReuseContextUsage === undefined
             ? {}
-            : { canReuseContextUsage: input.target.canReuseContextUsage }),
+            : { canReuseContextUsage: sizing.canReuseContextUsage }),
         },
+        // Cold sizing reads no folder, so the scratch sandbox folder turn start creates is not needed.
         cwd: policy.cwd,
-        threadCompaction: yield* threadCompactionFor(projection.thread, run).pipe(
-          Effect.mapError(failPlan),
-        ),
+        threadCompaction,
         resumeFellBack: () => false,
       });
       // Turn start resumes a stored native conversation or opens a new one before it delivers.
@@ -3625,7 +3631,7 @@ export const layer: Layer.Layer<
         run,
         session: {
           driver: input.target.driver,
-          providerSession: { capabilities: input.target.capabilities },
+          providerSession: { capabilities },
         },
         providerThread,
         providerMessage: message,
@@ -3638,15 +3644,14 @@ export const layer: Layer.Layer<
         retryingHandoff: retryHandoff.length > 0,
       });
       const promptCharsLeft =
-        input.target.promptCharsLeft === undefined
+        sizing?.promptCharsLeft === undefined
           ? undefined
-          : yield* input.target.promptCharsLeft(providerTurnMessage(message, measured.text));
-      const routes: ReadonlyArray<"native" | "inline"> = input.target.injectsHistory
-        ? ["native", "inline"]
-        : ["inline"];
+          : yield* sizing.promptCharsLeft(providerTurnMessage(message, measured.text));
+      const routes: ReadonlyArray<"native" | "inline"> =
+        sizing?.injectsHistory === true ? ["native", "inline"] : ["inline"];
       const resumesNative = providerThread.nativeThreadRef?.nativeId != null;
       const provisional: ReadonlyArray<SwitchPlanProvisional> = [
-        ...(input.target.contextWindow === undefined || input.target.contextWindow.provisional
+        ...(contextWindow === undefined || contextWindow.provisional
           ? ["model_window" as const]
           : []),
         ...(resumesNative ? ["native_resume" as const] : []),

@@ -169,6 +169,8 @@ function makeTestAdapter(input: {
   readonly closedSessions?: Ref.Ref<ReadonlyArray<string>>;
   readonly failSessionOpen?: Ref.Ref<boolean>;
   readonly forkThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"];
+  /** The window this adapter knows before any session starts. */
+  readonly cachedModelContextWindow?: { readonly tokens: number; readonly provisional: boolean };
 }): ProviderAdapter.ProviderAdapterV2["Service"] {
   // An adapter with a prompt limit sends attachment paths in its text, as Codex does.
   const renderedText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
@@ -183,6 +185,13 @@ function makeTestAdapter(input: {
     instanceId: input.instanceId,
     driver: input.driver,
     getCapabilities: () => Effect.succeed(input.capabilities),
+    switchPlanning: {
+      injectsHistory: input.injectedHistory !== undefined,
+      cachedModelContextWindow: () => Effect.succeed(input.cachedModelContextWindow),
+      ...(input.canReuseContextUsage === undefined
+        ? {}
+        : { canReuseContextUsage: input.canReuseContextUsage }),
+    },
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
@@ -1080,6 +1089,14 @@ describe("context carry on a provider switch", () => {
     readonly planFirstSwitch?: boolean;
     /** Whether the planner knows Codex's window without a live provider. */
     readonly planKnowsWindow?: boolean;
+    /** The provider each later send picks, overriding `laterSendsTo`. */
+    readonly laterSendsToEach?: ReadonlyArray<ModelSelection>;
+    /** Plan the last send instead of the first. */
+    readonly planLastSwitch?: boolean;
+    /** The first switch's text, such as a goal command that defers history. */
+    readonly firstSwitchText?: string;
+    /** Codex's first injection fails without saying whether it landed. */
+    readonly failFirstInjection?: boolean;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
@@ -1115,6 +1132,10 @@ describe("context carry on a provider switch", () => {
         responseByRunOrdinal: {},
         capturedTurns,
         ...(input.codexInjects === true ? { injectedHistory } : {}),
+        ...(input.failFirstInjection === true ? { failInjectionOnce: yield* Ref.make(true) } : {}),
+        ...(input.planKnowsWindow === false
+          ? {}
+          : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
         readModelContextWindow: (selection, _cwd, threadCompaction) =>
           Effect.succeed(
             input.connectionCompactionLimit === undefined
@@ -1194,6 +1215,9 @@ describe("context carry on a provider switch", () => {
           },
         });
         const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const codexAdapter = yield* (yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2).get(
+          CODEX_MODEL_SELECTION.instanceId,
+        );
         const planned = yield* Effect.gen(function* () {
           const staying = yield* orchestrator.planProviderSwitch({
             ...command,
@@ -1208,14 +1232,7 @@ describe("context carry on a provider switch", () => {
               planId,
               runId: planning!.runId,
               planned: planning!.events,
-              target: {
-                driver: CODEX_DRIVER,
-                capabilities: CodexProviderCapabilitiesV2,
-                injectsHistory: input.codexInjects === true,
-                ...(input.planKnowsWindow === false
-                  ? {}
-                  : { contextWindow: { tokens: input.codexWindow, provisional: false } }),
-              },
+              target: codexAdapter,
             });
           const first = yield* plan("plan-a");
           const again = yield* plan("plan-a");
@@ -1281,7 +1298,7 @@ describe("context carry on a provider switch", () => {
         if (input.planFirstSwitch === true) {
           planned = yield* planSwitch(sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch));
         }
-        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        yield* dispatch(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
       }
       if (input.interruptWhileSummarizing !== undefined) {
         yield* Deferred.await(input.interruptWhileSummarizing.started);
@@ -1301,7 +1318,11 @@ describe("context carry on a provider switch", () => {
       }
       yield* settle;
       for (const [index, carry] of laterSwitches.entries()) {
-        yield* dispatch(`Switch ${index + 2}`, input.laterSendsTo ?? CODEX_MODEL_SELECTION, carry);
+        const to = input.laterSendsToEach?.[index] ?? input.laterSendsTo ?? CODEX_MODEL_SELECTION;
+        if (input.planLastSwitch === true && index === laterSwitches.length - 1) {
+          planned = yield* planSwitch(sendCommand(`Switch ${index + 2}`, to, carry));
+        }
+        yield* dispatch(`Switch ${index + 2}`, to, carry);
         yield* settle;
       }
       return {
@@ -1524,6 +1545,56 @@ describe("context carry on a provider switch", () => {
           assert.isAbove(first.proposal.carriedItemIds.length, deliveredItemIds(record).length);
         }
       }),
+  );
+
+  it.live.each([
+    { label: "resumed", failFirstInjection: false },
+    { label: "with an unconfirmed delivery", failFirstInjection: true },
+  ])(
+    "plans a return to a native conversation $label without assuming the resume",
+    ({ failFirstInjection }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `plan-return-${failFirstInjection ? "uncertain" : "resumed"}`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }, undefined, { mode: "whole" }],
+          laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+          codexInjects: true,
+          failFirstInjection,
+          planLastSwitch: true,
+        });
+        const { plan } = result.planned!;
+        assert.include(plan.provisional, "native_resume");
+        if (failFirstInjection) {
+          assert.deepEqual(
+            plan.routes.map(({ outcome }) => outcome),
+            ["uncertain_delivery", "uncertain_delivery"],
+          );
+        } else {
+          assert.isTrue(plan.routes.every(({ outcome }) => outcome !== "uncertain_delivery"));
+        }
+      }),
+  );
+
+  it.live("plans the turn that delivers a switch a goal command deferred", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "plan-deferred-goal",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }, undefined],
+        firstSwitchText: "/goal finish the request",
+        planLastSwitch: true,
+      });
+      const [first] = result.planned!.plan.routes;
+      assert.equal(first?.outcome, "ready");
+      const { record } = handoffOf(result.projection);
+      if (first?.outcome === "ready") {
+        assert.deepEqual(
+          [...first.proposal.carriedItemIds].sort(),
+          [...deliveredItemIds(record)].sort(),
+        );
+      }
+    }),
   );
 
   it.live("plans a summary switch without substituting messages first", () =>

@@ -19848,30 +19848,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.usageLimitContinuationOfRunId !== undefined
       )
         return null;
-      const { events } = yield* threadDispatch.withLock(
+      const planned = yield* threadDispatch.withLock(
         command.threadId,
         Effect.gen(function* () {
-          // A real send first starts a waiting queued run, which leaves this send queued.
-          const { runs } = yield* projectionStore
-            .getThreadRecords(command.threadId, ["runs"])
+          const { runs, contextHandoffs } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs", "contextHandoffs"])
             .pipe(mapDispatchError(command));
-          if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) {
-            return { events: [] };
-          }
-          return yield* dispatchOnce(command, []);
+          // A real send first starts a waiting queued run, which leaves this send queued.
+          if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) return null;
+          const { events } = yield* dispatchOnce(command, []);
+          return { events, contextHandoffs };
         }),
       );
-      const run = events.find(
+      if (planned === null) return null;
+      const run = planned.events.find(
         (event) => event.type === "run.created" && event.payload.status !== "queued",
       );
       if (run?.type !== "run.created") return null;
-      const switches = events.some(
-        (event) =>
-          event.type === "context-handoff.updated" &&
-          event.payload.targetRunId === run.payload.id &&
-          event.payload.history?.carry !== undefined,
+      // A switch record this send creates, or one an earlier /compact or /goal turn deferred.
+      const carriesSwitch = [
+        ...planned.contextHandoffs,
+        ...planned.events.flatMap((event) =>
+          event.type === "context-handoff.updated" ? [event.payload] : [],
+        ),
+      ].some(
+        (handoff) =>
+          handoff.history?.carry !== undefined &&
+          handoff.status === "ready" &&
+          (handoff.targetRunId === run.payload.id ||
+            handoff.delivery === undefined ||
+            handoff.delivery.status === "pending"),
       );
-      return switches ? { runId: run.payload.id, events } : null;
+      return carriesSwitch ? { runId: run.payload.id, events: planned.events } : null;
     }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(

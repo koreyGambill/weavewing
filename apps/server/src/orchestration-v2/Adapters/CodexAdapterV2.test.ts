@@ -1717,6 +1717,78 @@ describe("CodexAdapterV2 session initialize", () => {
     ),
   );
 
+  it.effect("sizes a switch target from the local catalog without starting Codex", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        `${home}/models_cache.json`,
+        JSON.stringify({
+          models: [
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              context_window: 200_000,
+              max_context_window: 900_000,
+              effective_context_window_percent: 92,
+            },
+          ],
+        }),
+      );
+      const services = {
+        digest: yield* Digest.Digest,
+        fileSystem: fs,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          "switch-planning-window",
+        ).pipe(Effect.orDie),
+      };
+      const makeAdapter = (environment: NodeJS.ProcessEnv) =>
+        CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: { ...DEFAULT_CODEX_SETTINGS, homePath: home },
+          environment,
+          clientFactory: { open: () => Effect.die("Planning must not start Codex.") },
+          ...services,
+        });
+      const planning = (yield* makeAdapter({})).switchPlanning!;
+      assert.isTrue(planning.injectsHistory);
+      assert.deepEqual(yield* planning.cachedModelContextWindow(CODEX_TEST_MODEL_SELECTION), {
+        tokens: 184_000,
+        provisional: true,
+      });
+      assert.deepEqual(
+        yield* planning.cachedModelContextWindow(CODEX_TEST_MODEL_SELECTION, {
+          limit: 25_000,
+          scope: "total",
+        }),
+        { tokens: 25_000, provisional: true },
+      );
+      const proxied = (yield* makeAdapter({ OPENAI_BASE_URL: "https://proxy.example/v1" }))
+        .switchPlanning!;
+      assert.isUndefined(yield* proxied.cachedModelContextWindow(CODEX_TEST_MODEL_SELECTION));
+      assert.equal(
+        yield* planning.promptCharsLeft!({
+          messageId: MessageId.make("switch-planning-message"),
+          text: "x".repeat(1_000),
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        }),
+        1_048_576 - 1_000,
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("sends one initialize when two threads start on a fresh session at once", () =>
     Effect.gen(function* () {
       const initializeAwaitingResponse = yield* Deferred.make<void>();
