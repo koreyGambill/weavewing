@@ -3,7 +3,9 @@ import { expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -46,15 +48,21 @@ const harness = Effect.fn("harness")(function* (input: {
     subscribeChanges: Effect.succeed(Stream.fromPubSub(changes)),
   });
   let probes = 0;
+  // Probes start freely unless a test holds the gate to catch one mid-run.
+  const probing = yield* Deferred.make<void>();
+  let gate: Deferred.Deferred<void> | null = null;
   const countingRunner = Layer.effect(
     ProcessRunner.ProcessRunner,
     Effect.gen(function* () {
       const runner = yield* ProcessRunner.ProcessRunner;
       return {
-        run: (request) => {
-          probes++;
-          return runner.run(request);
-        },
+        run: (request) =>
+          Effect.gen(function* () {
+            probes++;
+            yield* Deferred.succeed(probing, undefined);
+            if (gate !== null) yield* Deferred.await(gate);
+            return yield* runner.run(request);
+          }),
       };
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
@@ -65,6 +73,11 @@ const harness = Effect.fn("harness")(function* (input: {
   const withPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.provideService(HostProcess.Environment, { PATH: bin }));
   return {
+    hold: Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      gate = held;
+      return { probing: Deferred.await(probing), release: Deferred.succeed(held, undefined) };
+    }),
     executable,
     install,
     probes: () => probes,
@@ -161,5 +174,23 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
       expect(yield* watcher.next).toBe("on v2.0.0");
       expect(yield* h.bitwingExecutable).toBe(h.executable);
     }).pipe(Effect.scoped),
+  );
+  it.effect(
+    "finishes a shared probe for waiting callers when the caller that started it goes away",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ cli: { installed: "v1.4.0" } });
+        const gate = yield* h.hold;
+        const first = yield* Effect.forkChild(h.bitwingExecutable);
+        yield* gate.probing;
+        const second = yield* Effect.forkChild(h.bitwingExecutable);
+        yield* Effect.yieldNow;
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(first));
+        yield* Effect.yieldNow;
+        yield* gate.release;
+        expect(yield* Fiber.join(second)).toBe(h.executable);
+        yield* Fiber.join(interrupting);
+        expect(h.probes()).toBe(1);
+      }).pipe(Effect.scoped),
   );
 });

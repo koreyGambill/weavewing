@@ -482,7 +482,7 @@ describe("Wing tools", () => {
 
   it("explains every state that leaves the Bitwing switch unusable", () => {
     const rows = (["loading", "unsupported", "denied", "unreachable"] as const).map((kind) =>
-      bitwingRow({ kind }, "laptop", true),
+      bitwingRow({ kind }, "laptop", "write"),
     );
     expect(rows.map((row) => [row.switchable, row.checked])).toEqual([
       [false, false],
@@ -495,23 +495,26 @@ describe("Wing tools", () => {
     const missing = bitwingRow(
       { kind: "ready", status: { bitwing: { state: "missing" } } },
       "laptop",
-      true,
+      "write",
     );
     expect(missing).toMatchObject({ badge: "Not found", switchable: false, recheckable: true });
   });
 
   it("lets only a connection with settings access switch a detected Bitwing", () => {
     const on = { kind: "ready", status: { bitwing: { state: "on", version: "v1" } } } as const;
-    expect(bitwingRow(on, "laptop", true)).toMatchObject({
+    expect(bitwingRow(on, "laptop", "write")).toMatchObject({
       badge: "v1",
       checked: true,
       switchable: true,
     });
-    const readOnly = bitwingRow(on, "laptop", false);
+    const readOnly = bitwingRow(on, "laptop", "read");
     expect(readOnly).toMatchObject({ checked: true, switchable: false });
     expect(readOnly.description).toContain("lacks permission to change it");
     expect(
-      bitwingRow({ kind: "ready", status: { bitwing: { state: "off" } } }, "laptop", true),
+      bitwingRow({ kind: "ready", status: { bitwing: { state: "off" } } }, "laptop", "write"),
     ).toMatchObject({ checked: false, switchable: true });
+    const project = bitwingRow(on, "laptop", "project");
+    expect(project).toMatchObject({ switchable: false, recheckable: true });
+    expect(project.description).toContain("choose All projects");
   });
 });

@@ -6,9 +6,11 @@ import {
   type ServerConfig,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
-import { resolveWingToolsView } from "./server.ts";
+import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
+import { resolveWingToolsView, restartIfFailed } from "./server.ts";
 
 const session = (scopes: NonNullable<AuthSessionState["scopes"]>) =>
   AsyncResult.success<AuthSessionState>({
@@ -82,5 +84,52 @@ describe("resolveWingToolsView", () => {
     expect(view(AsyncResult.failure(Cause.fail(new Error("socket closed"))))).toEqual({
       kind: "unreachable",
     });
+  });
+
+  it("reports a rejected session as denied and keeps the last good session through a failed recheck", () => {
+    const status = () => on;
+    const rejected = AsyncResult.failure<AuthSessionState, unknown>(
+      Cause.fail(
+        new RemoteEnvironmentAuthUndeclaredStatusError({
+          status: 401,
+          requestUrl: "https://laptop.example/api/auth/session",
+        }),
+      ),
+    );
+    expect(resolveWingToolsView({ config: config(true), session: rejected, status })).toEqual({
+      kind: "denied",
+    });
+    const dropped = AsyncResult.failure<AuthSessionState, unknown>(
+      Cause.fail(new Error("socket closed")),
+    );
+    expect(resolveWingToolsView({ config: config(true), session: dropped, status })).toEqual({
+      kind: "unreachable",
+    });
+    const stale = AsyncResult.failure(Cause.fail(new Error("socket closed")), {
+      previousSuccess: Option.some(session([AuthOrchestrationReadScope])),
+    });
+    expect(resolveWingToolsView({ config: config(true), session: stale, status })).toEqual({
+      kind: "ready",
+      status: on.value,
+    });
+  });
+});
+
+describe("restartIfFailed", () => {
+  it("restarts a failed subscription and leaves a live one alone", () => {
+    let starts = 0;
+    const subscription = Atom.make(() => {
+      starts++;
+      return starts === 1
+        ? AsyncResult.failure(Cause.fail(new Error("stream ended")))
+        : AsyncResult.success("ok");
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(subscription);
+    restartIfFailed(registry, subscription);
+    expect(registry.get(subscription)).toMatchObject({ _tag: "Success", value: "ok" });
+    restartIfFailed(registry, subscription);
+    expect(starts).toBe(2);
+    unmount();
   });
 });
