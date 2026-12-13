@@ -235,6 +235,8 @@ export interface FakeThread {
       | "recordDraftCount"
       | "waiting"
       | "waitingCounts"
+      | "tags"
+      | "settledOverride"
     >
   >;
   /** Makes this a side chat of that thread. */
