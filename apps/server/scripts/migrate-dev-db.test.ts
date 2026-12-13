@@ -288,7 +288,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
                   options: [{ optionId: "tabs", mockAttachmentId: designMockId }],
                 },
                 visual: { options: [{ optionId: "tabs", mockAttachmentId: missingMockId }] },
-                state: "open",
+                state: "withdrawn",
                 createdAt: "2026-08-01T00:00:00.000Z",
                 closedAt: null,
                 answer: null,
@@ -861,6 +861,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         const source = yield* createFixtureSource(sourceDir);
         yield* fs.writeFileString(path.join(path.dirname(source), "environment-id"), "source-id\n");
         const initiative = "00000000-0000-4000-8000-000000000011";
+        const goal = "00000000-0000-4000-8000-000000000012";
+        const leadGoal = "00000000-0000-4000-8000-000000000015";
         yield* withDatabase(
           source,
           Effect.gen(function* () {
@@ -868,6 +870,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${JSON.stringify(
               {
                 pendingContextCarry: { mode: "whole" },
+                developmentEnvironment: { environmentId: "xwing-1", status: "active" },
+                linkedDevelopmentEnvironments: [{ environmentId: "xwing-2" }],
                 trackedAsks: [{ id: "A1" }],
                 forkedFrom: { type: "node", nodeId: "node-1" },
               },
@@ -882,7 +886,6 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
               environmentId: "remote-id",
             };
             const folder = "00000000-0000-4000-8000-000000000010";
-            const goal = "00000000-0000-4000-8000-000000000012";
             const nested = "00000000-0000-4000-8000-000000000013";
             yield* sql`INSERT INTO orchestration_group_projection (group_id, payload_json) VALUES
             (${folder}, ${groupPayload(folder, "group", {})}),
@@ -894,6 +897,10 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             (${goal}, ${groupPayload(goal, "goal", {
               parentId: initiative,
               confirmed: { at: "2026-08-01T00:00:00.000Z", by: other },
+            })}),
+            (${leadGoal}, ${groupPayload(leadGoal, "goal", {
+              parentId: initiative,
+              confirmed: { at: "2026-08-01T00:00:00.000Z", by: { kind: "thread", ...lead } },
             })}),
             (${nested}, ${groupPayload(nested, "initiative", {
               parentId: initiative,
@@ -945,10 +952,21 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
               yield* sql`SELECT
                 json_extract(payload_json, '$.pendingContextCarry') AS carry,
                 json_extract(payload_json, '$.trackedAsks') AS asks,
+                json_extract(payload_json, '$.developmentEnvironment') AS xwing,
+                json_extract(payload_json, '$.linkedDevelopmentEnvironments') AS linked,
                 json_extract(payload_json, '$.forkedFrom') AS forked,
                 json_extract(payload_json, '$.lineage.rootThreadId') AS root
               FROM orchestration_v2_projection_threads WHERE thread_id = 'running-thread'`,
-              [{ carry: null, asks: null, forked: null, root: "running-thread" }],
+              [
+                {
+                  carry: null,
+                  asks: null,
+                  xwing: null,
+                  linked: null,
+                  forked: null,
+                  root: "running-thread",
+                },
+              ],
             );
             assert.deepEqual(
               yield* sql`SELECT provider_session_id, thread_id
@@ -961,7 +979,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             const { groups, memberships } = yield* readGroupProjection(sql);
             assert.sameMembers(
               groups.map((group) => group.kind),
-              ["initiative", "goal"],
+              ["initiative", "goal", "goal"],
             );
             const kept = groups.find((group) => group.id === initiative);
             assert.equal(kept?.parentId, null);
@@ -969,8 +987,12 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             assert.isTrue(
               groups.every((group) => NodeUtil.isDeepStrictEqual(group.homeProject, home)),
             );
-            assert.deepEqual(groups.find((group) => group.kind === "goal")?.confirmed?.by, {
-              kind: "user",
+            const confirmations = new Map(groups.map((group) => [group.id, group.confirmed?.by]));
+            assert.isUndefined(confirmations.get(goal), "another thread's confirmation is dropped");
+            assert.deepEqual(confirmations.get(leadGoal), {
+              kind: "thread",
+              threadId: ThreadId.make("running-thread"),
+              environmentId: EnvironmentId.make(devId),
             });
             assert.deepEqual(
               memberships.map((membership) => membership.addedBy),
@@ -981,45 +1003,148 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       }),
   );
 
-  it.effect.each([
-    ["the source has no environment ID", { environmentId: undefined }],
-    ["the lead is a subagent", { keepLead: "subagent-child" }],
-    ["the lead does not exist", { keepLead: "missing-thread" }],
-    ["the lead workspace predates format 3", { workspaceFormat: 2 }],
-  ] as const)("refuses to keep a lead when %s and leaves the destination empty", ([, fixture]) =>
+  it.effect("keeps a stopped lead without its old family beside the default stopped threads", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-refuse-" });
-      const destParent = yield* fs.makeTempDirectoryScoped({
-        prefix: "migrate-dev-db-refuse-dest-",
-      });
-      const destDir = path.join(destParent, ".weave");
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-stopped-" });
+      const destParent = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-stopped-" });
       const source = yield* createFixtureSource(sourceDir);
-      const sourceState = path.dirname(source);
-      const keepLead = "keepLead" in fixture ? fixture.keepLead : "running-thread";
-      if (!("environmentId" in fixture)) {
-        yield* fs.writeFileString(path.join(sourceState, "environment-id"), "source-id");
-      }
-      if ("workspaceFormat" in fixture) {
-        const name = NodeCrypto.createHash("sha256").update(keepLead).digest("hex") + ".json";
-        yield* fs.makeDirectory(path.join(sourceState, "thread-workspaces"));
-        yield* fs.writeFileString(
-          path.join(sourceState, "thread-workspaces", name),
-          JSON.stringify({
-            formatVersion: fixture.workspaceFormat,
-            workspace: { threadId: keepLead, revision: 1, updatedAt: null, questions: [] },
-          }),
-        );
-      }
+      yield* fs.writeFileString(path.join(path.dirname(source), "environment-id"), "source-id");
 
-      const error = yield* runMigrateDevDb(
-        { baseDir: destDir, source, keepLead, projects: 5, threadsPerProject: 0 },
+      const result = yield* runMigrateDevDb(
+        {
+          baseDir: path.join(destParent, ".weave"),
+          source,
+          keepLead: "stopped-thread",
+          projects: 5,
+          threadsPerProject: 10,
+        },
         { sharedHome: path.join(sourceDir, "shared") },
-      ).pipe(Effect.flip);
-      assert.equal(error._tag, "MigrateDevDbLeadError");
-      const userdata = path.join(destDir, "userdata");
-      assert.deepEqual((yield* fs.exists(userdata)) ? yield* fs.readDirectory(userdata) : [], []);
+      );
+
+      yield* withDatabase(
+        result.databasePath,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepEqual(
+            yield* sql`SELECT thread_id, json_extract(payload_json, '$.lineage.rootThreadId') AS root
+              FROM orchestration_v2_projection_threads ORDER BY thread_id`,
+            [
+              { thread_id: "settled-thread", root: null },
+              { thread_id: "stopped-thread", root: "stopped-thread" },
+            ],
+            "the lead's fork is dropped rather than left pointing at a re-rooted lead",
+          );
+          assert.deepEqual(
+            yield* sql`SELECT thread_id FROM orchestration_v2_projection_runs ORDER BY thread_id`,
+            [{ thread_id: "settled-thread" }],
+          );
+        }),
+      );
     }),
+  );
+
+  const openQuestion = (mockAttachmentId: string) => ({
+    id: "Q1",
+    prompt: "Which picture?",
+    options: [{ id: "mock", label: "Mock", description: "" }],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    visual: { options: [{ optionId: "mock", mockAttachmentId }] },
+    state: "open",
+    createdAt: "2026-08-01T00:00:00.000Z",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+  });
+  const legacyQuestion = {
+    id: "Q1",
+    title: "Which?",
+    details: "",
+    options: [],
+    recommendedOptionIds: [],
+    multiSelect: false,
+  };
+  it.effect.each([
+    ["the source has no environment ID", "no environment ID", { environmentId: false }],
+    ["the lead is a subagent", "not a lead", { keepLead: "subagent-child" }],
+    ["the lead does not exist", "is missing", { keepLead: "missing-thread" }],
+    [
+      "the lead workspace predates format 3",
+      "workspace format 2",
+      { workspace: { formatVersion: 2, workspace: { questions: [legacyQuestion] } } },
+    ],
+    ["the lead workspace is a broken link", "is linked", { workspace: "broken-link" }],
+    [
+      "an open question's mock is missing",
+      "mock is missing",
+      {
+        workspace: {
+          formatVersion: 3,
+          workspace: {
+            questions: [openQuestion("running-thread-00000000-0000-4000-8000-000000000009-html")],
+          },
+        },
+      },
+    ],
+    ["the destination holds earlier attachments", "already holds data", { destination: "used" }],
+    ["the destination workspaces are a link", "already holds data", { destination: "linked" }],
+  ] as const)(
+    "refuses to keep a lead when %s and leaves no database or environment ID",
+    ([, reason, fixture]) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-refuse-" });
+        const destParent = yield* fs.makeTempDirectoryScoped({
+          prefix: "migrate-dev-db-refuse-dest-",
+        });
+        const destDir = path.join(destParent, ".weave");
+        const userdata = path.join(destDir, "userdata");
+        const source = yield* createFixtureSource(sourceDir);
+        const sourceState = path.dirname(source);
+        const keepLead = "keepLead" in fixture ? fixture.keepLead : "running-thread";
+        if (!("environmentId" in fixture)) {
+          yield* fs.writeFileString(path.join(sourceState, "environment-id"), "source-id");
+        }
+        if ("workspace" in fixture) {
+          const name = NodeCrypto.createHash("sha256").update(keepLead).digest("hex") + ".json";
+          const file = path.join(sourceState, "thread-workspaces", name);
+          yield* fs.makeDirectory(path.dirname(file));
+          if (fixture.workspace === "broken-link") {
+            yield* fs.symlink(path.join(sourceDir, "gone.json"), file);
+          } else {
+            const { formatVersion, workspace } = fixture.workspace;
+            yield* fs.writeFileString(
+              file,
+              JSON.stringify({
+                formatVersion,
+                workspace: { threadId: keepLead, revision: 1, updatedAt: null, ...workspace },
+              }),
+            );
+          }
+        }
+        if ("destination" in fixture) {
+          yield* fs.makeDirectory(userdata, { recursive: true });
+          if (fixture.destination === "used") {
+            yield* fs.makeDirectory(path.join(userdata, "attachments"));
+            yield* fs.writeFileString(path.join(userdata, "attachments", "earlier.html"), "<p/>");
+          } else {
+            yield* fs.symlink(sourceDir, path.join(userdata, "thread-workspaces"));
+          }
+        }
+
+        const error = yield* runMigrateDevDb(
+          { baseDir: destDir, source, keepLead, projects: 5, threadsPerProject: 0 },
+          { sharedHome: path.join(sourceDir, "shared") },
+        ).pipe(Effect.flip);
+        assert.equal(error._tag, "MigrateDevDbLeadError");
+        assert.include(error.message, reason);
+        const left = (yield* fs.exists(userdata)) ? yield* fs.readDirectory(userdata) : [];
+        assert.notInclude(left, "statev2.sqlite");
+        assert.notInclude(left, "environment-id");
+      }),
   );
 });
