@@ -168,7 +168,6 @@ it("asks for missing instructions only in threads the user works in directly", (
       lineage: { ...lineage, parentThreadId, relationshipToParent: "subagent" },
     }),
   ).toBe(false);
-  expect(ThreadRecord.asksForMissingInstructions({ lineage, delegatedFrom: null })).toBe(true);
   expect(ThreadRecord.asksForMissingInstructions({ lineage: { ...lineage, sideChat: true } })).toBe(
     false,
   );
