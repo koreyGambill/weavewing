@@ -23,8 +23,13 @@ const MAX_WRAP_WIDTH = 200;
 export function MarkdownTable({
   children,
   copy = true,
+  readOnly = false,
   ...props
-}: ComponentProps<"table"> & { copy?: boolean }) {
+}: ComponentProps<"table"> & {
+  copy?: boolean;
+  /** Renders an inert excerpt: the clipped edge fades, with no scrollbar or copy menu. */
+  readOnly?: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard<TableCopyFormat>({
     timeout: 1200,
@@ -60,11 +65,17 @@ export function MarkdownTable({
 
   return (
     <div ref={containerRef} className="chat-markdown-table-container">
-      <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
+      <ScrollArea
+        radius="none"
+        chainVerticalScroll
+        scrollFade
+        hideScrollbars={readOnly}
+        className="w-full max-w-full"
+      >
         <table {...props}>{children}</table>
       </ScrollArea>
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
-      {copy ? (
+      {copy && !readOnly ? (
         <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
           <Menu open={menuOpen} onOpenChange={setMenuOpen}>
             <Tooltip>

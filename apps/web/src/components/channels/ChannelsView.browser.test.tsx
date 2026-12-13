@@ -492,6 +492,110 @@ it("shows Feed post tables without the chat table copy button", async () => {
   expect(mounted.feed.getByRole("button", { name: "Copy table" }).query()).toBeNull();
 });
 
+describe("a wide post table", () => {
+  const columns = [
+    "Host",
+    "Volume",
+    "Snapshot",
+    "Started",
+    "Finished",
+    "Size",
+    "Delta",
+    "Retention",
+    "Verified by",
+  ];
+  const row = [
+    "build-runner-west-2",
+    "/srv/postgres/primary-cluster",
+    "nightly-2026-12-01T03:00Z",
+    "03:00:04",
+    "03:41:52",
+    "184.6 GiB",
+    "+2.3 GiB",
+    "keep 30 days",
+    "restore-drill-checker",
+  ];
+  const body = [
+    "Nightly snapshot finished on every host.",
+    "",
+    `| ${columns.join(" | ")} |`,
+    `| ${columns.map(() => "---").join(" | ")} |`,
+    `| ${row.join(" | ")} |`,
+    "",
+  ].join("\n");
+
+  it("fades a collapsed preview's table at the clipped edge", async () => {
+    const drillLog = Array.from(
+      { length: 14 },
+      (_, step) => `- Restore drill step ${step + 1} matched the manifest checksums.`,
+    ).join("\n");
+    const mounted = await mountFeed(
+      [feed],
+      [post(1, { title: "Snapshot report", body: `${body}\n${drillLog}\n` })],
+    );
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByRole("button", { name: "Show full" })).toBeVisible();
+    const firstCell = mounted.feed.getByText("build-runner-west-2");
+    await expect.element(firstCell).toBeInTheDocument();
+    const article = firstCell.element().closest("article")!;
+    const tableViewport = firstCell.element().closest("[data-slot=scroll-area-viewport]");
+    expect(tableViewport).not.toBeNull();
+    expect(tableViewport!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      article.getBoundingClientRect().right,
+    );
+    expect(tableViewport!.scrollWidth).toBeGreaterThan(tableViewport!.clientWidth);
+    await vi.waitFor(() =>
+      expect(getComputedStyle(tableViewport!).maskImage).toContain("gradient"),
+    );
+    expect(article.querySelector("[data-slot=scroll-area-scrollbar]")).toBeNull();
+  });
+
+  it("scrolls sideways inside the post without widening the scrollback", async () => {
+    const mounted = await mountFeed([feed], [post(1, { title: "Snapshot report", body })]);
+    await using _app = mounted.stack;
+    const lastCell = mounted.feed.getByRole("cell", { name: "restore-drill-checker" });
+    await expect.element(lastCell).toBeInTheDocument();
+    const scrollback = mounted.feed.getByLabelText("Channel scrollback").element();
+    const article = lastCell.element().closest("article");
+    expect(article).not.toBeNull();
+    expect(article!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      scrollback.getBoundingClientRect().right,
+    );
+    const tableViewport = lastCell.element().closest("[data-slot=scroll-area-viewport]");
+    expect(tableViewport).not.toBeNull();
+    expect(tableViewport!.scrollWidth).toBeGreaterThan(tableViewport!.clientWidth);
+    tableViewport!.scrollLeft = tableViewport!.scrollWidth;
+    await vi.waitFor(() =>
+      expect(lastCell.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+        scrollback.getBoundingClientRect().right,
+      ),
+    );
+    await expect
+      .element(mounted.feed.getByRole("button", { name: "Actions for Snapshot report" }))
+      .toBeInTheDocument();
+  });
+});
+
+it("fades the channel list where it scrolls", async () => {
+  const channels = Array.from({ length: 30 }, (_, index) => ({
+    ...feed,
+    id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}` as Channel["id"],
+    slug: `host-${index}`,
+    name: `Host ${index} backups`,
+  }));
+  const mounted = await mountFeed(channels, [post(1)]);
+  await using _app = mounted.stack;
+  const list = mounted.feed.getByRole("navigation", { name: "Channel list" });
+  await expect.element(list.getByRole("button", { name: "Host 29 backups" })).toBeInTheDocument();
+  const viewport = list.element().querySelector("[data-slot=scroll-area-viewport]");
+  expect(viewport).not.toBeNull();
+  expect(viewport!.scrollHeight).toBeGreaterThan(viewport!.clientHeight);
+  await vi.waitFor(() => expect(getComputedStyle(viewport!).maskImage).toContain("gradient"));
+  list.getByRole("button", { name: "Host 1 backups" }).element().focus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(list.getByRole("button", { name: "Host 2 backups" })).toHaveFocus();
+});
+
 // macOS turns a physical Ctrl-click into a context menu. Exercise Ctrl on the click event itself.
 function ctrlClick(link: Locator) {
   return act(() => {

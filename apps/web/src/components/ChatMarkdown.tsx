@@ -1739,7 +1739,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   table: function MarkdownTableRenderer({ node: _node, ...props }) {
     const { readOnlyExcerpt, tableCopy } = use(ChatMarkdownRendererContext);
-    return readOnlyExcerpt ? <table {...props} /> : <MarkdownTable copy={tableCopy} {...props} />;
+    return <MarkdownTable copy={tableCopy} readOnly={readOnlyExcerpt} {...props} />;
   },
   details: function MarkdownDetailsRenderer({ node: _node, children, open: detailsOpen, dir }) {
     const { readOnlyExcerpt } = use(ChatMarkdownRendererContext);

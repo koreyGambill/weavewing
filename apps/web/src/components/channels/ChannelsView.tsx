@@ -59,6 +59,7 @@ import {
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { ScrollArea } from "../ui/scroll-area";
 import { useSideAreaThreadRef } from "../threadToolsHost";
 import { useThreadShell, useThreadTitles } from "../../state/entities";
 import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
@@ -381,28 +382,32 @@ function ChannelFeed({
     <section aria-label="Feed" className="@container/side-tool flex min-h-0 min-w-0 flex-1">
       <nav
         aria-label="Channel list"
-        className="hidden w-36 shrink-0 overflow-auto border-r p-1 @min-[480px]/side-tool:block"
+        className="hidden w-36 shrink-0 border-r @min-[480px]/side-tool:block"
       >
-        {[...machines].map(([machine, items]) => (
-          <div key={machine} className="grid grid-cols-[minmax(0,1fr)]">
-            {items[0]?.machineLabel ? (
-              <div className="px-2 pt-2 pb-1 text-xs text-muted-foreground wrap-anywhere">
-                {items[0].machineLabel}
+        <ScrollArea scrollFade scrollFadePadding={false} viewportTabIndex={-1}>
+          <div className="p-1">
+            {[...machines].map(([machine, items]) => (
+              <div key={machine} className="grid grid-cols-[minmax(0,1fr)]">
+                {items[0]?.machineLabel ? (
+                  <div className="px-2 pt-2 pb-1 text-xs text-muted-foreground wrap-anywhere">
+                    {items[0].machineLabel}
+                  </div>
+                ) : null}
+                {items.map((item) => (
+                  <Button
+                    key={item.key}
+                    size="sm-multiline"
+                    variant="ghost-toggle"
+                    aria-pressed={item.key === entry.key}
+                    onClick={() => selectChannel(item)}
+                  >
+                    <ChannelName entry={item} />
+                  </Button>
+                ))}
               </div>
-            ) : null}
-            {items.map((item) => (
-              <Button
-                key={item.key}
-                size="sm-multiline"
-                variant="ghost-toggle"
-                aria-pressed={item.key === entry.key}
-                onClick={() => selectChannel(item)}
-              >
-                <ChannelName entry={item} />
-              </Button>
             ))}
           </div>
-        ))}
+        </ScrollArea>
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] border-b px-2 py-1 @min-[480px]/side-tool:hidden">
