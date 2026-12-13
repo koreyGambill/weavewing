@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import {
+  type GroupId,
+  type ThreadQuestionTargetUpdate,
   ThreadWorkspace as Workspace,
   ThreadWorkspaceError,
   ThreadId,
@@ -69,11 +71,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import {
   changeUserTask,
   removedOpenTasks,
@@ -599,6 +603,23 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const tracker = yield* TicketTracker.TicketTracker;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const targets = yield* Effect.serviceOption(QuestionTargets.QuestionTargets);
+  // One message whether the group is missing, closed, elsewhere or not a goal or initiative, so a
+  // caller learns nothing about groups it could not tag.
+  const requireTarget = (groupId: GroupId) =>
+    Option.match(targets, {
+      onNone: () => Effect.fail(invalid("Initiatives and goals are unavailable here.")),
+      onSome: (service) =>
+        service
+          .require(groupId)
+          .pipe(
+            Effect.mapError((error) =>
+              error.reason === "storage"
+                ? storage(error)
+                : invalid(`${groupId} is not an open initiative or goal in this environment.`),
+            ),
+          ),
+    });
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
   >();
@@ -1069,6 +1090,24 @@ const make = Effect.gen(function* () {
   ) {
     return nextTimedWakeMs((yield* load(threadId)).questions);
   }, lock.withPermit);
+  // Only the target changes: no state, draft, snooze or report to the agent.
+  const retarget = Effect.fn("ThreadWorkspace.retarget")(function* (
+    input: ThreadQuestionTargetUpdate,
+  ) {
+    const current = yield* read(input.threadId);
+    const { index, question } = yield* findQuestion(current, input.id);
+    if (!isWaiting(question))
+      return yield* invalid(
+        `${question.id} is ${question.state}; only an open or deferred question can be retagged.`,
+      );
+    if ((question.targetGroupId ?? null) === input.targetGroupId) return current;
+    if (input.targetGroupId !== null) yield* requireTarget(input.targetGroupId);
+    const { targetGroupId: _previous, ...rest } = question;
+    const questions = [...current.questions];
+    questions[index] =
+      input.targetGroupId === null ? rest : { ...rest, targetGroupId: input.targetGroupId };
+    return yield* commitQuestions(current, questions);
+  });
   const findQuestion = (workspace: Workspace, id: string) => {
     const index = workspace.questions.findIndex((question) => question.id === id);
     return index < 0
@@ -1896,14 +1935,20 @@ const make = Effect.gen(function* () {
           ask.replaces === undefined
             ? undefined
             : yield* findQuestion({ ...current, questions }, ask.replaces);
-        // A replacement stays a task unless the agent says otherwise.
+        // A replacement stays a task, and keeps its target, unless the agent says otherwise.
         const kind = ask.kind ?? superseded?.question.kind;
+        if (ask.targetGroupId != null) yield* requireTarget(ask.targetGroupId);
+        const targetGroupId =
+          ask.targetGroupId === undefined
+            ? superseded?.question.targetGroupId
+            : (ask.targetGroupId ?? undefined);
         // Questions are never deleted, so a position-based id is never reused in a thread.
         const question: ThreadQuestion = {
           id: `Q${questions.length + 1}`,
           prompt: ask.prompt,
           ...(ask.details === undefined ? {} : { details: ask.details }),
           ...(kind === undefined ? {} : { kind }),
+          ...(targetGroupId === undefined ? {} : { targetGroupId }),
           options: [...(kind === "task" ? TASK_OPTIONS : []), ...(ask.options ?? [])].map(
             (option) => ({
               id: option.id,
@@ -1954,10 +1999,12 @@ const make = Effect.gen(function* () {
       const ownSegment = toSafeThreadAttachmentSegment(input.threadId);
       const questions = [...current.questions];
       for (const choice of input.choices) {
+        if (choice.targetGroupId !== undefined) yield* requireTarget(choice.targetGroupId);
         const question: ThreadQuestion = {
           id: `Q${questions.length + 1}`,
           prompt: choice.prompt,
           ...(choice.details === undefined ? {} : { details: choice.details }),
+          ...(choice.targetGroupId === undefined ? {} : { targetGroupId: choice.targetGroupId }),
           options: choice.options.map((option) => ({
             id: option.id,
             label: option.title,
@@ -2020,6 +2067,7 @@ const make = Effect.gen(function* () {
       };
     }, lock.withPermit),
     questionUpdate: Effect.fn("ThreadWorkspace.questionUpdate")(function* (input, by) {
+      if (input.state === undefined) return yield* retarget(input);
       // A full scan, so an answer already queued is marked sent before a revision can change.
       const current = yield* read(input.threadId, "drafts");
       const { index, question } = yield* findQuestion(current, input.id);

@@ -7,6 +7,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  GroupId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
   type ExecutionEnvironmentDescriptor,
@@ -71,6 +72,7 @@ import {
 } from "../orchestration-v2/importedHistory.ts";
 import { importedProviderThread } from "../project/AgentSessionImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -398,8 +400,15 @@ const layerThreads = (dispatched: Array<OrchestrationV2ServerCommand> = []) =>
 
 /** A machine's question cards, checklist, artifacts and notes, kept under its state folder. */
 const layerRecords = Layer.mergeAll(ThreadWorkspace.layer, ThreadNotes.layer).pipe(
-  Layer.provide(Layer.mock(TicketTracker.TicketTracker)({ get: () => Effect.succeed(null) })),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(TicketTracker.TicketTracker)({ get: () => Effect.succeed(null) }),
+      // Every machine here has the goal questions are tagged with, so only the handoff drops it.
+      Layer.succeed(QuestionTargets.QuestionTargets, { require: () => Effect.void }),
+    ),
+  ),
 );
+const sourceGoal = GroupId.make("00000000-0000-4000-8000-0000000000b1");
 
 /**
  * Stands in for Xwing on the box for the sibling environments a handoff rebuilds: each launch is
@@ -1437,6 +1446,7 @@ const seedRecords = Effect.fn("test.seedRecords")(function* (laptopSide: {
       },
       {
         prompt: "Which upstream client keeps the old shape?",
+        targetGroupId: sourceGoal,
         options: [
           { id: "web", label: "Web" },
           { id: "mobile", label: "Mobile" },
@@ -1886,6 +1896,8 @@ it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
       const arrived = yield* workspace.get({ threadId });
       // Message ids name messages only on the laptop, so they stay there.
       assert.isTrue(arrived.questions.every((question) => !("settledFromMessageId" in question)));
+      // The goals a question was tagged with are the laptop's, so the tag stays there too.
+      assert.isTrue(arrived.questions.every((question) => !("targetGroupId" in question)));
       assert.deepStrictEqual(
         arrived.questions.map(({ id, state, prompt, details, answer, answeredBy }) => ({
           id,

@@ -295,6 +295,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
                 recommendedOptionIds: [],
                 multiSelect: false,
                 visual: { options: [{ optionId: "mock", mockAttachmentId: mockId }] },
+                targetGroupId: "00000000-0000-4000-8000-000000000002",
                 state: "open",
                 createdAt: "2026-08-01T00:00:00.000Z",
                 closedAt: null,
@@ -313,6 +314,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
                   options: [{ optionId: "tabs", mockAttachmentId: designMockId }],
                 },
                 visual: { options: [{ optionId: "tabs", mockAttachmentId: missingMockId }] },
+                targetGroupId: "00000000-0000-4000-8000-000000000003",
                 state: "withdrawn",
                 createdAt: "2026-08-01T00:00:00.000Z",
                 closedAt: null,
@@ -415,6 +417,17 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
       assert.include(copied, "Which picture?");
       assert.notInclude(copied, missingMockId, "a mock whose page is missing is dropped");
+      const { workspace: copiedWorkspace } = JSON.parse(copied) as {
+        workspace: { questions: Array<{ id: string; targetGroupId?: string }> };
+      };
+      assert.deepEqual(
+        copiedWorkspace.questions.map((question) => [question.id, question.targetGroupId]),
+        [
+          ["Q1", "00000000-0000-4000-8000-000000000002"],
+          ["Q2", undefined],
+        ],
+        "a question keeps its tag only when the fixture kept the group",
+      );
       assert.sameMembers(yield* fs.readDirectory(path.join(destinationState, "attachments")), [
         mockId + ".html",
         designMockId + ".html",

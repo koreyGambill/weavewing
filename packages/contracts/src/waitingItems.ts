@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, RetiredKey, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GroupId } from "./groups.ts";
 import {
   ThreadQuestionSnoozeWake,
   threadQuestionTitle,
@@ -57,6 +58,11 @@ export const WaitingItemSummary = Schema.Struct({
   group: Schema.optional(TrimmedNonEmptyString),
   /** Question only: its design group's title, which names the group where it shows as one item. */
   groupTitle: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Question only: the initiative or goal the question was explicitly tagged with, as stored; it
+   * may name a group since closed or gone. Unrelated to the design group in `group`.
+   */
+  targetGroupId: Schema.optional(GroupId),
 });
 export type WaitingItemSummary = typeof WaitingItemSummary.Type;
 
@@ -217,7 +223,8 @@ const sameItem = (a: WaitingItemSummary, b: WaitingItemSummary) =>
   a.userChangedAt === b.userChangedAt &&
   a.since === b.since &&
   a.group === b.group &&
-  a.groupTitle === b.groupTitle;
+  a.groupTitle === b.groupTitle &&
+  a.targetGroupId === b.targetGroupId;
 
 export const sameWaitingItems = (
   a: ReadonlyArray<WaitingItemSummary>,
@@ -262,6 +269,7 @@ export const questionWaitingItems = (workspace: {
       ...(question.userChangedAt ? { userChangedAt: question.userChangedAt } : {}),
       ...(question.design ? { group: question.design.groupId } : {}),
       ...(groupTitle === undefined ? {} : { groupTitle }),
+      ...(question.targetGroupId === undefined ? {} : { targetGroupId: question.targetGroupId }),
     };
     if (question.state === "open" || question.state === "deferred")
       return [

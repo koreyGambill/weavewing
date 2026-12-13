@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ThreadQuestion,
+  ThreadQuestionStateUpdate,
   ThreadQuestionUpdateInput,
   ThreadWorkspace,
   threadDesignGroup,
@@ -153,7 +154,9 @@ describe("snoozed questions", () => {
     ThreadQuestion.mapFields(({ snooze: _snooze, ...fields }) => fields),
   );
   const decodeOlderUpdate = Schema.decodeUnknownSync(
-    ThreadQuestionUpdateInput.mapFields(({ snooze: _snooze, ...fields }) => fields),
+    ThreadQuestionStateUpdate.mapFields(
+      ({ snooze: _snooze, targetGroupId: _target, ...fields }) => fields,
+    ),
   );
 
   it("reads a deferred question stored before snoozes as one with no wake condition", () => {
@@ -198,5 +201,45 @@ describe("threadQuestionTitle", () => {
       "One two three four five six seven eight…",
     );
     expect(threadQuestionTitle(`${"x".repeat(90)}`)).toBe(`${"x".repeat(80)}…`);
+  });
+});
+
+describe("question targets", () => {
+  const goal = "00000000-0000-4000-8000-000000000001";
+  const decodeUpdate = Schema.decodeUnknownSync(ThreadQuestionUpdateInput);
+  const decodeOlderQuestion = Schema.decodeUnknownSync(
+    ThreadQuestion.mapFields(({ targetGroupId: _target, ...fields }) => fields),
+  );
+  const decodeOlderUpdate = Schema.decodeUnknownSync(
+    ThreadQuestionStateUpdate.mapFields(({ targetGroupId: _target, ...fields }) => fields),
+  );
+
+  it("keeps a question's target, and lets an older client read it as untagged", () => {
+    expect(decodeQuestion({ ...question, targetGroupId: goal }).targetGroupId).toBe(goal);
+    expect(() => decodeQuestion({ ...question, targetGroupId: "G1" })).toThrow();
+    expect(decodeOlderQuestion({ ...question, targetGroupId: goal })).not.toHaveProperty(
+      "targetGroupId",
+    );
+  });
+
+  it("takes a state change or a target change, never both or neither", () => {
+    const base = { threadId: "thread-1", id: "Q1" };
+    expect(decodeUpdate({ ...base, state: "withdrawn" })).toEqual({ ...base, state: "withdrawn" });
+    expect(decodeUpdate({ ...base, targetGroupId: goal })).toEqual({
+      ...base,
+      targetGroupId: goal,
+    });
+    expect(decodeUpdate({ ...base, targetGroupId: null })).toEqual({
+      ...base,
+      targetGroupId: null,
+    });
+    expect(() => decodeUpdate({ ...base, state: "open", targetGroupId: goal })).toThrow();
+    expect(() => decodeUpdate({ ...base, targetGroupId: goal, answer: { notes: "" } })).toThrow();
+    expect(() =>
+      decodeUpdate({ ...base, targetGroupId: goal, snooze: { wake: { until: "needed" } } }),
+    ).toThrow();
+    expect(() => decodeUpdate(base)).toThrow();
+    // A server from before targets refuses a retag instead of applying something else.
+    expect(() => decodeOlderUpdate({ ...base, targetGroupId: goal })).toThrow();
   });
 });

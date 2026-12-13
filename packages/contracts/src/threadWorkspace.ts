@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { GroupId } from "./groups.ts";
 import { TrackedAsk } from "./trackedAnswers.ts";
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -233,6 +234,11 @@ export const ThreadQuestion = Schema.Struct({
   kind: Schema.optional(ThreadQuestionKind),
   design: Schema.optional(ThreadQuestionDesign),
   visual: Schema.optional(ThreadQuestionVisual),
+  /**
+   * The initiative or goal the asker said this question falls under, unrelated to design groups.
+   * Checked when set and kept as stored afterwards, so it may name a group since closed or gone.
+   */
+  targetGroupId: Schema.optional(GroupId),
   state: ThreadQuestionState,
   createdAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
@@ -410,6 +416,8 @@ export const ThreadArtifactSubmitInput = Schema.Struct({
 });
 export type ThreadArtifactSubmitInput = typeof ThreadArtifactSubmitInput.Type;
 
+const QUESTION_TARGET_DESCRIPTION =
+  "The id of an open initiative or goal in this environment that this question falls under, only when you know it does. A replacement keeps the old one unless you pass null.";
 export const ThreadQuestionAskInput = Schema.Struct({
   threadId: ThreadId,
   questions: Schema.Array(
@@ -437,6 +445,11 @@ export const ThreadQuestionAskInput = Schema.Struct({
         }),
       ),
       replaces: Schema.optional(TrimmedNonEmptyString),
+      targetGroupId: Schema.optional(
+        Schema.NullOr(GroupId).annotate({
+          description: QUESTION_TARGET_DESCRIPTION,
+        }),
+      ),
     }),
   ).check(Schema.isMinLength(1)),
 });
@@ -464,6 +477,9 @@ export const ThreadDesignAskInput = Schema.Struct({
       prompt: ArtifactQuestion.fields.prompt,
       details: ArtifactQuestion.fields.details,
       multiSelect: Schema.optional(ArtifactQuestion.fields.multiSelect),
+      targetGroupId: Schema.optional(
+        GroupId.annotate({ description: QUESTION_TARGET_DESCRIPTION }),
+      ),
       grid: Schema.optional(
         Schema.Boolean.annotate({
           description:
@@ -507,7 +523,7 @@ export const ThreadDesignAskInput = Schema.Struct({
   ).check(Schema.isMinLength(1), Schema.isMaxLength(DESIGN_ASK_MAX_CHOICES)),
 });
 export type ThreadDesignAskInput = typeof ThreadDesignAskInput.Type;
-export const ThreadQuestionUpdateInput = Schema.Struct({
+export const ThreadQuestionStateUpdate = Schema.Struct({
   threadId: ThreadId,
   id: TrimmedNonEmptyString,
   state: Schema.Literals(["open", "deferred", "answered", "withdrawn"]),
@@ -524,8 +540,24 @@ export const ThreadQuestionUpdateInput = Schema.Struct({
       note: Schema.optional(ThreadQuestionSnoozeNote),
     }),
   ),
+  targetGroupId: Schema.optional(Schema.Never),
 });
+/** Sets or, with null, clears a waiting question's target and changes nothing else. */
+export const ThreadQuestionTargetUpdate = Schema.Struct({
+  threadId: ThreadId,
+  id: TrimmedNonEmptyString,
+  targetGroupId: Schema.NullOr(GroupId),
+  state: Schema.optional(Schema.Never),
+  answer: Schema.optional(Schema.Never),
+  snooze: Schema.optional(Schema.Never),
+});
+/** A state change or a target change, never both, so neither is dropped in decoding. */
+export const ThreadQuestionUpdateInput = Schema.Union([
+  ThreadQuestionStateUpdate,
+  ThreadQuestionTargetUpdate,
+]);
 export type ThreadQuestionUpdateInput = typeof ThreadQuestionUpdateInput.Type;
+export type ThreadQuestionTargetUpdate = typeof ThreadQuestionTargetUpdate.Type;
 /** The most questions one list returns; the largest thread on record held 26. */
 export const THREAD_QUESTION_LIST_LIMIT = 20;
 export const ThreadQuestionListInput = Schema.Struct({

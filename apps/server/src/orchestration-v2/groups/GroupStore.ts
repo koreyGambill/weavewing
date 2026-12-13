@@ -162,6 +162,18 @@ export const requireOpenGoal = Effect.fn("GroupStore.requireOpenGoal")(function*
   if (rows.length === 0) return yield* new GroupError({ reason: "goal-not-open" });
 });
 
+/** Fails with `group-not-found` alike for a missing, closed, or non-initiative, non-goal group. */
+export const requireOpenQuestionTarget = Effect.fn("GroupStore.requireOpenQuestionTarget")(
+  function* (sql: SqlClient.SqlClient, groupId: GroupId) {
+    const rows = yield* sql`
+      SELECT 1 FROM orchestration_group_projection
+      WHERE group_id = ${groupId} AND kind IN ('initiative', 'goal')
+        AND COALESCE(json_extract(payload_json, '$.status'), 'active') NOT IN ('done', 'dropped')
+    `.pipe(NodeSqliteClient.readOnly);
+    if (rows.length === 0) return yield* new GroupError({ reason: "group-not-found" });
+  },
+);
+
 function initiativeHistory(
   before: GroupProjection,
   after: ReturnType<GroupDecision["snapshot"]>,

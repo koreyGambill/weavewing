@@ -5,6 +5,7 @@ import { MessageId } from "./baseSchemas.ts";
 import type { ListItem, ThreadQuestion } from "./threadWorkspace.ts";
 import {
   questionWaitingItems,
+  sameWaitingItems,
   taskWaitingItems,
   WAITING_ITEMS_LIMIT,
   WaitingCounts,
@@ -337,5 +338,55 @@ describe("design groups in Waiting", () => {
     );
     const row = { kind: "question", ref: "Q1", key: "Q1", title: "Tabs?", state: "open" };
     expect(decodeBeforeGroups({ ...row, group: "G1", groupTitle: "Settings layout" })).toEqual(row);
+  });
+});
+
+const decodeSummary = Schema.decodeUnknownSync(WaitingItemSummary);
+
+describe("question targets", () => {
+  const goal = "00000000-0000-4000-8000-000000000001";
+  const asked = {
+    id: "Q1",
+    prompt: "Ship it?",
+    options: [],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    closedAt: null,
+    answer: null,
+    answeredBy: null,
+    replacedBy: null,
+  } as unknown as ThreadQuestion;
+
+  it("carries a question's target onto its row, apart from its design group", () => {
+    const rows = questionWaitingItems({
+      questions: [
+        { ...asked, design: { groupId: "G1", options: [] } } as ThreadQuestion,
+        { ...asked, id: "Q2", targetGroupId: goal } as ThreadQuestion,
+      ],
+      designGroups: [{ id: "G1", title: "Layout", summary: "", createdAt: asked.createdAt }],
+    });
+    expect(rows.map((row) => [row.ref, row.group, row.targetGroupId])).toEqual([
+      ["Q1", "G1", undefined],
+      ["Q2", undefined, goal],
+    ]);
+    expect(decodeSummary(rows[1])).toMatchObject({
+      targetGroupId: goal,
+    });
+  });
+
+  it("treats a retagged row as a change, so the mirror is rebuilt", () => {
+    const untagged = questionWaitingItems({ questions: [asked] });
+    const tagged = questionWaitingItems({
+      questions: [{ ...asked, targetGroupId: goal } as ThreadQuestion],
+    });
+    expect(sameWaitingItems(untagged, tagged)).toBe(false);
+    expect(
+      sameWaitingItems(
+        tagged,
+        tagged.map((row) => ({ ...row })),
+      ),
+    ).toBe(true);
   });
 });

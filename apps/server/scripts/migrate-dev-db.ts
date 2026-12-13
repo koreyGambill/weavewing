@@ -427,7 +427,7 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
   });
 
   const source = yield* readSourceFile(workspacePath);
-  if (source === undefined) return [];
+  if (source === undefined) return undefined;
   const unreadable = leadError(`'${workspacePath}' is not a readable thread workspace.`);
   const { formatVersion } = yield* decodeLeadWorkspaceFormat(source).pipe(
     Effect.mapError(unreadable),
@@ -498,18 +498,48 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
       };
     }),
   );
-  const encoded = yield* encodeThreadWorkspace({
-    ...workspace,
-    questions,
-    items: [],
-    artifacts: [],
-    summaryNotes: "",
-    childPreamble: "",
-  }).pipe(Effect.mapError(leadError("its workspace could not be rewritten.")));
-  // Mocks come before the workspace that names them.
+  const lead: LeadWorkspace = {
+    mocks,
+    relative: workspacePath,
+    workspace: {
+      ...workspace,
+      questions,
+      items: [],
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+    },
+  };
+  // Encoded now as well, so a workspace that cannot be rewritten is refused before any change.
+  yield* leadWorkspaceFiles(lead, undefined);
+  return lead;
+});
+
+interface LeadWorkspace {
+  readonly mocks: ReadonlyArray<LeadFile>;
+  readonly relative: string;
+  readonly workspace: ThreadWorkspace;
+}
+
+/**
+ * The lead's files, mocks before the workspace that names them. A question keeps its initiative
+ * or goal tag only when `keptGroupIds` kept that group; without them every tag is kept.
+ */
+const leadWorkspaceFiles = Effect.fn("leadWorkspaceFiles")(function* (
+  lead: LeadWorkspace,
+  keptGroupIds: ReadonlySet<string> | undefined,
+) {
+  const questions = lead.workspace.questions.map(({ targetGroupId, ...question }) =>
+    targetGroupId === undefined || (keptGroupIds !== undefined && !keptGroupIds.has(targetGroupId))
+      ? question
+      : { ...question, targetGroupId },
+  );
+  const encoded = yield* encodeThreadWorkspace({ ...lead.workspace, questions }).pipe(
+    Effect.mapError(leadError("its workspace could not be rewritten.")),
+  );
   return [
-    ...mocks,
-    { relative: workspacePath, contents: `{"formatVersion":3,"workspace":${encoded}}` },
+    ...lead.mocks,
+    { relative: lead.relative, contents: `{"formatVersion":3,"workspace":${encoded}}` },
   ];
 });
 
@@ -786,10 +816,13 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
     ORDER BY p.updated_at DESC`;
   const [events] = yield* sql<{ count: number }>`
     SELECT COUNT(*) AS count FROM orchestration_events`;
+  const groups = yield* sql<{ group_id: string }>`
+    SELECT group_id FROM orchestration_group_projection`;
 
   return {
     projects: keptProjects as ReadonlyArray<KeptProject>,
     eventCount: events?.count ?? 0,
+    groupIds: new Set(groups.map((group) => group.group_id)),
   };
 });
 
@@ -1016,8 +1049,9 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
     wrapPhase("compact", databasePath),
   );
-  if (lead !== undefined) {
-    yield* writeLeadWorkspace(lead.stateDir, lead.workspace).pipe(
+  if (lead?.workspace !== undefined) {
+    const files = yield* leadWorkspaceFiles(lead.workspace, pruned.groupIds);
+    yield* writeLeadWorkspace(lead.stateDir, files).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
           Effect.fail(

@@ -20,6 +20,8 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("question-caller");
 const fullAccessThreadId = ThreadId.make("question-caller-full-access");
+const linkedThreadId = ThreadId.make("question-caller-linked");
+const goal = "00000000-0000-4000-8000-000000000001";
 const scope: Invocation.McpInvocationScope = {
   environmentId: EnvironmentId.make("question-environment"),
   requestNamespace: "question-session",
@@ -65,6 +67,7 @@ const question = (id: string, changes: Partial<ThreadQuestion>): ThreadQuestion 
 const draft = { chosenOptionIds: ["a"], notes: "Unsent draft", submittedAt: null };
 
 const requested: Array<unknown> = [];
+const workspaceWrites: Array<unknown> = [];
 const designAsks: Array<unknown> = [];
 const call = (args: Record<string, unknown>, invocation = scope, name = "question_list") =>
   Effect.gen(function* () {
@@ -81,6 +84,18 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
           Layer.mock(ThreadWorkspace)({
+            questionAsk: (input) =>
+              Effect.sync(() => {
+                workspaceWrites.push(input);
+                return {
+                  questions: input.questions.map((_, index) => question(`Q${index + 1}`, {})),
+                } as never;
+              }),
+            questionUpdate: (input) =>
+              Effect.sync(() => {
+                workspaceWrites.push(input);
+                return { questions: [question(input.id, {})] } as never;
+              }),
             questionList: (input) =>
               Effect.sync(() => {
                 requested.push(input);
@@ -125,11 +140,16 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
-              Effect.succeed(
-                McpToolAccessTestkit.liveThreadShell(id, {
+              Effect.succeed({
+                ...McpToolAccessTestkit.liveThreadShell(id, {
                   runtimeMode: id === fullAccessThreadId ? "full-access" : "approval-required",
                 }),
-              ),
+                ...(id === linkedThreadId
+                  ? {
+                      linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
+                    }
+                  : {}),
+              } as never),
           }),
         ),
       ),
@@ -250,5 +270,51 @@ it.effect("rejects deferring a question through question_update", () =>
       Effect.flip,
     );
     expect(failed).toBeDefined();
+  }),
+);
+
+it.effect("tags and retags questions, and refuses a retag mixed with a state change", () =>
+  Effect.gen(function* () {
+    workspaceWrites.length = 0;
+    yield* call(
+      { questions: [{ prompt: "Ship it?", targetGroupId: goal }] },
+      scope,
+      "question_ask",
+    );
+    const retagged = yield* call({ id: "Q1", targetGroupId: null }, scope, "question_update");
+    expect(retagged.structuredContent).toEqual({ id: "Q1", state: "open", targetGroupId: null });
+    expect(workspaceWrites).toEqual([
+      { threadId, questions: [{ prompt: "Ship it?", targetGroupId: goal }] },
+      { threadId, id: "Q1", targetGroupId: null },
+    ]);
+    for (const args of [
+      { id: "Q1" },
+      { id: "Q1", state: "withdrawn", targetGroupId: goal },
+      { id: "Q1", targetGroupId: goal, answer: { notes: "Yes" } },
+    ]) {
+      const refused = yield* call(args, scope, "question_update");
+      expect(refused.isError).toBe(true);
+    }
+    expect(workspaceWrites).toHaveLength(2);
+  }),
+);
+
+it.effect("refuses a fenced link's work tagging questions with this environment's goals", () =>
+  Effect.gen(function* () {
+    workspaceWrites.length = 0;
+    const linked = { ...scope, thread: { ...scope.thread!, threadId: linkedThreadId } };
+    const asked = yield* call(
+      { questions: [{ prompt: "Ship it?", targetGroupId: goal }] },
+      linked,
+      "question_ask",
+    );
+    expect(asked.isError).toBe(true);
+    const retagged = yield* call({ id: "Q1", targetGroupId: goal }, linked, "question_update");
+    expect(retagged.isError).toBe(true);
+    expect(workspaceWrites).toEqual([]);
+    // Its own untagged questions and clearing a tag stay open to it.
+    yield* call({ questions: [{ prompt: "Ship it?" }] }, linked, "question_ask");
+    yield* call({ id: "Q1", targetGroupId: null }, linked, "question_update");
+    expect(workspaceWrites).toHaveLength(2);
   }),
 );
