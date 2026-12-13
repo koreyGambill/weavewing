@@ -153,6 +153,7 @@ import Migration0140 from "./Migrations/140_BackfillSlidingSessionExpiry.ts";
 import Migration0141 from "./Migrations/141_RetireReplacedDecisions.ts";
 import Migration0142 from "./Migrations/142_ConnectionAttempts.ts";
 import Migration0143 from "./Migrations/143_ScheduledMessages.ts";
+import Migration0144 from "./Migrations/144_PendingProviderSwitches.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -299,6 +300,7 @@ const migrationEntries = [
   [141, "RetireReplacedDecisions", Migration0141, true],
   [142, "ConnectionAttempts", Migration0142, false],
   [143, "ScheduledMessages", Migration0143, false],
+  [144, "PendingProviderSwitches", Migration0144, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.

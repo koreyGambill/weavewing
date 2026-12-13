@@ -2723,6 +2723,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 deleted_at = excluded.deleted_at,
                 payload_json = excluded.payload_json
             `;
+              if (event.type === "thread.deleted") {
+                yield* sql`DELETE FROM pending_provider_switches WHERE thread_id = ${event.threadId}`;
+              }
               const environments = [
                 payload["developmentEnvironment"],
                 ...((payload["linkedDevelopmentEnvironments"] as
