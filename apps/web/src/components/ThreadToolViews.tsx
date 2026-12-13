@@ -36,6 +36,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { formatElapsedDurationLabel } from "../timestampFormat";
 import { matchesToolFilter, selectLinks, type LinksTab } from "./threadToolFilters.logic";
+import { threadTickets } from "../threadTickets";
 import { Tabs } from "@base-ui/react/tabs";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import {
@@ -377,25 +378,7 @@ export function ThreadLinks({
     projection?.subagents ?? [],
   );
   const ticketStates = workspace.data?.items.flatMap((item) => item.linkStates ?? []) ?? [];
-  const mentionedTickets = new Map<string, string | undefined>();
-  for (const message of linkableMessages) {
-    for (const [ticket] of message.text.matchAll(/\bBW-\d+\b/g)) {
-      if (!mentionedTickets.get(ticket)) {
-        mentionedTickets.set(
-          ticket,
-          message.startedAt ? DateTime.formatIso(message.startedAt) : undefined,
-        );
-      }
-    }
-  }
-  const tickets = [
-    ...new Set([
-      ...(workspace.data?.items.flatMap((item) =>
-        item.links.filter((link) => link.type === "ticket").map((link) => link.target),
-      ) ?? []),
-      ...mentionedTickets.keys(),
-    ]),
-  ];
+  const tickets = threadTickets(workspace.data?.items ?? [], linkableMessages);
   const pullRequests = shell?.pullRequests ?? [];
   const directPrKeys = new Set(
     pullRequests.flatMap((pr) => [
@@ -467,7 +450,7 @@ export function ThreadLinks({
     markedLinks.push(mark);
   }
   const linkRows: LinkRow[] = [
-    ...tickets.map((ticket): LinkRow => {
+    ...tickets.map(({ key: ticket, mentionedAt }): LinkRow => {
       const state = ticketStates.find((link) => link.type === "ticket" && link.target === ticket);
       const url = state?.url;
       return {
@@ -483,7 +466,7 @@ export function ThreadLinks({
           </span>
         ),
         title: state?.title,
-        added: mentionedTickets.get(ticket),
+        added: mentionedAt,
         state: (
           <Badge
             size="sm"
