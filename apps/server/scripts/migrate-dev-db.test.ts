@@ -197,6 +197,31 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         source,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = ${JSON.stringify({
+              createdBy: "user",
+              creationSource: "web",
+              id: "running-thread",
+              projectId: "project-kept",
+              title: "Active lead",
+              providerInstanceId: "codex",
+              modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              createdAt: "2026-08-01T00:00:00.000Z",
+              updatedAt: "2026-08-01T00:00:00.000Z",
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+              waiting: [],
+              waitingCounts: { question: 0, task: 0, answer: 1, owed: 1 },
+            })}
+            WHERE thread_id = 'running-thread'`;
           const initiative = "00000000-0000-4000-8000-000000000001";
           const goal = "00000000-0000-4000-8000-000000000002";
           const remote = "00000000-0000-4000-8000-000000000003";
@@ -328,8 +353,21 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
           ]);
           const shellIndex = yield* Effect.gen(function* () {
             const projections = yield* ProjectionStore.ProjectionStoreV2;
+            assert.deepEqual(
+              yield* projections.getSettlementCandidates(ThreadId.make("running-thread")),
+              [],
+              "the copied lead stays off the automatic settlement queue even before waiting sync",
+            );
+            const lead = yield* projections.getThread(ThreadId.make("running-thread"));
+            assert.isOk(lead.autoSettleDisabledAt);
             return yield* projections.listActiveShellIndex();
           }).pipe(Effect.provide(ProjectionStore.layer));
+          assert.deepEqual(
+            yield* sql`SELECT json_extract(payload_json, '$.waiting') AS waiting,
+              json_extract(payload_json, '$.waitingCounts') AS counts
+              FROM orchestration_v2_projection_threads WHERE thread_id = 'running-thread'`,
+            [{ waiting: null, counts: null }],
+          );
           assert.deepEqual(
             shellIndex.map((entry) => entry.lineage),
             [

@@ -75,7 +75,9 @@ and links to other environments, so the dev server never runs the developer's ag
 their other machines. Raise `--projects` and `--threads-per-project` for more data.
 Pass `--keep-lead <thread-id>` to include a specific lead even if it is running.
 The dev copy keeps the lead as an inactive thread with its initiatives, goals, and questions,
-including referenced HTML mocks. It omits the lead's turn history and runtime state.
+including referenced HTML mocks. It omits the lead's turn history and runtime state and
+disables automatic settlement for that copy so it stays visible after you answer the last
+question. Use a fresh `--base-dir` if the destination already has workspaces or attachments.
 If you pass `--source` for this mode, keep the source environment ID, thread workspace, and
 referenced mocks beside that database in the usual userdata layout.
 Refresh `statev2.sqlite`, not `state.sqlite`: the server copies the V1 `state.sqlite` only when

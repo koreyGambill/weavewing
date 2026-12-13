@@ -759,7 +759,9 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
                 '$.continuedFrom', '$.continuedOn', '$.trackedAsks', '$.waitingAnswers',
                 '$.titleRegeneration', '$.rollbackRequestId', '$.developmentEnvironment',
                 '$.linkedDevelopmentEnvironments', '$.unlinkedDevelopmentEnvironmentIds',
-                '$.recordDraftCount', '$.trackedAnswersRevision'),
+                '$.recordDraftCount', '$.trackedAnswersRevision', '$.waiting', '$.waitingCounts'),
+              '$.autoSettleDisabledAt', COALESCE(json_extract(payload_json, '$.autoSettleDisabledAt'),
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
               '$.activeProviderThreadId', NULL,
               '$.forkedFrom', NULL,
               '$.lineage', json_object(
