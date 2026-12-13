@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashing the built binary needs no Digest service here.
+import { WingToolLifecycleReason } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { resolveCommandPaths } from "@weave/shared/shell";
 import type * as Duration from "effect/Duration";
@@ -27,15 +28,7 @@ export const PINNED_BITWING = {
 export class ManagedBitwingError extends Schema.TaggedError<ManagedBitwingError>()(
   "ManagedBitwingError",
   {
-    reason: Schema.Literals([
-      "go-missing",
-      "go-too-old",
-      "offline",
-      "provenance",
-      "build-failed",
-      "not-owned",
-      "busy",
-    ]),
+    reason: WingToolLifecycleReason,
   },
 ) {
   /** Safe to show any client: it names no path, host or tool output. */
@@ -53,6 +46,8 @@ const MESSAGES: Readonly<Record<ManagedBitwingError["reason"], string>> = {
   "build-failed": "Go could not build Bitwing, so nothing was installed.",
   "not-owned": "Weavewing cannot prove it installed this Bitwing, so it was left as it is.",
   busy: "Weavewing is already installing or removing Bitwing. Try again when that finishes.",
+  "still-on": "Turn Bitwing off before removing the copy Weavewing installed.",
+  "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
 };
 
 const STAGING_MARKER = ".weave-bitwing-staging";

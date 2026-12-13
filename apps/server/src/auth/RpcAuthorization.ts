@@ -121,6 +121,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetWingTools]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshWingTools]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverInstallWingTool]: AuthProvidersManageScope,
+  [WS_METHODS.serverRemoveWingTool]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,

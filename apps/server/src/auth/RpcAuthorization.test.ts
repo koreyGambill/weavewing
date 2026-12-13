@@ -147,6 +147,16 @@ describe("RPC authorization scopes", () => {
     ).toEqual([AuthSettingsWriteScope]);
   });
 
+  it("keeps installing and removing Weavewing's own wing tools behind provider management", () => {
+    for (const method of [WS_METHODS.serverInstallWingTool, WS_METHODS.serverRemoveWingTool]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+      expect(clientRpcRequiredScopes(method, { tool: "bitwing" })).toEqual([
+        AuthProvidersManageScope,
+      ]);
+      expect(requiredScopeForRpcMethod(method)).not.toBe(AuthSettingsWriteScope);
+    }
+  });
+
   it("allows imported transcript observation with read scope", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.agentSessionsProgress)).toBe(
       AuthOrchestrationReadScope,

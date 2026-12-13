@@ -80,6 +80,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   [WS_METHODS.serverGetWingTools]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshWingTools]: AuthOrchestrationReadScope,
+  // Installing builds and runs an executable on that machine, as provider installs do.
+  [WS_METHODS.serverInstallWingTool]: AuthProvidersManageScope,
+  [WS_METHODS.serverRemoveWingTool]: AuthProvidersManageScope,
   [WS_METHODS.serverResetKeybindings]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,

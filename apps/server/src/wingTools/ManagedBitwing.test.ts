@@ -8,44 +8,18 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ProcessRunner from "../processRunner.ts";
+import { writeFakeGo } from "../testUtils/fakeGo.ts";
 import { makeManagedBitwing, PINNED_BITWING } from "./ManagedBitwing.ts";
-
-// A stand-in Go toolchain: `mode` picks a failure, `calls` and `env` record what Weavewing ran.
-const fakeGo = (sum: string) => `#!/bin/sh
-here="$(cd "$(dirname "$0")/.." && pwd)"
-mode="$(cat "$here/mode" 2>/dev/null)"
-echo "$*" >> "$here/calls"
-case "$1" in
-  env) printf '%s\\n%s\\n' "$here" "$(cat "$here/goversion")" ;;
-  mod)
-    [ "$mode" = offline ] && { echo "dial tcp: lookup proxy.golang.org: no such host" >&2; exit 1; }
-    [ "$mode" = badsum ] && { printf '{"Sum":"h1:tampered="}'; exit 0; }
-    printf '{"Sum":"${sum}"}' ;;
-  install)
-    env | grep '^GO\\|^CGO' | sort > "$here/env"
-    [ "$mode" = fail ] && { echo "compile error" >&2; exit 1; }
-    mkdir -p "$GOBIN" && printf '#!/bin/sh\\necho built\\n' > "$GOBIN/bitwing" && chmod 755 "$GOBIN/bitwing" ;;
-esac
-`;
 
 const harness = Effect.fn("harness")(function* (input: { readonly go?: string | null } = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-managed-bitwing-" });
-  const goRoot = path.join(root, "goroot");
-  const shims = path.join(root, "shims");
   const tools = path.join(root, "home", "tools", "bitwing");
-  yield* fs.makeDirectory(path.join(goRoot, "bin"), { recursive: true });
-  yield* fs.makeDirectory(shims);
-  if (input.go !== null) {
-    yield* fs.writeFileString(path.join(goRoot, "goversion"), input.go ?? "go1.27.4");
-    yield* fs.writeFileString(path.join(goRoot, "bin", "go"), fakeGo(PINNED_BITWING.sum));
-    // Like a version manager's shim, the PATH entry only forwards to the real toolchain.
-    yield* fs.writeFileString(path.join(shims, "go"), `#!/bin/sh\nexec "${goRoot}/bin/go" "$@"\n`);
-    for (const file of [path.join(goRoot, "bin", "go"), path.join(shims, "go")]) {
-      yield* fs.chmod(file, 0o755);
-    }
-  }
+  const go =
+    input.go === null
+      ? { shims: path.join(root, "empty"), mode: () => Effect.void, env: Effect.succeed("") }
+      : yield* writeFakeGo(root, input.go);
   let builds = 0;
   const started = yield* Deferred.make<void>();
   let gate: Deferred.Deferred<void> | null = null;
@@ -65,7 +39,7 @@ const harness = Effect.fn("harness")(function* (input: { readonly go?: string | 
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
   );
   const withPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(Effect.provideService(HostProcess.Environment, { PATH: shims }));
+    effect.pipe(Effect.provideService(HostProcess.Environment, { PATH: go.shims }));
   const versionDirectory = path.join(tools, PINNED_BITWING.version);
   return {
     fs,
@@ -74,8 +48,8 @@ const harness = Effect.fn("harness")(function* (input: { readonly go?: string | 
     versionDirectory,
     executable: path.join(versionDirectory, "bin", "bitwing"),
     builds: () => builds,
-    mode: (mode: string) => fs.writeFileString(path.join(goRoot, "mode"), mode),
-    goEnv: fs.readFileString(path.join(goRoot, "env")),
+    mode: go.mode,
+    goEnv: go.env,
     hold: Effect.gen(function* () {
       const held = yield* Deferred.make<void>();
       gate = held;
