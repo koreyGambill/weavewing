@@ -453,8 +453,14 @@ it("reveals settled and finished-goal targets and keeps a narrow target in view 
 
   await open(settled);
   await expect.element(target(settled.title)).toHaveAttribute("data-selected");
-  await panel.getByRole("button", { name: "Workmap actions" }).click();
-  await page.getByRole("menuitem", { name: "Hide settled threads" }).click();
+  // The toolbar folds its Settled toggle into an actions menu when the panel is narrow.
+  const hideSettled = panel.getByRole("button", { name: "Hide settled threads" });
+  if (hideSettled.query()?.checkVisibility()) {
+    await hideSettled.click();
+  } else {
+    await panel.getByRole("button", { name: "Workmap actions" }).click();
+    await page.getByRole("menuitem", { name: "Hide settled threads" }).click();
+  }
   await expect.element(target(settled.title)).not.toBeInTheDocument();
   expect(panel.getByRole("status").elements()).toHaveLength(0);
 
