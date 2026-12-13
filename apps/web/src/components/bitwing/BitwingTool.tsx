@@ -1,7 +1,8 @@
 import { Tabs } from "@base-ui/react/tabs";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationReadScope,
+  BITWING_SEARCH_MAX_LENGTH,
   BitwingTicketKey,
   type BitwingTicketDetail,
   type BitwingTicketSummary,
@@ -10,7 +11,7 @@ import {
 } from "@weave/contracts";
 import { ChevronLeftIcon, FolderTreeIcon, RefreshCwIcon, TicketIcon, XIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -21,7 +22,8 @@ import {
 } from "../../state/bitwing";
 import { useThreadLinkableMessages } from "../../state/entities";
 import { useDebouncedValue } from "../../state/queries";
-import { useEnvironmentQuery } from "../../state/query";
+import { DeferEnvironmentQueries, useEnvironmentQuery } from "../../state/query";
+import { useEnvironment, useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { sidebarWorkspaceGet } from "../../state/threadWorkspace";
@@ -67,10 +69,12 @@ const TABS: ReadonlyArray<{ value: BitwingTab; label: string }> = [
 /** A row's title that opens it, with the full title on hover when the column cuts it short. */
 function RowButton({
   label,
+  rowKey,
   expanded,
   onClick,
 }: {
   label: string;
+  rowKey?: string;
   expanded?: boolean;
   onClick: () => void;
 }) {
@@ -81,6 +85,7 @@ function RowButton({
           <button
             type="button"
             aria-expanded={expanded}
+            data-bitwing-row={rowKey}
             onClick={onClick}
             className="min-w-0 max-w-full truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
@@ -100,10 +105,6 @@ function StatusBadge({ status }: { status: string }) {
       {badge.label}
     </Badge>
   );
-}
-
-function failureText(query: { error: string | null }) {
-  return query.error ?? "Bitwing could not answer.";
 }
 
 /** Bitwing tickets and groups from this environment's ledger, beside the thread on screen. */
@@ -133,75 +134,149 @@ function BitwingGate({
 }) {
   const permitted = useAtomValue(bitwingTickets.permissionAtom(environmentId));
   const view = useAtomValue(serverEnvironment.wingTools(environmentId));
+  const environment = useEnvironment(environmentId);
+  // A server's label defaults to its host name, so it shows only when there are servers to tell apart.
+  const severalEnvironments = useEnvironments().environments.length > 1;
   const reason = bitwingUnavailableReason(view, permitted);
   if (reason !== null) return <SideToolEmpty icon={<TicketIcon />}>{reason}</SideToolEmpty>;
-  return <BitwingBrowser environmentId={environmentId} threadRef={threadRef} width={width} />;
+  // Selection, open group and search belong to one machine's ledger, so another machine starts fresh.
+  return (
+    <BitwingBrowser
+      key={environmentId}
+      environmentId={environmentId}
+      machine={severalEnvironments && environment ? environment.label : null}
+      threadRef={threadRef}
+      width={width}
+    />
+  );
 }
 
 function BitwingBrowser({
   environmentId,
+  machine,
   threadRef,
   width,
 }: {
   environmentId: EnvironmentId;
+  machine: string | null;
   threadRef: ScopedThreadRef | null;
   width: number;
 }) {
   const preferences = useSideToolPreferences();
+  const registry = useContext(RegistryContext);
+  const deferred = useContext(DeferEnvironmentQueries);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<BitwingTab>(threadRef ? "thread" : "groups");
   const [search, setSearch] = useState("");
   const [includeClosed, setIncludeClosed] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const serverSearch = useDebouncedValue(search.trim(), 250);
+  const split = width >= SPLIT_MIN_WIDTH_PX;
+  // An open group belongs to the Groups tab; other tabs never read it.
+  const activeGroup = tab === "groups" ? openGroup : null;
+  const typed = search.trim();
+  const debouncedSearch = useDebouncedValue(typed, 250);
+  // A cleared search applies at once, so a tab change never sends the previous tab's search.
+  const serverSearch = typed === "" ? "" : debouncedSearch;
 
   const thread = useThreadTicketKeys(threadRef);
   const linkedKeys = new Set(thread.tickets.map((ticket) => ticket.key));
   const threadResults = useAtomValue(
     bitwingThreadTickets(
-      tab === "thread" && thread.tickets.length > 0
+      tab === "thread" && !deferred && thread.tickets.length > 0
         ? { environmentId, keys: thread.tickets.map((ticket) => ticket.key) }
         : null,
     ),
   );
   const groups = useEnvironmentQuery(
-    tab === "groups" && openGroup === null ? bitwingGroups({ environmentId, input: {} }) : null,
+    tab === "groups"
+      ? bitwingGroups({ environmentId, input: includeClosed ? { includeClosed: true } : {} })
+      : null,
   );
   const ticketList = useEnvironmentQuery(
-    tab === "tickets" || (tab === "groups" && openGroup !== null)
+    tab === "tickets" || activeGroup !== null
       ? bitwingTickets({
           environmentId,
           input: {
             ...(serverSearch ? { search: serverSearch } : {}),
-            ...(tab === "groups" && openGroup ? { group: openGroup } : {}),
+            ...(activeGroup ? { group: activeGroup } : {}),
             ...(includeClosed ? { includeClosed: true } : {}),
           },
         })
       : null,
   );
-  const openGroupRecord = useEnvironmentQuery(
-    openGroup !== null ? bitwingGroups({ environmentId, input: {} }) : null,
-  ).data?.groups.find((group) => group.key === openGroup);
+  const activeGroupRecord = groups.data?.groups.find((group) => group.key === activeGroup);
 
+  const closeDetail = () => {
+    const key = selected;
+    setSelected(null);
+    if (key === null) return;
+    // Return focus to the row that opened the details once the list renders again.
+    requestAnimationFrame(() => {
+      Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-bitwing-row]") ?? [])
+        .find((element) => element.dataset.bitwingRow === key)
+        ?.focus();
+    });
+  };
+  // In place of the list, details hide what list navigation changes, so leaving the list closes them.
+  const leaveDetailWhenNarrow = () => {
+    if (!split) setSelected(null);
+  };
   const selectTab = (value: string) => {
     const next = TABS.find((entry) => entry.value === value);
     if (!next) return;
     setTab(next.value);
     setSearch("");
+    leaveDetailWhenNarrow();
   };
   const openGroupTickets = (key: string) => {
     setTab("groups");
     setOpenGroup(key);
     setSearch("");
+    leaveDetailWhenNarrow();
   };
-  const toggleTicket = (key: string) => setSelected((current) => (current === key ? null : key));
+  const backToGroups = () => {
+    setOpenGroup(null);
+    setSearch("");
+    leaveDetailWhenNarrow();
+  };
+  const changeSearch = (value: string) => {
+    setSearch(value.slice(0, BITWING_SEARCH_MAX_LENGTH));
+    leaveDetailWhenNarrow();
+  };
+  const toggleTicket = (key: string) => {
+    if (selected === key) closeDetail();
+    else setSelected(key);
+  };
   const refresh = () => {
     thread.refresh();
     groups.refresh();
     ticketList.refresh();
+    for (const key of new Set([...linkedKeys, ...(selected === null ? [] : [selected])])) {
+      registry.refresh(bitwingTicket({ environmentId, input: { key } }));
+    }
   };
 
-  const split = width >= SPLIT_MIN_WIDTH_PX;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Escape leaves the ticket details from anywhere in the tool or its side panel, including after focus fell back to the page.
+  useEffect(() => {
+    if (selected === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const onPage = target === null || target === document.body;
+      // The tool also opens as a page and in a tile, where no side panel surrounds it.
+      const inTool = target !== null && rootRef.current?.contains(target) === true;
+      if (!onPage && !inTool && !target?.closest("[data-side-area]")) return;
+      // Menus and dialogs close themselves first, and a search field clears itself first.
+      if (target?.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+      if (target instanceof HTMLInputElement && target.value !== "") return;
+      event.preventDefault();
+      closeDetail();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
+
   const detail =
     selected === null ? null : (
       <TicketDetail
@@ -209,7 +284,8 @@ function BitwingBrowser({
         ticketKey={selected}
         linked={linkedKeys.has(selected)}
         utc={preferences.utc}
-        onClose={() => setSelected(null)}
+        focusOnOpen={!split}
+        onClose={closeDetail}
         onOpenGroup={openGroupTickets}
       />
     );
@@ -217,10 +293,10 @@ function BitwingBrowser({
   const searchLabel =
     tab === "thread"
       ? "Filter this thread's tickets"
-      : tab === "groups" && openGroup === null
-        ? "Filter groups"
-        : openGroup
-          ? `Search tickets in ${openGroup}`
+      : activeGroup !== null
+        ? `Search tickets in ${activeGroup}`
+        : tab === "groups"
+          ? "Filter groups"
           : "Search all tickets";
 
   let list: ReactNode;
@@ -234,11 +310,18 @@ function BitwingBrowser({
           Open a thread to see the tickets it links.
         </SideToolEmpty>
       ) : thread.tickets.length === 0 ? (
-        <SideToolEmpty icon={<TicketIcon />}>
-          {thread.pending
-            ? "Loading this thread's tickets…"
-            : "This thread has no ticket in its checklist links or messages yet."}
-        </SideToolEmpty>
+        thread.error !== null ? (
+          <QueryState
+            query={{ error: thread.error, refresh: thread.refresh }}
+            loading="Loading this thread's tickets…"
+          />
+        ) : (
+          <SideToolEmpty icon={<TicketIcon />}>
+            {thread.pending
+              ? "Loading this thread's tickets…"
+              : "This thread has no ticket in its checklist links or messages yet."}
+          </SideToolEmpty>
+        )
       ) : rows.length === 0 ? (
         <SideToolEmpty>No tickets match.</SideToolEmpty>
       ) : (
@@ -248,123 +331,132 @@ function BitwingBrowser({
           utc={preferences.utc}
           onSelect={toggleTicket}
           rows={rows.map((row) =>
-            row.result?.ticket
+            row.result?.error === null && row.result.ticket
               ? { kind: "ticket", ticket: row.result.ticket }
               : {
                   kind: "placeholder",
                   key: row.key,
-                  note: row.result?.pending !== false ? "Loading…" : row.result.error,
+                  note: row.result?.error ?? "Loading…",
                 },
           )}
         />
       );
-  } else if (tab === "groups" && openGroup === null) {
+  } else if (tab === "groups" && activeGroup === null) {
     const rows = groupRows(groups.data?.groups ?? [], { includeClosed, search });
-    list = groups.data ? (
-      rows.length === 0 ? (
-        <SideToolEmpty>
-          {search.trim() ? "No groups match." : "Bitwing has no open groups."}
-        </SideToolEmpty>
+    list =
+      groups.data && groups.error === null ? (
+        rows.length === 0 ? (
+          <SideToolEmpty>
+            {search.trim()
+              ? "No groups match."
+              : includeClosed
+                ? "Bitwing has no groups."
+                : "Bitwing has no open groups."}
+          </SideToolEmpty>
+        ) : (
+          <SideToolTable
+            label="Bitwing groups"
+            className="table-fixed [&_[data-column=key]]:w-16 [&_[data-column=open]]:w-14 [&_[data-column=status]]:hidden [&_[data-column=updated]]:hidden @min-[500px]/bitwing-list:[&_[data-column=status]]:table-cell @min-[500px]/bitwing-list:[&_[data-column=status]]:w-24 @min-[640px]/bitwing-list:[&_[data-column=updated]]:table-cell @min-[640px]/bitwing-list:[&_[data-column=updated]]:w-28"
+            headings={{
+              key: "Group",
+              title: "Title",
+              status: "Status",
+              open: "Open",
+              updated: "Updated",
+            }}
+          >
+            {rows.map(({ group, depth }) => (
+              <tr key={group.key}>
+                <td data-column="key" className="font-mono text-muted-foreground">
+                  {group.key}
+                </td>
+                <td data-column="title">
+                  <div className="flex min-w-0" style={{ paddingLeft: `${depth * 0.75}rem` }}>
+                    <RowButton label={group.title} onClick={() => openGroupTickets(group.key)} />
+                  </div>
+                </td>
+                <td data-column="status">
+                  <StatusBadge status={group.status} />
+                </td>
+                <td data-column="open" className="tabular-nums text-muted-foreground">
+                  {group.openTicketCount}
+                </td>
+                <td data-column="updated" className="text-muted-foreground">
+                  <SideToolTime value={group.updatedAt} utc={preferences.utc} />
+                </td>
+              </tr>
+            ))}
+          </SideToolTable>
+        )
       ) : (
-        <SideToolTable
-          label="Bitwing groups"
-          className="table-fixed [&_[data-column=key]]:w-16 [&_[data-column=open]]:w-14 [&_[data-column=status]]:hidden [&_[data-column=updated]]:hidden @min-[500px]/side-tool:[&_[data-column=status]]:table-cell @min-[500px]/side-tool:[&_[data-column=status]]:w-24 @min-[640px]/side-tool:[&_[data-column=updated]]:table-cell @min-[640px]/side-tool:[&_[data-column=updated]]:w-28"
-          headings={{
-            key: "Group",
-            title: "Title",
-            status: "Status",
-            open: "Open",
-            updated: "Updated",
-          }}
-        >
-          {rows.map(({ group, depth }) => (
-            <tr key={group.key}>
-              <td data-column="key" className="font-mono text-muted-foreground">
-                {group.key}
-              </td>
-              <td data-column="title">
-                <div className="flex min-w-0" style={{ paddingLeft: `${depth * 0.75}rem` }}>
-                  <RowButton label={group.title} onClick={() => openGroupTickets(group.key)} />
-                </div>
-              </td>
-              <td data-column="status">
-                <StatusBadge status={group.status} />
-              </td>
-              <td data-column="open" className="tabular-nums text-muted-foreground">
-                {group.openTicketCount}
-              </td>
-              <td data-column="updated" className="text-muted-foreground">
-                <SideToolTime value={group.updatedAt} utc={preferences.utc} />
-              </td>
-            </tr>
-          ))}
-        </SideToolTable>
-      )
-    ) : (
-      <QueryState query={groups} loading="Loading groups…" />
-    );
+        <QueryState query={groups} loading="Loading groups…" />
+      );
   } else {
-    list = ticketList.data ? (
-      ticketList.data.tickets.length === 0 ? (
-        <SideToolEmpty icon={<TicketIcon />}>
-          {serverSearch
-            ? "No tickets match."
-            : openGroup
-              ? includeClosed
-                ? "This group has no tickets."
-                : "This group has no open tickets."
-              : "Bitwing has no open tickets."}
-        </SideToolEmpty>
+    list =
+      ticketList.data && ticketList.error === null ? (
+        ticketList.data.tickets.length === 0 ? (
+          <SideToolEmpty icon={<TicketIcon />}>
+            {serverSearch
+              ? "No tickets match."
+              : activeGroup
+                ? includeClosed
+                  ? "This group has no tickets."
+                  : "This group has no open tickets."
+                : includeClosed
+                  ? "Bitwing has no tickets."
+                  : "Bitwing has no open tickets."}
+          </SideToolEmpty>
+        ) : (
+          <TicketTable
+            label={activeGroup ? `Tickets in ${activeGroup}` : "Bitwing tickets"}
+            selected={selected}
+            utc={preferences.utc}
+            onSelect={toggleTicket}
+            rows={ticketList.data.tickets.map((ticket) => ({ kind: "ticket", ticket }))}
+          />
+        )
       ) : (
-        <TicketTable
-          label={openGroup ? `Tickets in ${openGroup}` : "Bitwing tickets"}
-          selected={selected}
-          utc={preferences.utc}
-          onSelect={toggleTicket}
-          rows={ticketList.data.tickets.map((ticket) => ({ kind: "ticket", ticket }))}
-        />
-      )
-    ) : (
-      <QueryState query={ticketList} loading="Loading tickets…" />
-    );
+        <QueryState query={ticketList} loading="Loading tickets…" />
+      );
   }
 
   const shownCount = ticketList.data?.tickets.length ?? 0;
+  const counts =
+    ticketList.data && ticketList.error === null
+      ? countLabel(shownCount, ticketList.data.total, includeClosed)
+      : null;
   const context =
-    tab === "groups" && openGroup !== null ? (
+    activeGroup !== null ? (
       <>
         <Button
           variant="ghost"
           size="icon-micro"
           aria-label="Back to groups"
-          onClick={() => setOpenGroup(null)}
+          onClick={backToGroups}
         >
           <ChevronLeftIcon />
         </Button>
-        <span className="shrink-0 font-mono">{openGroup}</span>
-        {openGroupRecord ? (
+        <span className="shrink-0 font-mono">{activeGroup}</span>
+        {activeGroupRecord ? (
           <Tooltip>
             <TooltipTrigger render={<span className="min-w-0 truncate text-foreground" />}>
-              {openGroupRecord.title}
+              {activeGroupRecord.title}
             </TooltipTrigger>
-            <TooltipPopup>{openGroupRecord.title}</TooltipPopup>
+            <TooltipPopup>{activeGroupRecord.title}</TooltipPopup>
           </Tooltip>
         ) : null}
-        {ticketList.data ? (
-          <span className="ml-auto shrink-0 tabular-nums">
-            {countLabel(shownCount, ticketList.data.total, includeClosed)}
-          </span>
-        ) : null}
+        {counts ? <span className="ml-auto shrink-0 tabular-nums">{counts}</span> : null}
       </>
-    ) : tab === "tickets" && ticketList.data ? (
-      <span className="tabular-nums">
-        {countLabel(shownCount, ticketList.data.total, includeClosed)}
+    ) : tab === "tickets" && counts ? (
+      <span className="min-w-0 truncate tabular-nums">
+        {counts}
         {serverSearch ? ` matching “${serverSearch}”` : ""}
       </span>
     ) : null;
 
   return (
     <Tabs.Root
+      ref={rootRef}
       className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
       value={tab}
       onValueChange={selectTab}
@@ -383,7 +475,7 @@ function BitwingBrowser({
             )}
           />
         }
-        search={{ label: searchLabel, value: search, onChange: setSearch }}
+        search={{ label: searchLabel, value: search, onChange: changeSearch }}
         filter={
           <Menu>
             <ToolFilterMenuTrigger
@@ -415,8 +507,9 @@ function BitwingBrowser({
           </>
         }
       />
-      {context ? (
+      {machine || context ? (
         <div className="flex min-w-0 items-center gap-1.5 border-b px-2 py-1 text-xs text-muted-foreground">
+          {machine ? <span className="shrink-0 font-medium text-foreground">{machine}</span> : null}
           {context}
         </div>
       ) : null}
@@ -424,7 +517,10 @@ function BitwingBrowser({
         {split || detail === null ? (
           <Tabs.Panel
             value={tab}
-            className={cn("min-h-0 min-w-0 flex-1 overflow-auto", split && detail && "border-r")}
+            className={cn(
+              "@container/bitwing-list min-h-0 min-w-0 flex-1 overflow-auto",
+              split && detail && "border-r",
+            )}
           >
             {list}
           </Tabs.Panel>
@@ -449,6 +545,7 @@ function countLabel(shown: number, total: number, includeClosed: boolean) {
   return shown < total ? `Showing ${shown} of ${total} ${noun}` : `${total} ${noun}`;
 }
 
+/** Loading text, or the failure with a retry; a failure wins over anything shown before it. */
 function QueryState({
   query,
   loading,
@@ -462,7 +559,7 @@ function QueryState({
       role="alert"
       className="flex flex-col items-center gap-2 p-4 text-center text-xs text-muted-foreground"
     >
-      <p>{failureText(query)}</p>
+      <p>{query.error}</p>
       <Button variant="outline" size="sm" onClick={query.refresh}>
         Try again
       </Button>
@@ -487,6 +584,7 @@ function useThreadTicketKeys(threadRef: ScopedThreadRef | null) {
       isBitwingTicketKey(ticket.key),
     ),
     pending: workspace.isPending,
+    error: workspace.error,
     refresh: workspace.refresh,
   };
 }
@@ -511,7 +609,7 @@ function TicketTable({
   return (
     <SideToolTable
       label={label}
-      className="table-fixed [&_[data-column=key]]:w-20 [&_[data-column=status]]:hidden [&_[data-column=updated]]:hidden @min-[500px]/side-tool:[&_[data-column=status]]:table-cell @min-[500px]/side-tool:[&_[data-column=status]]:w-24 @min-[640px]/side-tool:[&_[data-column=updated]]:table-cell @min-[640px]/side-tool:[&_[data-column=updated]]:w-28"
+      className="table-fixed [&_[data-column=key]]:w-20 [&_[data-column=status]]:hidden [&_[data-column=updated]]:hidden @min-[500px]/bitwing-list:[&_[data-column=status]]:table-cell @min-[500px]/bitwing-list:[&_[data-column=status]]:w-24 @min-[640px]/bitwing-list:[&_[data-column=updated]]:table-cell @min-[640px]/bitwing-list:[&_[data-column=updated]]:w-28"
       headings={{ key: "Key", title: "Title", status: "Status", updated: "Updated" }}
     >
       {rows.map((row) => {
@@ -530,10 +628,11 @@ function TicketTable({
                 <div className="flex min-w-0 items-center gap-1.5">
                   <RowButton
                     label={row.ticket.title}
+                    rowKey={key}
                     expanded={selected === key}
                     onClick={() => onSelect(key)}
                   />
-                  <span className="shrink-0 @min-[500px]/side-tool:hidden">
+                  <span className="shrink-0 @min-[500px]/bitwing-list:hidden">
                     <StatusBadge status={row.ticket.status} />
                   </span>
                 </div>
@@ -563,6 +662,7 @@ function TicketDetail({
   ticketKey,
   linked,
   utc,
+  focusOnOpen,
   onClose,
   onOpenGroup,
 }: {
@@ -570,21 +670,25 @@ function TicketDetail({
   ticketKey: string;
   linked: boolean;
   utc: boolean;
+  focusOnOpen: boolean;
   onClose: () => void;
   onOpenGroup: (key: string) => void;
 }) {
   const query = useEnvironmentQuery(bitwingTicket({ environmentId, input: { key: ticketKey } }));
   const { copy, isCopied } = useSideToolCopy();
-  const ticket = query.data;
+  const articleRef = useRef<HTMLElement>(null);
+  // A failure replaces details read earlier, so a deleted ticket or a turned-off Bitwing never shows stale text.
+  const ticket = query.error === null ? query.data : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Move focus into the details when they replace the list, whose focused row just unmounted.
+  useLayoutEffect(() => {
+    if (focusOnOpen) articleRef.current?.focus();
+  }, [focusOnOpen]);
   return (
     <article
+      ref={articleRef}
+      tabIndex={-1}
       aria-label={`Ticket ${ticketKey}`}
-      className="flex flex-col gap-3 p-3 text-xs"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        event.stopPropagation();
-        onClose();
-      }}
+      className="flex flex-col gap-3 p-3 text-xs outline-none"
     >
       <header className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
