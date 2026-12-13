@@ -3,7 +3,6 @@ import { Tabs } from "@base-ui/react/tabs";
 import { Link, useSearch } from "@tanstack/react-router";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
-  parseScopedThreadKey,
   scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
@@ -48,7 +47,12 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { useThreadShell } from "../../state/entities";
+import { threadKey } from "@weave/client-runtime/state/entities";
+import {
+  useAllEnvironmentShellsBootstrapped,
+  useHiddenThreadKeys,
+  useThreadShells,
+} from "../../state/entities";
 import { groupProjectionsAtom } from "../../state/groups";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
@@ -173,16 +177,21 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
     setShowTarget(false);
     setPreferredScope(value);
   };
-  const [showSettled, setShowSettled] = useState(
-    () =>
-      targetThreadKey !== undefined &&
+  const [preferShowSettled, setPreferShowSettled] = useState(false);
+  const selectedThreadKey = showTarget ? targetThreadKey : undefined;
+  // A settled target stays visible, even when it loads after the panel opened.
+  const showSettled =
+    preferShowSettled ||
+    (selectedThreadKey !== undefined &&
       threads.some(
         (thread) =>
           thread.settledOverride === "settled" &&
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === targetThreadKey,
-      ),
-  );
-  const selectedThreadKey = showTarget ? targetThreadKey : undefined;
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === selectedThreadKey,
+      ));
+  const setShowSettled = (value: boolean) => {
+    if (!value) setShowTarget(false);
+    setPreferShowSettled(value);
+  };
 
   const listedProjects = projects
     .filter((project) => project.isScratch !== true)
@@ -309,7 +318,7 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
           <MenuItem onClick={() => setShowSettled(!showSettled)}>{settledLabel}</MenuItem>
         }
       />
-      {selectedThreadMissing ? <MissingThreadNotice threadKey={selectedThreadKey} /> : null}
+      {selectedThreadMissing ? <MissingThreadNotice targetKey={selectedThreadKey} /> : null}
       {(
         canvas ? canvas.rows.length === 0 && looseThreads.length === 0 : model.lanes.length === 0
       ) ? (
@@ -354,19 +363,36 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
   );
 }
 
-function MissingThreadNotice({ threadKey }: { threadKey: string }) {
-  const thread = useThreadShell(parseScopedThreadKey(threadKey));
+function MissingThreadNotice({ targetKey }: { targetKey: string }) {
+  const thread =
+    useThreadShells().find(
+      (shell) => scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)) === targetKey,
+    ) ?? null;
+  const hidden = useHiddenThreadKeys();
+  const loaded = useAllEnvironmentShellsBootstrapped();
+  // A thread the tag filter hides keeps its title off screen here too.
+  const shown =
+    thread !== null &&
+    !hidden.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))
+      ? thread
+      : null;
   const reason =
     thread === null
-      ? "It has not loaded on this client."
-      : thread.archivedAt !== null
-        ? "Archived threads are not mapped."
-        : thread.lineage.sideChat === true
-          ? "Side chats are not mapped."
-          : "A thread tag filter hides it.";
+      ? loaded
+        ? "It is not available on this client."
+        : "It is still loading."
+      : shown === null
+        ? "A thread tag filter hides it."
+        : shown.deletedAt !== null
+          ? "Deleted threads are not mapped."
+          : shown.archivedAt !== null
+            ? "Archived threads are not mapped."
+            : shown.lineage.sideChat === true
+              ? "Side chats are not mapped."
+              : "It is not available on this client.";
   return (
     <p role="status" className="shrink-0 border-b bg-muted/40 px-3 py-1.5 text-muted-foreground">
-      {thread ? `“${thread.title}”` : "This thread"} is not on the Workmap. {reason}
+      {shown ? `“${shown.title}”` : "This thread"} is not on the Workmap. {reason}
     </p>
   );
 }

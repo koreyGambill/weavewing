@@ -6,7 +6,9 @@ import type { ViewSectionId } from "../../components/ToolSidebar.logic";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 
 const THREAD_SECTION = "thread-map:thread:";
-const INITIATIVE_SECTION = "thread-map:";
+const INITIATIVE_SECTION = "thread-map:initiative:";
+// Builds before thread targets named an initiative `thread-map:<environment>:<group>`.
+const LEGACY_INITIATIVE_SECTION = "thread-map:";
 
 /** What the Workmap panel should focus: an initiative's row or one thread on the map. */
 export type WorkmapTarget =
@@ -17,21 +19,36 @@ function showWorkmap(section: ViewSectionId) {
   useToolSidebarStore.getState().dispatch({ type: "show", view: "thread-map", section });
 }
 
+/** The side panel section that targets an initiative's row. */
+export function initiativeSection(
+  environmentId: EnvironmentId,
+  initiativeId: GroupId,
+): ViewSectionId {
+  return `${INITIATIVE_SECTION}${environmentId}:${initiativeId}`;
+}
+
+/** The side panel section that selects one thread on the map. */
+export function threadSection(ref: ScopedThreadRef): ViewSectionId {
+  return `${THREAD_SECTION}${scopedThreadKey(ref)}`;
+}
+
 /** Opens the Workmap beside the current page, scrolled to an initiative's row. */
 export function openInitiativeInWorkmap(environmentId: EnvironmentId, initiativeId: GroupId) {
-  showWorkmap(`${INITIATIVE_SECTION}${environmentId}:${initiativeId}`);
+  showWorkmap(initiativeSection(environmentId, initiativeId));
 }
 
 /** Opens the Workmap beside the current page with one thread selected and scrolled into view. */
 export function openThreadInWorkmap(ref: ScopedThreadRef) {
-  showWorkmap(`${THREAD_SECTION}${scopedThreadKey(ref)}`);
+  showWorkmap(threadSection(ref));
 }
 
-/** Archived threads and side chats never appear on the Workmap, so nothing offers to open them there. */
+/** Archived, deleted and side-chat threads never appear on the Workmap, so nothing offers them. */
 export function canOpenThreadInWorkmap(
-  thread: Pick<EnvironmentThreadShell, "archivedAt" | "lineage">,
+  thread: Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "lineage">,
 ): boolean {
-  return thread.archivedAt === null && thread.lineage.sideChat !== true;
+  return (
+    thread.archivedAt === null && thread.deletedAt === null && thread.lineage.sideChat !== true
+  );
 }
 
 /** The target a Workmap side panel section names, or undefined for any other section. */
@@ -41,6 +58,9 @@ export function workmapTarget(section: ViewSectionId | null): WorkmapTarget | un
   }
   if (section?.startsWith(INITIATIVE_SECTION)) {
     return { kind: "initiative", key: section.slice(INITIATIVE_SECTION.length) };
+  }
+  if (section?.startsWith(LEGACY_INITIATIVE_SECTION)) {
+    return { kind: "initiative", key: section.slice(LEGACY_INITIATIVE_SECTION.length) };
   }
   return undefined;
 }
