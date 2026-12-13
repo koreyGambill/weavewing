@@ -2010,11 +2010,13 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect
     .element(bell.getByText("1 post needs acknowledgment", { exact: true }))
     .toBeInTheDocument();
-  const picker = feed.getByRole("button", { name: "Switch channel" });
-  await expect.element(picker).toHaveAttribute("aria-description", "1 unacknowledged alert");
+  const picker = feed.getByRole("button", { name: /^Switch channel:/ });
+  await expect
+    .element(picker)
+    .toHaveAccessibleName(/^Switch channel: Alerts.*1 unacknowledged alert$/);
   await picker.click();
   await expect
-    .element(page.getByRole("menuitem", { name: /Alerts 1 unacknowledged alert$/ }))
+    .element(page.getByRole("menuitem", { name: /Alerts.*1 unacknowledged alert$/ }))
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
@@ -2022,7 +2024,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
     .element(
       feed
         .getByRole("navigation", { name: "Channel list" })
-        .getByRole("button", { name: /Alerts 1 unacknowledged alert$/ }),
+        .getByRole("button", { name: /Alerts.*1 unacknowledged alert$/ }),
     )
     .toBeVisible();
   await expect.element(feed.getByText("New", { exact: true })).toBeVisible();
@@ -2090,7 +2092,7 @@ it("snoozes, dismisses, restores, and deletes a Feed alert", async () => {
   const confirmation = page.getByRole("dialog", { name: "Delete post?" });
   await expect.element(confirmation).toBeVisible();
   await confirmation.getByRole("button", { name: "Delete" }).click();
-  await expect.element(screen.getByText("No custom channels yet. Alerts is empty.")).toBeVisible();
+  await expect.element(screen.getByText("No alerts in this view.")).toBeVisible();
 });
 
 it("opens no channel streams without orchestration read scope", async () => {
@@ -2356,7 +2358,7 @@ it("creates an empty channel and shows typed creation failures and list-only def
     await page.getByRole("menuitem", { name: "Settings" }).click();
     return page.getByRole("dialog", { name: "Channel settings" });
   };
-  const picker = panel.getByRole("button", { name: "Switch channel" });
+  const picker = panel.getByRole("button", { name: /^Switch channel:/ });
   await expect.element(picker.getByText(created.name, { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: "New post", exact: true }).click();
   const firstPost = page.getByRole("dialog", { name: "New post" });
@@ -2908,14 +2910,14 @@ it("reports rename errors and returns to Alerts after deleting the selected feed
   await name.fill("Renamed feed");
   await dialog.getByRole("button", { name: "Save settings" }).click();
   await expect
-    .element(screen.getByRole("button", { name: "Switch channel" }).getByText("Renamed feed"))
+    .element(screen.getByRole("button", { name: /^Switch channel:/ }).getByText("Renamed feed"))
     .toBeVisible();
   await (await settings()).getByRole("button", { name: "Delete channel" }).click();
   await page
     .getByRole("dialog", { name: "Delete channel?" })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  await expect.element(screen.getByText("No custom channels yet. Alerts is empty.")).toBeVisible();
+  await expect.element(screen.getByText("No alerts in this view.")).toBeVisible();
 });
 
 it("keeps the expanded channel rail usable in a short window", async () => {
@@ -2953,7 +2955,7 @@ it("keeps the expanded channel rail usable in a short window", async () => {
   );
   await toolbar.getByRole("button", { name: "Rail feed 20", exact: true }).click();
   await expect
-    .element(screen.getByRole("button", { name: "Switch channel" }).getByText("Rail feed 20"))
+    .element(screen.getByRole("button", { name: /^Switch channel:/ }).getByText("Rail feed 20"))
     .toBeVisible();
 });
 

@@ -34,7 +34,13 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   BellOffIcon,
+  CheckIcon,
   ChevronDownIcon,
+  CopyIcon,
+  FlagIcon,
+  UserIcon,
+  BotIcon,
+  BellIcon,
   EllipsisIcon,
   MilestoneIcon,
   TargetIcon,
@@ -60,6 +66,8 @@ import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLi
 import {
   Menu,
   MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuItemDetail,
   MenuPopup,
@@ -87,61 +95,43 @@ function alertCountLabel(count: number): string {
   return `${count} unacknowledged ${count === 1 ? "alert" : "alerts"}`;
 }
 
-function ChannelName({ entry }: { entry: Entry }) {
-  const { channel, label } = entry;
+function ChannelName({ entry, qualified = false }: { entry: Entry; qualified?: boolean }) {
+  const { channel } = entry;
   const urgent = channel.unacknowledgedAlerts?.urgent ?? 0;
-  const total = urgent + (channel.unacknowledgedAlerts?.important ?? 0);
+  const alerts = urgent + (channel.unacknowledgedAlerts?.important ?? 0);
+  const pending = alerts || (channel.settings.mustAcknowledge ? channel.unacknowledgedCount : 0);
   const muted = channel.settings.unreadDot === "muted";
-  const dot = channel.unreadCount > 0 && !muted;
+  const unread = muted ? 0 : channel.unreadCount;
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span
-              className={
-                channel.unreadCount ? "min-w-0 truncate font-semibold" : "min-w-0 truncate"
-              }
-            />
-          }
-        >
-          {label}
-        </TooltipTrigger>
-        <TooltipPopup>
-          {[label, total > 0 ? alertCountLabel(total) : null, muted ? "Muted" : null]
-            .filter(Boolean)
-            .join(" · ")}
-        </TooltipPopup>
-      </Tooltip>
+      <span
+        className={`min-w-0 flex-1 whitespace-normal text-start wrap-anywhere ${unread ? "font-semibold" : ""}`}
+      >
+        {qualified ? entry.label : channel.name}
+      </span>
       {muted ? (
         <>
           <BellOffIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
           <span className="sr-only">Muted</span>
         </>
       ) : null}
-      {total > 0 ? (
-        <>
-          <span
-            aria-hidden
-            className={urgent ? "text-destructive-foreground" : "text-warning-foreground"}
-          >
-            {total}
-          </span>
-          <span className="sr-only">{alertCountLabel(total)}</span>
-        </>
-      ) : channel.settings.mustAcknowledge && channel.unacknowledgedCount > 0 ? (
-        <>
-          <span aria-hidden>{channel.unacknowledgedCount}</span>
+      {unread > 0 ? (
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {unread}
+          <span className="sr-only"> unread</span>
+        </span>
+      ) : null}
+      {pending > 0 ? (
+        <span
+          className={`shrink-0 tabular-nums ${urgent ? "text-destructive-foreground" : "text-warning-foreground"}`}
+        >
+          <span aria-hidden>{pending}</span>
           <span className="sr-only">
-            {channel.unacknowledgedCount} unacknowledged{" "}
-            {channel.unacknowledgedCount === 1 ? "post" : "posts"}
+            {alerts
+              ? alertCountLabel(alerts)
+              : `${pending} unacknowledged ${pending === 1 ? "post" : "posts"}`}
           </span>
-        </>
-      ) : dot ? (
-        <>
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-          <span className="sr-only">Unread posts</span>
-        </>
+        </span>
       ) : null}
     </>
   );
@@ -370,74 +360,80 @@ function ChannelFeed({
       : []),
   ] as const;
 
-  const alertCount =
-    (channel.unacknowledgedAlerts?.urgent ?? 0) + (channel.unacknowledgedAlerts?.important ?? 0);
-  const picker = (
-    <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] @min-[480px]/side-tool:hidden">
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Switch channel"
-              aria-description={alertCount > 0 ? alertCountLabel(alertCount) : undefined}
-            />
-          }
-        >
-          <ChannelName entry={entry} />
-        </MenuTrigger>
-        <MenuPopup>
-          {entries.map((item) => (
-            <MenuItem
-              key={item.key}
-              onClick={() =>
-                useChannelSelection.setState({
-                  key: item.key,
-                  alertEnvironment: null,
-                  notificationId: null,
-                  postId: null,
-                })
-              }
-            >
-              <ChannelName entry={item} />
-            </MenuItem>
-          ))}
-        </MenuPopup>
-      </Menu>
-    </div>
-  );
+  const machines = new Map<Entry["environmentId"], Entry[]>();
+  for (const item of entries) {
+    const group = machines.get(item.environmentId);
+    if (group) group.push(item);
+    else machines.set(item.environmentId, [item]);
+  }
+  const selectChannel = (item: Entry) =>
+    useChannelSelection.setState({
+      key: item.key,
+      alertEnvironment: null,
+      notificationId: null,
+      postId: null,
+    });
 
   return (
     <section aria-label="Feed" className="@container/side-tool flex min-h-0 min-w-0 flex-1">
       <nav
         aria-label="Channel list"
-        className="hidden w-32 shrink-0 overflow-auto border-r p-1 @min-[480px]/side-tool:block"
+        className="hidden w-36 shrink-0 overflow-auto border-r p-1 @min-[480px]/side-tool:block"
       >
-        {entries.map((item) => (
-          <div key={item.key} className="grid grid-cols-[minmax(0,1fr)]">
-            <Button
-              size="sm"
-              variant="ghost-toggle"
-              aria-pressed={item.key === entry.key}
-              onClick={() =>
-                useChannelSelection.setState({
-                  key: item.key,
-                  alertEnvironment: null,
-                  notificationId: null,
-                  postId: null,
-                })
-              }
-            >
-              <ChannelName entry={item} />
-            </Button>
+        {[...machines].map(([machine, items]) => (
+          <div key={machine} className="grid grid-cols-[minmax(0,1fr)]">
+            {items[0]?.machineLabel ? (
+              <div className="px-2 pt-2 pb-1 text-xs text-muted-foreground wrap-anywhere">
+                {items[0].machineLabel}
+              </div>
+            ) : null}
+            {items.map((item) => (
+              <Button
+                key={item.key}
+                size="sm-multiline"
+                variant="ghost-toggle"
+                aria-pressed={item.key === entry.key}
+                onClick={() => selectChannel(item)}
+              >
+                <ChannelName entry={item} />
+              </Button>
+            ))}
           </div>
         ))}
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] border-b px-2 py-1 @min-[480px]/side-tool:hidden">
+          <Menu>
+            <MenuTrigger render={<Button variant="ghost" size="sm-multiline" />}>
+              <span className="sr-only">Switch channel: </span>
+              <ChannelName entry={entry} qualified />
+              <ChevronDownIcon aria-hidden />
+            </MenuTrigger>
+            <MenuPopup align="start">
+              {[...machines].map(([machine, items]) => (
+                <MenuGroup key={machine}>
+                  {items[0]?.machineLabel ? (
+                    <MenuGroupLabel className="wrap-anywhere">
+                      {items[0].machineLabel}
+                    </MenuGroupLabel>
+                  ) : null}
+                  {items.map((item) => (
+                    <MenuItem
+                      key={item.key}
+                      aria-current={item.key === entry.key ? "true" : undefined}
+                      onClick={() => selectChannel(item)}
+                    >
+                      <ChannelName entry={item} />
+                      {item.key === entry.key ? <CheckIcon aria-hidden /> : null}
+                    </MenuItem>
+                  ))}
+                </MenuGroup>
+              ))}
+            </MenuPopup>
+          </Menu>
+        </div>
         <SideToolStrip
           name="Feed"
-          views={picker}
           search={{ value: search, onChange: setSearch, label: "Search posts" }}
           filter={
             <Menu>
@@ -605,8 +601,8 @@ function ChannelFeed({
                         ? `Nothing about ${besideTitle} in ${channel.name}.`
                         : narrowed || search.trim()
                           ? "No posts match this view."
-                          : entries.length === 1 && channel.kind === "alerts"
-                            ? "No custom channels yet. Alerts is empty."
+                          : channel.kind === "alerts"
+                            ? "No alerts in this view."
                             : "No posts in this channel yet."}
                     </SideToolEmpty>
                     {threadFilter !== null ? (
@@ -892,187 +888,258 @@ const PostMessage = memo(function PostMessage({
   ));
   const inlineAlertActions =
     canWrite && post.alert && !post.alert.dismissedAt && (needsAck || !snoozed);
+  const SenderIcon =
+    eventKind?.Icon ??
+    (post.author.kind === "agent" ? BotIcon : post.author.kind === "user" ? UserIcon : BellIcon);
+  const author =
+    post.author.kind === "user" && post.author.id === "local-user" ? "Local user" : post.author.id;
+  const copyPost = () => copyToClipboard(`${post.title}\n\n${post.body}`);
+  const toggleFlag = () => void action({ type: post.flagged ? "unflag" : "flag" });
+  const flagLabel = post.flagged ? "Unflag post" : "Flag post";
+  const repeatCount = post.alert?.repeatCount ?? 0;
   return (
     <article
-      className={`min-w-0 border-b px-3 py-2 [overflow-wrap:anywhere] ${needsAck ? "border-l-2 border-l-warning" : ""}`}
+      className={`group/post grid min-w-0 grid-cols-[26px_minmax(0,1fr)] items-start gap-2 border-b border-l-2 px-2 py-2 wrap-anywhere hover:bg-muted/30 ${needsAck ? "border-l-warning" : "border-l-transparent"}`}
     >
-      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        {post.event && eventKind ? (
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-            <eventKind.Icon aria-hidden className="size-3.5 shrink-0" />
-            <span className="shrink-0">{eventKind.label}</span>
-            <span aria-hidden>·</span>
-            {thread ? (
-              <button
-                type="button"
-                className="min-w-0 cursor-pointer text-start text-foreground wrap-anywhere hover:underline"
-                onClick={() => openThread(thread)}
-              >
-                {post.event.subject}
-              </button>
+      <span
+        aria-hidden
+        className="grid size-[26px] place-items-center rounded-md bg-muted text-muted-foreground"
+      >
+        <SenderIcon className="size-3.5" />
+      </span>
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+            {post.event && eventKind ? (
+              <span className="min-w-0 font-semibold text-foreground">
+                <span>{eventKind.label}</span> <span aria-hidden>·</span>{" "}
+                {thread ? (
+                  <button
+                    type="button"
+                    className="cursor-pointer text-start hover:underline"
+                    onClick={() => openThread(thread)}
+                  >
+                    {post.event.subject}
+                  </button>
+                ) : (
+                  post.event.subject
+                )}
+              </span>
             ) : (
-              <span className="min-w-0 text-foreground wrap-anywhere">{post.event.subject}</span>
+              <span className="min-w-0 font-semibold text-foreground">{author}</span>
             )}
-          </span>
-        ) : (
-          <span className="min-w-0 flex-1 wrap-anywhere">{post.author.id}</span>
-        )}
-        <SideToolTime value={post.createdAt} utc={utc} />
-        <Menu
-          onOpenChange={(open) => {
-            if (open && post.alert) refreshPresets();
-          }}
-        >
-          <MenuTrigger
-            render={
-              <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${post.title}`} />
-            }
-          >
-            <EllipsisIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup>
-            {longPost ? (
-              <MenuItem onClick={() => setCollapsed(!collapsed)}>
-                {showPreview ? "Show full" : "Collapse"}
-              </MenuItem>
-            ) : null}
-            <MenuItem onClick={() => copyToClipboard(`${post.title}\n\n${post.body}`)}>
-              Copy
-            </MenuItem>
-            {thread ? <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem> : null}
-            {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
-            {canWrite ? (
-              <>
-                <MenuItem
-                  onClick={() =>
-                    void action({ type: post.acknowledgedAt ? "unacknowledge" : "acknowledge" })
+            <SideToolTime value={post.createdAt} utc={utc} />
+          </div>
+          <div className="flex shrink-0 items-center">
+            <div className="hidden @min-[360px]/side-tool:flex [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/post:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/post:opacity-100">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Copy post"
+                      onClick={copyPost}
+                    />
                   }
                 >
-                  {post.acknowledgedAt ? "Unacknowledge" : "Acknowledge"}
-                </MenuItem>
-                <MenuItem onClick={() => void action({ type: post.flagged ? "unflag" : "flag" })}>
-                  {post.flagged ? "Unflag" : "Flag"}
-                </MenuItem>
-                {post.alert ? (
-                  <>
-                    {snoozed ? (
-                      <MenuItem onClick={() => void action({ type: "unsnooze" })}>
-                        Unsnooze
-                      </MenuItem>
-                    ) : (
-                      snoozeItems
-                    )}
-                    <MenuItem
-                      onClick={() =>
-                        void action({ type: post.alert?.dismissedAt ? "restore" : "dismiss" })
-                      }
-                    >
-                      {post.alert.dismissedAt ? "Restore" : "Dismiss"}
-                    </MenuItem>
-                  </>
-                ) : null}
-                <MenuItem onClick={() => setDeleting(true)}>Delete</MenuItem>
-              </>
-            ) : null}
-          </MenuPopup>
-        </Menu>
-      </div>
-      <div className="text-sm font-medium">
-        {outcome ? (
-          <span
-            className={
-              outcome === "P0" || outcome === "fail"
-                ? "text-destructive-foreground"
-                : outcome === "P1" || outcome === "warn"
-                  ? "text-warning-foreground"
-                  : "text-success-foreground"
-            }
-          >
-            {outcome} ·{" "}
-          </span>
-        ) : null}
-        {post.title}
-      </div>
-      {post.flagged || needsAck ? (
-        <div className="text-xs text-muted-foreground">
-          {[post.flagged ? "Flagged" : "", needsAck ? "Needs acknowledgment" : ""]
-            .filter(Boolean)
-            .join(" · ")}
-        </div>
-      ) : null}
-      {inlineAlertActions ? (
-        <div className="-ms-2 flex gap-1">
-          {needsAck ? (
-            <Button size="xs" variant="ghost" onClick={() => void action({ type: "acknowledge" })}>
-              Acknowledge
-            </Button>
-          ) : null}
-          {snoozed ? null : (
+                  <CopyIcon aria-hidden />
+                </TooltipTrigger>
+                <TooltipPopup>Copy post</TooltipPopup>
+              </Tooltip>
+              {canWrite ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={flagLabel}
+                        onClick={toggleFlag}
+                      />
+                    }
+                  >
+                    <FlagIcon aria-hidden />
+                  </TooltipTrigger>
+                  <TooltipPopup>{flagLabel}</TooltipPopup>
+                </Tooltip>
+              ) : null}
+            </div>
             <Menu
               onOpenChange={(open) => {
-                if (open) refreshPresets();
+                if (open && post.alert) refreshPresets();
               }}
             >
-              <MenuTrigger render={<Button size="xs" variant="ghost" />}>
-                Snooze
-                <ChevronDownIcon aria-hidden />
-              </MenuTrigger>
-              <MenuPopup>{snoozeItems}</MenuPopup>
+              <Tooltip>
+                <MenuTrigger
+                  render={
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`Actions for ${post.title}`}
+                        />
+                      }
+                    />
+                  }
+                >
+                  <EllipsisIcon aria-hidden />
+                </MenuTrigger>
+                <TooltipPopup>Post actions</TooltipPopup>
+              </Tooltip>
+              <MenuPopup>
+                {longPost ? (
+                  <MenuItem onClick={() => setCollapsed(!collapsed)}>
+                    {showPreview ? "Show full" : "Collapse"}
+                  </MenuItem>
+                ) : null}
+                <MenuItem onClick={copyPost}>Copy</MenuItem>
+                {thread ? (
+                  <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem>
+                ) : null}
+                {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
+                {canWrite ? (
+                  <>
+                    <MenuItem
+                      onClick={() =>
+                        void action({ type: post.acknowledgedAt ? "unacknowledge" : "acknowledge" })
+                      }
+                    >
+                      {post.acknowledgedAt ? "Unacknowledge" : "Acknowledge"}
+                    </MenuItem>
+                    <MenuItem onClick={toggleFlag}>{post.flagged ? "Unflag" : "Flag"}</MenuItem>
+                    {post.alert ? (
+                      <>
+                        {snoozed ? (
+                          <MenuItem onClick={() => void action({ type: "unsnooze" })}>
+                            Unsnooze
+                          </MenuItem>
+                        ) : (
+                          snoozeItems
+                        )}
+                        <MenuItem
+                          onClick={() =>
+                            void action({ type: post.alert?.dismissedAt ? "restore" : "dismiss" })
+                          }
+                        >
+                          {post.alert.dismissedAt ? "Restore" : "Dismiss"}
+                        </MenuItem>
+                      </>
+                    ) : null}
+                    <MenuItem onClick={() => setDeleting(true)}>Delete</MenuItem>
+                  </>
+                ) : null}
+              </MenuPopup>
             </Menu>
-          )}
-        </div>
-      ) : null}
-      {post.body ? (
-        <>
-          <div
-            className={showPreview ? "max-h-128 overflow-clip" : undefined}
-            inert={showPreview || undefined}
-          >
-            <ChatMarkdown
-              text={showPreview ? preview : post.body}
-              cwd={undefined}
-              environmentId={environmentId}
-              parseRawHtml={false}
-              untrustedContent
-              readOnlyExcerpt={showPreview}
-              tableCopy={false}
-              onOpenUntrustedLink={setLinkPrompt}
-            />
           </div>
-          {showPreview ? (
-            <div className="text-sm leading-none text-muted-foreground" aria-hidden>
-              …
-            </div>
-          ) : null}
-          {longPost ? (
-            <div className="-ms-2">
-              <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
-                {showPreview ? "Show full" : "Collapse"}
-              </Button>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-      {link ? (
-        <div className="-ms-2">
-          <Button size="xs" variant="link" onClick={() => setLinkPrompt(link)}>
-            {post.linkLabel ?? "Open link"}
-          </Button>
         </div>
-      ) : post.link ? (
-        <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
-      ) : null}
-      {linkPrompt ? (
-        <FeedLinkDialog destination={linkPrompt} close={() => setLinkPrompt(null)} />
-      ) : null}
-      {deleting ? (
-        <ConfirmDelete
-          title="Delete post?"
-          name={post.title}
-          close={() => setDeleting(false)}
-          remove={() => action({ type: "delete" })}
-        />
-      ) : null}
+        <div className="text-sm font-medium">
+          {outcome ? (
+            <span
+              className={
+                outcome === "P0" || outcome === "fail"
+                  ? "text-destructive-foreground"
+                  : outcome === "P1" || outcome === "warn"
+                    ? "text-warning-foreground"
+                    : "text-success-foreground"
+              }
+            >
+              {outcome} ·{" "}
+            </span>
+          ) : null}
+          {post.title}
+        </div>
+        {post.flagged || needsAck || repeatCount > 0 ? (
+          <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+            {post.flagged || needsAck ? (
+              <span>
+                {[post.flagged ? "Flagged" : "", needsAck ? "Needs acknowledgment" : ""]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            ) : null}
+            {repeatCount > 0 ? <span>{repeatCount + 1} occurrences</span> : null}
+          </div>
+        ) : null}
+        {inlineAlertActions ? (
+          <div className="-ms-2 flex gap-1">
+            {needsAck ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => void action({ type: "acknowledge" })}
+              >
+                Acknowledge
+              </Button>
+            ) : null}
+            {snoozed ? null : (
+              <Menu
+                onOpenChange={(open) => {
+                  if (open) refreshPresets();
+                }}
+              >
+                <MenuTrigger render={<Button size="xs" variant="ghost" />}>
+                  Snooze
+                  <ChevronDownIcon aria-hidden />
+                </MenuTrigger>
+                <MenuPopup>{snoozeItems}</MenuPopup>
+              </Menu>
+            )}
+          </div>
+        ) : null}
+        {post.body ? (
+          <>
+            <div
+              className={showPreview ? "max-h-128 overflow-clip" : undefined}
+              inert={showPreview || undefined}
+            >
+              <ChatMarkdown
+                text={showPreview ? preview : post.body}
+                cwd={undefined}
+                environmentId={environmentId}
+                parseRawHtml={false}
+                untrustedContent
+                readOnlyExcerpt={showPreview}
+                tableCopy={false}
+                onOpenUntrustedLink={setLinkPrompt}
+              />
+            </div>
+            {showPreview ? (
+              <div className="text-sm leading-none text-muted-foreground" aria-hidden>
+                …
+              </div>
+            ) : null}
+            {longPost ? (
+              <div className="-ms-2">
+                <Button size="xs" variant="ghost" onClick={() => setCollapsed(!collapsed)}>
+                  {showPreview ? "Show full" : "Collapse"}
+                </Button>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {link ? (
+          <div className="-ms-2">
+            <Button size="xs" variant="link" onClick={() => setLinkPrompt(link)}>
+              {post.linkLabel ?? "Open link"}
+            </Button>
+          </div>
+        ) : post.link ? (
+          <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
+        ) : null}
+        {linkPrompt ? (
+          <FeedLinkDialog destination={linkPrompt} close={() => setLinkPrompt(null)} />
+        ) : null}
+        {deleting ? (
+          <ConfirmDelete
+            title="Delete post?"
+            name={post.title}
+            close={() => setDeleting(false)}
+            remove={() => action({ type: "delete" })}
+          />
+        ) : null}
+      </div>
     </article>
   );
 });
@@ -1097,14 +1164,14 @@ export function ChannelRailEntries({ named }: { named: boolean }) {
             ? entries.map((entry) => (
                 <div key={entry.key} className="grid grid-cols-[minmax(0,1fr)]">
                   <Button
-                    size="sm"
+                    size="sm-multiline"
                     variant="ghost-toggle"
                     aria-pressed={key === entry.key}
                     onClick={() => openChannels(entry.key)}
                   >
                     <ChevronDownIcon aria-hidden className="invisible" />
                     <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                      <ChannelName entry={entry} />
+                      <ChannelName entry={entry} qualified />
                     </span>
                   </Button>
                 </div>

@@ -276,11 +276,12 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
       threadId: null,
       dismissedAt: null,
       snoozedUntil: null,
-      repeatCount: 0,
+      repeatCount: 2,
     },
   });
   const mounted = await mountFeed([alerts], [alert]);
   await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("3 occurrences")).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
   await mounted.feed.getByRole("button", { name: "Snooze", exact: true }).click();
   await page
@@ -313,9 +314,7 @@ it("keeps rendered posts when an unrelated channel list update arrives", async (
   expect(postRenders()).toBeGreaterThanOrEqual(20);
   const before = postRenders();
   await mounted.emitChannels([{ ...feed }, { ...other, unreadCount: 3 }]);
-  await expect
-    .element(mounted.feed.getByRole("button", { name: "Builds Unread posts" }))
-    .toBeVisible();
+  await expect.element(mounted.feed.getByRole("button", { name: "Builds 3 unread" })).toBeVisible();
   expect(postRenders()).toBe(before);
 });
 
@@ -685,6 +684,7 @@ it("turns Only this thread off when no thread sits beside the Feed", async () =>
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
   const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
   await expect.element(chip).toBeVisible();
+  await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
   // A side area locked to a thread in another environment has no thread beside this channel.
   const elsewhere = {
     environmentId: "environment:elsewhere" as typeof ENVIRONMENT_ID,
@@ -695,7 +695,6 @@ it("turns Only this thread off when no thread sits beside the Feed", async () =>
   await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: null }));
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
   expect(chip.query()).toBeNull();
-  expect(mounted.postQueries.at(-1)?.threadId).toBeUndefined();
 });
 
 it("marks a channel read from a thread view that shows none of its posts", async () => {
