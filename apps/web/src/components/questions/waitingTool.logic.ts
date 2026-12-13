@@ -75,6 +75,11 @@ function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): s
 
 const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
 
+/** Whether a thread has any items that could contribute to the Waiting lists. */
+export function hasWaitingItems(thread: Pick<WaitingToolSource, "waiting" | "waitingAnswers">) {
+  return Boolean(thread.waiting?.length || thread.waitingAnswers?.length);
+}
+
 /**
  * Everything waiting on the user across the unarchived threads of environments with waiting
  * cards on: open questions with the ones that stop a thread first, unread tracked answers, and
@@ -88,7 +93,9 @@ export function waitingToolLists(
   const sorted = threads
     .filter(
       (thread) =>
-        thread.archivedAt === null && enabledEnvironmentIds.includes(thread.environmentId),
+        hasWaitingItems(thread) &&
+        thread.archivedAt === null &&
+        enabledEnvironmentIds.includes(thread.environmentId),
     )
     .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const questions: WaitingToolRow[] = [];

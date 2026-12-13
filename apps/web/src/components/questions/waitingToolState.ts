@@ -12,6 +12,7 @@ import {
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import {
+  hasWaitingItems,
   NO_WAITING_ROWS,
   sameWaitingLists,
   waitingToolLists,
@@ -29,17 +30,19 @@ export const waitingToolListsAtom = Atom.make((get) => {
     enabled.length === 0
       ? NO_WAITING_ROWS
       : waitingToolLists(
-          get(environmentThreadShells.quietThreadShellsAtom).map((shell) => ({
-            environmentId: shell.environmentId,
-            id: shell.id,
-            projectId: shell.projectId,
-            title: shell.title,
-            updatedAt: shell.updatedAt,
-            archivedAt: shell.archivedAt,
-            running: threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true,
-            waiting: shell.waiting,
-            waitingAnswers: shell.waitingAnswers,
-          })),
+          get(environmentThreadShells.quietThreadShellsAtom)
+            .filter(hasWaitingItems)
+            .map((shell) => ({
+              environmentId: shell.environmentId,
+              id: shell.id,
+              projectId: shell.projectId,
+              title: shell.title,
+              updatedAt: shell.updatedAt,
+              archivedAt: shell.archivedAt,
+              running: threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true,
+              waiting: shell.waiting,
+              waitingAnswers: shell.waitingAnswers,
+            })),
           enabled,
         );
   const previous = get.self<typeof next>();
