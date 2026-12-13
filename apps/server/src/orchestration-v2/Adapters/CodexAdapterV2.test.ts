@@ -1336,6 +1336,13 @@ describe("CodexAdapterV2 session initialize", () => {
                 (client) =>
                   ({
                     ...client,
+                    raw: {
+                      ...client.raw,
+                      request: (method, params) =>
+                        Effect.sync(() => onRequest?.(method, params)).pipe(
+                          Effect.andThen(client.raw.request(method, params)),
+                        ),
+                    },
                     request: (method, params) =>
                       Effect.sync(() => {
                         if (method === "initialize") initializeRequests++;
@@ -1507,13 +1514,27 @@ describe("CodexAdapterV2 session initialize", () => {
         assert.deepEqual(yield* sessions.read(threadId), grant);
         if (outcome !== "accepted") return;
 
-        yield* sessions.set(destination);
-        const resumed = yield* connection.runtime.resumeThread({
+        const adoption = {
           threadId,
           providerThread: { ...prepared, appThreadId: threadId },
           modelSelection: CODEX_TEST_MODEL_SELECTION,
           runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        });
+        };
+        const mismatched = yield* connection.runtime.resumeThread(adoption).pipe(Effect.flip);
+        assert.equal(mismatched._tag, "ProviderAdapterResumeThreadError");
+        assert.propertyVal(
+          mismatched.cause,
+          "detail",
+          "The thread's tool grant belongs to a different provider instance.",
+        );
+        assert.deepEqual(yield* sessions.read(threadId), grant);
+
+        yield* sessions.set(destination);
+        const resumed = yield* connection.runtime.resumeThread(adoption);
+        const resumes = requests.filter(({ method }) => method === "thread/resume");
+        assert.lengthOf(resumes, 1);
+        assert.include(JSON.stringify(resumes[0]!.params), destination.authorizationHeader);
+        assert.notInclude(JSON.stringify(resumes[0]!.params), grant.authorizationHeader);
         assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
         assert.equal(resumed.appThreadId, threadId);
       }).pipe(

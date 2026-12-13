@@ -8836,6 +8836,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (threadInput) {
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
+              const mcpSession = yield* readMcpSession(appThreadId);
+              if (
+                mcpSession !== undefined &&
+                mcpSession.providerInstanceId !== adapterOptions.instanceId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "The thread's tool grant belongs to a different provider instance.",
+                });
+              }
               const resume = resumeNativeThread(
                 nativeThreadId,
                 {
@@ -8843,7 +8853,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...codexThreadRuntimeParams({
                     nativeSubagents: adapterOptions.settings.nativeSubagents,
                     threadId: appThreadId,
-                    mcpSession: yield* readMcpSession(appThreadId),
+                    mcpSession,
                     ...(threadInput.modelSelection === undefined
                       ? {}
                       : { modelSelection: threadInput.modelSelection }),
