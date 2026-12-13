@@ -19850,7 +19850,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return null;
       const { events } = yield* threadDispatch.withLock(
         command.threadId,
-        dispatchOnce(command, []),
+        Effect.gen(function* () {
+          // A real send first starts a waiting queued run, which leaves this send queued.
+          const { runs } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs"])
+            .pipe(mapDispatchError(command));
+          if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) {
+            return { events: [] };
+          }
+          return yield* dispatchOnce(command, []);
+        }),
       );
       const run = events.find(
         (event) => event.type === "run.created" && event.payload.status !== "queued",

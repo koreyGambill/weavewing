@@ -253,20 +253,35 @@ const providerTurnMessage = (
   ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
 });
 
-/** Session features the switch planner reads; it never opens a session or prompts a provider. */
-export type SwitchPlanningSession = Pick<
-  ProviderAdapter.ProviderAdapterV2SessionRuntime,
-  | "driver"
-  | "providerSession"
-  | "canReuseContextUsage"
-  | "getModelContextWindow"
-  | "readModelContextWindow"
-  | "promptCharsLeft"
-  | "injectHistory"
->;
+type SessionRuntime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
+
+/** What the switch planner knows about the destination before any session, process or RPC. */
+export interface SwitchPlanningTarget {
+  readonly driver: SessionRuntime["driver"];
+  readonly capabilities: SessionRuntime["providerSession"]["capabilities"];
+  readonly injectsHistory: boolean;
+  /** From local catalogs or settings; absent when only the live provider could say. */
+  readonly contextWindow?: { readonly tokens: number; readonly provisional: boolean };
+  readonly canReuseContextUsage?: SessionRuntime["canReuseContextUsage"];
+  readonly promptCharsLeft?: SessionRuntime["promptCharsLeft"];
+}
+
+/** Why a plan may not match what delivery computes once the destination is live. */
+export type SwitchPlanProvisional =
+  | "model_window"
+  | "native_resume"
+  | "tool_access"
+  | "related_chats";
 
 export type ProviderSwitchRoutePlan =
-  | { readonly route: "native" | "inline"; readonly outcome: "insufficient" }
+  | {
+      readonly route: "native" | "inline";
+      /**
+       * `summary` needs a generated summary approved as text, and `uncertain_delivery` needs the
+       * destination replaced; neither has a verbatim payload to approve.
+       */
+      readonly outcome: "insufficient" | "summary" | "uncertain_delivery";
+    }
   | {
       readonly route: "native" | "inline";
       readonly outcome: "ready";
@@ -280,6 +295,8 @@ export interface ProviderSwitchPlan {
   readonly workspaceRevision: number | null;
   /** A compaction or goal command leaves history for the next turn. */
   readonly deferred: boolean;
+  /** Empty only when delivery would compute the same payload from the same stored state. */
+  readonly provisional: ReadonlyArray<SwitchPlanProvisional>;
   /** The route delivery tries first, then the inline route it falls back to after a refusal. */
   readonly routes: ReadonlyArray<ProviderSwitchRoutePlan>;
 }
@@ -340,6 +357,8 @@ const withPlannedEvents = (
       case "thread.interaction-mode-updated":
       case "thread.model-selection-updated":
       case "thread.provider-switched":
+      case "thread.unsettled":
+      case "thread.unsnoozed":
         if (event.threadId === next.thread.id) next.thread = event.payload;
         break;
     }
@@ -352,10 +371,10 @@ interface SwitchPromptInput {
     ReturnType<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>
   >;
   readonly run: OrchestrationV2Run;
-  readonly session: Pick<
-    ProviderAdapter.ProviderAdapterV2SessionRuntime,
-    "driver" | "providerSession"
-  >;
+  readonly session: {
+    readonly driver: SessionRuntime["driver"];
+    readonly providerSession: Pick<SessionRuntime["providerSession"], "capabilities">;
+  };
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerMessage: OrchestrationV2ConversationMessage;
   readonly inputMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
@@ -377,7 +396,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly planId: string;
     readonly runId: RunId;
     readonly planned: ReadonlyArray<OrchestrationV2DomainEvent>;
-    readonly session: SwitchPlanningSession;
+    readonly target: SwitchPlanningTarget;
   }) => Effect.Effect<ProviderSwitchPlan, ProviderTurnStartError>;
   readonly measureSwitchPrompt: (
     input: SwitchPromptInput & {
@@ -3554,7 +3573,14 @@ export const layer: Layer.Layer<
         providerMessage: message,
         resumeSource,
         archivedRunIds,
-        session: input.session,
+        session: {
+          ...(input.target.contextWindow === undefined
+            ? {}
+            : { getModelContextWindow: () => input.target.contextWindow?.tokens }),
+          ...(input.target.canReuseContextUsage === undefined
+            ? {}
+            : { canReuseContextUsage: input.target.canReuseContextUsage }),
+        },
         cwd: policy.cwd,
         threadCompaction: yield* threadCompactionFor(projection.thread, run).pipe(
           Effect.mapError(failPlan),
@@ -3567,7 +3593,7 @@ export const layer: Layer.Layer<
           ? {
               ...providerThread,
               nativeThreadRef: {
-                driver: input.session.driver,
+                driver: input.target.driver,
                 nativeId: `planned:${runId}`,
                 strength: "strong",
               },
@@ -3597,7 +3623,10 @@ export const layer: Layer.Layer<
       const measured = yield* measureSwitchPrompt({
         projection,
         run,
-        session: input.session,
+        session: {
+          driver: input.target.driver,
+          providerSession: { capabilities: input.target.capabilities },
+        },
         providerThread,
         providerMessage: message,
         inputMessages,
@@ -3609,13 +3638,37 @@ export const layer: Layer.Layer<
         retryingHandoff: retryHandoff.length > 0,
       });
       const promptCharsLeft =
-        input.session.promptCharsLeft === undefined
+        input.target.promptCharsLeft === undefined
           ? undefined
-          : yield* input.session.promptCharsLeft(providerTurnMessage(message, measured.text));
-      const routes: ReadonlyArray<"native" | "inline"> =
-        input.session.injectHistory === undefined ? ["inline"] : ["native", "inline"];
+          : yield* input.target.promptCharsLeft(providerTurnMessage(message, measured.text));
+      const routes: ReadonlyArray<"native" | "inline"> = input.target.injectsHistory
+        ? ["native", "inline"]
+        : ["inline"];
+      const resumesNative = providerThread.nativeThreadRef?.nativeId != null;
+      const provisional: ReadonlyArray<SwitchPlanProvisional> = [
+        ...(input.target.contextWindow === undefined || input.target.contextWindow.provisional
+          ? ["model_window" as const]
+          : []),
+        ...(resumesNative ? ["native_resume" as const] : []),
+        ...((yield* mcpSessions.read(projection.thread.id)) === undefined
+          ? ["tool_access" as const]
+          : []),
+        ...(refresh === undefined ? [] : ["related_chats" as const]),
+      ];
+      // Turn start replaces a native conversation whose last delivery is unconfirmed.
+      const uncertainDelivery =
+        resumesNative &&
+        projection.contextHandoffs.some(
+          (handoff) =>
+            handoff.toProviderThreadId === providerThread.id &&
+            handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
+            handoff.delivery?.status === "pending",
+        );
+      const carry = deliveryCarry(allHandoffs, run);
       const plans = yield* Effect.forEach(routes, (route) =>
         Effect.gen(function* () {
+          if (uncertainDelivery) return [{ route, outcome: "uncertain_delivery" as const }];
+          if (carry?.mode === "summary") return [{ route, outcome: "summary" as const }];
           const preview = yield* previewContextHandoffs({
             handoffs: allHandoffs,
             deferInline: measured.deferred,
@@ -3624,7 +3677,7 @@ export const layer: Layer.Layer<
             readSources: planning.readSources,
             ...(promptCharsLeft === undefined ? {} : { maxInlineChars: promptCharsLeft + 1 }),
             alreadyDeliveredItemIds: context.deliveredItemIds,
-            carry: deliveryCarry(allHandoffs, run),
+            carry,
             route,
           });
           if (preview.type === "skip") return [];
@@ -3644,6 +3697,7 @@ export const layer: Layer.Layer<
         runId,
         workspaceRevision: measured.workspaceRevision,
         deferred: measured.deferred,
+        provisional,
         routes: plans.flat(),
       } satisfies ProviderSwitchPlan;
     });

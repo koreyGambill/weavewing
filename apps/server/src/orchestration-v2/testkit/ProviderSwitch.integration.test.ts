@@ -38,6 +38,7 @@ import {
 } from "@weave/contracts";
 import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -63,7 +64,11 @@ import {
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
 import { AcpProviderCapabilitiesV2 } from "@weave/provider-acp/server/adapter";
-import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
+import {
+  type ContextHandoffRenderedPayload,
+  deliveredItemIds,
+  fingerprintHandoffPayload,
+} from "../ContextHandoffDelivery.ts";
 import { importedMessageEvents } from "../importedHistory.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
@@ -1073,6 +1078,8 @@ describe("context carry on a provider switch", () => {
     readonly codexInjects?: boolean;
     /** Plan the first switch before sending it, recording what planning changed. */
     readonly planFirstSwitch?: boolean;
+    /** Whether the planner knows Codex's window without a live provider. */
+    readonly planKnowsWindow?: boolean;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
@@ -1186,9 +1193,6 @@ describe("context carry on a provider switch", () => {
             return span;
           },
         });
-        const adapter = yield* (yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2).get(
-          CODEX_MODEL_SELECTION.instanceId,
-        );
         const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
         const planned = yield* Effect.gen(function* () {
           const staying = yield* orchestrator.planProviderSwitch({
@@ -1197,30 +1201,22 @@ describe("context carry on a provider switch", () => {
           });
           const planning = yield* orchestrator.planProviderSwitch(command);
           assert.isNotNull(planning);
+          // No session: only what is known before the destination starts.
           const plan = (planId: string) =>
-            Effect.scoped(
-              Effect.gen(function* () {
-                const session = yield* adapter.openSession({
-                  threadId: carryThreadId,
-                  providerSessionId: ProviderSessionId.make("context-carry:planning"),
-                  modelSelection: CODEX_MODEL_SELECTION,
-                  runtimePolicy: {
-                    cwd,
-                    runtimeMode: "full-access",
-                    interactionMode: "default",
-                    approvalPolicy: "never",
-                    sandboxPolicy: { type: "readOnly" },
-                  },
-                });
-                return yield* turnStart.planSwitch({
-                  threadId: carryThreadId,
-                  planId,
-                  runId: planning!.runId,
-                  planned: planning!.events,
-                  session,
-                });
-              }),
-            );
+            turnStart.planSwitch({
+              threadId: carryThreadId,
+              planId,
+              runId: planning!.runId,
+              planned: planning!.events,
+              target: {
+                driver: CODEX_DRIVER,
+                capabilities: CodexProviderCapabilitiesV2,
+                injectsHistory: input.codexInjects === true,
+                ...(input.planKnowsWindow === false
+                  ? {}
+                  : { contextWindow: { tokens: input.codexWindow, provisional: false } }),
+              },
+            });
           const first = yield* plan("plan-a");
           const again = yield* plan("plan-a");
           return { staying, first, again, otherPlan: yield* plan("plan-b") };
@@ -1490,15 +1486,56 @@ describe("context carry on a provider switch", () => {
             fellBack: carry?.fellBack,
           },
         );
-        if (codexInjects) {
-          assert.isAbove(result.injected.length, 0);
-          assert.lengthOf(result.codexTurns, 1);
-          assert.notInclude(result.codexTurns[0]!.text, "ANSWER-6 ");
-        } else {
-          for (const marker of ["Request 1\n", "ANSWER-6 "])
-            assert.include(result.codexTurns[0]!.text, marker);
+        assert.deepEqual(planned.plan.provisional, ["tool_access"]);
+        assert.lengthOf(result.codexTurns, 1);
+        const sent = result.codexTurns[0]!.text;
+        // What the destination received, as the route sends it.
+        const delivered: ContextHandoffRenderedPayload = codexInjects
+          ? { route: "native", items: result.injected as ReturnType<typeof historyResponseItems> }
+          : { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) };
+        if (codexInjects) assert.notInclude(sent, "ANSWER-6 ");
+        const deliveredDigest = yield* fingerprintHandoffPayload(
+          { planId: "plan-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
+          deliveredItemIds(record),
+          delivered,
+        ).pipe(Effect.provide(Digest.layerWebCrypto));
+        assert.equal(first.payloadDigest, deliveredDigest);
+      }),
+  );
+
+  it.live(
+    "marks a plan provisional when the destination's window is unknown before it starts",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "plan-unknown-window",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          planFirstSwitch: true,
+          planKnowsWindow: false,
+        });
+        const { plan } = result.planned!;
+        assert.include(plan.provisional, "model_window");
+        const [first] = plan.routes;
+        assert.equal(first?.outcome, "ready");
+        // The conservative estimate carries more than the real window allowed.
+        const { record } = handoffOf(result.projection);
+        if (first?.outcome === "ready") {
+          assert.isAbove(first.proposal.carriedItemIds.length, deliveredItemIds(record).length);
         }
       }),
+  );
+
+  it.live("plans a summary switch without substituting messages first", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "plan-summary",
+        codexWindow: 32_000,
+        sends: [{ mode: "summary" }],
+        planFirstSwitch: true,
+      });
+      assert.deepEqual(result.planned!.plan.routes, [{ route: "inline", outcome: "summary" }]);
+    }),
   );
 
   it.live.each([
