@@ -81,7 +81,16 @@ describe("ExpandedImageDialog", () => {
     await expect.element(prompt).toBeVisible();
     await prompt.getByRole("button", { name: "Cancel" }).click();
     await expect.element(prompt).not.toBeInTheDocument();
-    await original.click({ modifiers: ["Control"] });
+    await original.click({ button: "right" });
+    expect(prompt.query()).toBeNull();
+    expect(opened).not.toHaveBeenCalled();
+    // A physical Ctrl-click is a context-menu gesture on macOS.
+    await act(() => {
+      original
+        .element()
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+    });
+    await expect.element(prompt).toBeVisible();
     expect(opened).not.toHaveBeenCalled();
     await prompt.getByRole("button", { name: "Open" }).click();
     expect(opened).toHaveBeenCalledExactlyOnceWith(

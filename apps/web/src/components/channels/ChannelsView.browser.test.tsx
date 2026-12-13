@@ -452,6 +452,15 @@ it("shows Feed post tables without the chat table copy button", async () => {
   expect(mounted.feed.getByRole("button", { name: "Copy table" }).query()).toBeNull();
 });
 
+// macOS turns a physical Ctrl-click into a context menu. Exercise Ctrl on the click event itself.
+function ctrlClick(link: Locator) {
+  return act(() => {
+    link
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+  });
+}
+
 describe("post body links", () => {
   const body =
     "See [https://good.example/login](https://evil.test/login) and [mail](mailto:a@example.test).";
@@ -465,7 +474,7 @@ describe("post body links", () => {
 
   it.each([
     ["a click", (link: Locator) => link.click()],
-    ["a Ctrl click", (link: Locator) => link.click({ modifiers: ["Control"] })],
+    ["a Ctrl-modified click event", ctrlClick],
     ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
     ["a middle click", (link: Locator) => link.click({ button: "middle" })],
     [
@@ -502,7 +511,11 @@ describe("post body links", () => {
   it("gives the browser no address to follow, open in a tab or drag", async () => {
     const mounted = await mountLinkPost();
     await using _app = mounted.stack;
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
     const element = mounted.link.element();
+    await mounted.link.click({ button: "right" });
+    expect(page.getByRole("dialog").query()).toBeNull();
+    expect(opened).not.toHaveBeenCalled();
     expect(element.hasAttribute("href")).toBe(false);
     expect(element.hasAttribute("target")).toBe(false);
     expect(mounted.feed.getByRole("link", { name: "mail" }).query()).toBeNull();
@@ -551,7 +564,7 @@ describe("a post's own link", () => {
     await expect.element(button).toBeVisible();
     expect(button.element().closest("a[href]")).toBeNull();
     await button.click({ button: "middle" });
-    await button.click({ modifiers: ["Control"] });
+    await ctrlClick(button);
     await page
       .getByRole("dialog", { name: "evil.test" })
       .getByRole("button", { name: "Cancel" })
@@ -780,7 +793,7 @@ describe("a post video's original", () => {
 
   it.each([
     ["a click", (link: Locator) => link.click()],
-    ["a Ctrl click", (link: Locator) => link.click({ modifiers: ["Control"] })],
+    ["a Ctrl-modified click event", ctrlClick],
     ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
     ["a middle click", (link: Locator) => link.click({ button: "middle" })],
     [
