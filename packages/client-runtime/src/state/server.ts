@@ -11,6 +11,7 @@ import {
   type ServerProviderWorkspaceSnapshot,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  sessionGrantsScope,
   shouldRecommendDatabaseCompaction,
   type UsageSummary,
   type WingToolsStatus,
@@ -124,9 +125,11 @@ export function resolveWingToolsView(input: {
   if (config.environment.capabilities.wingTools !== true) return { kind: "unsupported" };
   if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return { kind: "denied" };
   // A failed recheck keeps the last session it read, so the row does not flicker.
-  if (Option.isNone(AsyncResult.value(session))) {
+  const known = AsyncResult.value(session);
+  if (Option.isNone(known)) {
     return session._tag === "Failure" ? { kind: "unreachable" } : { kind: "loading" };
   }
+  if (!sessionGrantsScope(known.value, AuthOrchestrationReadScope)) return { kind: "denied" };
   const result = input.status();
   if (result._tag === "Success") return { kind: "ready", status: result.value };
   if (result._tag === "Initial") return { kind: "loading" };

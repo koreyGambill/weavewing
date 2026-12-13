@@ -57,6 +57,12 @@ describe("resolveWingToolsView", () => {
     expect(
       resolveWingToolsView({ config: config(true), session: AsyncResult.initial(), status }),
     ).toEqual({ kind: "loading" });
+    const staleDenied = AsyncResult.failure(Cause.fail(new Error("socket closed")), {
+      previousSuccess: Option.some(session([])),
+    });
+    expect(resolveWingToolsView({ config: config(true), session: staleDenied, status })).toEqual({
+      kind: "denied",
+    });
     expect(asked).toBe(0);
   });
 
