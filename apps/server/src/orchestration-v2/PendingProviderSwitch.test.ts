@@ -24,6 +24,7 @@ import {
   cancelPendingProviderSwitch,
   claimPendingProviderSwitch,
   fingerprintProviderSwitchDraft,
+  finishPendingProviderSwitch,
   readPendingProviderSwitch,
   reviseUnsupportedProviderSwitch,
   savePendingProviderSwitch,
@@ -94,16 +95,17 @@ const thread = {
   deletedAt: null,
 } as const;
 
-const seedThread = Effect.gen(function* () {
-  const store = yield* ProjectionStore.ProjectionStoreV2;
-  yield* store.apply({
-    id: EventId.make("event:pending-switch:create"),
-    type: "thread.created",
-    threadId,
-    occurredAt: now,
-    payload: thread,
+const seedThread = (id = threadId) =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    yield* store.apply({
+      id: EventId.make(`event:pending-switch:create:${id}`),
+      type: "thread.created",
+      threadId: id,
+      occurredAt: now,
+      payload: { ...thread, id, lineage: { ...thread.lineage, rootThreadId: id } },
+    });
   });
-});
 
 it.effect("preserves a draft-bound proposal across restart and reserves it at most once", () =>
   Effect.gen(function* () {
@@ -122,7 +124,7 @@ it.effect("preserves a draft-bound proposal across restart and reserves it at mo
     };
 
     yield* Effect.gen(function* () {
-      yield* seedThread;
+      yield* seedThread();
       assert.isTrue(yield* savePendingProviderSwitch(original));
     }).pipe(Effect.provide(database()));
 
@@ -177,10 +179,49 @@ it.effect("preserves a draft-bound proposal across restart and reserves it at mo
   }).pipe(Effect.provide(draftServices)),
 );
 
+it.effect("retires only the exact settled sending reservation", () =>
+  Effect.gen(function* () {
+    const otherThreadId = ThreadId.make("thread:other-pending-switch");
+    yield* seedThread();
+    yield* seedThread(otherThreadId);
+    const plan = {
+      threadId,
+      planId: "settled-preview",
+      draftFingerprint: yield* fingerprintProviderSwitchDraft(draft),
+      historyRevision: "history",
+      proposal: nativeProposal,
+    };
+    const completed = { ...plan, outcome: "completed" } as const;
+    const otherPlan = { ...plan, threadId: otherThreadId };
+    assert.isTrue(yield* savePendingProviderSwitch(plan));
+    assert.isTrue(yield* savePendingProviderSwitch(otherPlan));
+    assert.isFalse(yield* finishPendingProviderSwitch(completed));
+    assert.isTrue(yield* claimPendingProviderSwitch({ ...plan, draft }));
+    assert.isTrue(yield* claimPendingProviderSwitch({ ...otherPlan, draft }));
+
+    assert.isTrue(yield* finishPendingProviderSwitch(completed));
+    assert.isFalse(yield* finishPendingProviderSwitch(completed));
+    assert.isFalse(yield* claimPendingProviderSwitch({ ...plan, draft }));
+    assert.equal((yield* readPendingProviderSwitch(otherThreadId))?.status, "sending");
+
+    const freshPlan = { ...plan, planId: "fresh-preview" };
+    assert.isTrue(yield* savePendingProviderSwitch(freshPlan));
+    assert.isFalse(yield* finishPendingProviderSwitch(completed));
+    assert.isTrue(yield* claimPendingProviderSwitch({ ...freshPlan, draft }));
+    assert.isFalse(yield* finishPendingProviderSwitch(completed));
+    assert.equal((yield* readPendingProviderSwitch(threadId))?.planId, freshPlan.planId);
+    assert.isTrue(
+      yield* finishPendingProviderSwitch({ ...freshPlan, outcome: "definitively_abandoned" }),
+    );
+    assert.isNull(yield* readPendingProviderSwitch(threadId));
+    assert.isFalse(yield* claimPendingProviderSwitch({ ...freshPlan, draft }));
+  }).pipe(Effect.provide(memoryServices)),
+);
+
 it.effect("rejects an existing plan when its thread is deleted", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* seedThread;
+    yield* seedThread();
     const plan = {
       threadId,
       planId: "preview-deleted",
@@ -209,7 +250,7 @@ it.effect(
   "invalidates consent when an upload expires and leaves the rest of the draft intact",
   () =>
     Effect.gen(function* () {
-      yield* seedThread;
+      yield* seedThread();
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const stage = (name: string) =>
@@ -248,6 +289,7 @@ it.effect(
         assert.fail("Expected the expired upload to be identified");
       }
       assert.isNull(yield* readPendingProviderSwitch(threadId));
+      assert.isFalse(yield* claimPendingProviderSwitch({ ...plan, draft: approvedDraft }));
       assert.equal(approvedDraft.text, draft.text);
       assert.deepEqual(yield* fs.readDirectory(attachmentsDir), [`${keep.id}.txt`]);
     }).pipe(Effect.provide(memoryServices)),
