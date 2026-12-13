@@ -8669,6 +8669,59 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
 
+        const ensureThread = (
+          threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+          detached: boolean,
+        ) =>
+          ensureInitialized.pipe(
+            Effect.andThen(detached ? Effect.undefined : mcpSessions.read(threadInput.threadId)),
+            Effect.flatMap((mcpSession) =>
+              client.request("thread/start", {
+                ...codexThreadRuntimeParams({
+                  nativeSubagents: adapterOptions.settings.nativeSubagents,
+                  threadId: detached ? null : threadInput.threadId,
+                  mcpSession,
+                  modelSelection: threadInput.modelSelection,
+                  runtimePolicy: threadInput.runtimePolicy,
+                }),
+                // Codex tags the child's MCP calls with thread_source "subagent".
+                ...(!detached && IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                  ? { threadSource: "subagent" }
+                  : {}),
+              }),
+            ),
+            Effect.tap((response) =>
+              recordThreadCompaction(response.thread.id, threadInput.runtimePolicy).pipe(
+                Effect.andThen(
+                  Effect.sync(() =>
+                    instructionSourcesByThread.set(
+                      response.thread.id,
+                      response.instructionSources ?? [],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Effect.map((response): OrchestrationV2ProviderThread =>
+              providerThreadFromCodexThread({
+                appThreadId: detached ? null : threadInput.threadId,
+                idAllocator,
+                ownerNodeId: null,
+                providerSessionId: input.providerSessionId,
+                providerInstanceId: adapterOptions.instanceId,
+                thread: response.thread,
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                  driver: CODEX_PROVIDER,
+                  threadId: threadInput.threadId,
+                  cause,
+                }),
+            ),
+          );
+
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -8777,55 +8830,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             return false;
           }),
-          ensureThread: (threadInput) =>
-            ensureInitialized.pipe(
-              Effect.andThen(mcpSessions.read(threadInput.threadId)),
-              Effect.flatMap((mcpSession) =>
-                client.request("thread/start", {
-                  ...codexThreadRuntimeParams({
-                    nativeSubagents: adapterOptions.settings.nativeSubagents,
-                    threadId: threadInput.threadId,
-                    mcpSession,
-                    modelSelection: threadInput.modelSelection,
-                    runtimePolicy: threadInput.runtimePolicy,
-                  }),
-                  // Codex tags the child's MCP calls with thread_source "subagent".
-                  ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                    ? { threadSource: "subagent" }
-                    : {}),
-                }),
-              ),
-              Effect.tap((response) =>
-                recordThreadCompaction(response.thread.id, threadInput.runtimePolicy).pipe(
-                  Effect.andThen(
-                    Effect.sync(() =>
-                      instructionSourcesByThread.set(
-                        response.thread.id,
-                        response.instructionSources ?? [],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Effect.map((response): OrchestrationV2ProviderThread =>
-                providerThreadFromCodexThread({
-                  appThreadId: threadInput.threadId,
-                  idAllocator,
-                  ownerNodeId: null,
-                  providerSessionId: input.providerSessionId,
-                  providerInstanceId: adapterOptions.instanceId,
-                  thread: response.thread,
-                }),
-              ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                    driver: CODEX_PROVIDER,
-                    threadId: threadInput.threadId,
-                    cause,
-                  }),
-              ),
-            ),
+          ensureThread: (threadInput) => ensureThread(threadInput, false),
+          prepareDetachedHandoffThread: (threadInput) => ensureThread(threadInput, true),
           resumeThread: Effect.fn("CodexAdapterV2.resumeThread")(
             function* (threadInput) {
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);

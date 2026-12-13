@@ -1313,6 +1313,7 @@ describe("CodexAdapterV2 session initialize", () => {
     compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"],
     settings = DEFAULT_CODEX_SETTINGS,
     environment: NodeJS.ProcessEnv = {},
+    onRequest?: (method: string, params: unknown) => void,
   ) =>
     Effect.gen(function* () {
       const driver = yield* CodexReplay.makeReplayDriver(
@@ -1338,6 +1339,7 @@ describe("CodexAdapterV2 session initialize", () => {
                     request: (method, params) =>
                       Effect.sync(() => {
                         if (method === "initialize") initializeRequests++;
+                        onRequest?.(method, params);
                       }).pipe(Effect.andThen(client.request(method, params))),
                   }) satisfies CodexClient.CodexAppServerClient["Service"],
               ),
@@ -1365,6 +1367,7 @@ describe("CodexAdapterV2 session initialize", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
       });
       return {
+        runtime,
         ensureThread: (threadId: string) =>
           runtime.ensureThread({
             threadId: ThreadId.make(threadId),
@@ -1379,6 +1382,99 @@ describe("CodexAdapterV2 session initialize", () => {
 
   const replayPreamble = (nativeThreadId: string) =>
     codexReplayPreamble({ nativeThreadId, nativeTurnId: "unused", prompt: "unused" });
+
+  it.effect("prepares handoff history without borrowing the source thread's MCP credentials", () =>
+    Effect.gen(function* () {
+      const scenario = "detached-handoff-preparation";
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      const nativeThreadId = "detached-handoff-thread";
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const grant = {
+        environmentId: EnvironmentId.make("environment-handoff-preparation"),
+        threadId,
+        providerSessionId: "source-session",
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer fixture-source-token",
+        browserToolsAvailable: false,
+      };
+      const destination = {
+        ...grant,
+        providerSessionId: "destination-session",
+        providerInstanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+        authorizationHeader: "Bearer fixture-destination-token",
+      };
+      yield* sessions.set(grant);
+      const requests: Array<{ method: string; params: unknown }> = [];
+      const connection = yield* openReplaySession(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...replayPreamble(nativeThreadId).slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "adopted native thread resumes",
+              frame: {
+                id: 3,
+                method: "thread/resume",
+                params: {
+                  ...CODEX_FULL_ACCESS_RESUME,
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  ...CodexAdapterV2.codexThreadRuntimeParams({
+                    threadId,
+                    mcpSession: destination,
+                    modelSelection: CODEX_TEST_MODEL_SELECTION,
+                    runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+                    nativeSubagents: false,
+                  }),
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "adopted native thread resumes",
+              frame: { id: 3, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
+            },
+          ],
+        }),
+        undefined,
+        undefined,
+        DEFAULT_CODEX_SETTINGS,
+        {},
+        (method, params) => requests.push({ method, params }),
+      );
+      const prepared = yield* connection.runtime.prepareDetachedHandoffThread!({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.isNull(prepared.appThreadId);
+      assert.deepEqual(yield* sessions.read(threadId), grant);
+      const started = requests.find(({ method }) => method === "thread/start")?.params;
+      assert.deepInclude(started, { config: CodexAdapterV2.CODEX_THREAD_CONFIG });
+
+      yield* sessions.set(destination);
+      const resumed = yield* connection.runtime.resumeThread({
+        threadId,
+        providerThread: { ...prepared, appThreadId: threadId },
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
+      assert.equal(resumed.appThreadId, threadId);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each([
     { name: "before initialization", config: {}, expected: 184_000 },
