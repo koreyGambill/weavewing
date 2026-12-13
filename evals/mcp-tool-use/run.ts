@@ -1695,7 +1695,7 @@ export const buildMessages = (sample: Sample) => {
       ? ""
       : testCase.setup.recordCheck === false
         ? renderThreadRecord(recordEntries.filter(({ state }) => state === "active")).text
-        : renderCompactionRestore(recordEntries, role === "top");
+        : renderCompactionRestore(recordEntries, role === "top" && sideChat === undefined);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   const channelGuidance = renderChannelGuidance(testCase.setup.channelGuidance ?? []);
   if (testCase.prompt !== "")
