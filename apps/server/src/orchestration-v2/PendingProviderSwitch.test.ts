@@ -29,6 +29,14 @@ import {
   savePendingProviderSwitch,
 } from "./PendingProviderSwitch.ts";
 
+const draftServices = ServerConfig.layerTest(process.cwd(), {
+  prefix: "weave-pending-switch-",
+}).pipe(Layer.provideMerge(NodeServices.layer), Layer.merge(NodeCrypto.layer));
+const memoryServices = Layer.merge(
+  ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)),
+  draftServices,
+);
+
 const threadId = ThreadId.make("thread:pending-switch");
 const draft = {
   text: "Continue from the previous model",
@@ -166,10 +174,7 @@ it.effect("preserves a draft-bound proposal across restart and reserves it at mo
       assert.isTrue(yield* cancelPendingProviderSwitch(revised));
       assert.isNull(yield* readPendingProviderSwitch(threadId));
     }).pipe(Effect.provide(database()));
-  }).pipe(
-    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pending-switch-" })),
-    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
-  ),
+  }).pipe(Effect.provide(draftServices)),
 );
 
 it.effect("rejects an existing plan when its thread is deleted", () =>
@@ -197,11 +202,7 @@ it.effect("rejects an existing plan when its thread is deleted", () =>
     assert.isNull(yield* readPendingProviderSwitch(threadId));
     assert.isFalse(yield* claimPendingProviderSwitch({ ...plan, draft }));
     assert.isFalse(yield* savePendingProviderSwitch({ ...plan, planId: "after-deletion" }));
-  }).pipe(
-    Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
-    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pending-switch-" })),
-    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
-  ),
+  }).pipe(Effect.provide(memoryServices)),
 );
 
 it.effect(
@@ -249,9 +250,5 @@ it.effect(
       assert.isNull(yield* readPendingProviderSwitch(threadId));
       assert.equal(approvedDraft.text, draft.text);
       assert.deepEqual(yield* fs.readDirectory(attachmentsDir), [`${keep.id}.txt`]);
-    }).pipe(
-      Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
-      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-pending-switch-" })),
-      Effect.provide([NodeServices.layer, NodeCrypto.layer]),
-    ),
+    }).pipe(Effect.provide(memoryServices)),
 );
