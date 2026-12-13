@@ -1220,6 +1220,7 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
+      const noGoals = { checkpoint: "", changes: "" };
       const goalContext =
         groups === undefined ||
         !available.lists ||
@@ -1228,13 +1229,15 @@ export const layer: Layer.Layer<
           (message) =>
             message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
         )
-          ? ""
+          ? noGoals
           : yield* groups
-              .staleGoalContext(projection.thread.id)
+              .goalCurationContext(projection.thread.id, {
+                userTurn: inputMessages.some(fromUser),
+              })
               .pipe(
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not read stale goal notes for the turn", error).pipe(
-                    Effect.as(""),
+                  Effect.logWarning("Could not read goals for the turn", error).pipe(
+                    Effect.as(noGoals),
                   ),
                 ),
               );
@@ -1273,7 +1276,9 @@ export const layer: Layer.Layer<
               "</weave_thread_brief>",
             ].join("\n")
           : "";
-      const compactItems = briefContext
+      // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
+      const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
+      const compactItems = resetContext
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
               turnItemTypes: ["compaction"],
@@ -1289,7 +1294,7 @@ export const layer: Layer.Layer<
             )
         : [];
       const compactMessages = new Set(
-        briefContext
+        resetContext
           ? projection.messages.filter(isCompactionCommandMessage).map(({ id }) => id)
           : [],
       );
@@ -1412,7 +1417,9 @@ export const layer: Layer.Layer<
             recordLatest > deliveryState.covered);
         const record = deferred || input.resume || !recordDue ? "" : recordContext;
         const briefBoundary = acceptedPromptAt.get(input.target.id) ?? -Infinity;
-        const briefDue =
+        // The agent starts without its earlier context: a new conversation, a compaction or a
+        // handoff since its last accepted prompt.
+        const contextReset =
           !sameConversation ||
           briefBoundary === -Infinity ||
           compactItems.some(
@@ -1436,7 +1443,8 @@ export const layer: Layer.Layer<
               handoff.delivery.status === "pending",
           ) ||
           input.retryingHandoff === true;
-        const historicalBrief = deferred || input.resume || !briefDue ? "" : briefContext;
+        const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        const goals = contextReset ? goalContext.checkpoint : goalContext.changes;
         const decisionsDue =
           decisionDelivery !== undefined &&
           (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");
@@ -1459,7 +1467,7 @@ export const layer: Layer.Layer<
           restartNote,
           newestContext,
           questions,
-          deferred || input.resume ? "" : goalContext,
+          deferred || input.resume ? "" : goals,
           guidance,
           record,
           decisionsContext,

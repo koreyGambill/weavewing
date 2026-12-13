@@ -58,6 +58,7 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   ProviderThreadId,
   PullRequestState,
+  GroupId,
   RunId,
   ThreadId,
   ThreadRecordDraft,
@@ -76,7 +77,7 @@ import { projectComposerContextForProvider } from "@weave/shared/composerContext
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
-import { renderStaleGoalContext } from "../../apps/server/src/orchestration-v2/groups/staleGoalContext.ts";
+import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { renderThreadRecord } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import { renderDecisions } from "../../apps/server/src/decisions/renderDecisions.ts";
@@ -468,8 +469,9 @@ export const McpToolUseCase = Schema.Struct({
       }),
     ),
     /**
-     * The lead's open goals and their helpers, rendered as Weave's goal context for this turn.
-     * The turn is the user's own unless the case has an `origin`.
+     * The lead's open goals and their helpers, rendered as Weave's goal context for this turn:
+     * the full checkpoint when the thread has no `priorTurns`, as a new conversation gets it, and
+     * only the changed goals otherwise. The turn is the user's own unless the case has an `origin`.
      */
     goals: Schema.optional(
       Schema.Array(
@@ -477,7 +479,8 @@ export const McpToolUseCase = Schema.Struct({
           id: Schema.String,
           initiative: Schema.String,
           name: Schema.String,
-          status: Schema.optional(Schema.Literals(["active", "needs_you"])),
+          status: Schema.optional(Schema.String),
+          reason: Schema.optional(Schema.String),
           notes: Schema.String,
           curatedHoursAgo: Schema.Number,
           helpers: Schema.optional(
@@ -1576,13 +1579,36 @@ export const makeContextHandoffContext = (
 };
 
 /** Messages for a case: reminders, context, prior turns with real tool blocks, then the prompt. */
+const GOALS_NOW = Date.parse("2026-06-02T12:00:00.000Z");
+const goalsHoursAgo = (hours: number) =>
+  DateTime.formatIso(DateTime.makeUnsafe(GOALS_NOW - hours * 3_600_000));
+
 /** Weave's goal context for the case's goals, as the lead's turn would get it. */
-const goalContext = (testCase: McpToolUseCase) =>
-  renderStaleGoalContext(
-    (testCase.setup.goals ?? []).flatMap((goal) =>
-      goal.curatedHoursAgo > 24 ? [goal.name] : [],
-    ),
+const goalContext = (testCase: McpToolUseCase) => {
+  const goals = renderGoalCurationContext(
+    (testCase.setup.goals ?? []).map((goal) => ({
+      initiative: goal.initiative,
+      goal: {
+        id: GroupId.make(goal.id),
+        name: goal.name,
+        notes: goal.notes,
+        status: goal.status ?? "active",
+        reason: goal.reason ?? null,
+        notesEditedAt: goalsHoursAgo(goal.curatedHoursAgo),
+        statusChangedAt: null,
+        createdAt: goalsHoursAgo(goal.curatedHoursAgo),
+      },
+      helpers: (goal.helpers ?? []).map((helper) => ({
+        title: helper.title,
+        relation: helper.relation ?? "member",
+        activity: helper.activity,
+        at: helper.activity === "idle" ? null : goalsHoursAgo(helper.hoursAgo),
+      })),
+    })),
+    { now: GOALS_NOW, userTurn: testCase.origin === undefined },
   );
+  return (testCase.setup.priorTurns ?? []).length === 0 ? goals.checkpoint : goals.changes;
+};
 
 export const buildMessages = (sample: Sample) => {
   const { testCase, base, tools } = sample;

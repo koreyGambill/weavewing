@@ -7,6 +7,7 @@ import {
   GroupId,
   GroupMembership,
   GroupMembershipId,
+  GroupMembershipRelation,
   GroupProjection,
   GroupTrackerLinkId,
   IsoDateTime,
@@ -25,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { GroupDecision } from "./GroupDecision.ts";
+import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
 const readSnapshot = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -147,6 +149,116 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
       )
   `.pipe(NodeSqliteClient.readOnly);
   return yield* decodeOpenGoals(row!.goals);
+});
+
+const decodeGoalInventory = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        initiative: Schema.String,
+        goal: Group,
+        status: Schema.NullOr(Schema.String),
+        helpers: Schema.Array(
+          Schema.Struct({
+            title: Schema.String,
+            relation: GroupMembershipRelation,
+            status: Schema.NullOr(Schema.String),
+            requestedAt: Schema.NullOr(Schema.String),
+            completedAt: Schema.NullOr(Schema.String),
+          }),
+        ),
+      }),
+    ),
+  ),
+);
+
+function helperActivity(status: string | null): HelperActivity {
+  switch (status) {
+    case null:
+      return "idle";
+    case "waiting":
+      return "waiting";
+    case "completed":
+      return "finished";
+    case "interrupted":
+    case "failed":
+    case "cancelled":
+    case "rolled_back":
+      return "stopped";
+    default:
+      return "running";
+  }
+}
+
+/**
+ * The lead's open goals with each local helper's latest run, in one read. A goal is open until
+ * done or dropped, and its raw status is kept so statuses newer than this build still show. The lead itself and
+ * threads in other environments are left out: the lead's own turns are not news to it, and other
+ * environments' runs are not in this database.
+ */
+export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(function* (
+  sql: SqlClient.SqlClient,
+  lead: ScopedThreadRef,
+) {
+  const [row] = yield* sql<{ readonly goals: string }>`
+    SELECT json_group_array(json_object(
+      'initiative', json_extract(initiative.payload_json, '$.name'),
+      'goal', json(goal.payload_json),
+      'status', json_extract(goal.payload_json, '$.status'),
+      'helpers', json((
+        SELECT json_group_array(json_object(
+          'title', thread.title,
+          'relation', json_extract(membership.payload_json, '$.relation'),
+          'status', run.status,
+          'requestedAt', run.requested_at,
+          'completedAt', run.completed_at
+        ) ORDER BY json_extract(membership.payload_json, '$.order'), membership.membership_id)
+        FROM orchestration_group_membership_projection AS membership
+        JOIN orchestration_v2_projection_threads AS thread
+          ON thread.thread_id = membership.thread_id AND thread.deleted_at IS NULL
+        LEFT JOIN orchestration_v2_projection_runs AS run
+          ON run.thread_id = thread.thread_id
+          AND run.ordinal = (
+            SELECT MAX(ordinal) FROM orchestration_v2_projection_runs
+            WHERE thread_id = thread.thread_id
+          )
+        WHERE membership.group_id = goal.group_id
+          AND membership.thread_environment_id = ${lead.environmentId}
+          AND membership.thread_id <> ${lead.threadId}
+      ))
+    ) ORDER BY json_extract(initiative.payload_json, '$.order'), initiative.group_id,
+      json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
+    FROM orchestration_group_projection AS initiative
+    JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
+    WHERE initiative.kind = 'initiative'
+      AND initiative.lead_thread_id = ${lead.threadId}
+      AND initiative.lead_environment_id = ${lead.environmentId}
+      AND goal.kind = 'goal'
+      AND COALESCE(json_extract(goal.payload_json, '$.status'), 'active') NOT IN ('done', 'dropped')
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${lead.threadId}
+          AND deleted_at IS NULL
+          AND ${initiativeLeadPredicate(sql)}
+      )
+  `.pipe(NodeSqliteClient.readOnly);
+  const goals = yield* decodeGoalInventory(row!.goals);
+  return goals.map(({ initiative, goal, status, helpers }): InventoryGoal => ({
+    initiative,
+    goal: { ...goal, status },
+    helpers: helpers.map((helper) => {
+      const activity = helperActivity(helper.status);
+      return {
+        title: helper.title,
+        relation: helper.relation,
+        activity,
+        at:
+          activity === "running" || activity === "waiting"
+            ? helper.requestedAt
+            : helper.completedAt,
+      };
+    }),
+  }));
 });
 
 /** Preflight and commit both require an open goal in the local projection. */
