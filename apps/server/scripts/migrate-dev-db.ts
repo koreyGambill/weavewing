@@ -2,7 +2,7 @@
 
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The dev CLI uses the workspace filename hash and generates a local environment ID.
 import * as NodeCrypto from "node:crypto";
-import { ThreadWorkspace } from "@weave/contracts";
+import { ThreadWorkspace, type ThreadDesignOption } from "@weave/contracts";
 import { toSafeThreadAttachmentSegment } from "@weave/shared/attachmentIds";
 import {
   parseAttachmentFileExtension,
@@ -27,6 +27,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { Command, Flag } from "effect/cli";
 
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import { initiativeLeadPredicate } from "../src/orchestration-v2/groups/GroupStore.ts";
 import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
@@ -124,6 +125,21 @@ export class MigrateDevDbPhaseError extends Schema.TaggedError<MigrateDevDbPhase
     return `migrate-dev-db failed during ${this.phase} on '${this.databasePath}'.`;
   }
 }
+
+export class MigrateDevDbLeadError extends Schema.TaggedError<MigrateDevDbLeadError>()(
+  "MigrateDevDbLeadError",
+  {
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Cannot keep the lead: ${this.reason}`;
+  }
+}
+
+const leadError = (reason: string) => (cause?: unknown) =>
+  new MigrateDevDbLeadError({ reason, cause });
 
 export interface RunMigrateDevDbInput {
   readonly baseDir?: string | undefined;
@@ -224,6 +240,8 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "auth_pairing_links",
   "peer_environment_links",
   "connection_attempts",
+  // Undelivered replies resume at boot and would start turns on copied threads.
+  "thread_reply_requests",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
@@ -238,7 +256,10 @@ const rootIsVisible = (sql: SqlClient.SqlClient) => sql`
 // One read transaction keeps the copy, and its legacy-thread guard, consistent with concurrent
 // server writes. The server imports V1 threads at boot, and the copy keeps only threads with V2
 // rows, so unimported ones would vanish silently (see LegacyV1ThreadImporter.pendingThreadCount).
-const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath: string) {
+const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (
+  sourcePath: string,
+  keepLead: string | undefined,
+) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ATTACH DATABASE ${`${NodeURL.pathToFileURL(sourcePath).href}?mode=ro`} AS src`;
 
@@ -318,6 +339,10 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
           JOIN src.orchestration_v2_projection_threads root ON root.thread_id =
             COALESCE(json_extract(family.payload_json, '$.lineage.rootThreadId'), family.thread_id)
           WHERE ${rootIsVisible(sql)}`;
+        // A standalone fork can lead after its original root is archived.
+        yield* sql`INSERT OR IGNORE INTO copied_threads
+          SELECT thread_id FROM src.orchestration_v2_projection_threads
+          WHERE thread_id = ${keepLead ?? null}`;
       }
       for (const { name } of tables) {
         if (cleared.has(name) || virtualTables.includes(name)) continue;
@@ -347,97 +372,156 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
   yield* sql`DETACH DATABASE src`;
 });
 
-const copyLeadWorkspace = Effect.fn("copyLeadWorkspace")(function* (
+interface LeadFile {
+  readonly relative: string;
+  readonly contents: string;
+}
+
+/** The lead's workspace and mocks, read and validated before anything is replaced. */
+interface LeadWorkspaceFiles {
+  readonly workspace: string;
+  /** Empty when the lead has no workspace; mocks come before the workspace naming them. */
+  readonly files: ReadonlyArray<LeadFile>;
+}
+
+const LeadWorkspaceJson = Schema.fromJsonString(
+  Schema.Struct({
+    formatVersion: Schema.Number,
+    workspace: Schema.Struct({
+      threadId: ThreadWorkspace.fields.threadId,
+      revision: ThreadWorkspace.fields.revision,
+      questions: ThreadWorkspace.fields.questions,
+      designGroups: ThreadWorkspace.fields.designGroups,
+      updatedAt: ThreadWorkspace.fields.updatedAt,
+    }),
+  }),
+);
+
+const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
   sourceDir: string,
-  stateDir: string,
   threadId: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const name = `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`;
-  const relativeWorkspace = path.join("thread-workspaces", name);
+  const workspacePath = path.join("thread-workspaces", name);
   const readSourceFile = Effect.fn("readLeadSourceFile")(function* (relative: string) {
     const file = path.join(sourceDir, relative);
     if (!(yield* fs.exists(file))) return undefined;
     if ((yield* fs.realPath(file)) !== file) {
-      return yield* Effect.die(`Refusing to read linked fixture data at '${file}'.`);
+      return yield* leadError(`'${file}' is linked; copy only local fixture data.`)();
     }
-    return file;
+    return yield* fs.readFileString(file);
   });
-  const writeStateFile = Effect.fn("writeLeadStateFile")(function* (
-    relative: string,
-    contents: string,
-  ) {
-    const dir = path.join(stateDir, path.dirname(relative));
-    yield* fs.makeDirectory(dir, { recursive: true });
-    if ((yield* fs.realPath(dir)) !== dir) {
-      return yield* Effect.die(`Refusing to write linked fixture data at '${dir}'.`);
-    }
-    const file = path.join(stateDir, relative);
-    const staging = yield* fs.makeTempFileScoped({ directory: dir });
-    yield* fs.writeFileString(staging, contents, { mode: 0o600 });
-    yield* fs.rename(staging, file);
-  }, Effect.scoped);
 
-  const workspaceFile = yield* readSourceFile(relativeWorkspace);
-  if (workspaceFile === undefined) return;
-  const decode = Schema.decodeEffect(
-    Schema.fromJsonString(
-      Schema.Struct({
-        formatVersion: Schema.Literals([1, 2, 3]),
-        workspace: Schema.Struct({
-          threadId: ThreadWorkspace.fields.threadId,
-          revision: ThreadWorkspace.fields.revision,
-          questions: ThreadWorkspace.fields.questions,
-          designGroups: ThreadWorkspace.fields.designGroups,
-          updatedAt: ThreadWorkspace.fields.updatedAt,
-        }),
-      }),
-    ),
+  const source = yield* readSourceFile(workspacePath);
+  if (source === undefined) return { workspace: workspacePath, files: [] };
+  const decoded = yield* Schema.decodeEffect(LeadWorkspaceJson)(source).pipe(
+    Effect.mapError(leadError(`'${workspacePath}' is not a readable thread workspace.`)),
   );
-  const { workspace } = yield* fs.readFileString(workspaceFile).pipe(Effect.flatMap(decode));
+  if (decoded.formatVersion !== 3) {
+    return yield* leadError(
+      `'${workspacePath}' uses workspace format ${decoded.formatVersion}; open the lead in a current Weave once so it is rewritten.`,
+    )();
+  }
+  const { workspace } = decoded;
   if (workspace.threadId !== threadId) {
-    return yield* Effect.die("Lead workspace belongs to a different thread.");
+    return yield* leadError("its workspace belongs to a different thread.")();
   }
 
   const segment = toSafeThreadAttachmentSegment(threadId);
-  const mocks = new Set(
-    workspace.questions.flatMap((question) =>
-      (question.visual?.options ?? question.design?.options ?? []).map(
-        (option) => option.mockAttachmentId,
-      ),
-    ),
-  );
-  for (const id of mocks) {
+  const mocks: Array<LeadFile> = [];
+  const copied = new Set<string>();
+  // Keep a mock only when its page is copied too, so the fixture never names a missing page.
+  const copyMock = Effect.fn("copyLeadMock")(function* (id: string | undefined) {
+    if (id === undefined || copied.has(id)) return id;
     if (
-      id === undefined ||
       segment === null ||
       !/^[a-zA-Z0-9_-]+$/.test(id) ||
       parseThreadSegmentFromAttachmentId(id) !== segment ||
       parseAttachmentFileExtension(id) !== "html"
-    )
-      continue;
-    const relative = path.join("attachments", `${id}.html`);
-    const sourceFile = yield* readSourceFile(relative);
-    if (sourceFile !== undefined) {
-      yield* writeStateFile(relative, yield* fs.readFileString(sourceFile));
+    ) {
+      return undefined;
     }
-  }
-
-  const encode = Schema.encodeEffect(Schema.fromJsonString(ThreadWorkspace));
-  const questions = workspace.questions.map(
-    ({ snooze: _snooze, sentInMessageId: _sent, discussedInMessageId: _discussion, ...question }) =>
-      question,
+    const relative = path.join("attachments", `${id}.html`);
+    const contents = yield* readSourceFile(relative);
+    if (contents === undefined) return undefined;
+    mocks.push({ relative, contents });
+    copied.add(id);
+    return id;
+  });
+  const copyOptions = Effect.fn("copyLeadMockOptions")(function* <
+    T extends { readonly options: ReadonlyArray<ThreadDesignOption> },
+  >(choice: T | undefined) {
+    if (choice === undefined) return undefined;
+    const options = yield* Effect.forEach(choice.options, ({ mockAttachmentId, ...option }) =>
+      copyMock(mockAttachmentId).pipe(
+        Effect.map((id) => (id === undefined ? option : { ...option, mockAttachmentId: id })),
+      ),
+    );
+    return { ...choice, options };
+  });
+  const questions = yield* Effect.forEach(
+    workspace.questions,
+    Effect.fn(function* ({
+      snooze: _snooze,
+      sentInMessageId: _sent,
+      discussedInMessageId: _discussion,
+      settledFromMessageId: _settled,
+      visual,
+      design,
+      ...question
+    }) {
+      const copiedVisual = yield* copyOptions(visual);
+      const copiedDesign = yield* copyOptions(design);
+      return {
+        ...question,
+        ...(copiedVisual === undefined ? {} : { visual: copiedVisual }),
+        ...(copiedDesign === undefined ? {} : { design: copiedDesign }),
+      };
+    }),
   );
-  const encoded = yield* encode({
+  const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(ThreadWorkspace))({
     ...workspace,
     questions,
     items: [],
     artifacts: [],
     summaryNotes: "",
     childPreamble: "",
-  });
-  yield* writeStateFile(relativeWorkspace, `{"formatVersion":3,"workspace":${encoded}}`);
+  }).pipe(Effect.mapError(leadError("its workspace could not be rewritten.")));
+  return {
+    workspace: workspacePath,
+    files: [
+      ...mocks,
+      { relative: workspacePath, contents: `{"formatVersion":3,"workspace":${encoded}}` },
+    ],
+  };
+});
+
+const writeLeadWorkspace = Effect.fn("writeLeadWorkspace")(function* (
+  stateDir: string,
+  lead: LeadWorkspaceFiles,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const writeStateFile = Effect.fn("writeLeadStateFile")(function* ({
+    relative,
+    contents,
+  }: LeadFile) {
+    const dir = path.join(stateDir, path.dirname(relative));
+    yield* fs.makeDirectory(dir, { recursive: true });
+    if ((yield* fs.realPath(dir)) !== dir) {
+      return yield* leadError(`'${dir}' is linked; write only local fixture data.`)();
+    }
+    const staging = yield* fs.makeTempFileScoped({ directory: dir });
+    yield* fs.writeFileString(staging, contents, { mode: 0o600 });
+    yield* fs.rename(staging, path.join(stateDir, relative));
+  }, Effect.scoped);
+  // A workspace left by an earlier run would show questions this lead no longer has.
+  if (lead.files.length === 0) {
+    yield* fs.remove(path.join(stateDir, lead.workspace), { force: true });
+  }
+  yield* Effect.forEach(lead.files, writeStateFile, { discard: true });
 });
 
 interface LeadFixture {
@@ -454,13 +538,27 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
       AND lead_environment_id = ${lead.sourceId}`;
   yield* sql`DELETE FROM orchestration_group_projection
     WHERE group_id NOT IN (SELECT group_id FROM lead_initiatives)
-      AND (parent_id IS NULL OR parent_id NOT IN (SELECT group_id FROM lead_initiatives))`;
+      AND (kind IS NOT 'goal' OR parent_id NOT IN (SELECT group_id FROM lead_initiatives))`;
   yield* sql`DELETE FROM orchestration_group_membership_projection
     WHERE group_id NOT IN (SELECT group_id FROM orchestration_group_projection)
       OR thread_environment_id <> ${lead.sourceId} OR thread_id <> ${lead.threadId}`;
   yield* sql`DELETE FROM orchestration_initiative_history`;
   yield* sql`DELETE FROM orchestration_group_events`;
   yield* sql`UPDATE orchestration_group_membership_projection SET thread_environment_id = ${lead.destinationId}`;
+  // Their parent folders are gone, and their home project may be pruned or on another machine.
+  yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json, '$.parentId', NULL)
+    WHERE kind = 'initiative'`;
+  yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json,
+      '$.homeProject', json_object('environmentId', ${lead.sourceId}, 'projectId',
+        (SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ${lead.threadId})))
+    WHERE kind = 'initiative' AND (
+      json_extract(payload_json, '$.homeProject.environmentId') IS NOT ${lead.sourceId}
+      OR json_extract(payload_json, '$.homeProject.projectId') NOT IN (
+        SELECT project_id FROM projection_projects))`;
+  yield* sql`UPDATE orchestration_group_projection AS goal SET payload_json = json_set(goal.payload_json,
+      '$.homeProject', json_extract(initiative.payload_json, '$.homeProject'))
+    FROM orchestration_group_projection AS initiative
+    WHERE goal.kind = 'goal' AND initiative.group_id = goal.parent_id`;
   for (const [table, fields] of [
     ["orchestration_group_projection", ["leadThread", "homeProject", "confirmed.by"]],
     ["orchestration_group_membership_projection", ["thread", "addedBy"]],
@@ -471,6 +569,18 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
         WHERE json_extract(payload_json, ${key}) = ${lead.sourceId}`;
     }
   }
+  // Other threads and machines are not in the fixture, so their actions read as the user's.
+  for (const [table, field] of [
+    ["orchestration_group_projection", "$.confirmed.by"],
+    ["orchestration_group_membership_projection", "$.addedBy"],
+  ] as const) {
+    yield* sql`UPDATE ${sql(table)} SET payload_json = json_set(payload_json, ${field}, json('{"kind":"user"}'))
+      WHERE json_extract(payload_json, ${`${field}.kind`}) = 'thread'
+        AND (json_extract(payload_json, ${`${field}.threadId`}) IS NOT ${lead.threadId}
+          OR json_extract(payload_json, ${`${field}.environmentId`}) IS NOT ${lead.destinationId})`;
+  }
+  yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json, '$.leadThread', NULL)
+    WHERE kind = 'goal' AND json_extract(payload_json, '$.leadThread') IS NOT NULL`;
 });
 
 const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
@@ -514,9 +624,12 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
   if (lead !== undefined) {
     const [thread] = yield* sql`SELECT root.thread_id
       FROM orchestration_v2_projection_threads root JOIN projection_projects p USING (project_id)
-      WHERE root.thread_id = ${lead.threadId} AND p.deleted_at IS NULL AND ${rootIsVisible(sql)}`;
+      WHERE root.thread_id = ${lead.threadId} AND p.deleted_at IS NULL AND ${rootIsVisible(sql)}
+        AND ${initiativeLeadPredicate(sql)}`;
     if (thread === undefined) {
-      return yield* Effect.die(`Lead thread '${lead.threadId}' is missing, archived, or deleted.`);
+      return yield* leadError(
+        `thread '${lead.threadId}' is missing, archived, deleted, or not a lead (a subagent, side chat, or delegated thread).`,
+      )();
     }
   }
 
@@ -603,6 +716,14 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
           WHERE json_extract(script.value, '$.runOnSettle') IS NOT NULL)`;
       if (lead !== undefined) {
         // Keep a reviewable thread shell without the provider state that boot recovery consumes.
+        // Sessions another kept thread is bound to stay with that thread.
+        yield* sql`DELETE FROM ${sql(PROVIDER_SESSIONS_TABLE)}
+          WHERE (thread_id = ${lead.threadId} OR provider_session_id IN (
+              SELECT provider_session_id FROM orchestration_v2_projection_provider_session_bindings
+              WHERE thread_id = ${lead.threadId}))
+            AND provider_session_id NOT IN (
+              SELECT provider_session_id FROM orchestration_v2_projection_provider_session_bindings
+              WHERE thread_id <> ${lead.threadId})`;
         for (const { name } of threadTables) {
           if (
             name === "orchestration_v2_projection_threads" ||
@@ -613,16 +734,16 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
         }
         yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
           WHERE source_thread_id = ${lead.threadId} OR target_thread_id = ${lead.threadId}`;
-        yield* sql`DELETE FROM projection_thread_sessions`;
-        yield* sql`DELETE FROM orchestration_v2_command_receipts`;
-        yield* sql`DELETE FROM orchestration_v2_projection_provider_session_bindings`;
-        yield* sql`DELETE FROM ${sql(PROVIDER_SESSIONS_TABLE)}`;
         yield* sql`DELETE FROM orchestration_events WHERE aggregate_kind = 'thread'
           AND stream_id = ${lead.threadId} AND event_type <> 'thread.created'`;
         yield* sql`UPDATE orchestration_v2_projection_threads
           SET active_provider_thread_id = NULL,
-            payload_json = json_set(json_remove(payload_json, '$.limitRecovery'),
+            payload_json = json_set(json_remove(payload_json, '$.limitRecovery',
+                '$.pendingContextCarry', '$.contextRewind', '$.contextSplit', '$.linkOrigin',
+                '$.continuedFrom', '$.continuedOn', '$.trackedAsks', '$.waitingAnswers',
+                '$.titleRegeneration', '$.rollbackRequestId'),
               '$.activeProviderThreadId', NULL,
+              '$.forkedFrom', NULL,
               '$.lineage', json_object(
                 'rootThreadId', thread_id,
                 'parentThreadId', NULL,
@@ -734,36 +855,58 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
 
   yield* fs.makeDirectory(stateDir, { recursive: true });
 
-  const canonicalStateDir = path.join(canonicalBaseDir, "userdata");
   const sourceStateDir = path.dirname(canonicalSourcePath);
+  // A link would read or write state outside the directories this command owns.
+  const readLocalId = Effect.fn("readLocalEnvironmentId")(function* (file: string) {
+    if (
+      yield* fs.readLink(file).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      )
+    ) {
+      return yield* leadError(`'${file}' is linked; use a local environment ID.`)();
+    }
+    if (!(yield* fs.exists(file))) return undefined;
+    return (yield* fs.readFileString(file)).trim();
+  });
   const lead = yield* Effect.gen(function* () {
     if (input.keepLead === undefined) return undefined;
+    // Resolved after creation so a linked ancestor, such as macOS /tmp, compares equal.
+    const canonicalStateDir = path.join(yield* fs.realPath(baseDir), "userdata");
     if ((yield* fs.realPath(stateDir)) !== canonicalStateDir) {
-      return yield* Effect.die(
-        "The dev userdata directory must be local to the selected base directory.",
-      );
+      return yield* leadError("the dev userdata directory must be local to the base directory.")();
     }
     const sourceIdPath = path.join(sourceStateDir, "environment-id");
-    if ((yield* fs.realPath(sourceIdPath)) !== sourceIdPath) {
-      return yield* Effect.die("The source environment ID must be local to the source database.");
+    const sourceId = yield* readLocalId(sourceIdPath);
+    if (!sourceId) {
+      return yield* leadError(`the source has no environment ID at '${sourceIdPath}'.`)();
     }
-    const sourceId = (yield* fs.readFileString(sourceIdPath)).trim();
-    const destinationPath = path.join(canonicalStateDir, "environment-id");
-    if (!(yield* fs.exists(destinationPath))) {
-      yield* fs.writeFileString(destinationPath, `${NodeCrypto.randomUUID()}\n`, {
-        flag: "wx",
-        mode: 0o600,
-      });
+    const destinationIdPath = path.join(canonicalStateDir, "environment-id");
+    const existingId = yield* readLocalId(destinationIdPath);
+    if (existingId === "") {
+      return yield* leadError(`'${destinationIdPath}' is empty.`)();
     }
-    if ((yield* fs.realPath(destinationPath)) !== destinationPath) {
-      return yield* Effect.die("The dev environment ID must be local to the destination database.");
+    const destinationId = existingId ?? NodeCrypto.randomUUID();
+    if (sourceId === destinationId) {
+      return yield* leadError("the source and dev environment IDs must differ.")();
     }
-    const destinationId = (yield* fs.readFileString(destinationPath)).trim();
-    if (!sourceId || !destinationId || sourceId === destinationId) {
-      return yield* Effect.die("The source and dev environment IDs must be distinct and nonempty.");
-    }
-    return { threadId: input.keepLead, sourceId, destinationId };
-  });
+    const workspace = yield* readLeadWorkspace(sourceStateDir, input.keepLead);
+    return {
+      threadId: input.keepLead,
+      sourceId,
+      destinationId,
+      stateDir: canonicalStateDir,
+      // Written only once every check has passed, so a refused run leaves the directory as it was.
+      newIdPath: existingId === undefined ? destinationIdPath : undefined,
+      workspace,
+    };
+  }).pipe(
+    Effect.catchTag("PlatformError", (cause) =>
+      Effect.fail(
+        new MigrateDevDbLeadError({ reason: "its fixture files are unreadable.", cause }),
+      ),
+    ),
+  );
 
   const wrapPhase =
     (phase: MigrateDevDbPhaseError["phase"], phaseDatabasePath: string) =>
@@ -777,7 +920,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   yield* removeDatabaseFiles(snapshotPath);
   const { executedMigrations, pruned } = yield* Effect.gen(function* () {
     yield* Console.log(`Copying visible threads from ${sourcePath} (read-only)...`);
-    yield* copySourceSlice(sourcePath).pipe(
+    yield* copySourceSlice(sourcePath, lead?.threadId).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
       Effect.catchTags({
         SqlError: (cause) =>
@@ -810,16 +953,20 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
           Layer.provideMerge(NodeSqliteClient.layer({ filename: snapshotPath })),
         ),
       ),
-      wrapPhase("prune", snapshotPath),
+      Effect.mapError((cause) =>
+        cause instanceof MigrateDevDbLeadError
+          ? cause
+          : new MigrateDevDbPhaseError({ phase: "prune", databasePath: snapshotPath, cause }),
+      ),
     );
 
     yield* Console.log(`Compacting into ${databasePath}...`);
     // A server may have started during pruning; re-check before replacing its database.
     yield* ensureNotInUse(databasePath);
-    if (lead !== undefined) {
-      yield* copyLeadWorkspace(sourceStateDir, canonicalStateDir, lead.threadId).pipe(
-        wrapPhase("compact", databasePath),
-      );
+    if (lead?.newIdPath !== undefined) {
+      yield* fs
+        .writeFileString(lead.newIdPath, `${lead.destinationId}\n`, { flag: "wx", mode: 0o600 })
+        .pipe(wrapPhase("compact", databasePath));
     }
     yield* removeDatabaseFiles(databasePath);
     yield* Effect.gen(function* () {
@@ -841,6 +988,15 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
     wrapPhase("compact", databasePath),
   );
+  if (lead !== undefined) {
+    yield* writeLeadWorkspace(lead.stateDir, lead.workspace).pipe(
+      Effect.catchTag("PlatformError", (cause) =>
+        Effect.fail(
+          new MigrateDevDbLeadError({ reason: "its workspace could not be written.", cause }),
+        ),
+      ),
+    );
+  }
 
   const size = (yield* fs.stat(databasePath)).size;
   return {
