@@ -34,8 +34,12 @@ vi.mock(
 
 it("maps shared initiative leads and goal memberships, with finished goals and project filtering", async () => {
   await page.viewport(1280, 900);
-  const lead = { ...threadWithHistory("shared", 1), title: "Release coordinator" };
-  const helper = { ...threadWithHistory("helper", 1), title: "Artifact helper" };
+  const lead = { ...threadWithHistory("shared", 8), title: "Release coordinator" };
+  const helper = {
+    ...threadWithHistory("helper", 1),
+    title: "Artifact helper",
+    subagentOf: lead.id,
+  };
   const remote = { ...threadWithHistory("other", 1), projectId: ProjectId.make("other") };
   const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
   const at = "2026-01-01T00:00:00.000Z";
@@ -96,6 +100,16 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
     groups: [...initiatives, ...goals, done],
     memberships: [
       {
+        id: GroupMembershipId.make("00000000-0000-4000-8000-000000000101"),
+        groupId: goals[3]!.id,
+        thread: { environmentId: ENVIRONMENT_ID, threadId: helper.id },
+        relation: "member" as const,
+        order: 0,
+        addedBy: { kind: "user" as const },
+        createdAt: at,
+        updatedAt: at,
+      },
+      {
         id: GroupMembershipId.make("00000000-0000-4000-8000-000000000100"),
         groupId: goals[1]!.id,
         thread: { environmentId: ENVIRONMENT_ID, threadId: lead.id },
@@ -120,15 +134,23 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   );
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
-  await expect.element(screen.getByText("Answer 0 for shared.", { exact: false })).toBeVisible();
-  await screen.getByRole("link", { name: "Open in Workmap" }).click();
-  await expect.element(screen.getByRole("region", { name: "Release workflow" })).toBeVisible();
-  expect(router.state.location.search).toMatchObject({
-    initiative: `${ENVIRONMENT_ID}:${initiatives[0]!.id}`,
-  });
-  const canvasNode = screen.container.querySelector('[aria-label="Workmap canvas"]');
-  expect(canvasNode).not.toBeNull();
-  const canvas = page.elementLocator(canvasNode!);
+  await expect.element(screen.getByText("Answer 7 for shared.", { exact: false })).toBeVisible();
+  const openWorkmap = screen.getByRole("button", { name: "Open in Workmap" });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const canvas = panel.getByRole("group", { name: "Workmap canvas" });
+  const getTimeline = () =>
+    screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const timeline = getTimeline();
+  const editor = screen.getByTestId("composer-editor");
+  await editor.fill("Draft for the release");
+  const scrollTop = timeline.scrollTop;
+  expect(scrollTop).toBeGreaterThan(0);
+  await openWorkmap.click();
+  await expect.element(panel.getByRole("region", { name: "Release workflow" })).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+  expect(getTimeline()).toBe(timeline);
+  expect(timeline.scrollTop).toBe(scrollTop);
+  await expect.element(editor).toHaveTextContent("Draft for the release");
   expect([...canvas.element().querySelectorAll("h3")].map((node) => node.textContent)).toEqual(
     initiatives.map(({ name }) => name),
   );
@@ -158,14 +180,40 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await expect.element(release).not.toBeInTheDocument();
   await expect.element(canvas.getByRole("heading", { name: "Docs refresh" })).toBeVisible();
 
-  await page.viewport(1280, 430);
+  await userEvent.keyboard("{Escape}");
+  const panelNode = panel.element();
+  await openWorkmap.click();
+  await expect.element(release).toBeVisible();
+  expect(panel.element()).toBe(panelNode);
+
+  await panel.getByRole("button", { name: "Close side panel" }).click();
+  await expect.element(editor).toHaveTextContent("Draft for the release");
+  expect(getTimeline()).toBe(timeline);
+  expect(timeline.scrollTop).toBe(scrollTop);
+
   await act(() =>
     router.navigate({
       to: "/$environmentId/$threadId",
-      params: { environmentId: ENVIRONMENT_ID, threadId: remote.id },
+      params: { environmentId: ENVIRONMENT_ID, threadId: helper.id },
     }),
   );
-  await screen.getByRole("link", { name: "Open in Workmap" }).click();
+  await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
+  await page.viewport(690, 600);
+  await openWorkmap.click();
+  const helperGoal = panel.getByRole("region", { name: "Restore windows" });
+  await expect.element(helperGoal.getByRole("link", { name: "Artifact helper" })).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`);
+  await panel.getByRole("button", { name: "Close side panel" }).click();
+  await expect.element(screen.getByText("Answer 0 for helper.", { exact: false })).toBeVisible();
+
+  await page.viewport(1280, 430);
+  await act(() =>
+    router.navigate({
+      to: "/view/$viewId",
+      params: { viewId: "thread-map" },
+      search: { initiative: `${ENVIRONMENT_ID}:${initiatives[3]!.id}` },
+    }),
+  );
   const target = screen.getByRole("region", { name: "Docs refresh" });
   await expect.element(target).toBeVisible();
   await vi.waitFor(() => {

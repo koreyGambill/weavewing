@@ -10,6 +10,7 @@ import {
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
@@ -97,12 +98,12 @@ export function GoalsStrip({
       >
         {goal.name}
       </Link>
-      <WorkmapLink environmentId={environmentId} initiative={parent} />
+      <WorkmapButton environmentId={environmentId} initiative={parent} />
     </p>
   );
 }
 
-function WorkmapLink({
+function WorkmapButton({
   environmentId,
   initiative,
 }: {
@@ -110,14 +111,19 @@ function WorkmapLink({
   initiative: Group;
 }) {
   return (
-    <Link
-      className="shrink-0 px-3 py-1 text-xs text-muted-foreground hover:underline"
-      to="/view/$viewId"
-      params={{ viewId: "thread-map" }}
-      search={{ initiative: `${environmentId}:${initiative.id}` }}
+    <button
+      type="button"
+      className="shrink-0 cursor-pointer px-3 py-1 text-xs text-muted-foreground hover:underline"
+      onClick={() =>
+        useToolSidebarStore.getState().dispatch({
+          type: "show",
+          view: "thread-map",
+          section: `thread-map:${environmentId}:${initiative.id}`,
+        })
+      }
     >
       Open in Workmap
-    </Link>
+    </button>
   );
 }
 
@@ -177,7 +183,7 @@ function LeadGoalsStrip({
             {open ? <ChevronDownIcon className="size-4" /> : <ChevronUpIcon className="size-4" />}
           </span>
         </button>
-        <WorkmapLink
+        <WorkmapButton
           environmentId={environmentId}
           initiative={
             initiatives.find((initiative) =>

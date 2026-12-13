@@ -51,6 +51,8 @@ import { groupProjectionsAtom } from "../../state/groups";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
+import { sideAreaOpenRequests, useToolSidebarStore } from "../../toolSidebarStore";
+import type { ViewHost } from "../viewRegistry";
 import {
   buildInitiativeRows,
   buildWorkmap,
@@ -110,9 +112,24 @@ function projectOptionLabel(
 }
 
 /** Initiatives as swimlanes of their threads, work items and waits, as a canvas or a list. */
-export function WorkmapView() {
-  const initiative = useSearch({ strict: false, select: (search) => search.initiative });
-  return <WorkmapContent key={initiative ?? ""} initiative={initiative} />;
+export function WorkmapView({ host }: { host: ViewHost }) {
+  const pageInitiative = useSearch({ strict: false, select: (search) => search.initiative });
+  const panelSection = useToolSidebarStore((state) =>
+    host === "panel" && state.view === "thread-map" ? state.revealSection : null,
+  );
+  const focusRequest = useToolSidebarStore((state) =>
+    host === "panel" && state.open && state.view === "thread-map" ? sideAreaOpenRequests() : 0,
+  );
+  const panelInitiative = panelSection?.startsWith("thread-map:")
+    ? panelSection.slice("thread-map:".length)
+    : undefined;
+  const initiative = host === "page" ? pageInitiative : panelInitiative;
+  return (
+    <WorkmapContent
+      key={panelInitiative ? `${panelInitiative}:${focusRequest}` : (initiative ?? "")}
+      initiative={initiative}
+    />
+  );
 }
 
 function WorkmapContent({ initiative }: { initiative: string | undefined }) {

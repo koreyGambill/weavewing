@@ -298,11 +298,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     minWidthPx: 280,
     page: "/view/$viewId",
-    render: () =>
+    render: ({ host }) =>
       createElement(
         GlobalViewBody,
         { title: VIEW_TITLES["thread-map"], flush: true },
-        createElement(WorkmapView),
+        createElement(WorkmapView, { host }),
       ),
   },
   settings: {
