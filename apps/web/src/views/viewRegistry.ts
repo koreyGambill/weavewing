@@ -13,7 +13,7 @@ import {
   type ViewLayout,
 } from "../components/ToolSidebar.logic";
 import { ChannelsMark, ChannelsView } from "../components/channels/ChannelsView";
-import { bitwingTickets } from "../state/bitwing";
+import { bitwingAvailable } from "../state/bitwing";
 import { throughputSummary } from "../state/throughput";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
@@ -319,7 +319,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     minWidthPx: 280,
     page: "/view/$viewId",
-    permission: (environmentId) => bitwingTickets.permissionAtom(environmentId),
+    permission: (environmentId) => bitwingAvailable(environmentId),
     render: ({ target, width }) =>
       lazyView(
         createElement(

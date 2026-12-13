@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WingTools from "../wingTools/WingTools.ts";
 import * as Bitwing from "./Bitwing.ts";
 
 interface Reply {
@@ -61,7 +62,7 @@ const harness = (
       Bitwing.layer.pipe(
         Layer.provide(runner),
         Layer.provide(
-          Layer.succeed(Bitwing.BitwingExecutable, {
+          Layer.mock(WingTools.WingTools)({
             bitwingExecutable: Effect.sync(() =>
               typeof executable === "function" ? executable() : executable,
             ),

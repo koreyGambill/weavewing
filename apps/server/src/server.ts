@@ -705,7 +705,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Throughput.layer.pipe(Layer.provide(ProcessRunner.layer)),
   Bitwing.layer.pipe(
     Layer.provide(ProcessRunner.layer),
-    Layer.provide(Bitwing.pathExecutableLayer),
+    Layer.provide(RuntimeLayer.layerWingToolsProvided),
   ),
   WorkMapService.layer.pipe(Layer.provide(layerXwingEnvironments)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),

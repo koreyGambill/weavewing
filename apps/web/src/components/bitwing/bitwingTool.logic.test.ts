@@ -1,7 +1,12 @@
 import type { BitwingGroup } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupRows, statusBadge, ticketMatches } from "./bitwingTool.logic";
+import {
+  bitwingUnavailableReason,
+  groupRows,
+  statusBadge,
+  ticketMatches,
+} from "./bitwingTool.logic";
 
 const group = (key: string, status: string, parent?: string, title = key): BitwingGroup => ({
   key,
@@ -69,5 +74,24 @@ describe("statusBadge", () => {
     expect(statusBadge("in_flight")).toEqual({ label: "in flight", variant: "info" });
     expect(statusBadge("done").variant).toBe("success");
     expect(statusBadge("triage").variant).toBe("outline");
+  });
+});
+
+describe("bitwingUnavailableReason", () => {
+  const ready = (state: "on" | "off" | "missing") =>
+    ({ kind: "ready", status: { bitwing: { state } } }) as const;
+
+  it("lets the panel read only when Bitwing is on and the connection may read it", () => {
+    expect(bitwingUnavailableReason(ready("on"), true)).toBeNull();
+    expect(bitwingUnavailableReason(ready("on"), false)).toMatch(/cannot read/);
+  });
+
+  it("names why each other state keeps the panel from reading", () => {
+    expect(bitwingUnavailableReason(ready("off"), true)).toMatch(/turned off/);
+    expect(bitwingUnavailableReason(ready("missing"), true)).toMatch(/not installed/);
+    expect(bitwingUnavailableReason({ kind: "unsupported" }, true)).toMatch(/too old/);
+    expect(bitwingUnavailableReason({ kind: "denied" }, true)).toMatch(/cannot read/);
+    expect(bitwingUnavailableReason({ kind: "unreachable" }, true)).toMatch(/Could not check/);
+    expect(bitwingUnavailableReason({ kind: "loading" }, true)).toMatch(/Checking/);
   });
 });

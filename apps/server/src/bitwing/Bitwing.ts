@@ -14,17 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as ProcessRunner from "../processRunner.ts";
-
-/** The bitwing CLI to run, or null while Bitwing is off or missing, when nothing may run. */
-export class BitwingExecutable extends Context.Service<
-  BitwingExecutable,
-  { readonly bitwingExecutable: Effect.Effect<string | null> }
->()("weave/bitwing/Bitwing/BitwingExecutable") {}
-
-/** Resolves `bitwing` from the server's PATH; a missing CLI then reads as off. */
-export const pathExecutableLayer = Layer.succeed(BitwingExecutable, {
-  bitwingExecutable: Effect.succeed("bitwing"),
-});
+import * as WingTools from "../wingTools/WingTools.ts";
 
 const ListedTicket = Schema.Struct({
   id: Schema.String,
@@ -139,9 +129,9 @@ export class Bitwing extends Context.Service<
 
 const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner.ProcessRunner;
-  const executable = yield* BitwingExecutable;
+  const wingTools = yield* WingTools.WingTools;
   const run = Effect.fn("Bitwing.run")(function* (args: ReadonlyArray<string>) {
-    const command = yield* executable.bitwingExecutable;
+    const command = yield* wingTools.bitwingExecutable;
     if (command === null) return yield* new BitwingError({ reason: "off" });
     const result = yield* processes
       .run({
@@ -160,7 +150,7 @@ const make = Effect.gen(function* () {
         }),
       );
     // Bitwing may have been turned off while the CLI ran; its answer must not outlive that.
-    if ((yield* executable.bitwingExecutable) === null) {
+    if ((yield* wingTools.bitwingExecutable) === null) {
       return yield* new BitwingError({ reason: "off" });
     }
     return result;

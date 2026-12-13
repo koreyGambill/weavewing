@@ -4,10 +4,16 @@ import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtim
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { formatEnvironmentQueryError } from "./query";
+import { serverEnvironment } from "./server";
 
 // Each read runs the server's bitwing CLI, so the panel mounts these only while it is shown and
-// nothing polls; Refresh asks again.
-const queryOptions = { staleTimeMs: 30_000, idleTtlMs: 60_000 };
+// nothing polls; Refresh asks again. Turning Bitwing on or off, or detecting it again, re-reads.
+const queryOptions = {
+  staleTimeMs: 30_000,
+  idleTtlMs: 60_000,
+  refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+    serverEnvironment.wingTools(environmentId),
+};
 
 export const bitwingTickets = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "bitwing:tickets",
@@ -60,3 +66,16 @@ export function bitwingThreadTickets(
     ? NO_THREAD_TICKETS
     : threadTicketsFamily(target.environmentId)(target.keys.join(" "));
 }
+
+/**
+ * Whether this connection may use the Bitwing panel on an environment: it may read Bitwing there
+ * and Bitwing is found and turned on. Each machine answers for itself.
+ */
+export const bitwingAvailable = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make(
+    (get) =>
+      environmentId !== null &&
+      get(bitwingTickets.permissionAtom(environmentId)) &&
+      get(serverEnvironment.bitwingOn(environmentId)),
+  ).pipe(Atom.withLabel("bitwing:available")),
+);

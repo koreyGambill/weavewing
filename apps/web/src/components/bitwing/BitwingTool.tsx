@@ -22,6 +22,7 @@ import {
 import { useThreadLinkableMessages } from "../../state/entities";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { sidebarWorkspaceGet } from "../../state/threadWorkspace";
 import { threadTickets } from "../../threadTickets";
@@ -44,7 +45,13 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { MenuCheckboxItem, MenuItem, MenuPopup, Menu } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { groupRows, statusBadge, ticketMatches, type BitwingTab } from "./bitwingTool.logic";
+import {
+  bitwingUnavailableReason,
+  groupRows,
+  statusBadge,
+  ticketMatches,
+  type BitwingTab,
+} from "./bitwingTool.logic";
 
 const isBitwingTicketKey = Schema.is(BitwingTicketKey);
 
@@ -108,13 +115,26 @@ export function BitwingTool({
   width: number;
 }) {
   const environmentId = useGlobalViewEnvironmentId(threadRef);
-  const permitted = useAtomValue(bitwingTickets.permissionAtom(environmentId));
   if (environmentId === null) {
     return <SideToolEmpty>Connect to an environment to see its Bitwing tickets.</SideToolEmpty>;
   }
-  if (!permitted) {
-    return <SideToolEmpty>This connection cannot read Bitwing on this environment.</SideToolEmpty>;
-  }
+  return <BitwingGate environmentId={environmentId} threadRef={threadRef} width={width} />;
+}
+
+/** Reads nothing until this environment has Bitwing on and the connection may read it. */
+function BitwingGate({
+  environmentId,
+  threadRef,
+  width,
+}: {
+  environmentId: EnvironmentId;
+  threadRef: ScopedThreadRef | null;
+  width: number;
+}) {
+  const permitted = useAtomValue(bitwingTickets.permissionAtom(environmentId));
+  const view = useAtomValue(serverEnvironment.wingTools(environmentId));
+  const reason = bitwingUnavailableReason(view, permitted);
+  if (reason !== null) return <SideToolEmpty icon={<TicketIcon />}>{reason}</SideToolEmpty>;
   return <BitwingBrowser environmentId={environmentId} threadRef={threadRef} width={width} />;
 }
 

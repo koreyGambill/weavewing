@@ -1,4 +1,5 @@
 import type { BitwingGroup } from "@weave/contracts";
+import type { WingToolsView } from "@weave/client-runtime/state/server";
 
 export type BitwingTab = "thread" | "groups" | "tickets";
 
@@ -73,4 +74,31 @@ export function ticketMatches(
   search: string,
 ): boolean {
   return matches(search, ticket.key, ticket.title);
+}
+
+/**
+ * Why the panel cannot show this environment's Bitwing, or null when it can. Every state but
+ * Bitwing found and on stops the panel from reading.
+ */
+export function bitwingUnavailableReason(view: WingToolsView, permitted: boolean): string | null {
+  if (!permitted || view.kind === "denied") {
+    return "This connection cannot read Bitwing on this environment.";
+  }
+  switch (view.kind) {
+    case "loading":
+      return "Checking Bitwing on this environment…";
+    case "unsupported":
+      return "This environment's server is too old for the Bitwing panel. Update it to use Bitwing here.";
+    case "unreachable":
+      return "Could not check Bitwing on this environment. Check the connection and try again.";
+    case "ready":
+      switch (view.status.bitwing.state) {
+        case "on":
+          return null;
+        case "off":
+          return "Bitwing is turned off on this environment. Turn it on in Settings, Tools, Wing tools.";
+        case "missing":
+          return "Bitwing is not installed on this environment's computer.";
+      }
+  }
 }
