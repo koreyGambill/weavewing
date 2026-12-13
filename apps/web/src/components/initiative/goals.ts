@@ -120,7 +120,7 @@ export function goalStale(
 }
 
 /** A group's parents, nearest first. Stops at a repeated id, so malformed data cannot loop. */
-export function groupAncestors(groups: readonly Group[], group: Pick<Group, "parentId">) {
+function groupAncestors(groups: readonly Group[], group: Pick<Group, "parentId">) {
   const ancestors: Group[] = [];
   const seen = new Set<string>();
   for (
