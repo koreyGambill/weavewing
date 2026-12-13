@@ -375,6 +375,11 @@ it.effect("previews tracked asks and discussions without recording them", () =>
     const { service } = yield* harness();
     yield* service.recordTrackedMessages(threadId, [trackedMessage("original")], true);
     yield* service.answerAsk({ threadId, id: "A1", text: "Reconnect.", runId: null });
+    yield* service.questionAsk({ threadId, questions: [{ prompt: "Which flag?" }] });
+    yield* service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "Use cache-v2." } },
+    });
     const ask = trackedMessage("new");
     const discussion = {
       ...trackedMessage("discussion"),
@@ -395,6 +400,10 @@ it.effect("previews tracked asks and discussions without recording them", () =>
     const revised = yield* service.previewTrackedMessages(threadId, draft);
     expect(revised.workspaceRevision).toBeGreaterThan(preview.workspaceRevision);
     expect(yield* service.recordTrackedMessages(threadId, draft, true)).toEqual(revised.asks);
+    expect(yield* service.waitingWork(threadId)).toEqual(revised.waitingWork);
+    expect(revised.waitingWork.questions).toMatchObject([
+      { id: "Q1", answer: { notes: "Use cache-v2." } },
+    ]);
     const sent = yield* service.get({ threadId });
     expect(sent.lastAskRef).toBe(2);
     expect(sent.asks?.[0]?.followUps).toHaveLength(1);

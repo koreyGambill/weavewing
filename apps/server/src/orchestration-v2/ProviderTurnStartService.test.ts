@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
+  ThreadWorkspaceError,
   CheckpointScopeId,
   EnvironmentId,
   type TurnOrigin,
@@ -539,6 +540,7 @@ function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
   readonly brief?: ThreadBrief;
+  readonly unreadableWorkspace?: boolean;
   readonly recordDriver?: string;
   /** The owner's notes for the channels, newest first. */
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
@@ -1492,22 +1494,29 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ThreadWorkspace)({
           previewTrackedMessages: () =>
-            Effect.succeed({
-              workspaceRevision: 7,
-              asks: [],
-              waitingWork: {
-                questions: input.waitingWork?.questions ?? [],
-                tasks: input.waitingWork?.tasks ?? [],
-              },
-              brief: input.brief ?? null,
-            }),
-          readBrief: () => Effect.succeed(input.brief ?? null),
+            input.unreadableWorkspace
+              ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "unreadable" }))
+              : Effect.succeed({
+                  workspaceRevision: 7,
+                  asks: [],
+                  waitingWork: {
+                    questions: input.waitingWork?.questions ?? [],
+                    tasks: input.waitingWork?.tasks ?? [],
+                  },
+                  brief: input.brief ?? null,
+                }),
+          readBrief: () =>
+            input.unreadableWorkspace
+              ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "unreadable" }))
+              : Effect.succeed(input.brief ?? null),
           waitingWork: () =>
-            Effect.succeed({
-              questions: input.waitingWork?.questions ?? [],
-              tasks: input.waitingWork?.tasks ?? [],
-              asks: [],
-            }),
+            input.unreadableWorkspace
+              ? Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "unreadable" }))
+              : Effect.succeed({
+                  questions: input.waitingWork?.questions ?? [],
+                  tasks: input.waitingWork?.tasks ?? [],
+                  asks: [],
+                }),
         }),
         Layer.mock(ThreadRecord)({
           preview: () =>
@@ -1685,6 +1694,7 @@ function makeLocalCommandHarness(input: {
         rewindSummaryFor: () => undefined,
         getHandoffs: () => current.contextHandoffs,
         target: sideChatThread,
+        ...(input.sideChatRefresh === undefined ? {} : { refresh: input.sideChatRefresh }),
       });
     }).pipe(Effect.provide(layer)),
     start: Effect.gen(function* () {
@@ -2703,16 +2713,51 @@ effectIt.effect("measures the same brief and record as delivery without starting
       text: "Continue the release.",
       threadRecord: record,
       brief: historicalBriefFixture,
+      sideChatRefresh: JSON.stringify({ role: "assistant", text: "Pinned context." }),
     });
     const preview = yield* harness.measureSwitchPrompt;
     expect(preview.workspaceRevision).toBe(7);
     expect(preview.text).toContain("<weave_thread_brief>");
+    expect(preview.text).toContain("Pinned context.");
     expect(harness.open).not.toHaveBeenCalled();
     expect(harness.events).toEqual([]);
 
     yield* harness.start;
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
       preview.text.replace("\n\n \n\n", "\n\n"),
+    );
+  }),
+);
+
+effectIt.effect("marks missing workspace context and refuses unreadable tracked drafts", () =>
+  Effect.gen(function* () {
+    const record = "A confirmed release record.";
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      threadRecord: record,
+      unreadableWorkspace: true,
+    });
+    const preview = yield* harness.measureSwitchPrompt;
+    expect(preview.workspaceRevision).toBeNull();
+    expect(preview.text).toContain(record);
+
+    const current = harness.projection();
+    harness.setProjection({
+      ...current,
+      messages: current.messages.map((message) => ({
+        ...message,
+        context: { version: 1, records: [], trackedAsk: { question: "Is it ready?" } },
+      })),
+    });
+    const refusal = yield* harness.measureSwitchPrompt.pipe(Effect.flip);
+    expect(refusal._tag).toBe("ProviderTurnStartError");
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(harness.events).toEqual([]);
+
+    harness.setProjection(current);
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      preview.text.replace(/^ \n\n/, ""),
     );
   }),
 );

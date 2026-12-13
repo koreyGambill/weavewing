@@ -211,6 +211,9 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+const tracksPrompt = (message: OrchestrationV2ConversationMessage) =>
+  message.context?.trackedAsk !== undefined || (message.context?.discussAnswers?.length ?? 0) > 0;
+
 interface SwitchPromptInput {
   readonly projection: Effect.Success<
     ReturnType<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>
@@ -238,7 +241,7 @@ export interface ProviderTurnStartServiceV2Shape {
       readonly retryingHandoff?: boolean;
     },
   ) => Effect.Effect<
-    { readonly text: string; readonly workspaceRevision: number },
+    { readonly text: string; readonly workspaceRevision: number | null },
     ProviderTurnStartError
   >;
   readonly start: (input: {
@@ -2872,8 +2875,9 @@ export const layer: Layer.Layer<
 
     const preparePrompt = Effect.fn("ProviderTurnStartService.preparePrompt")(function* (
       input: SwitchPromptInput,
-      workspacePreview?: Effect.Success<
-        ReturnType<ThreadWorkspace["Service"]["previewTrackedMessages"]>
+      workspacePreview?: Omit<
+        Effect.Success<ReturnType<ThreadWorkspace["Service"]["previewTrackedMessages"]>>,
+        "workspaceRevision"
       >,
     ) {
       const {
@@ -2899,9 +2903,7 @@ export const layer: Layer.Layer<
       };
       const tracked =
         workspacePreview?.asks ??
-        (inputMessages.some(
-          (input) => input.context?.trackedAsk || input.context?.discussAnswers?.length,
-        )
+        (inputMessages.some(tracksPrompt)
           ? yield* workspaces
               .recordTrackedMessages(projection.thread.id, inputMessages, true)
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })))
@@ -3238,13 +3240,24 @@ export const layer: Layer.Layer<
     return ProviderTurnStartServiceV2.of({
       measureSwitchPrompt: Effect.fn("ProviderTurnStartService.measureSwitchPrompt")(
         function* (input) {
-          const workspace = yield* workspaces
+          const snapshot = yield* workspaces
             .previewTrackedMessages(input.projection.thread.id, input.inputMessages)
-            .pipe(
-              Effect.mapError(
-                (cause) => new ProviderTurnStartError({ runId: input.run.id, cause }),
-              ),
-            );
+            .pipe(Effect.result);
+          if (snapshot._tag === "Failure" && input.inputMessages.some(tracksPrompt)) {
+            return yield* new ProviderTurnStartError({
+              runId: input.run.id,
+              cause: snapshot.failure,
+            });
+          }
+          const workspace =
+            snapshot._tag === "Success"
+              ? snapshot.success
+              : {
+                  workspaceRevision: null,
+                  asks: [],
+                  waitingWork: { questions: [], tasks: [] },
+                  brief: null,
+                };
           const prompt = yield* preparePrompt(input, workspace);
           return {
             workspaceRevision: workspace.workspaceRevision,
