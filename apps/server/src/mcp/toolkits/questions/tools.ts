@@ -109,7 +109,7 @@ export const QuestionToolkit = Toolkit.make(
   Tool.make("question_update", {
     ...common,
     description:
-      "Change one of your questions: `answered` with the answer as you understood it, `withdrawn` when it no longer matters, or `open` to reopen. Or, without `state`, set `targetGroupId` to tag a waiting question with the initiative or goal it falls under, or null to clear it.",
+      "Change one of your questions: `answered` with the answer as you understood it, `withdrawn` when it no longer matters, or `open` to reopen. Or, without `state`, set or clear (null) a waiting question's `targetGroupId`.",
     parameters: Schema.Struct({
       id: ThreadQuestionStateUpdate.fields.id,
       state: Schema.optional(Schema.Literals(["open", "answered", "withdrawn"])),

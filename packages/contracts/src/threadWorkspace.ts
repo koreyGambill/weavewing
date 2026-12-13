@@ -417,7 +417,7 @@ export const ThreadArtifactSubmitInput = Schema.Struct({
 export type ThreadArtifactSubmitInput = typeof ThreadArtifactSubmitInput.Type;
 
 const QUESTION_TARGET_DESCRIPTION =
-  "The id of an open initiative or goal in this environment that this question falls under, only when you know it does. A replacement keeps the old one unless you pass null.";
+  "Id of the open initiative or goal this falls under, only when known. A replacement keeps it; null clears.";
 export const ThreadQuestionAskInput = Schema.Struct({
   threadId: ThreadId,
   questions: Schema.Array(
