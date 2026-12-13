@@ -19,6 +19,8 @@ const proposalSchema = Schema.fromJsonString(
   Schema.Struct({
     route: Schema.Literals(["native", "inline"]),
     carriedItemIds: Schema.Array(TurnItemId),
+    /** Digest of the exact payload the user approved, bound to the plan, thread and target. */
+    payloadDigest: Schema.String,
     carry: OrchestrationV2HandoffCarry,
     historyBudgetTokens: NonNegativeInt,
     inlineLimitApplied: Schema.Boolean,

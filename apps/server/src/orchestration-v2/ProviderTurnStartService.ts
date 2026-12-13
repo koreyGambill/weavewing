@@ -91,6 +91,7 @@ import {
   type ContextHandoffProposal,
   deliverContextHandoffs,
   fingerprintHandoffPayload,
+  fingerprintHandoffSources,
   previewContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
@@ -292,6 +293,8 @@ export interface ProviderSwitchPlan {
   readonly deferred: boolean;
   /** Empty only when delivery would compute the same payload from the same stored state. */
   readonly provisional: ReadonlyArray<SwitchPlanProvisional>;
+  /** Digest of every source item the pending handoffs cover, in order, as they read now. */
+  readonly sourceDigest: string;
   /** The route delivery tries first, then the inline route it falls back to after a refusal. */
   readonly routes: ReadonlyArray<ProviderSwitchRoutePlan>;
 }
@@ -3698,11 +3701,21 @@ export const layer: Layer.Layer<
           return [{ route, outcome: "ready" as const, proposal, payloadDigest }];
         }),
       ).pipe(Effect.mapError(failPlan));
+      const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
+        handoff.history?.messages === undefined
+          ? planning.readSources(handoff.history?.sources ?? [])
+          : Effect.succeed(handoff.history.messages),
+      ).pipe(Effect.mapError(failPlan));
+      const sourceDigest = yield* fingerprintHandoffSources(sources.flat()).pipe(
+        Effect.provide(Digest.layerWebCrypto),
+        Effect.mapError(failPlan),
+      );
       return {
         runId,
         workspaceRevision: measured.workspaceRevision,
         deferred: measured.deferred,
         provisional,
+        sourceDigest,
         routes: plans.flat(),
       } satisfies ProviderSwitchPlan;
     });

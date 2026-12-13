@@ -503,6 +503,14 @@ export interface OrchestratorV2DispatchResult {
   readonly replayed?: true;
 }
 
+export interface ApprovedProviderSwitch {
+  readonly planId: string;
+  readonly verify: (planned: {
+    readonly runId: RunId;
+    readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+  }) => Effect.Effect<void, OrchestratorDispatchError>;
+}
+
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
@@ -528,6 +536,14 @@ export interface OrchestratorV2Shape {
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
+  ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /**
+   * Sends a provider switch the user approved. `verify` runs under the thread lock with the
+   * planned run before anything is written, and the commit consumes the switch's reservation.
+   */
+  readonly dispatchApprovedProviderSwitch: (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    approved: ApprovedProviderSwitch,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   /**
    * Plans an immediate provider-switch send under the thread lock without committing anything.
@@ -18848,6 +18864,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     replans = 0,
+    approvedSwitch?: ApprovedProviderSwitch,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -19004,6 +19021,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+    if (approvedSwitch !== undefined) {
+      const run = plan.events.find((event) => event.type === "run.created");
+      if (run?.type !== "run.created" || run.payload.status === "queued") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The approved switch no longer starts a run.",
+        });
+      }
+      // Under this thread's lock and before any write, so nothing commits on a stale approval.
+      yield* approvedSwitch.verify({ runId: run.payload.id, events: plan.events });
+    }
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
@@ -19100,6 +19129,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           : {}),
         acceptedAt,
+        ...(approvedSwitch === undefined
+          ? {}
+          : { pendingProviderSwitchPlanId: approvedSwitch.planId }),
         events:
           cancelledTask === undefined
             ? plan.events
@@ -19142,7 +19174,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     if (committed === null) {
-      return yield* dispatchWithReceiptEffect(command, sideChatIds, cancelledTask, replans + 1);
+      return yield* dispatchWithReceiptEffect(
+        command,
+        sideChatIds,
+        cancelledTask,
+        replans + 1,
+        approvedSwitch,
+      );
     }
 
     if (committed.receipt.status === "rejected") {
@@ -19840,6 +19878,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    dispatchApprovedProviderSwitch: Effect.fn("OrchestratorV2.dispatchApprovedProviderSwitch")(
+      function* (command, approved) {
+        return yield* threadDispatch.withLock(
+          command.threadId,
+          Effect.gen(function* () {
+            const { runs } = yield* projectionStore
+              .getThreadRecords(command.threadId, ["runs"])
+              .pipe(mapDispatchError(command));
+            // Dispatch would first start this queued run, a write the approval never covered.
+            if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "A queued run starts before the approved switch.",
+              });
+            }
+            return yield* dispatchWithReceiptEffect(command, [], undefined, 0, approved);
+          }),
+        );
+      },
+    ),
     planProviderSwitch: Effect.fn("OrchestratorV2.planProviderSwitch")(function* (command) {
       if (
         command.dispatchMode.type !== "start_immediately" ||

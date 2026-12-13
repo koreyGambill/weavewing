@@ -60,6 +60,7 @@ const draft = {
 const nativeProposal = {
   route: "native",
   carriedItemIds: [TurnItemId.make("item:request"), TurnItemId.make("item:tool-output")],
+  payloadDigest: "digest:native",
   carry: { mode: "whole", coveredItems: 2 },
   historyBudgetTokens: 150_000,
   inlineLimitApplied: false,

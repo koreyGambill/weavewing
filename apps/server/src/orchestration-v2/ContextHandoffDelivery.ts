@@ -1,12 +1,12 @@
 import {
   ModelSelection,
+  OrchestrationV2HistoricalMessage,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextHandoffSource,
   type OrchestrationV2HandoffCarry,
-  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
 } from "@weave/contracts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
@@ -60,6 +60,21 @@ export const fingerprintHandoffPayload = Effect.fn("orchestrationV2.fingerprintH
     payload: ContextHandoffRenderedPayload,
   ) {
     const encoded = yield* encodeHandoffPayload([binding, itemIds, payload]).pipe(
+      Effect.mapError(() => new ContextHandoffFingerprintError()),
+    );
+    const digest = yield* Digest.Digest;
+    return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(encoded));
+  },
+);
+
+const encodeHandoffSources = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(OrchestrationV2HistoricalMessage)),
+);
+
+/** Digest of the ordered source items a switch covers, as they read now. */
+export const fingerprintHandoffSources = Effect.fn("orchestrationV2.fingerprintHandoffSources")(
+  function* (messages: ReadonlyArray<OrchestrationV2HistoricalMessage>) {
+    const encoded = yield* encodeHandoffSources(messages).pipe(
       Effect.mapError(() => new ContextHandoffFingerprintError()),
     );
     const digest = yield* Digest.Digest;

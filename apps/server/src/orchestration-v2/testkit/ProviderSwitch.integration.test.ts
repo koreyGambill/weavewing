@@ -40,6 +40,7 @@ import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2Pendin
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -85,6 +86,9 @@ import * as ProjectionReplay from "./ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderTurnStart from "../ProviderTurnStartService.ts";
+import * as ProviderSwitchConsent from "../ProviderSwitchConsent.ts";
+import { readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
+import * as ServerConfig from "../../config.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
@@ -1095,6 +1099,8 @@ describe("context carry on a provider switch", () => {
     readonly planLastSwitch?: boolean;
     /** The first switch's text, such as a goal command that defers history. */
     readonly firstSwitchText?: string;
+    /** Send the first switch through consent; `drift` lowers the window after approval. */
+    readonly consent?: "approve" | "drift";
     /** Codex's first injection fails without saying whether it landed. */
     readonly failFirstInjection?: boolean;
   }) {
@@ -1254,6 +1260,17 @@ describe("context carry on a provider switch", () => {
         };
       });
       let planned: Effect.Success<ReturnType<typeof planSwitch>> | undefined;
+      const eventSink = yield* EventSink.EventSinkV2;
+      let consent:
+        | {
+            readonly proposed: Effect.Success<
+              ReturnType<typeof ProviderSwitchConsent.proposeProviderSwitch>
+            >;
+            readonly approval: Exit.Exit<unknown, unknown>;
+            readonly wroteEvents: boolean;
+            readonly pending: Effect.Success<ReturnType<typeof readPendingProviderSwitch>>;
+          }
+        | undefined;
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("context-carry-create"),
@@ -1298,7 +1315,51 @@ describe("context carry on a provider switch", () => {
         if (input.planFirstSwitch === true) {
           planned = yield* planSwitch(sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch));
         }
-        yield* dispatch(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        if (input.consent === undefined) {
+          yield* dispatch(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        } else {
+          const command = sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+          const draft = {
+            text: command.text,
+            attachments: [],
+            target: CODEX_MODEL_SELECTION,
+            carry: firstSwitch ?? { mode: "whole" as const },
+          };
+          const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+            `context-carry-${input.name}-consent`,
+          ).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+          const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
+            command,
+            draft,
+            planId: "consent-a",
+          });
+          if (input.consent === "drift") {
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("context-carry-consent-drift"),
+              threadId: carryThreadId,
+              compactionOverride: {
+                instanceId: CODEX_MODEL_SELECTION.instanceId,
+                value: { driver: "codex", limit: 20_000, scope: "total" },
+              },
+            });
+          }
+          const sequenceBefore = yield* eventSink.latestSequence();
+          const approval = yield* Effect.exit(
+            ProviderSwitchConsent.dispatchApprovedProviderSwitch({
+              command,
+              draft,
+              planId: "consent-a",
+              revisedPlanId: "consent-b",
+            }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig)),
+          );
+          consent = {
+            proposed,
+            approval,
+            wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
+            pending: yield* readPendingProviderSwitch(carryThreadId),
+          };
+        }
       }
       if (input.interruptWhileSummarizing !== undefined) {
         yield* Deferred.await(input.interruptWhileSummarizing.started);
@@ -1328,6 +1389,7 @@ describe("context carry on a provider switch", () => {
       return {
         cwd,
         planned,
+        consent,
         injected: yield* Ref.get(injectedHistory),
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
@@ -1594,6 +1656,53 @@ describe("context carry on a provider switch", () => {
           [...deliveredItemIds(record)].sort(),
         );
       }
+    }),
+  );
+
+  it.live(
+    "sends an approved switch with exactly the approved payload and consumes its reservation",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "consent-approved",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          consent: "approve",
+        });
+        const consent = result.consent!;
+        assert.equal(consent.proposed.type, "awaiting_consent");
+        assert.isTrue(Exit.isSuccess(consent.approval));
+        assert.isNull(consent.pending);
+        const plan =
+          consent.proposed.type === "awaiting_consent" ? consent.proposed.plan : undefined;
+        const [first] = plan?.routes ?? [];
+        assert.equal(first?.outcome, "ready");
+        const { record } = handoffOf(result.projection);
+        const sent = result.codexTurns[0]!.text;
+        const deliveredDigest = yield* fingerprintHandoffPayload(
+          { planId: "consent-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
+          deliveredItemIds(record),
+          { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) },
+        ).pipe(Effect.provide(Digest.layerWebCrypto));
+        assert.equal(first?.outcome === "ready" ? first.payloadDigest : undefined, deliveredDigest);
+      }),
+  );
+
+  it.live("saves a revised plan instead of sending when the approved coverage drifted", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-drift",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent: "drift",
+      });
+      const consent = result.consent!;
+      assert.equal(consent.proposed.type, "awaiting_consent");
+      assert.isTrue(Exit.isFailure(consent.approval));
+      assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
+      assert.isFalse(consent.wroteEvents);
+      assert.deepInclude(consent.pending, { planId: "consent-b", status: "awaiting_consent" });
+      assert.lengthOf(result.codexTurns, 0);
     }),
   );
 
