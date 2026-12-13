@@ -1,4 +1,6 @@
 import {
+  ModelSelection,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2ContextHandoff,
@@ -15,6 +17,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
+  historyResponseItems,
   inlineHistoryBudget,
   isToolOutputKind,
   renderHistory,
@@ -26,16 +29,29 @@ import {
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
 
-const encodeInlineHandoff = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Tuple([Schema.Array(TurnItemId), Schema.String])),
+const HandoffApprovalBinding = Schema.Struct({
+  planId: Schema.String,
+  threadId: ThreadId,
+  target: ModelSelection,
+});
+
+export type ContextHandoffRenderedPayload =
+  | { readonly route: "inline"; readonly context: string }
+  | { readonly route: "native"; readonly items: ReturnType<typeof historyResponseItems> };
+
+const encodeHandoffPayload = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Tuple([HandoffApprovalBinding, Schema.Array(TurnItemId), Schema.Json]),
+  ),
 );
 
-export const fingerprintInlineHandoff = Effect.fn("orchestrationV2.fingerprintInlineHandoff")(
+export const fingerprintHandoffPayload = Effect.fn("orchestrationV2.fingerprintHandoffPayload")(
   function* (
+    binding: typeof HandoffApprovalBinding.Type,
     itemIds: ReadonlyArray<OrchestrationV2HistoricalMessage["itemId"]>,
-    renderedContext: string,
+    payload: ContextHandoffRenderedPayload,
   ) {
-    const encoded = yield* encodeInlineHandoff([itemIds, renderedContext]);
+    const encoded = yield* encodeHandoffPayload([binding, itemIds, payload]);
     const digest = yield* Digest.Digest;
     return Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(encoded)));
   },
@@ -433,10 +449,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         readonly persist: (
           handoff: OrchestrationV2ContextHandoff,
         ) => Effect.Effect<void, PersistError>;
-        /** Authorizes the selection and any rendered inline history before the route writes. */
+        /** Authorizes the exact rendered selection before a route writes. */
         readonly authorize?: (
           proposal: ContextHandoffProposal,
-          renderedInlineContext: string | undefined,
+          payload: ContextHandoffRenderedPayload,
         ) => Effect.Effect<void, AuthorizationError>;
         readonly reportCarry?: (
           handoff: OrchestrationV2ContextHandoff,
@@ -525,17 +541,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     ) {
       return yield* new ContextHandoffDeliveryUncertainError();
     }
-    const authorize = (
-      selected: Selected,
-      route: ContextHandoffRoute,
-      renderedInlineContext?: string,
-    ) => input.authorize?.(plan.proposal(selected, route), renderedInlineContext) ?? Effect.void;
     if (inject !== undefined) {
       const selected = plan.select("native");
       if (selected === undefined) return yield* fail;
-      yield* authorize(selected, "native");
+      const history = { messages: selected.messages, context: selected.context };
+      if (input.authorize !== undefined) {
+        yield* input.authorize(plan.proposal(selected, "native"), {
+          route: "native",
+          items: historyResponseItems(history.messages, history.context),
+        });
+      }
       yield* persist("pending", selected);
-      if (yield* inject({ messages: selected.messages, context: selected.context })) {
+      if (yield* inject(history)) {
         yield* persist("injected", selected);
         yield* reportDelivered(selected);
         return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
@@ -549,7 +566,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected = plan.select("inline");
     if (selected === undefined) return yield* fail;
     const context = renderHistory(selected.messages, selected.context);
-    yield* authorize(selected, "inline", context);
+    yield* (
+      input.authorize?.(plan.proposal(selected, "inline"), { route: "inline", context }) ??
+        Effect.void
+    );
     yield* persist("pending", selected);
     return {
       context,

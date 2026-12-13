@@ -42,7 +42,8 @@ import {
   deliverContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds,
-  fingerprintInlineHandoff,
+  fingerprintHandoffPayload,
+  type ContextHandoffRenderedPayload,
   previewContextHandoffs,
   type ContextHandoffProposal,
 } from "./ContextHandoffDelivery.ts";
@@ -872,64 +873,94 @@ describe("handoff delivery", () => {
     }),
   );
 
-  it.effect("binds inline approval to the ordered IDs and exact rendered history", () =>
-    Effect.gen(function* () {
-      let approvedDigest: string | undefined;
-      let writes = 0;
-      const deliver = (record: OrchestrationV2ContextHandoff) =>
-        deliverContextHandoffs({
-          handoffs: [record],
-          providerThread,
-          budget: 16_000,
-          alreadyDeliveredItemIds: new Set<string>(),
-          readSources,
-          authorize: (proposal, renderedInlineContext) =>
-            Effect.gen(function* () {
-              assert.isDefined(renderedInlineContext);
-              const fingerprint = yield* fingerprintInlineHandoff(
-                proposal.carriedItemIds,
-                renderedInlineContext!,
-              );
-              if (approvedDigest === undefined) approvedDigest = fingerprint;
-              else if (approvedDigest !== fingerprint) return yield* Effect.fail("changed history");
-            }).pipe(Effect.provide(NodeCrypto.layer)),
-          persist: () =>
-            Effect.sync(() => {
-              writes++;
-            }),
-        });
-      const initial = yield* deliver(handoff);
-      assert.isDefined(approvedDigest);
-      assert.equal(
-        yield* fingerprintInlineHandoff(
-          messages.map(({ itemId }) => itemId),
-          initial.context,
-        ),
-        approvedDigest,
-      );
-      assert.notEqual(
-        yield* fingerprintInlineHandoff(
-          messages.toReversed().map(({ itemId }) => itemId),
-          initial.context,
-        ),
-        approvedDigest,
-      );
-      assert.equal(writes, 1);
-
-      const edited = { ...messages[0]!, text: "Replaced text under the same item id." };
-      const history = handoff.history!;
-      const records = [
-        { ...handoff, history: { ...history, messages: [edited, messages[1]!] } },
-        { ...handoff, history: { ...history, coverage: "Revised handoff envelope." } },
-      ];
-      for (const record of records) {
-        assert.deepEqual(
-          yield* deliver(record).pipe(Effect.result),
-          Result.fail("changed history"),
+  it.effect.each(["inline", "native"] as const)(
+    "binds %s approval to the ordered IDs and exact rendered history",
+    (route) =>
+      Effect.gen(function* () {
+        let approvedDigest: string | undefined;
+        const binding = {
+          planId: "approved-plan",
+          threadId,
+          target: { instanceId: providerThread.providerInstanceId, model: "target-model" },
+        };
+        let writes = 0;
+        let injections = 0;
+        let injectedPayload: ContextHandoffRenderedPayload | undefined;
+        const deliver = (record: OrchestrationV2ContextHandoff, approval = binding) =>
+          deliverContextHandoffs({
+            handoffs: [record],
+            providerThread,
+            budget: 16_000,
+            alreadyDeliveredItemIds: new Set<string>(),
+            readSources,
+            ...(route === "native"
+              ? {
+                  inject: ({ messages, context }) =>
+                    Effect.sync(() => {
+                      injectedPayload = {
+                        route: "native",
+                        items: historyResponseItems(messages, context),
+                      };
+                      injections++;
+                      return true;
+                    }),
+                }
+              : {}),
+            authorize: (proposal, payload) =>
+              Effect.gen(function* () {
+                const fingerprint = yield* fingerprintHandoffPayload(
+                  approval,
+                  proposal.carriedItemIds,
+                  payload,
+                );
+                if (approvedDigest === undefined) approvedDigest = fingerprint;
+                else if (approvedDigest !== fingerprint)
+                  return yield* Effect.fail("changed history");
+              }).pipe(Effect.provide(NodeCrypto.layer)),
+            persist: () =>
+              Effect.sync(() => {
+                writes++;
+              }),
+          });
+        const initial = yield* deliver(handoff);
+        const payload =
+          route === "native"
+            ? injectedPayload
+            : ({ route: "inline", context: initial.context } as const);
+        assert.isDefined(payload);
+        const itemIds = messages.map(({ itemId }) => itemId);
+        assert.equal(yield* fingerprintHandoffPayload(binding, itemIds, payload!), approvedDigest);
+        assert.notEqual(
+          yield* fingerprintHandoffPayload(binding, itemIds.toReversed(), payload!),
+          approvedDigest,
         );
-      }
-      assert.equal(writes, 1);
-    }).pipe(Effect.provide(NodeCrypto.layer)),
+        assert.equal(writes, route === "native" ? 2 : 1);
+
+        const edited = { ...messages[0]!, text: "Replaced text under the same item id." };
+        const history = handoff.history!;
+        const records = [
+          { ...handoff, history: { ...history, messages: [edited, messages[1]!] } },
+          { ...handoff, history: { ...history, coverage: "Revised handoff envelope." } },
+        ];
+        for (const record of records) {
+          assert.deepEqual(
+            yield* deliver(record).pipe(Effect.result),
+            Result.fail("changed history"),
+          );
+        }
+        for (const changedBinding of [
+          { ...binding, planId: "other-plan" },
+          { ...binding, threadId: ThreadId.make("other-thread") },
+          { ...binding, target: { ...binding.target, model: "other-model" } },
+        ]) {
+          assert.deepEqual(
+            yield* deliver(handoff, changedBinding).pipe(Effect.result),
+            Result.fail("changed history"),
+          );
+        }
+        assert.equal(writes, route === "native" ? 2 : 1);
+        assert.equal(injections, route === "native" ? 1 : 0);
+      }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
   it.effect("previews the smaller selection on explicit native fallback", () =>
