@@ -554,6 +554,14 @@ import {
   CalendarSubscriptionUpsertInput,
 } from "./calendar.ts";
 import {
+  BitwingError,
+  BitwingGroupList,
+  BitwingTicketDetail,
+  BitwingTicketInput,
+  BitwingTicketList,
+  BitwingTicketListInput,
+} from "./bitwing.ts";
+import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
   ProjectCloneListEvent,
@@ -844,6 +852,9 @@ export const WS_METHODS = {
   calendarDelete: "calendar.delete",
   calendarRefresh: "calendar.refresh",
   calendarAgenda: "calendar.agenda",
+  bitwingTickets: "bitwing.tickets",
+  bitwingTicket: "bitwing.ticket",
+  bitwingGroups: "bitwing.groups",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   notificationsSubscribe: "notifications.subscribe",
   notificationsUpdate: "notifications.update",
@@ -2871,6 +2882,22 @@ const WsCalendarAgendaRpc = Rpc.make(WS_METHODS.calendarAgenda, {
   error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
 
+const WsBitwingTicketsRpc = Rpc.make(WS_METHODS.bitwingTickets, {
+  payload: BitwingTicketListInput,
+  success: BitwingTicketList,
+  error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
+});
+const WsBitwingTicketRpc = Rpc.make(WS_METHODS.bitwingTicket, {
+  payload: BitwingTicketInput,
+  success: BitwingTicketDetail,
+  error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
+});
+const WsBitwingGroupsRpc = Rpc.make(WS_METHODS.bitwingGroups, {
+  payload: Schema.Struct({}),
+  success: BitwingGroupList,
+  error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3056,6 +3083,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsCalendarDeleteRpc,
   WsCalendarRefreshRpc,
   WsCalendarAgendaRpc,
+  WsBitwingTicketsRpc,
+  WsBitwingTicketRpc,
+  WsBitwingGroupsRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

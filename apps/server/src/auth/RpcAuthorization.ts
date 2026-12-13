@@ -153,6 +153,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.calendarSubscribe]: AuthOrchestrationReadScope,
   // Reading may fetch a stale feed; the links themselves never leave the server.
   [WS_METHODS.calendarAgenda]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingTickets]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingTicket]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingGroups]: AuthOrchestrationReadScope,
   [WS_METHODS.notificationsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.messageFollowUpsList]: AuthOrchestrationReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,

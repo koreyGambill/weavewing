@@ -90,6 +90,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.throughputSummary]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverListConnectionAttempts]: AuthDiagnosticsReadScope,
   [WS_METHODS.workMapSnapshot]: AuthOrchestrationReadScope,
+  // Reads run the server's bitwing CLI against its ledger.
+  [WS_METHODS.bitwingTickets]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingTicket]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingGroups]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,
