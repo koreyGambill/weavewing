@@ -310,7 +310,11 @@ const McpToolUseExpect = Schema.Struct({
   /** At most `max` calls match each entry's tool and args, so other calls of the tool are free. */
   maxMatching: Schema.optional(
     Schema.Array(
-      Schema.Struct({ tool: Schema.String, args: Schema.optional(Schema.Unknown), max: Schema.Number }),
+      Schema.Struct({
+        tool: Schema.String,
+        args: McpToolUseCall.fields.args,
+        max: Schema.Number,
+      }),
     ),
   ),
   /**

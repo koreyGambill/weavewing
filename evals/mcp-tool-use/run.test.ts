@@ -336,9 +336,7 @@ it("bounds only the calls that match a maxMatching entry's args", () => {
     stopReason: "end_turn",
   });
   const expect = {
-    maxMatching: [
-      { tool: "weave_thread_group_update", args: { action: "create_goal" }, max: 2 },
-    ],
+    maxMatching: [{ tool: "weave_thread_group_update", args: { action: "create_goal" }, max: 2 }],
   };
   const goal = { action: "create_goal" };
   const active = { action: "set_status", status: "active" };
