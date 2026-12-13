@@ -947,13 +947,9 @@ function BitwingSettingsRow({
   const [confirmingOff, setConfirmingOff] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const switchRef = useRef<HTMLElement>(null);
-  const [seenChecked, setSeenChecked] = useState(row.checked);
-  // A change from another window can turn Bitwing off while this one is still asking.
-  if (seenChecked !== row.checked) {
-    setSeenChecked(row.checked);
-    if (!row.checked) setConfirmingOff(false);
-  }
-  const confirming = confirmingOff && row.checked;
+  const canConfirmOff = row.checked && row.switchable;
+  if (confirmingOff && !canConfirmOff) setConfirmingOff(false);
+  const confirming = confirmingOff && canConfirmOff;
   const cancel = () => {
     setConfirmingOff(false);
     switchRef.current?.focus();

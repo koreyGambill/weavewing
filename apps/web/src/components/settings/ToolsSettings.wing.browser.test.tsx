@@ -10,6 +10,7 @@ import "~/index.css";
 // Two machines: laptop may change settings, desk may only read them.
 const state = vi.hoisted(() => ({
   recheck: vi.fn(),
+  writers: new Set(["env-a"]),
   views: {} as Record<string, Atom.Writable<WingToolsView>>,
   allowed: null as unknown as Atom.Atom<boolean>,
 }));
@@ -41,7 +42,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentsWithScope: (() => new Set(["env-a"])) as never,
+  useEnvironmentsWithScope: (() => new Set(state.writers)) as never,
   useEnvironmentScope: () => false,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -137,4 +138,24 @@ it("forgets an open confirmation once Bitwing turns off elsewhere, even after it
   await turn("on");
   await expect.element(toggle).toBeChecked();
   await expect.element(screen.getByRole("group", { name: confirmation })).not.toBeInTheDocument();
+});
+
+it("cancels an open confirmation when the machine loses write access", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  const toggle = screen.getByRole("switch", { name: "Bitwing on laptop" });
+  const confirm = screen.getByRole("group", { name: confirmation });
+  await userEvent.click(toggle);
+  await expect.element(confirm).toBeVisible();
+  state.writers.delete("env-a");
+  try {
+    await screen.rerender(tools(registry));
+    await expect.element(toggle).toBeDisabled();
+    await expect.element(confirm).not.toBeInTheDocument();
+  } finally {
+    state.writers.add("env-a");
+  }
+  await screen.rerender(tools(registry));
+  await expect.element(toggle).toBeEnabled();
+  await expect.element(confirm).not.toBeInTheDocument();
 });
