@@ -27,19 +27,30 @@ import {
 
 type ConfirmablePlan = Exclude<SquareChangePlan, { readonly kind: "blocked" }>;
 
+/** A part of the page that offers changes to a line; a line can show in several at once. */
+export type ChangePlace = "map" | "trusted" | "grid" | "detail";
+
 export interface SquareChangeState {
+  /** Where this view's requests come from and its confirm strips show; see `changeAt`. */
+  readonly place: ChangePlace;
+  /** Where each line's latest change was asked for, so its confirm and outcome show only there. */
+  readonly placeOf: ReadonlyMap<string, ChangePlace>;
   /** A change waiting for its confirm click, with the sentence that says what it does. */
   readonly pending: { readonly key: string; readonly plan: ConfirmablePlan } | null;
   readonly busyKey: string | null;
   readonly errors: ReadonlyMap<string, string>;
-  readonly request: (square: ReachSquare, target: SquareTarget) => void;
+  readonly request: (square: ReachSquare, target: SquareTarget, place?: ChangePlace) => void;
   readonly confirm: () => void;
   readonly cancel: () => void;
   /** Lines whose link may have changed on the target while saving it here failed. */
   readonly uncertain: ReadonlySet<string>;
   readonly linkAgain: (key: string) => void;
   /** Applies at once and settles to the failure, or null. */
-  readonly applyNow: (square: ReachSquare, target: SquareTarget) => Promise<string | null>;
+  readonly applyNow: (
+    square: ReachSquare,
+    target: SquareTarget,
+    place?: ChangePlace,
+  ) => Promise<string | null>;
 }
 
 const failureText = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
@@ -63,6 +74,11 @@ export function useSquareChange(): SquareChangeState {
   const [pending, setPending] = useState<SquareChangeState["pending"]>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  const [placeOf, setPlaceOf] = useState<ReadonlyMap<string, ChangePlace>>(new Map());
+  const setPlace = (key: string, place: ChangePlace) =>
+    setPlaceOf((current) =>
+      current.get(key) === place ? current : new Map(current).set(key, place),
+    );
   const [uncertain, setUncertain] = useState<
     ReadonlyMap<
       string,
@@ -192,10 +208,11 @@ export function useSquareChange(): SquareChangeState {
 
   // The square stays in hand until its confirm click, so the confirm acts on what was shown.
   const [pendingSquare, setPendingSquare] = useState<ReachSquare | null>(null);
-  const request = (square: ReachSquare, target: SquareTarget) => {
+  const request = (square: ReachSquare, target: SquareTarget, place: ChangePlace = "map") => {
     if (inFlight.current) return;
     const plan = planSquareChange(square, target);
     const key = keyOf(square);
+    setPlace(key, place);
     if (plan.kind === "blocked") {
       setError(key, plan.reason);
       return;
@@ -222,7 +239,12 @@ export function useSquareChange(): SquareChangeState {
   };
 
   // For a caller that already showed what will happen, such as the Connect wizard's summary.
-  const applyNow = async (square: ReachSquare, target: SquareTarget) => {
+  const applyNow = async (
+    square: ReachSquare,
+    target: SquareTarget,
+    place: ChangePlace = "map",
+  ) => {
+    setPlace(keyOf(square), place);
     const plan = planSquareChange(square, target);
     if (plan.kind !== "blocked") return run(square, plan);
     setError(keyOf(square), plan.reason);
@@ -242,6 +264,8 @@ export function useSquareChange(): SquareChangeState {
   };
 
   return {
+    place: "map",
+    placeOf,
     pending,
     busyKey,
     errors,
@@ -251,5 +275,15 @@ export function useSquareChange(): SquareChangeState {
     cancel,
     applyNow,
     linkAgain,
+  };
+}
+
+/** The page's change state as one part of it sees it: its requests are recorded as from there. */
+export function changeAt(change: SquareChangeState, place: ChangePlace): SquareChangeState {
+  return {
+    ...change,
+    place,
+    request: (square, target) => change.request(square, target, place),
+    applyNow: (square, target) => change.applyNow(square, target, place),
   };
 }

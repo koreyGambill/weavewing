@@ -18,7 +18,7 @@ import {
   renewalOf,
 } from "./LevelControls";
 import { type ReachModel, type ReachParty, type ReachSquare, squareKey } from "./reachModel.logic";
-import type { SquareChangeState } from "./useSquareChange";
+import { changeAt, type SquareChangeState } from "./useSquareChange";
 
 type Focus =
   | { readonly kind: "square"; readonly from: string; readonly to: string }
@@ -93,11 +93,12 @@ const KEY_STEPS: Record<string, readonly [number, number]> = {
  */
 export function ReachGrid({
   model,
-  change,
+  change: pageChange,
 }: {
   readonly model: ReachModel;
   readonly change: SquareChangeState;
 }) {
+  const change = changeAt(pageChange, "grid");
   const [store] = useState(createPopupStore);
   const [active, setActive] = useState({ row: 0, column: 0 });
   const cells = useRef(new Map<string, HTMLButtonElement>());

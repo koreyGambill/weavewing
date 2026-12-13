@@ -7,6 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { peerLinkEnvironment } from "~/state/peerLinks";
+import { fakeSquareChange } from "../../../../test/fakeSquareChange";
 import { render } from "../../../../test/render";
 import {
   buildReachModel,
@@ -192,18 +193,12 @@ describe("AccessLine", () => {
   it("disables Confirm and Link again while any change is running", async () => {
     const square = setup();
     const key = squareKey(square.from.id, square.to.id);
-    const busy = (over: Partial<SquareChangeState>): SquareChangeState => ({
-      pending: null,
-      busyKey: "another-line",
-      errors: new Map(),
-      request: vi.fn(),
-      confirm: vi.fn(),
-      cancel: vi.fn(),
-      applyNow: vi.fn(),
-      uncertain: new Set(),
-      linkAgain: vi.fn(),
-      ...over,
-    });
+    const busy = (over: Partial<SquareChangeState>) =>
+      fakeSquareChange(vi.fn(), {
+        busyKey: "another-line",
+        placeOf: new Map([[key, "detail"]]),
+        ...over,
+      });
     const plan = planSquareChange(square, "renew");
     if (plan.kind === "blocked") throw new Error("renew is blocked");
     await using screen = await render(

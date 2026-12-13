@@ -20,7 +20,7 @@ import {
   type ReachParty,
   type ReachSquare,
 } from "./reachModel.logic";
-import type { SquareChangeState } from "./useSquareChange";
+import { changeAt, type SquareChangeState } from "./useSquareChange";
 
 /** The squares a source's tab lists: both directions with every other column. */
 function routesOf(model: ReachModel, source: ReachParty) {
@@ -35,11 +35,12 @@ function routesOf(model: ReachModel, source: ReachParty) {
 
 export function EnvironmentMap({
   model,
-  change,
+  change: pageChange,
 }: {
   readonly model: ReachModel;
   readonly change: SquareChangeState;
 }) {
+  const change = changeAt(pageChange, "map");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const sources = model.rows.filter((party) => party.kind === "app" || party.kind === "server");
   const needsRenewal = (party: ReachParty) =>
