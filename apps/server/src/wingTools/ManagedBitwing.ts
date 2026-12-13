@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as NodeCrypto from "node:crypto";
@@ -33,10 +34,28 @@ export class ManagedBitwingError extends Schema.TaggedError<ManagedBitwingError>
       "provenance",
       "build-failed",
       "not-owned",
+      "busy",
     ]),
-    message: Schema.String,
   },
-) {}
+) {
+  /** Safe to show any client: it names no path, host or tool output. */
+  override get message() {
+    return MESSAGES[this.reason];
+  }
+}
+
+const MESSAGES: Readonly<Record<ManagedBitwingError["reason"], string>> = {
+  "go-missing": "Go is not installed on this machine, so Weavewing cannot build Bitwing.",
+  "go-too-old": `Building Bitwing needs Go ${PINNED_BITWING.minimumGo.major}.${PINNED_BITWING.minimumGo.minor} or later.`,
+  offline: "Weavewing could not reach the Go module proxy to download Bitwing.",
+  provenance:
+    "The downloaded Bitwing source did not match the reviewed build, so nothing was installed.",
+  "build-failed": "Go could not build Bitwing, so nothing was installed.",
+  "not-owned": "Weavewing cannot prove it installed this Bitwing, so it was left as it is.",
+  busy: "Weavewing is already installing or removing Bitwing. Try again when that finishes.",
+};
+
+const STAGING_MARKER = ".weave-bitwing-staging";
 
 const InstallRecord = Schema.Struct({
   module: Schema.String,
@@ -50,8 +69,8 @@ const decodeDownload = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ Sum: Schema.String })),
 );
 
-const fail = (reason: ManagedBitwingError["reason"], message: string) =>
-  Effect.fail(new ManagedBitwingError({ reason, message }));
+const fail = (reason: ManagedBitwingError["reason"]) =>
+  Effect.fail(new ManagedBitwingError({ reason }));
 
 // Go reports a network failure in many shapes; these cover the proxy being unreachable.
 const offlinePattern =
@@ -75,6 +94,26 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
   const executable = path.join(versionDirectory, "bin", `bitwing${exe}`);
   const recordPath = path.join(versionDirectory, ".install-complete.json");
   const changing = yield* Semaphore.make(1);
+  // Installs join an install in progress, removals join a removal; the opposite request is refused.
+  const active = yield* Ref.make({ operation: "install" as "install" | "remove", count: 0 });
+  const exclusive = Effect.fn("ManagedBitwing.exclusive")(function* (
+    operation: "install" | "remove",
+    body: Effect.Effect<void, ManagedBitwingError>,
+  ) {
+    const admitted = yield* Ref.modify(active, (current) =>
+      current.count > 0 && current.operation !== operation
+        ? [false, current]
+        : [true, { operation, count: current.count + 1 }],
+    );
+    if (!admitted) return yield* fail("busy");
+    return yield* changing
+      .withPermits(1)(body)
+      .pipe(
+        Effect.ensuring(
+          Ref.update(active, (current) => ({ ...current, count: current.count - 1 })),
+        ),
+      );
+  });
 
   const sha256 = Effect.fn("ManagedBitwing.sha256")(function* (file: string) {
     const bytes = yield* fs.readFile(file);
@@ -101,6 +140,14 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
     if (Option.getOrNull(binary) !== "File" || Option.getOrNull(record) !== "File") {
       return { kind: "unknown" } as const;
     }
+    // Removal deletes the whole version directory, so it must hold exactly what the build wrote.
+    const contents = [
+      (yield* fs.readDirectory(versionDirectory)).toSorted().join("/"),
+      (yield* fs.readDirectory(path.dirname(executable))).join("/"),
+    ];
+    if (contents[0] !== ".install-complete.json/bin" || contents[1] !== `bitwing${exe}`) {
+      return { kind: "unknown" } as const;
+    }
     const decoded = decodeRecord(
       yield* fs.readFileString(recordPath).pipe(Effect.orElseSucceed(() => "")),
     );
@@ -121,14 +168,13 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
     const [shim] = yield* resolveCommandPaths("go", { until: () => true }).pipe(
       Effect.provideContext(context),
     );
-    if (shim === undefined) return yield* fail("go-missing", "Go is not on this machine's PATH.");
+    if (shim === undefined) return yield* fail("go-missing");
     const probe = yield* processes
       .run({ command: shim, args: ["env", "GOROOT", "GOVERSION"], timeout: "30 seconds" })
       .pipe(Effect.option);
     const [root, version] =
       Option.isSome(probe) && probe.value.code === 0 ? probe.value.stdout.trim().split("\n") : [];
-    if (!root || !version)
-      return yield* fail("go-missing", "Go did not report where it is installed.");
+    if (!root || !version) return yield* fail("go-missing");
     const match = /^go(\d+)\.(\d+)/.exec(version.trim());
     const { major, minor } = PINNED_BITWING.minimumGo;
     if (
@@ -136,10 +182,7 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
       Number(match[1]) < major ||
       (Number(match[1]) === major && Number(match[2]) < minor)
     ) {
-      return yield* fail(
-        "go-too-old",
-        `Bitwing needs Go ${major}.${minor} or later; found ${version.trim()}.`,
-      );
+      return yield* fail("go-too-old");
     }
     return path.join(root.trim(), "bin", `go${exe}`);
   });
@@ -148,14 +191,16 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
     const go = yield* findGo();
     yield* fs.makeDirectory(options.directory, { recursive: true });
     if (Option.getOrNull(yield* kind(options.directory)) !== "Directory") {
-      return yield* fail("not-owned", "Weavewing's tools directory is not a plain directory.");
+      return yield* fail("not-owned");
     }
-    // A build cut short by a crash leaves its staging behind; it is ours, so clear it first.
+    // A build cut short by a crash leaves its staging behind. Only staging that carries this
+    // build's marker is cleared; anything else in the directory is left alone.
     for (const entry of yield* fs.readDirectory(options.directory)) {
       const leftover = path.join(options.directory, entry);
       if (
         entry.startsWith(".install-") &&
-        Option.getOrNull(yield* kind(leftover)) === "Directory"
+        Option.getOrNull(yield* kind(leftover)) === "Directory" &&
+        Option.getOrNull(yield* kind(path.join(leftover, STAGING_MARKER))) === "File"
       ) {
         yield* fs.remove(leftover, { recursive: true });
       }
@@ -164,6 +209,7 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
       directory: options.directory,
       prefix: ".install-",
     });
+    yield* fs.writeFileString(path.join(staging, STAGING_MARKER), PINNED_BITWING.version);
     const output = path.join(staging, "out");
     // Every setting that could redirect the download or build is fixed, whatever the server inherited.
     const env = {
@@ -190,13 +236,22 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
       processes
         .run({ command: go, args, cwd: staging, env, timeout, maxOutputBytes: 1024 * 1024 })
         .pipe(
-          Effect.catch((error) => fail("build-failed", `Go could not run: ${error._tag}.`)),
+          Effect.catch((error) =>
+            Effect.logWarning("Go could not start for the Bitwing build", {
+              cause: error._tag,
+            }).pipe(Effect.andThen(fail("build-failed"))),
+          ),
           Effect.flatMap((result) =>
             result.code === 0
               ? Effect.succeed(result.stdout)
-              : fail(
-                  offlinePattern.test(result.stderr) ? "offline" : "build-failed",
-                  result.stderr.trim().split("\n").slice(-3).join("\n") || "Go failed.",
+              : // Go's own words stay in the server log; clients get the typed reason only.
+                Effect.logWarning("Go failed during the Bitwing build", {
+                  args: args.join(" "),
+                  stderr: result.stderr.slice(-2000),
+                }).pipe(
+                  Effect.andThen(
+                    fail(offlinePattern.test(result.stderr) ? "offline" : "build-failed"),
+                  ),
                 ),
           ),
         );
@@ -206,15 +261,12 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
     );
     const reported = decodeDownload(download);
     if (Option.isNone(reported) || reported.value.Sum !== PINNED_BITWING.sum) {
-      return yield* fail(
-        "provenance",
-        "The downloaded Bitwing source does not match the pinned build.",
-      );
+      return yield* fail("provenance");
     }
     yield* runGo(["install", `${PINNED_BITWING.command}@${PINNED_BITWING.version}`], "10 minutes");
     const built = path.join(output, "bin", `bitwing${exe}`);
     if (Option.getOrNull(yield* kind(built)) !== "File") {
-      return yield* fail("build-failed", "Go finished without producing Bitwing.");
+      return yield* fail("build-failed");
     }
     yield* fs.writeFileString(
       path.join(output, ".install-complete.json"),
@@ -238,41 +290,45 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
     /** Whether a Weavewing-installed copy is present, and whether it can be proven. */
     ownership: ownership().pipe(Effect.orElseSucceed(() => ({ kind: "unknown" }) as const)),
     /** Builds the pinned Bitwing unless it is already installed. Concurrent calls share one build. */
-    install: changing.withPermits(1)(
+    install: exclusive(
+      "install",
       Effect.gen(function* () {
         const found = yield* ownership().pipe(
           Effect.orElseSucceed(() => ({ kind: "unknown" }) as const),
         );
         if (found.kind === "owned") return;
         if (found.kind === "unknown") {
-          return yield* fail(
-            "not-owned",
-            "Something Weavewing did not install is in its Bitwing directory.",
-          );
+          return yield* fail("not-owned");
         }
         yield* build().pipe(
-          Effect.catchTags({ PlatformError: (error) => fail("build-failed", error.message) }),
+          Effect.catchTags({
+            PlatformError: (error) =>
+              Effect.logWarning("Bitwing files could not be changed", {
+                cause: error.message,
+              }).pipe(Effect.andThen(fail("build-failed"))),
+          }),
         );
       }),
     ),
     /** Removes the Weavewing-installed copy only; anything it cannot prove it installed is kept. */
-    remove: changing.withPermits(1)(
+    remove: exclusive(
+      "remove",
       Effect.gen(function* () {
         const found = yield* ownership().pipe(
           Effect.orElseSucceed(() => ({ kind: "unknown" }) as const),
         );
         if (found.kind === "absent") return;
         if (found.kind === "unknown") {
-          return yield* fail(
-            "not-owned",
-            "Weavewing cannot prove it installed this Bitwing, so it was kept.",
-          );
+          return yield* fail("not-owned");
         }
-        yield* fs
-          .remove(versionDirectory, { recursive: true })
-          .pipe(
-            Effect.catchTags({ PlatformError: (error) => fail("build-failed", error.message) }),
-          );
+        yield* fs.remove(versionDirectory, { recursive: true }).pipe(
+          Effect.catchTags({
+            PlatformError: (error) =>
+              Effect.logWarning("Bitwing files could not be changed", {
+                cause: error.message,
+              }).pipe(Effect.andThen(fail("build-failed"))),
+          }),
+        );
       }),
     ),
   };

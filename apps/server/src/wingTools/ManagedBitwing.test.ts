@@ -77,8 +77,9 @@ const harness = Effect.fn("harness")(function* (input: { readonly go?: string | 
     mode: (mode: string) => fs.writeFileString(path.join(goRoot, "mode"), mode),
     goEnv: fs.readFileString(path.join(goRoot, "env")),
     hold: Effect.gen(function* () {
-      gate = yield* Deferred.make<void>();
-      return { started: Deferred.await(started) };
+      const held = yield* Deferred.make<void>();
+      gate = held;
+      return { started: Deferred.await(started), release: Deferred.succeed(held, undefined) };
     }),
     install: withPath(managed.install),
     remove: withPath(managed.remove),
@@ -91,6 +92,7 @@ const harness = Effect.fn("harness")(function* (input: { readonly go?: string | 
         Effect.flip,
         Effect.map((error) => error.reason),
       ),
+    error: <A, E>(effect: Effect.Effect<A, E>) => Effect.flip(effect),
   };
 });
 
@@ -145,7 +147,12 @@ it.layer(NodeServices.layer)("ManagedBitwing", (it) => {
         ] as const) {
           const h = yield* harness();
           yield* h.mode(mode);
-          expect(yield* h.reason(h.install)).toBe(reason);
+          const error = yield* h.error(h.install);
+          expect(error.reason).toBe(reason);
+          // Go's output, which can carry hosts and paths, never reaches the client message.
+          expect(error.message).not.toMatch(
+            /proxy\.golang\.org|no such host|compile error|tampered/,
+          );
           expect(yield* h.fs.exists(h.versionDirectory)).toBe(false);
           expect(yield* h.leftovers).toEqual([]);
         }
@@ -164,14 +171,45 @@ it.layer(NodeServices.layer)("ManagedBitwing", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("clears staging a crashed build left behind", () =>
+  it.effect("clears staging its own crashed build left and keeps directories it did not make", () =>
     Effect.gen(function* () {
       const h = yield* harness();
-      yield* h.fs.makeDirectory(h.path.join(h.tools, ".install-crashed", "modcache"), {
-        recursive: true,
-      });
+      const crashed = h.path.join(h.tools, ".install-crashed");
+      yield* h.fs.makeDirectory(h.path.join(crashed, "modcache"), { recursive: true });
+      yield* h.fs.writeFileString(h.path.join(crashed, ".weave-bitwing-staging"), "");
+      const foreign = h.path.join(h.tools, ".install-someone-else");
+      yield* h.fs.makeDirectory(foreign);
+      yield* h.fs.writeFileString(h.path.join(foreign, "data"), "keep");
       yield* h.install;
-      expect(yield* h.leftovers).toEqual([]);
+      expect(yield* h.leftovers).toEqual([".install-someone-else"]);
+      expect(yield* h.fs.readFileString(h.path.join(foreign, "data"))).toBe("keep");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to remove a version directory holding files it did not write", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.install;
+      const added = h.path.join(h.versionDirectory, "notes.txt");
+      yield* h.fs.writeFileString(added, "mine");
+      expect(yield* h.owned).toBeNull();
+      expect(yield* h.reason(h.remove)).toBe("not-owned");
+      expect(yield* h.fs.readFileString(added)).toBe("mine");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a removal while an install runs, and lets the install finish", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const gate = yield* h.hold;
+      const install = yield* Effect.forkChild(h.install);
+      yield* gate.started;
+      expect(yield* h.reason(h.remove)).toBe("busy");
+      yield* gate.release;
+      yield* Fiber.join(install);
+      expect(yield* h.owned).toBe(h.executable);
+      yield* h.remove;
+      expect(yield* h.owned).toBeNull();
     }).pipe(Effect.scoped),
   );
 
