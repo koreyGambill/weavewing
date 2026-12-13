@@ -143,7 +143,7 @@ const make = Effect.gen(function* () {
   const run = Effect.fn("Bitwing.run")(function* (args: ReadonlyArray<string>) {
     const command = yield* executable.bitwingExecutable;
     if (command === null) return yield* new BitwingError({ reason: "off" });
-    return yield* processes
+    const result = yield* processes
       .run({
         command,
         args: [...args, "-o", "json"],
@@ -159,6 +159,11 @@ const make = Effect.gen(function* () {
           ProcessTimeoutError: (cause) => Effect.fail(failed(cause)),
         }),
       );
+    // Bitwing may have been turned off while the CLI ran; its answer must not outlive that.
+    if ((yield* executable.bitwingExecutable) === null) {
+      return yield* new BitwingError({ reason: "off" });
+    }
+    return result;
   });
 
   return Bitwing.of({

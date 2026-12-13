@@ -27,7 +27,10 @@ const listed = (id: number, status = "triage") => ({
   updated_at: "2026-12-02T00:00:00Z",
 });
 
-const harness = (executable: string | null, reply: (args: ReadonlyArray<string>) => Reply) =>
+const harness = (
+  executable: string | null | (() => string | null),
+  reply: (args: ReadonlyArray<string>) => Reply,
+) =>
   Effect.gen(function* () {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
@@ -59,7 +62,9 @@ const harness = (executable: string | null, reply: (args: ReadonlyArray<string>)
         Layer.provide(runner),
         Layer.provide(
           Layer.succeed(Bitwing.BitwingExecutable, {
-            bitwingExecutable: Effect.succeed(executable),
+            bitwingExecutable: Effect.sync(() =>
+              typeof executable === "function" ? executable() : executable,
+            ),
           }),
         ),
       ),
@@ -217,5 +222,20 @@ it.effect("runs nothing while Bitwing is off and reads a missing CLI as off", ()
     expect(off.calls).toEqual([]);
     const missing = yield* harness("bitwing", () => ({ missing: true }));
     expect((yield* Effect.flip(missing.bitwing.tickets({}))).reason).toBe("off");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("discards a result that finishes after Bitwing is turned off", () =>
+  Effect.gen(function* () {
+    let on = true;
+    const h = yield* harness(
+      () => (on ? "bitwing" : null),
+      () => {
+        on = false;
+        return { stdout: JSON.stringify(listed(1)) };
+      },
+    );
+    expect((yield* Effect.flip(h.bitwing.tickets({}))).reason).toBe("off");
+    expect(h.calls).toHaveLength(1);
   }).pipe(Effect.scoped),
 );
