@@ -6,6 +6,7 @@ import {
   AuthOrchestrationReadScope,
   type Decision,
   type DecisionHistoryPage,
+  type DecisionList,
   type DecisionOverview,
   type DecisionSourceThread,
   type ScopedThreadRef,
@@ -36,9 +37,11 @@ import { Button } from "../ui/button";
 import { MenuItem } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { AwaitingDecisionCard } from "./DecisionTimelineRow";
 import {
   decisionsHistory,
   decisionsHistoryPage,
+  decisionsList,
   decisionsOverview,
   decisionsRestore,
   decisionsWithdraw,
@@ -56,6 +59,7 @@ import {
   newThreadLeftOut,
   newThreadSize,
   reconcileInForce,
+  restoreOffer,
   retireChanges,
   withdrawHelp,
   withdrawnNote,
@@ -92,6 +96,15 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const restore = useAtomCommand(decisionsRestore);
   const query = useEnvironmentQuery(
     canRead ? decisionsOverview({ environmentId, input: { threadId } }) : null,
+  );
+  const awaitingIds = query.data?.awaiting ?? [];
+  const list = useEnvironmentQuery(
+    canRead && awaitingIds.length > 0
+      ? decisionsList({ environmentId, input: { threadId } })
+      : null,
+  );
+  const awaiting = (list.data?.decisions ?? []).filter(
+    ({ id, state }) => state === "awaiting" && awaitingIds.includes(id),
   );
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
   const [changes, setChanges] = useState<Readonly<Record<string, ViewChange>>>({});
@@ -222,6 +235,19 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             <InForce
               overview={overview}
               threadRef={threadRef}
+              awaiting={
+                awaiting.length === 0 || !list.data ? null : (
+                  <AwaitingSection
+                    decisions={awaiting}
+                    list={list.data}
+                    threadRef={threadRef}
+                    onChanged={() => {
+                      list.refresh();
+                      query.refresh();
+                    }}
+                  />
+                )
+              }
               groups={groups}
               applying={applying}
               withdrawn={reconciled.withdrawn}
@@ -240,7 +266,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
-            <History threadRef={threadRef} />
+            <History
+              threadRef={threadRef}
+              onRestored={query.refresh}
+              onReview={() => setTab("in-force")}
+            />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">
             <NewThread overview={overview} />
@@ -251,9 +281,47 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   );
 }
 
+/** The decisions this thread recorded that await the user, as the cards the chat shows. */
+function AwaitingSection({
+  decisions,
+  list,
+  threadRef,
+  onChanged,
+}: {
+  readonly decisions: ReadonlyArray<Decision>;
+  readonly list: DecisionList;
+  readonly threadRef: ScopedThreadRef;
+  readonly onChanged: () => void;
+}) {
+  return (
+    <section aria-label="Awaiting you">
+      <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">
+          Awaiting you <span className="tabular-nums opacity-75">{decisions.length}</span>
+        </span>
+        <span className="shrink-0 font-normal">applies once confirmed</span>
+      </h3>
+      <div className="flex flex-col gap-2 border-b p-2">
+        {decisions.map((decision) => (
+          <AwaitingDecisionCard
+            key={`${decision.id}:${decision.updatedAt}`}
+            elementId={`decisions-panel-${decision.id}`}
+            decision={decision}
+            scopes={list.scopes}
+            replaces={list.replaced.find(({ id }) => id === decision.replaces)}
+            threadRef={threadRef}
+            onChanged={onChanged}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function InForce({
   overview,
   threadRef,
+  awaiting,
   groups,
   applying,
   withdrawn,
@@ -268,6 +336,7 @@ function InForce({
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
+  readonly awaiting: ReactNode;
   readonly groups: ReadonlyArray<DecisionReachGroup>;
   readonly applying: ReadonlyArray<Decision>;
   readonly withdrawn: ReadonlySet<string>;
@@ -282,14 +351,18 @@ function InForce({
 }) {
   if (groups.length === 0)
     return (
-      <SideToolEmpty>
-        No decisions apply to this thread yet. A decision applies once you confirm it, here or for
-        this thread’s project.
-      </SideToolEmpty>
+      <div className="text-xs">
+        {awaiting}
+        <SideToolEmpty>
+          No decisions apply to this thread yet. A decision applies once you confirm it, here or for
+          this thread’s project.
+        </SideToolEmpty>
+      </div>
     );
   const summary = inForceSummary(applying, overview, threadRef.threadId);
   return (
     <div className="text-xs">
+      {awaiting}
       <p className="border-b px-2.5 py-1.5 text-muted-foreground">
         <span className="font-medium text-foreground">
           {summary.total} {summary.total === 1 ? "decision applies" : "decisions apply"}
@@ -594,11 +667,51 @@ const reachLabel = (decision: Decision) => {
  * newest page is kept as it was and each older page is read once, from the boundary it was
  * opened at, so nothing shifts under the reader. Refresh goes back to the live newest page.
  */
-function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function History({
+  threadRef,
+  onRestored,
+  onReview,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onRestored: () => void;
+  readonly onReview: () => void;
+}) {
+  const { environmentId } = threadRef;
+  const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
+  const restore = useAtomCommand(decisionsRestore);
   const [frozen, setFrozen] = useState<{
     readonly first: DecisionHistoryPage;
     readonly older: ReadonlyArray<number>;
   } | null>(null);
+  const [outcomes, setOutcomes] = useState<Readonly<Record<string, RestoreOutcome>>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  // Restore's end-date check reads the time History opened; the server checks again on Restore.
+  const [openedAt] = useState(() => Date.now());
+
+  async function restoreDecision(decision: Decision) {
+    if (busy !== null || !canRestore) return;
+    setBusy(decision.id);
+    const result = await restore({ environmentId, input: { id: decision.id } });
+    setBusy(null);
+    setOutcomes((current) => ({
+      ...current,
+      [decision.id]:
+        result._tag === "Success"
+          ? { decision: result.value }
+          : { refusal: formatEnvironmentQueryError(result.cause) },
+    }));
+    if (result._tag === "Success") onRestored();
+  }
+
+  const actions: HistoryActions = {
+    threadId: threadRef.threadId,
+    openedAt,
+    outcomes,
+    busy,
+    canRestore,
+    onRestore: (decision) => void restoreDecision(decision),
+    onReview,
+  };
   return (
     <div className="text-xs">
       {frozen === null ? (
@@ -607,12 +720,13 @@ function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
           family={decisionsHistory}
           before={undefined}
           last
+          actions={actions}
           onShowOlder={(first) => setFrozen({ first, older: [first.next!] })}
         />
       ) : (
         <>
           <HistoryIntro onRefresh={() => setFrozen(null)} />
-          <HistoryRows threadRef={threadRef} page={frozen.first} />
+          <HistoryRows threadRef={threadRef} page={frozen.first} actions={actions} />
           {frozen.older.map((before, index) => (
             <HistoryPage
               key={before}
@@ -620,6 +734,7 @@ function History({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
               family={decisionsHistoryPage}
               before={before}
               last={index === frozen.older.length - 1}
+              actions={actions}
               onShowOlder={(page) => setFrozen({ ...frozen, older: [...frozen.older, page.next!] })}
             />
           ))}
@@ -649,12 +764,14 @@ function HistoryPage({
   family,
   before,
   last,
+  actions,
   onShowOlder,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly family: typeof decisionsHistory;
   readonly before: number | undefined;
   readonly last: boolean;
+  readonly actions: HistoryActions;
   readonly onShowOlder: (page: DecisionHistoryPage) => void;
 }) {
   const first = before === undefined;
@@ -687,7 +804,7 @@ function HistoryPage({
   return (
     <>
       {first ? <HistoryIntro /> : null}
-      <HistoryRows threadRef={threadRef} page={page} />
+      <HistoryRows threadRef={threadRef} page={page} actions={actions} />
       {last && page.next !== null ? (
         <div className="flex p-2">
           <Button size="xs" variant="outline" onClick={() => onShowOlder(page)}>
@@ -699,16 +816,43 @@ function HistoryPage({
   );
 }
 
+/** What a Restore from History returned: the decision back in force, or why the server refused. */
+type RestoreOutcome = { readonly decision: Decision } | { readonly refusal: string };
+
+interface HistoryActions {
+  readonly threadId: ScopedThreadRef["threadId"];
+  readonly openedAt: number;
+  readonly outcomes: Readonly<Record<string, RestoreOutcome>>;
+  readonly busy: string | null;
+  readonly canRestore: boolean;
+  readonly onRestore: (decision: Decision) => void;
+  readonly onReview: () => void;
+}
+
 function HistoryRows({
   threadRef,
   page,
+  actions,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly page: DecisionHistoryPage;
+  readonly actions: HistoryActions;
 }) {
   return (
     <ul>
-      {page.decisions.map((decision) => {
+      {page.decisions.map((listed) => {
+        const outcome = actions.outcomes[listed.id];
+        // A restore made here shows until the page itself lists a newer copy.
+        const decision =
+          outcome !== undefined &&
+          "decision" in outcome &&
+          Date.parse(outcome.decision.updatedAt) > Date.parse(listed.updatedAt)
+            ? outcome.decision
+            : listed;
+        const refusal =
+          outcome !== undefined && "refusal" in outcome && decision.state === "withdrawn"
+            ? outcome.refusal
+            : null;
         const badge = historyBadge(decision);
         return (
           <li
@@ -734,12 +878,63 @@ function HistoryRows({
             <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
               <span className="min-w-0 wrap-anywhere">Decision · {reachLabel(decision)} ·</span>
               <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />
+              <span aria-hidden>·</span>
+              <DecisionUntil decision={decision} />
               <HistoryOutcome decision={decision} />
             </p>
+            <HistoryRowAction decision={decision} refusal={refusal} actions={actions} />
           </li>
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * A History row's action: Restore on a withdrawn decision, or why it can't be restored, and
+ * Review on one of this thread's decisions awaiting the user.
+ */
+function HistoryRowAction({
+  decision,
+  refusal,
+  actions,
+}: {
+  readonly decision: Decision;
+  readonly refusal: string | null;
+  readonly actions: HistoryActions;
+}) {
+  if (decision.state === "awaiting" && decision.source.threadId === actions.threadId)
+    return (
+      <div className="mt-1 flex">
+        <HelpButton
+          help="Confirm, correct or discard it, and choose its scope and end date, in In force."
+          variant="outline"
+          onClick={actions.onReview}
+        >
+          Review
+        </HelpButton>
+      </div>
+    );
+  const offer = restoreOffer(decision, actions.openedAt);
+  if (offer.kind === "none") return null;
+  if (offer.kind === "blocked") return <p className="mt-1">{offer.reason}</p>;
+  return (
+    <div className="mt-1 flex min-w-0 flex-col items-start gap-1">
+      <HelpButton
+        help={actions.canRestore ? offer.help : READ_ONLY_HELP}
+        variant="outline"
+        disabled={!actions.canRestore || actions.busy !== null}
+        onClick={() => actions.onRestore(decision)}
+      >
+        <Undo2Icon />
+        Restore
+      </HelpButton>
+      {refusal === null ? null : (
+        <p role="alert" className="text-destructive-foreground wrap-anywhere">
+          {refusal}
+        </p>
+      )}
+    </div>
   );
 }
 

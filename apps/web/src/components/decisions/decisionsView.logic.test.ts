@@ -17,6 +17,7 @@ import {
   newThreadLeftOut,
   newThreadSize,
   reconcileInForce,
+  restoreOffer,
   retireChanges,
   withdrawHelp,
 } from "./decisionsView.logic";
@@ -302,5 +303,40 @@ describe("newThreadLeftOut", () => {
       ),
     ).toEqual(["D-1, D-2 apply to this thread only.", "D-5, D-6 await your confirmation."]);
     expect(newThreadLeftOut(overview({}))).toEqual([]);
+  });
+});
+
+describe("restoreOffer", () => {
+  const now = Date.parse("2026-12-10T00:00:00.000Z");
+  const withdrawn = {
+    state: "withdrawn" as const,
+    scope: project,
+    expiry: { kind: "replaced" as const },
+  };
+
+  it("offers Restore on a withdrawn decision, naming the reach it returns to", () => {
+    expect(restoreOffer(withdrawn, now)).toEqual({
+      kind: "available",
+      help: "Put it back in force for project Checkout service, with the same wording, scope and end date. Threads it reaches receive it from their next turn.",
+    });
+  });
+
+  it("offers nothing on a decision that was not withdrawn", () => {
+    expect(restoreOffer({ ...withdrawn, state: "confirmed" }, now)).toEqual({ kind: "none" });
+    expect(restoreOffer({ ...withdrawn, state: "discarded" }, now)).toEqual({ kind: "none" });
+  });
+
+  it("says why a withdrawn decision past its end date or replaced can't be restored", () => {
+    expect(
+      restoreOffer({ ...withdrawn, expiry: { kind: "date", at: "2026-12-09T00:00:00.000Z" } }, now),
+    ).toEqual({ kind: "blocked", reason: "Can't restore: its end date has passed." });
+    expect(
+      restoreOffer({ ...withdrawn, expiry: { kind: "date", at: "2026-12-11T00:00:00.000Z" } }, now)
+        .kind,
+    ).toBe("available");
+    expect(restoreOffer({ ...withdrawn, replacedBy: "D-9" }, now)).toEqual({
+      kind: "blocked",
+      reason: "Can't restore: D-9 replaces it.",
+    });
   });
 });

@@ -74,6 +74,7 @@ export function DecisionTimelineRow({
           decision.state === "awaiting" ? (
             <AwaitingDecisionCard
               key={decision.updatedAt}
+              elementId={decisionElementId(decision.id)}
               decision={decision}
               scopes={query.data.scopes}
               replaces={query.data.replaced.find(({ id }) => id === decision.replaces)}
@@ -169,13 +170,17 @@ function DecisionFields({ children }: { children: ReactNode }) {
   );
 }
 
-function AwaitingDecisionCard({
+/** A decision awaiting the user, with Confirm, Correct and Discard and its scope and expiry. */
+export function AwaitingDecisionCard({
+  elementId,
   decision,
   scopes,
   replaces,
   threadRef,
   onChanged,
 }: {
+  /** The card's element id, for revealing it in the chat; unset where it shows a second time. */
+  readonly elementId: string | undefined;
   readonly decision: Decision;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
   /** The decision this one replaces once confirmed. */
@@ -226,7 +231,7 @@ function AwaitingDecisionCard({
 
   return (
     <ThreadCard
-      id={decisionElementId(decision.id)}
+      id={elementId}
       label={`${decision.id}: decision awaiting your confirmation`}
       waiting
       heading={<DecisionHeading decision={decision} waiting />}

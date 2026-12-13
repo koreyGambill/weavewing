@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type Decision,
   type DecisionHistoryPage,
+  type DecisionList,
   type DecisionOverview,
   type EnvironmentId,
   ProjectId,
@@ -24,6 +25,7 @@ const server = vi.hoisted(() => {
     overview: null as DecisionOverview | null,
     overviewAt: 0,
     overviewError: null as string | null,
+    list: null as DecisionList | null,
     history: new Map<number, DecisionHistoryPage>(),
     /** Pages whose request has not answered yet, by their `before` (0 for the newest). */
     historyPending: new Set<number>(),
@@ -55,6 +57,7 @@ vi.mock(import("../../state/query"), async (original) => {
   };
   type Query =
     | { readonly kind: "overview" }
+    | { readonly kind: "list" }
     | { readonly kind: "history"; readonly live: boolean; readonly before: number };
   return {
     ...(await original()),
@@ -70,6 +73,8 @@ vi.mock(import("../../state/query"), async (original) => {
       }, [live]);
       if (query?.kind === "history")
         server.historyQueries.add(`${query.live ? "live" : "page"}:${query.before}`);
+      if (query?.kind === "list")
+        return { data: server.list, dataUpdatedAt: 0, error: null, refresh: () => {} };
       if (query?.kind === "overview")
         return {
           data: server.overview,
@@ -114,7 +119,7 @@ vi.mock(import("./decisionState"), async () => {
     permissionAtom: () => Atom.make(server.canWrite),
   });
   return {
-    decisionsList: (() => null) as never,
+    decisionsList: (() => ({ kind: "list" })) as never,
     decisionsConfirm: command("confirm") as never,
     decisionsCorrect: command("correct") as never,
     decisionsDiscard: command("discard") as never,
@@ -211,6 +216,7 @@ function setup(overview: DecisionOverview | null, canWrite = true) {
   server.overview = overview;
   server.overviewAt = overview ? BEFORE_ANY_CHANGE : 0;
   server.overviewError = null;
+  server.list = null;
   server.history = new Map([
     [0, { decisions: [d24, d23, d22, d12], sources: [archivedSource], next: null }],
   ]);
@@ -683,4 +689,124 @@ it("says plainly when there is nothing in each view", async () => {
   await expect
     .element(page.getByRole("button", { name: "Copy what a new thread receives" }))
     .toBeDisabled();
+});
+
+const d22Restored: Decision = { ...d22, state: "confirmed", updatedAt: "2026-12-10T11:00:00.000Z" };
+const historyRow = (name: string) => page.getByRole("tabpanel").getByRole("listitem", { name });
+
+it("restores a withdrawn decision from History and shows it in force", async () => {
+  setup(fullOverview());
+  server.results = { restore: d22Restored };
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect.element(historyRow("D-23, In force").getByRole("button")).not.toBeInTheDocument();
+  await historyRow("D-22, Withdrawn").getByRole("button", { name: "Restore" }).click();
+
+  await expect.element(historyRow("D-22, In force")).toBeVisible();
+  await expect
+    .element(historyRow("D-22, In force").getByRole("button", { name: "Restore" }))
+    .not.toBeInTheDocument();
+  expect(server.sent).toEqual([{ command: "restore", input: { id: "D-22" } }]);
+  expect(server.refreshes).toBe(1);
+});
+
+it("says inline why the server refused a Restore and keeps the row withdrawn", async () => {
+  setup(fullOverview());
+  server.failure =
+    "The thread or project this decision came from was deleted, so it can't be put back in force.";
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await historyRow("D-22, Withdrawn").getByRole("button", { name: "Restore" }).click();
+
+  await expect
+    .element(historyRow("D-22, Withdrawn").getByRole("alert"))
+    .toHaveTextContent(
+      "The thread or project this decision came from was deleted, so it can't be put back in force.",
+    );
+  expect(server.refreshes).toBe(0);
+});
+
+it("offers no Restore on a withdrawn decision that expired or was replaced, and says why", async () => {
+  setup(fullOverview());
+  const expired = decision({
+    id: "D-21",
+    text: "Pin the SDK.",
+    state: "withdrawn",
+    expiry: { kind: "date", at: "2026-01-01T00:00:00.000Z" },
+  });
+  const replaced = decision({
+    id: "D-20",
+    text: "Use the old queue.",
+    state: "withdrawn",
+    replacedBy: "D-23",
+  });
+  server.history = new Map([[0, { decisions: [expired, replaced], sources: [], next: null }]]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-21, Withdrawn").getByText("Can't restore: its end date has passed."))
+    .toBeVisible();
+  await expect
+    .element(historyRow("D-20, Withdrawn").getByText("Can't restore: D-23 replaces it."))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+});
+
+it("disables Restore on a read-only connection", async () => {
+  setup(fullOverview(), false);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-22, Withdrawn").getByRole("button", { name: "Restore" }))
+    .toBeDisabled();
+});
+
+it("shows each History row's scope and end date", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-12, In force").getByText("project Checkout service", { exact: false }))
+    .toBeVisible();
+  await expect.element(historyRow("D-12, In force").getByText("Until replaced")).toBeVisible();
+});
+
+it("confirms a decision awaiting you from In force, with its scope and end date", async () => {
+  setup(fullOverview());
+  server.list = {
+    decisions: [d24, d23],
+    scopes: fullOverview().scopes,
+    replaced: [],
+  };
+  await using _screen = await render(view());
+
+  const awaiting = page.getByRole("region", { name: "Awaiting you" });
+  const card = awaiting.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card.getByRole("combobox", { name: "Applies to" })).toBeVisible();
+  await expect.element(card.getByRole("combobox", { name: "Until" })).toBeVisible();
+  await card.getByRole("button", { name: "Confirm" }).click();
+  expect(server.sent).toEqual([
+    {
+      command: "confirm",
+      input: { id: "D-24", scope: { kind: "thread" }, expiry: { kind: "replaced" } },
+    },
+  ]);
+  expect(server.refreshes).toBe(1);
+});
+
+it("sends History's Review to the awaiting card in In force", async () => {
+  setup(fullOverview());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await historyRow("D-24, Awaiting you").getByRole("button", { name: "Review" }).click();
+  await expect
+    .element(page.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
+    .toBeVisible();
 });
