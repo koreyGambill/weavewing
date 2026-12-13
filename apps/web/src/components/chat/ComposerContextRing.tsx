@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import {
   contextBreakdown,
   type ContextWindowSnapshot,
@@ -12,6 +13,7 @@ import type { UnifiedSettings } from "@weave/contracts/settings";
 import { formatContextWindowTokens, formatUsd } from "@weave/shared/usageFormat";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
 
+import { formatFullTimestamp } from "../../timestampFormat";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -22,6 +24,9 @@ import { ComposerContextSources } from "./ComposerContextSources";
 import { ComposerMeasuredContext } from "./ComposerMeasuredContext";
 import { ThreadCostDetails } from "./ThreadDetailsUsage";
 
+const CONTEXT_TABS = ["Overview", "Latest", "History", "Sources", "Handoff", "Compaction"] as const;
+const PANEL_CLASS = "min-w-0 pt-2 focus-visible:outline-2 focus-visible:outline-ring";
+
 const RING_RADIUS = 6;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -30,6 +35,7 @@ export function ComposerContextRing({
   threadRef,
   usage,
   measured = null,
+  running = false,
   cost,
   compactDisabledReason,
   providerInstanceId,
@@ -42,6 +48,7 @@ export function ComposerContextRing({
   readonly usage: ContextWindowSnapshot | null;
   /** Claude's own measurement; without it the popup shows Weave's estimate. */
   readonly measured?: ProviderTurnContextBreakdown | null;
+  readonly running?: boolean;
   readonly cost: ThreadApiCost | null;
   readonly compactDisabledReason: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
@@ -69,7 +76,7 @@ export function ComposerContextRing({
       ? `Context: ${formatContextWindowTokens(meter.usedTokens)} tokens used`
       : `Context: ${amount}, ${Math.round(meter.usedPercent)}% used`;
   return (
-    <Popover>
+    <Popover key={`${threadRef.environmentId}:${threadRef.threadId}`}>
       <PopoverTrigger
         render={
           <ComposerControl
@@ -111,7 +118,13 @@ export function ComposerContextRing({
           {amount}
         </span>
       </PopoverTrigger>
-      <PopoverPopup side="top" align="end" width="md">
+      <PopoverPopup
+        side="top"
+        align="end"
+        width="lg"
+        padding="compact"
+        aria-label="Context inspector"
+      >
         <div className="flex items-baseline justify-between gap-3 text-sm">
           <span className="font-medium">Context</span>
           <span className="text-muted-foreground tabular-nums">{amount}</span>
@@ -124,78 +137,131 @@ export function ComposerContextRing({
             />
           </div>
         ) : null}
-        <dl className="mt-2 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 text-xs">
-          {meter.rows
-            .filter((row) => row.label !== "Free")
-            .map((row) => (
-              <BreakdownRow
-                key={row.label}
-                label={row.label}
-                tokens={row.tokens}
-                percent={row.percent}
-              />
-            ))}
-        </dl>
-        {measured === null ? null : <ComposerMeasuredContext breakdown={measured} />}
-        <ComposerContextSources
-          threadRef={threadRef}
-          usedTokens={meter.usedTokens}
-          measured={measured !== null}
-        />
-        {meter.kinds.length > 0 ? (
-          <>
-            <p className="mt-3 text-muted-foreground text-xs">Latest report from the provider</p>
-            <dl className="mt-1 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 text-xs">
-              {meter.kinds.map((kind) => (
-                <BreakdownRow
-                  key={kind.label}
-                  label={kind.label}
-                  tokens={kind.tokens}
-                  percent={null}
-                />
-              ))}
-            </dl>
-          </>
-        ) : null}
-        <div className="mt-2">
-          <PopoverClose
-            render={<Button size="xs" variant="outline" />}
-            onClick={() =>
-              useThreadContextSidebarStore.getState().show("details", {
-                thread: threadRef,
-                section: "details:brief",
-              })
-            }
+        <Tabs.Root defaultValue="Overview" className="@container/context-inspector">
+          <Tabs.List
+            aria-label="Context views"
+            className="mt-3 grid grid-cols-3 gap-1 border-b pb-1 @min-[21rem]/context-inspector:flex @min-[21rem]/context-inspector:gap-0"
           >
-            Open thread brief
-          </PopoverClose>
-        </div>
-        {cost ? (
-          <div className="mt-3 border-t pt-2 text-xs">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="font-medium">API cost</span>
-              <span className="text-muted-foreground tabular-nums">
-                {cost.costUsd === null ? "Unavailable" : formatUsd(cost.costUsd)}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-col gap-0.5">
-              <ThreadCostDetails cost={cost} headline={false} />
-            </div>
-          </div>
-        ) : null}
-        <ComposerCompaction
-          threadRef={threadRef}
-          usage={usage}
-          measured={measured}
-          compactDisabledReason={compactDisabledReason}
-          providerInstanceId={providerInstanceId}
-          reportingInstanceId={reportingInstanceId}
-          settings={settings}
-          threadOverride={
-            providerInstanceId === null ? undefined : compactionOverrides?.[providerInstanceId]
-          }
-          onCompact={onCompact}
-        />
+            {CONTEXT_TABS.map((tab) => (
+              <Tabs.Tab
+                key={tab}
+                value={tab}
+                className="min-h-8 min-w-0 rounded-sm px-1 text-xs @min-[21rem]/context-inspector:min-w-max @min-[21rem]/context-inspector:flex-auto text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring data-active:bg-accent data-active:text-foreground"
+              >
+                {tab === "Latest" && running ? "Current" : tab}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+          <Tabs.Panel value="Overview" className={PANEL_CLASS}>
+            <p className="text-xs text-muted-foreground">
+              {meter.usedPercent === null
+                ? "The provider has not reported a context limit."
+                : `${Math.round(meter.usedPercent)}% of the context window used.`}
+            </p>
+            {cost ? (
+              <div className="mt-3 border-t pt-2 text-xs">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-medium">API cost</span>
+                  <span className="text-muted-foreground tabular-nums">
+                    {cost.costUsd === null ? "Unavailable" : formatUsd(cost.costUsd)}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-col gap-0.5">
+                  <ThreadCostDetails cost={cost} headline={false} />
+                </div>
+              </div>
+            ) : null}
+          </Tabs.Panel>
+          <Tabs.Panel value="Latest" className={PANEL_CLASS}>
+            <p className="text-xs text-muted-foreground">
+              Usage as of{" "}
+              <time dateTime={usage.updatedAt}>
+                {formatFullTimestamp(usage.updatedAt, settings.timestampFormat)}
+              </time>
+              .{running ? " This report may predate the running turn." : null}
+            </p>
+            <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2 gap-y-0.5 text-xs">
+              {meter.rows
+                .filter((row) => row.label !== "Free")
+                .map((row) => (
+                  <BreakdownRow
+                    key={row.label}
+                    label={row.label}
+                    tokens={row.tokens}
+                    percent={row.percent}
+                  />
+                ))}
+            </dl>
+            {meter.kinds.length > 0 ? (
+              <>
+                <p className="mt-3 text-muted-foreground text-xs">Available token categories</p>
+                <dl className="mt-1 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-0.5 text-xs">
+                  {meter.kinds.map((kind) => (
+                    <BreakdownRow
+                      key={kind.label}
+                      label={kind.label}
+                      tokens={kind.tokens}
+                      percent={null}
+                    />
+                  ))}
+                </dl>
+              </>
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">
+                No input or output token counts were reported.
+              </p>
+            )}
+          </Tabs.Panel>
+          <Tabs.Panel value="History" className={PANEL_CLASS}>
+            <ComposerContextSources
+              threadRef={threadRef}
+              section="history"
+              usedTokens={meter.usedTokens}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="Sources" className={PANEL_CLASS}>
+            {measured === null ? (
+              <ComposerContextSources
+                threadRef={threadRef}
+                section="sources"
+                usedTokens={meter.usedTokens}
+              />
+            ) : (
+              <ComposerMeasuredContext breakdown={measured} />
+            )}
+          </Tabs.Panel>
+          <Tabs.Panel value="Handoff" className={PANEL_CLASS}>
+            <p className="mb-2 text-xs text-muted-foreground">
+              The thread brief records what to carry forward when handing off this thread.
+            </p>
+            <PopoverClose
+              render={<Button size="xs" variant="outline" />}
+              onClick={() =>
+                useThreadContextSidebarStore.getState().show("details", {
+                  thread: threadRef,
+                  section: "details:brief",
+                })
+              }
+            >
+              Open thread brief
+            </PopoverClose>
+          </Tabs.Panel>
+          <Tabs.Panel value="Compaction" className={PANEL_CLASS}>
+            <ComposerCompaction
+              threadRef={threadRef}
+              usage={usage}
+              measured={measured}
+              compactDisabledReason={compactDisabledReason}
+              providerInstanceId={providerInstanceId}
+              reportingInstanceId={reportingInstanceId}
+              settings={settings}
+              threadOverride={
+                providerInstanceId === null ? undefined : compactionOverrides?.[providerInstanceId]
+              }
+              onCompact={onCompact}
+            />
+          </Tabs.Panel>
+        </Tabs.Root>
       </PopoverPopup>
     </Popover>
   );

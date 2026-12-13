@@ -1,13 +1,12 @@
 import {
   contextTurnHistory,
   type ContextTurnHistoryRow,
-  formatContextTurnDelta,
   formatContextTurnSummary,
 } from "@weave/client-runtime/state/context-window";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { formatContextWindowTokens, formatCount } from "@weave/shared/usageFormat";
-import { ChevronRightIcon } from "lucide-react";
-import { useState } from "react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
@@ -21,28 +20,25 @@ import {
   type UsedContextSource,
   usedContextSources,
 } from "../insights/defaultContext.logic";
+import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 
 const approx = (tokens: number) => `~${formatContextWindowTokens(tokens)}`;
-const TURN_ROW_HEIGHT_PX = 20;
-const TURN_VIEWPORT_MAX_HEIGHT_PX = 160;
+const TURN_WIDTH_PX = 72;
+const TURN_VIEWPORT_MAX_WIDTH_PX = 384;
 const TURN_WINDOW_THRESHOLD = 20;
 const TURN_WINDOW_OVERSCAN = 6;
 
-/**
- * What the used context is made of. Mounted only inside the open popup, so a closed ring sends
- * nothing; it reuses the Default context preview rather than measuring anything itself. When the
- * provider measured the context, its breakdown replaces Weave's estimate and only the turns remain.
- */
+/** Reads the existing default context preview only while its inspector tab is open. */
 export function ComposerContextSources({
   threadRef,
   usedTokens,
-  measured = false,
+  section,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly usedTokens: number;
-  readonly measured?: boolean;
+  readonly section: "sources" | "history";
 }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
@@ -55,29 +51,53 @@ export function ComposerContextSources({
   );
   const activeProviderThreadId = useQuietThreadShell(threadRef)?.activeProviderThreadId ?? null;
   const [open, setOpen] = useState<string | null>(null);
-  if (!canRead) return null;
   const preview = query.data;
-  // The measured breakdown already says what's using it; the preview adds only the turns.
-  if (measured && preview == null) return null;
-  if (query.error)
-    return (
-      <p className="mt-3 text-muted-foreground text-xs">Could not estimate what's using it.</p>
-    );
-  if (preview == null)
-    return <p className="mt-3 text-muted-foreground text-xs">Estimating what's using it…</p>;
-  const breakdown = measured
-    ? null
-    : usedContextSources(preview, usedTokens, activeProviderThreadId);
   const startingPromptTokens =
-    preview.startingContext != null &&
+    preview?.startingContext != null &&
     preview.startingContext.providerThreadId === activeProviderThreadId
       ? preview.startingContext.promptTokens
       : null;
-  const turnRows =
-    preview.turnContext != null && preview.turnContext.providerThreadId === activeProviderThreadId
-      ? contextTurnHistory(preview.turnContext.turns, startingPromptTokens)
-      : [];
-  if (breakdown === null && startingPromptTokens === null && turnRows.length === 0) return null;
+  const turns =
+    section === "history" &&
+    preview?.turnContext != null &&
+    preview.turnContext.providerThreadId === activeProviderThreadId
+      ? preview.turnContext.turns
+      : null;
+  const turnRows = turns === null ? [] : contextTurnHistory(turns, startingPromptTokens);
+  if (!canRead) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Reading context details requires thread access.
+      </p>
+    );
+  }
+  if (query.error) {
+    return <p className="text-xs text-muted-foreground">Could not load context details.</p>;
+  }
+  if (preview == null) {
+    return (
+      <p className="text-xs text-muted-foreground" role="status">
+        Loading context details…
+      </p>
+    );
+  }
+  if (section === "history") {
+    return turnRows.length > 0 ? (
+      <TurnContextList key={activeProviderThreadId} rows={turnRows} />
+    ) : (
+      <p className="text-xs text-muted-foreground">
+        No finished turns with usage reports in this provider session.
+      </p>
+    );
+  }
+  const breakdown = usedContextSources(preview, usedTokens, activeProviderThreadId);
+  if (breakdown === null && startingPromptTokens === null) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Source estimates are unavailable for this provider.
+      </p>
+    );
+  }
   const home = homeOf([
     ...(preview.cwd ? [preview.cwd] : []),
     ...preview.items.map((item) => item.label),
@@ -147,9 +167,6 @@ export function ComposerContextSources({
           </ul>
         </>
       ) : null}
-      {turnRows.length > 0 ? (
-        <TurnContextList key={`turns-${activeProviderThreadId ?? ""}`} rows={turnRows} />
-      ) : null}
     </>
   );
 }
@@ -189,105 +206,116 @@ function StartedAtSummary({ startingTokens }: { readonly startingTokens: number 
 }
 
 function TurnContextList({ rows }: { readonly rows: ReadonlyArray<ContextTurnHistoryRow> }) {
-  const [scrollTop, setScrollTop] = useState(0);
-  const [selectedOrdinal, setSelectedOrdinal] = useState<number | null>(null);
+  const [scrollLeft, setScrollLeft] = useState(0);
+  const [selectedOrdinal, setSelectedOrdinal] = useState(() => rows[0]?.ordinal ?? null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const selectedIndex = Math.max(
+    0,
+    rows.findIndex((row) => row.ordinal === selectedOrdinal),
+  );
+  const selectedRow = rows[selectedIndex]!;
   const window = turnListWindow(
     rows.length,
-    scrollTop,
-    TURN_ROW_HEIGHT_PX,
-    TURN_VIEWPORT_MAX_HEIGHT_PX,
+    scrollLeft,
+    TURN_WIDTH_PX,
+    TURN_VIEWPORT_MAX_WIDTH_PX,
     TURN_WINDOW_OVERSCAN,
     TURN_WINDOW_THRESHOLD,
   );
-  const visibleRows = rows.slice(window.start, window.end);
-  const selectedRow =
-    selectedOrdinal === null ? null : (rows.find((row) => row.ordinal === selectedOrdinal) ?? null);
+
+  function select(index: number) {
+    const row = rows[index];
+    const strip = scroller.current;
+    if (!row || !strip) return;
+    setSelectedOrdinal(row.ordinal);
+    const left = index * TURN_WIDTH_PX;
+    const right = left + TURN_WIDTH_PX;
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (right > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollLeft = right - strip.clientWidth;
+    }
+  }
+
   return (
-    <div className="mt-3">
-      <div className="flex items-baseline justify-between gap-2 text-muted-foreground text-xs">
-        <span>By turn</span>
-        {rows.length > 1 ? <span className="tabular-nums">{rows.length} turns</span> : null}
-      </div>
-      <div
-        className="mt-1 grid grid-cols-[minmax(2.5rem,auto)_1fr_1fr_minmax(2.75rem,auto)] gap-x-2 text-muted-foreground text-xs"
-        aria-hidden="true"
-      >
-        <span>Turn</span>
-        <span className="text-right">Context</span>
-        <span className="text-right">Change</span>
-        <span className="text-right">Cache</span>
-      </div>
-      <TooltipScrollDismissArea>
-        <div
-          role="region"
-          aria-label="Context by turn"
-          tabIndex={0}
-          className="mt-0.5 max-h-40 overflow-y-auto rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          data-turn-context-scroll=""
+    <div className="space-y-2 text-xs">
+      <p className="text-muted-foreground">
+        Reported usage from finished turns in this provider session.
+      </p>
+      <div className="flex min-w-0 items-center gap-1">
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Newer turn"
+          aria-disabled={selectedIndex === 0}
+          onClick={() => select(selectedIndex - 1)}
         >
+          <ChevronLeftIcon aria-hidden="true" />
+        </Button>
+        <TooltipScrollDismissArea className="min-w-0 flex-1">
           <div
-            style={
-              window.topSpacerPx > 0 || window.bottomSpacerPx > 0
-                ? { paddingTop: window.topSpacerPx, paddingBottom: window.bottomSpacerPx }
-                : undefined
-            }
+            ref={scroller}
+            role="region"
+            aria-label="Context by turn"
+            tabIndex={0}
+            className="overflow-x-auto rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+            onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                select(selectedIndex + (event.key === "ArrowLeft" ? -1 : 1));
+              }
+            }}
+            data-turn-context-scroll=""
           >
-            <ul className="text-xs tabular-nums" aria-label="Context by turn">
-              {visibleRows.map((row, index) => {
-                const summary = formatContextTurnSummary(row);
-                const selected = selectedOrdinal === row.ordinal;
-                return (
-                  <li
-                    key={row.ordinal}
-                    aria-posinset={window.start + index + 1}
-                    aria-setsize={rows.length}
-                    className="h-5"
-                  >
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-label={summary}
-                            aria-pressed={selected}
-                            onClick={() =>
-                              setSelectedOrdinal((current) =>
-                                current === row.ordinal ? null : row.ordinal,
-                              )
-                            }
-                            className={cn(
-                              "grid h-5 w-full grid-cols-[minmax(2.5rem,auto)_1fr_1fr_minmax(2.75rem,auto)] items-center gap-x-2 rounded-sm text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                              selected && "bg-accent",
-                            )}
-                          />
-                        }
-                      >
-                        <span className="truncate text-muted-foreground">#{row.ordinal}</span>
-                        <span className="truncate text-right">
-                          {formatContextWindowTokens(row.usedTokens)}
-                        </span>
-                        <span className="truncate text-right text-muted-foreground">
-                          {formatContextTurnDelta(row.deltaTokens)}
-                        </span>
-                        <span className="truncate text-right text-muted-foreground">
-                          {row.cacheHitPercent === null ? "-" : `${row.cacheHitPercent}%`}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipPopup side="top">{summary}</TooltipPopup>
-                    </Tooltip>
-                  </li>
-                );
-              })}
+            <ul
+              className="flex w-max tabular-nums"
+              aria-label="Context by turn"
+              style={{ paddingLeft: window.beforePx, paddingRight: window.afterPx }}
+            >
+              {rows.slice(window.start, window.end).map((row, index) => (
+                <li
+                  key={row.ordinal}
+                  aria-posinset={window.start + index + 1}
+                  aria-setsize={rows.length}
+                  className="shrink-0 px-0.5"
+                  style={{ width: TURN_WIDTH_PX }}
+                >
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={`Turn ${row.ordinal}`}
+                          aria-pressed={selectedRow.ordinal === row.ordinal}
+                          onClick={() => select(window.start + index)}
+                          className="flex min-h-10 w-full flex-col items-center justify-center rounded-sm hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent"
+                        />
+                      }
+                    >
+                      <span className="text-muted-foreground">#{row.ordinal}</span>
+                      <span>{formatContextWindowTokens(row.usedTokens)}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">{formatContextTurnSummary(row)}</TooltipPopup>
+                  </Tooltip>
+                </li>
+              ))}
             </ul>
           </div>
-        </div>
-      </TooltipScrollDismissArea>
-      {selectedRow ? (
-        <p className="mt-1 text-muted-foreground text-xs" data-turn-context-detail="">
-          {formatContextTurnSummary(selectedRow)}
-        </p>
-      ) : null}
+        </TooltipScrollDismissArea>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Older turn"
+          aria-disabled={selectedIndex === rows.length - 1}
+          onClick={() => select(selectedIndex + 1)}
+        >
+          <ChevronRightIcon aria-hidden="true" />
+        </Button>
+      </div>
+      <p className="min-h-9 text-muted-foreground" aria-live="polite" data-turn-context-detail="">
+        {formatContextTurnSummary(selectedRow)}
+      </p>
     </div>
   );
 }
