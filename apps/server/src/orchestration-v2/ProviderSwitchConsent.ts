@@ -361,6 +361,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
             handoffs: prepared.handoffs,
             ...(prepared.carry === undefined ? {} : { carry: prepared.carry }),
             createdByPreparation: prepared.createdByPreparation,
+            preparedRunId: prepared.preparedRunId,
           };
           break;
         case "existing_native":

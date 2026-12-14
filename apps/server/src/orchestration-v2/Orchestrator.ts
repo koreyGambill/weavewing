@@ -519,6 +519,8 @@ export interface ApprovedProviderSwitchAdoption {
   readonly carry?: OrchestrationV2HandoffCarry;
   /** Records preparation created itself rather than took from the send's plan. */
   readonly createdByPreparation?: ReadonlyArray<string>;
+  /** The run the destination was prepared for; another run never adopts it. */
+  readonly preparedRunId: RunId;
 }
 
 export interface ApprovedProviderSwitch {
@@ -19098,20 +19100,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const plannedHandoffs = plan.events.flatMap((event) =>
         event.type === "context-handoff.updated" ? [event.payload] : [],
       );
+      // The destination belongs to the run and provider thread it was prepared for, and only
+      // records the thread still holds undelivered may ride along.
+      const existingHandoffs =
+        adoption === undefined
+          ? new Map<string, OrchestrationV2ContextHandoff>()
+          : new Map(
+              (yield* projectionStore
+                .getThreadRecords(run.payload.threadId, ["contextHandoffs"])
+                .pipe(mapDispatchError(command))).contextHandoffs.map(
+                (handoff) => [handoff.id, handoff] as const,
+              ),
+            );
       const matched =
         adoption === undefined
           ? undefined
-          : matchAdoptedHandoffs({
-              runId: run.payload.id,
-              planned: plannedHandoffs,
-              plannedTransferIds: new Set(
-                plan.events.flatMap((event) =>
-                  event.type === "context-transfer.created" ? [event.payload.id] : [],
+          : adoption.preparedRunId !== run.payload.id ||
+              adoption.providerThread.id !== run.payload.providerThreadId
+            ? ({ type: "refused" } as const)
+            : matchAdoptedHandoffs({
+                existing: existingHandoffs,
+                runId: run.payload.id,
+                planned: plannedHandoffs,
+                plannedTransferIds: new Set(
+                  plan.events.flatMap((event) =>
+                    event.type === "context-transfer.created" ? [event.payload.id] : [],
+                  ),
                 ),
-              ),
-              adopted: adoption.handoffs.filter((handoff) => handoff.delivery !== undefined),
-              createdByPreparation: new Set(adoption.createdByPreparation ?? []),
-            });
+                adopted: adoption.handoffs.filter((handoff) => handoff.delivery !== undefined),
+                createdByPreparation: new Set(adoption.createdByPreparation ?? []),
+              });
       if (matched?.type === "refused") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
