@@ -11,7 +11,13 @@ import * as ProcessRunner from "../processRunner.ts";
 import { writeFakeGo } from "../testUtils/fakeGo.ts";
 import { makeManagedBitwing, PINNED_BITWING } from "./ManagedBitwing.ts";
 
-const harness = Effect.fn("harness")(function* (input: { readonly go?: string | null } = {}) {
+const harness = Effect.fn("harness")(function* (
+  input: {
+    readonly go?: string | null;
+    /** Go settings the server itself was started with. */
+    readonly inherit?: Readonly<Record<string, string>>;
+  } = {},
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-managed-bitwing-" });
@@ -39,7 +45,9 @@ const harness = Effect.fn("harness")(function* (input: { readonly go?: string | 
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
   );
   const withPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(Effect.provideService(HostProcess.Environment, { PATH: go.shims }));
+    effect.pipe(
+      Effect.provideService(HostProcess.Environment, { ...input.inherit, PATH: go.shims }),
+    );
   const versionDirectory = path.join(tools, PINNED_BITWING.version);
   return {
     fs,
@@ -73,25 +81,37 @@ const harness = Effect.fn("harness")(function* (input: { readonly go?: string | 
 it.layer(NodeServices.layer)("ManagedBitwing", (it) => {
   it.effect("builds the pinned Bitwing into its own directory with a locked-down Go", () =>
     Effect.gen(function* () {
-      const h = yield* harness();
+      const h = yield* harness({
+        inherit: {
+          GOCACHEPROG: "/opt/cache-helper",
+          GOFLAGS: "-tags=other",
+          GOPROXY: "https://proxy.example.com",
+          GOROOT: "/opt/other-go",
+          GODEBUG: "x=1",
+        },
+      });
       yield* h.install;
       expect(yield* h.owned).toBe(h.executable);
-      const env = yield* h.goEnv;
+      const env = (yield* h.goEnv).split("\n");
       for (const line of [
         "GOTOOLCHAIN=local",
         "GOENV=off",
+        "GOTELEMETRY=off",
         "GOPROXY=https://proxy.golang.org",
         "GOSUMDB=sum.golang.org",
         "CGO_ENABLED=0",
-        "GOFLAGS=-mod=mod -modcacherw",
+        "GOFLAGS=-modcacherw",
+        "GOCACHEPROG=",
+        "GODEBUG=",
       ]) {
         expect(env).toContain(line);
       }
+      expect(env.find((line) => line.startsWith("GOROOT="))).toMatch(/goroot$/);
       expect(yield* h.leftovers).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("shares one build between concurrent installs and skips an existing copy", () =>
+  it.effect("runs concurrent installs one at a time, so only the first builds", () =>
     Effect.gen(function* () {
       const h = yield* harness();
       yield* Effect.all([h.install, h.install, h.install], { concurrency: "unbounded" });
@@ -172,18 +192,15 @@ it.layer(NodeServices.layer)("ManagedBitwing", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a removal while an install runs, and lets the install finish", () =>
+  it.effect("treats a version directory missing its files as not its own and builds nothing", () =>
     Effect.gen(function* () {
       const h = yield* harness();
-      const gate = yield* h.hold;
-      const install = yield* Effect.forkChild(h.install);
-      yield* gate.started;
-      expect(yield* h.reason(h.remove)).toBe("busy");
-      yield* gate.release;
-      yield* Fiber.join(install);
-      expect(yield* h.owned).toBe(h.executable);
-      yield* h.remove;
-      expect(yield* h.owned).toBeNull();
+      yield* h.fs.makeDirectory(h.versionDirectory, { recursive: true });
+      yield* h.fs.writeFileString(h.path.join(h.versionDirectory, "notes.txt"), "mine");
+      expect(yield* h.reason(h.install)).toBe("not-owned");
+      expect(yield* h.reason(h.remove)).toBe("not-owned");
+      expect(h.builds()).toBe(0);
+      expect(yield* h.fs.readFileString(h.path.join(h.versionDirectory, "notes.txt"))).toBe("mine");
     }).pipe(Effect.scoped),
   );
 

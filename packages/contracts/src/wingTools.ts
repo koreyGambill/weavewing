@@ -56,8 +56,11 @@ export const WingToolStatus = Schema.Struct({
   state: WingToolState,
   /** The release or build revision the CLI reports, when it answers. */
   version: Schema.optional(Schema.String),
-  /** True when the copy in use is one Weavewing installed and can prove it owns. */
-  managed: Schema.optional(Schema.Boolean),
+  /**
+   * Weavewing's own copy, which it can prove it installed. `in-use`: no Bitwing is on PATH, so this
+   * copy runs. `unused`: the user's copy on PATH runs instead, and this one can be removed.
+   */
+  managed: Schema.optional(Schema.Literals(["in-use", "unused"])),
   install: Schema.optional(WingToolInstall),
 });
 export type WingToolStatus = typeof WingToolStatus.Type;

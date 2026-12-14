@@ -6,11 +6,13 @@ import {
 } from "@weave/contracts";
 import { resolveCommandPaths } from "@weave/shared/shell";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -32,8 +34,20 @@ const decodeVersion = Schema.decodeOption(
 interface Detection {
   readonly executable: string | null;
   readonly version?: string;
-  /** The copy is one Weavewing installed, used only when the user has none on PATH. */
+  /** The copy in use is one Weavewing installed, used only when the user has none on PATH. */
   readonly managed: boolean;
+  /** Whether Weavewing's own copy exists, whether or not it is the one in use. */
+  readonly own: "absent" | "owned" | "unknown";
+}
+
+interface Role {
+  readonly lead: boolean;
+  readonly done: Deferred.Deferred<void, ManagedBitwingError>;
+}
+
+interface Operation {
+  readonly kind: "installing" | "removing";
+  readonly done: Deferred.Deferred<void, ManagedBitwingError>;
 }
 
 const lifecycleError = (error: ManagedBitwingError) =>
@@ -51,7 +65,10 @@ export class WingTools extends Context.Service<
     readonly refresh: Effect.Effect<void>;
     /** Builds Weavewing's own Bitwing when none is found; a no-op when any Bitwing is present. */
     readonly installBitwing: Effect.Effect<void, WingToolLifecycleError>;
-    /** Removes Weavewing's own Bitwing, only while Bitwing is off; the user's copy is never touched. */
+    /**
+     * Removes Weavewing's own Bitwing when it can prove it installed it, unless that copy is the one
+     * in use and Bitwing is on. The user's copy is never touched.
+     */
     readonly removeBitwing: Effect.Effect<void, WingToolLifecycleError>;
   }
 >()("weave/wingTools/WingTools") {}
@@ -67,6 +84,9 @@ const make = Effect.gen(function* () {
     directory: (yield* Path.Path).join(config.baseDir, "tools", "bitwing"),
   });
   const activity = yield* SubscriptionRef.make<WingToolInstall | null>(null);
+  const running = yield* Ref.make<Operation | null>(null);
+  // Installs and removals belong to the server, so a caller leaving does not cancel them.
+  const scope = yield* Effect.scope;
 
   // An unreadable settings file keeps the default, which is on, as before these settings existed.
   const bitwingEnabled = settings.getSettings.pipe(
@@ -80,9 +100,10 @@ const make = Effect.gen(function* () {
       Effect.provideContext(context),
     );
     const onPath = executable ?? null;
+    const owned = yield* managed.ownership;
     // The user's own copy always wins; Weavewing's copy is used only when PATH has none.
-    const chosen = onPath ?? (yield* managed.executable);
-    if (chosen === null) return { executable: null, managed: false };
+    const chosen = onPath ?? (owned.kind === "owned" ? owned.executable : null);
+    if (chosen === null) return { executable: null, managed: false, own: owned.kind };
     const result = yield* processes
       .run({
         command: chosen,
@@ -101,7 +122,7 @@ const make = Effect.gen(function* () {
         installed && installed !== "(devel)" ? installed : vcs_revision?.slice(0, 12),
       ),
     );
-    const found = { executable: chosen, managed: onPath === null };
+    const found = { executable: chosen, managed: onPath === null, own: owned.kind };
     return Option.isSome(version) ? { ...found, version: version.value } : found;
   });
 
@@ -110,6 +131,11 @@ const make = Effect.gen(function* () {
       // Bounded by the probe's own timeout, and other callers wait on its result.
       Effect.uninterruptible(
         detect().pipe(
+          // A new look supersedes an old failure, cleared first so it never shows beside the
+          // result; a change still running keeps its progress.
+          Effect.tap(() =>
+            SubscriptionRef.update(activity, (now) => (now?.state === "failed" ? null : now)),
+          ),
           Effect.flatMap((found) => SubscriptionRef.set(detection, Option.some(found))),
         ),
       ),
@@ -141,11 +167,22 @@ const make = Effect.gen(function* () {
   ]): WingToolsStatus => ({
     bitwing:
       found.executable === null
-        ? { state: "missing", install: doing ?? { state: "available" } }
+        ? {
+            state: "missing",
+            install:
+              doing ??
+              (found.own === "unknown"
+                ? { state: "failed", reason: "not-owned" }
+                : { state: "available" }),
+          }
         : {
             state: enabled ? "on" : "off",
             ...(found.version === undefined ? {} : { version: found.version }),
-            ...(found.managed ? { managed: true } : {}),
+            ...(found.managed
+              ? { managed: "in-use" as const }
+              : found.own === "owned"
+                ? { managed: "unused" as const }
+                : {}),
             ...(doing === null ? {} : { install: doing }),
           },
   });
@@ -169,46 +206,70 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  // Progress shows while the change runs; a failure stays visible until the next attempt.
-  const track = (
-    doing: WingToolInstall["state"],
+  /**
+   * Runs one install or removal at a time in the server's scope. A request of the same kind joins
+   * the one running and shares its outcome; the opposite kind is refused. Only the running change
+   * moves progress, and a failure stays visible until the next look or attempt.
+   */
+  const run = Effect.fn("WingTools.run")(function* (
+    kind: Operation["kind"],
     change: Effect.Effect<void, ManagedBitwingError>,
-  ) =>
-    SubscriptionRef.modify(activity, (now) =>
-      (now?.state === "installing" || now?.state === "removing") && now.state !== doing
-        ? [false, now]
-        : [true, { state: doing }],
-    ).pipe(
-      Effect.flatMap((admitted) =>
-        admitted ? change : Effect.fail(new ManagedBitwingError({ reason: "busy" })),
-      ),
-      // Detect the new copy before clearing progress, so status never shows it gone.
-      Effect.andThen(refresh),
-      Effect.andThen(SubscriptionRef.set(activity, null)),
-      // A refused request leaves the running change's progress alone.
-      Effect.tapError((error) =>
-        error.reason === "busy"
-          ? Effect.void
-          : SubscriptionRef.set(activity, { state: "failed", reason: error.reason }),
-      ),
-      Effect.onInterrupt(() => SubscriptionRef.set(activity, null)),
-      Effect.mapError(lifecycleError),
+  ) {
+    const fresh = Deferred.makeUnsafe<void, ManagedBitwingError>();
+    const role = yield* Ref.modify(running, (now): readonly [Role | null, Operation | null] =>
+      now === null
+        ? [
+            { lead: true, done: fresh },
+            { kind, done: fresh },
+          ]
+        : now.kind === kind
+          ? [{ lead: false, done: now.done }, now]
+          : [null, now],
     );
+    if (role === null) return yield* new ManagedBitwingError({ reason: "busy" });
+    if (role.lead) {
+      yield* SubscriptionRef.set(activity, { state: kind });
+      yield* change.pipe(
+        // Detect the result before clearing progress, so status never shows it gone.
+        Effect.andThen(refresh),
+        Effect.andThen(SubscriptionRef.set(activity, null)),
+        Effect.tapError((error) =>
+          SubscriptionRef.set(activity, { state: "failed", reason: error.reason }),
+        ),
+        Effect.onInterrupt(() => SubscriptionRef.set(activity, null)),
+        Effect.onExit((exit) =>
+          Ref.set(running, null).pipe(Effect.andThen(Deferred.done(role.done, exit))),
+        ),
+        Effect.forkIn(scope),
+      );
+    }
+    return yield* Deferred.await(role.done);
+  });
+
+  const refuse = (reason: "not-owned" | "still-on") =>
+    Effect.fail(new ManagedBitwingError({ reason }));
 
   const installBitwing = Effect.gen(function* () {
+    // Look again first: a Bitwing installed since the last look means there is nothing to build.
+    yield* refresh;
     if ((yield* current).executable !== null) return;
-    yield* track("installing", managed.install);
-  }).pipe(Effect.withSpan("WingTools.installBitwing"));
+    yield* run("installing", managed.install);
+  }).pipe(Effect.mapError(lifecycleError), Effect.withSpan("WingTools.installBitwing"));
 
   const removeBitwing = Effect.gen(function* () {
-    const found = yield* current;
-    if (found.executable === null) return;
-    const refuse = (reason: "not-managed" | "still-on") =>
-      Effect.fail(lifecycleError(new ManagedBitwingError({ reason })));
-    if (!found.managed) return yield* refuse("not-managed");
-    if (yield* bitwingEnabled) return yield* refuse("still-on");
-    yield* track("removing", managed.remove);
-  }).pipe(Effect.withSpan("WingTools.removeBitwing"));
+    yield* refresh;
+    const own = (yield* current).own;
+    if (own === "absent") return;
+    if (own === "unknown") return yield* refuse("not-owned");
+    yield* run(
+      "removing",
+      Effect.gen(function* () {
+        // Checked again inside the change, so a switch turned on meanwhile still stops it.
+        if ((yield* current).managed && (yield* bitwingEnabled)) return yield* refuse("still-on");
+        yield* managed.remove;
+      }),
+    );
+  }).pipe(Effect.mapError(lifecycleError), Effect.withSpan("WingTools.removeBitwing"));
 
   return WingTools.of({ bitwingExecutable, status, refresh, installBitwing, removeBitwing });
 });
