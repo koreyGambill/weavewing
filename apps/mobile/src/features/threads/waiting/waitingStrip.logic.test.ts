@@ -1,4 +1,10 @@
-import type { WaitingCounts, WaitingItemSummary } from "@weave/contracts";
+import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  EnvironmentId,
+  ThreadId,
+  type WaitingCounts,
+  type WaitingItemSummary,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,7 +15,8 @@ import {
   waitingScopeStrip,
   waitingSummary,
   withQuestionRows,
-  type WaitingAttention,
+  waitingThreadRows,
+  uncountedEnvironmentLabels,
 } from "./waitingStrip.logic";
 
 const row = (overrides: Partial<WaitingItemSummary> & Pick<WaitingItemSummary, "kind" | "ref">) =>
@@ -151,11 +158,11 @@ describe("withQuestionRows", () => {
   });
 });
 
-const attention = (overrides: Partial<WaitingAttention>): WaitingAttention => {
-  const base = { questions: 0, tasks: 0, answers: 0, decisions: 0, instructions: 0, ...overrides };
+const attention = (overrides: Partial<ThreadWaitingAttention>): ThreadWaitingAttention => {
+  const base = { questions: 0, tasks: 0, answers: 0, decisions: 0, proposals: 0, ...overrides };
   return {
     ...base,
-    total: base.questions + base.tasks + base.answers + base.decisions + base.instructions,
+    total: base.questions + base.tasks + base.answers + base.decisions + base.proposals,
   };
 };
 
@@ -163,9 +170,9 @@ describe("waitingAttentionPhrase", () => {
   it("names every kind that needs the user, singular and plural", () => {
     expect(
       waitingAttentionPhrase(
-        attention({ questions: 1, tasks: 2, answers: 1, decisions: 2, instructions: 1 }),
+        attention({ questions: 1, tasks: 2, answers: 1, decisions: 2, proposals: 1 }),
       ),
-    ).toBe("1 question, 2 tasks, 1 answer to read, 2 decisions, 1 instruction to review");
+    ).toBe("1 question, 2 tasks, 1 answer to read, 2 decisions, 1 draft to review");
   });
 
   it("is empty when nothing needs the user", () => {
@@ -262,5 +269,62 @@ describe("waitingScopeStrip", () => {
     });
     expect(strip?.notes).toEqual(["1 answer owed", "2 discussing"]);
     expect(strip?.thisThread.count).toBe("0");
+  });
+});
+
+describe("waitingThreadRows", () => {
+  const env = EnvironmentId.make("env");
+  const other = EnvironmentId.make("other");
+  const shell = (id: string, overrides: Record<string, unknown> = {}) => ({
+    environmentId: env,
+    id: ThreadId.make(id),
+    title: `Thread ${id}`,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: null as string | null,
+    ...overrides,
+  });
+
+  it("lists threads needing the user, this thread first, then the most recently changed", () => {
+    const rows = waitingThreadRows(
+      [
+        shell("old", { pendingDecisionCount: 1, updatedAt: "2026-01-01T00:00:00.000Z" }),
+        shell("quiet"),
+        shell("new", { recordDraftCount: 2, updatedAt: "2026-01-03T00:00:00.000Z" }),
+        shell("here", { waitingCounts: counts({ question: 1 }) }),
+      ],
+      {
+        waitingCardsEnvironmentIds: [env],
+        current: { environmentId: env, threadId: ThreadId.make("here") },
+      },
+    );
+    expect(rows.map((row) => [row.title, row.isCurrent, row.attention.total])).toEqual([
+      ["Thread here", true, 1],
+      ["Thread new", false, 2],
+      ["Thread old", false, 1],
+    ]);
+  });
+
+  it("leaves out archived threads, and questions where waiting cards are off", () => {
+    const rows = waitingThreadRows(
+      [
+        shell("archived", { pendingDecisionCount: 1, archivedAt: "2026-01-02T00:00:00.000Z" }),
+        shell("cards-off", { environmentId: other, waitingCounts: counts({ task: 2 }) }),
+        shell("decision-off", { environmentId: other, pendingDecisionCount: 1 }),
+      ],
+      { waitingCardsEnvironmentIds: [env], current: null },
+    );
+    expect(rows.map((row) => row.title)).toEqual(["Thread decision-off"]);
+  });
+});
+
+describe("uncountedEnvironmentLabels", () => {
+  it("names enabled machines that are not connected", () => {
+    expect(
+      uncountedEnvironmentLabels([
+        { environmentLabel: "Laptop", isEnabled: true, connectionState: "connected" },
+        { environmentLabel: "Desktop", isEnabled: true, connectionState: "connecting" },
+        { environmentLabel: "Old box", isEnabled: false, connectionState: "disconnected" },
+      ]),
+    ).toEqual(["Desktop"]);
   });
 });
