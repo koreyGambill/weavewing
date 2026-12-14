@@ -154,7 +154,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { collectProviderUsageLimits } from "@weave/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
-import { getComposerDraftSnapshot, setFreshSessionPending } from "../../state/use-composer-drafts";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -364,6 +364,7 @@ export interface ThreadDetailScreenProps {
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
   readonly offersSideChat: boolean;
+  readonly onFreshSession?: () => void;
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     beforeDispatch?: (
@@ -1103,6 +1104,7 @@ function ThreadDetailBody(
   // A queued-run edit, question or approval owns the composer, and its send carries no fresh session.
   const freshSessionAvailable =
     !props.draftMode &&
+    props.onFreshSession !== undefined &&
     props.canOperateThread &&
     props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
@@ -2329,7 +2331,7 @@ function ThreadDetailBody(
                         }
                         {...(freshSessionAvailable
                           ? {
-                              onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
+                              onFreshSession: props.onFreshSession,
                             }
                           : {})}
                         sideChatRefreshKey={sideChatRefreshAvailable ? selectedThreadKey : null}

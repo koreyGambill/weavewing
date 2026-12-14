@@ -275,6 +275,11 @@ export function useThreadComposerState(input: {
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
+  const onFreshSession = () => {
+    if (selectedThreadKey === null) return;
+    clearProviderSwitch(selectedThreadKey, cancelProviderSwitch);
+    setFreshSessionPending(selectedThreadKey, true);
+  };
   const renderedComposerError =
     selectedThreadKey === null ? null : (threadComposerErrors[selectedThreadKey] ?? null);
   const questionThreadRef = selectedThreadShell
@@ -772,8 +777,7 @@ export function useThreadComposerState(input: {
       draft.context === undefined &&
       isClearComposerCommand(text)
     ) {
-      clearProviderSwitch(threadKey, cancelProviderSwitch);
-      setFreshSessionPending(threadKey, true);
+      onFreshSession();
       clearComposerDraftContent(threadKey);
       return null;
     }
@@ -1165,6 +1169,7 @@ export function useThreadComposerState(input: {
   };
 
   return {
+    onFreshSession,
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,

@@ -358,6 +358,16 @@ const sources = [
   },
 ];
 
+it("does not recommend messages first after falling back to it", async () => {
+  const { routeThreadKey } = setup("fallback", {
+    preview: { ...preview, carry: { ...preview.carry, fellBack: true } },
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await expect
+    .element(page.getByText("Or choose other history above and send again."))
+    .toBeVisible();
+});
+
 it("reads no item until the user opens one, then reads only that one", async () => {
   const { routeThreadKey } = setup("sources", { preview: { ...preview, sources } });
   await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
@@ -380,6 +390,9 @@ it("reads no item until the user opens one, then reads only that one", async () 
     error: null,
   };
   await page.getByRole("button", { name: /Assistant.*left out/ }).click();
+  await expect
+    .element(page.getByRole("button", { name: /Assistant.*left out/ }))
+    .toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByText("An answer the switch leaves out")).toBeVisible();
   expect(mocks.detailRequests.at(-1)).toMatchObject({
     environmentId,

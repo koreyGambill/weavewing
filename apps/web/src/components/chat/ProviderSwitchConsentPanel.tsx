@@ -250,7 +250,7 @@ export function ProviderSwitchConsentPanel(props: {
         </Button>
         {omits ? (
           <span className="text-muted-foreground">
-            {consent.preview.carry.mode === "messages"
+            {consent.preview.carry.mode === "messages" || consent.preview.carry.fellBack === true
               ? "Or choose other history above and send again."
               : "To keep more of the conversation, choose Messages first above and send again."}
           </span>

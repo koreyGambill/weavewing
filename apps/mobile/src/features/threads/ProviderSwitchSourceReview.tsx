@@ -39,7 +39,7 @@ export function ProviderSwitchSourceReview(props: {
   const [showAll, setShowAll] = useState(false);
   const { height } = useWindowDimensions();
   const rows = sourceSampleRows(preview, props.threadId);
-  const selected = selectedSource(selection, preview);
+  const selected = expanded ? selectedSource(selection, preview, props.threadId) : null;
   const query = useEnvironmentQuery(
     selected === null
       ? null
@@ -73,7 +73,11 @@ export function ProviderSwitchSourceReview(props: {
             onPress={() => setExpanded((current) => !current)}
           >
             <AppText textRole="footnote" className="font-weave-medium text-primary-text">
-              {expanded ? "Hide sampled items" : `Review ${rows.length} sampled items`}
+              {expanded
+                ? "Hide sampled items"
+                : rows.length === 1
+                  ? "Review 1 sampled item"
+                  : `Review ${rows.length} sampled items`}
             </AppText>
           </Pressable>
           {expanded ? (
@@ -87,9 +91,9 @@ export function ProviderSwitchSourceReview(props: {
                 A sample in conversation order; the counts above are the totals.
               </AppText>
               {rows.map((row) => {
-                const isSelected = selected?.itemId === row.source.itemId;
+                const isSelected = selected === row.source;
                 return (
-                  <View key={row.source.itemId} className="gap-1">
+                  <View key={`${row.source.threadId}:${row.source.itemId}`} className="gap-1">
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`${row.label}, ${row.disposition}`}
@@ -111,6 +115,7 @@ export function ProviderSwitchSourceReview(props: {
                     >
                       <AppText textRole="footnote" className="text-foreground">
                         {row.label}
+                        {row.openable ? "" : " (another thread)"}
                       </AppText>
                       <AppText
                         textRole="footnote"

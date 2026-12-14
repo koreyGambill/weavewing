@@ -36,7 +36,7 @@ export function sourceCountRows(coverage: OrchestrationV2ProviderSwitchPreview["
     },
     {
       label: "Left out",
-      value: parts(coverage.omittedMessages, coverage.omittedToolItems),
+      value: parts(coverage.omittedMessages, coverage.omittedToolItems, coverage.unavailableItems),
     },
     {
       label: "Total",
@@ -69,9 +69,14 @@ export function sourceSampleRows(
 export function selectedSource(
   selection: { readonly planId: string; readonly itemId: string } | null,
   preview: OrchestrationV2ProviderSwitchPreview,
+  threadId: ThreadId,
 ): OrchestrationV2ProviderSwitchSource | null {
   if (selection === null || selection.planId !== preview.planId) return null;
-  return preview.sources?.find((source) => source.itemId === selection.itemId) ?? null;
+  return (
+    preview.sources?.find(
+      (source) => source.threadId === threadId && source.itemId === selection.itemId,
+    ) ?? null
+  );
 }
 
 export type SourceDetailView =
@@ -94,6 +99,7 @@ export function sourceDetailView(
   },
   options: { readonly showAll?: boolean } = {},
 ): SourceDetailView {
+  if (query.isPending && query.data === null) return { status: "loading" };
   if (query.failure !== null) {
     return { status: "unavailable", message: "This item couldn't be loaded. Try again later." };
   }
@@ -102,7 +108,7 @@ export function sourceDetailView(
   if (item === null) {
     return { status: "unavailable", message: "This item is no longer in the conversation." };
   }
-  if (item.threadId !== source.threadId || item.type !== source.kind) {
+  if (item.threadId !== source.threadId || item.id !== source.itemId || item.type !== source.kind) {
     return { status: "mismatch", message: "This item no longer matches the preview." };
   }
   const body =
@@ -113,7 +119,7 @@ export function sourceDetailView(
           ? null
           : item.text
         : null;
-  if (body === null) {
+  if (body === null || body.trim() === "") {
     return { status: "unavailable", message: "This item's text isn't available here." };
   }
   const truncated = options.showAll !== true && body.length > SOURCE_DETAIL_MAX_CHARS;

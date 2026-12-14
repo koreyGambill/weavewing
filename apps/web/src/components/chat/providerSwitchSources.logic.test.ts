@@ -35,6 +35,18 @@ describe("provider switch source review", () => {
     });
   });
 
+  it("marks a reply without its body as unavailable", () => {
+    const reply = source("reply", "assistant_message", "carried");
+    const item = {
+      id: reply.itemId,
+      threadId,
+      type: reply.kind,
+      text: "",
+      textOmitted: true,
+    } as never;
+    expect(switchSourceDetail(reply, { item })).toEqual({ state: "unavailable" });
+  });
+
   it("reads one item's text, refusing an answer for another thread or kind", () => {
     const user = source("a", "user_message", "carried");
     const item = {

@@ -49,7 +49,7 @@ describe("sourceCountRows", () => {
   it("separates included and left-out counts from the totals", () => {
     expect(sourceCountRows(preview().coverage)).toEqual([
       { label: "Included", value: "44 messages · 135 tool results" },
-      { label: "Left out", value: "171 messages · 2632 tool results" },
+      { label: "Left out", value: "171 messages · 2632 tool results · 3 unreadable" },
       { label: "Total", value: "215 messages · 2767 tool results · 3 unreadable" },
     ]);
   });
@@ -99,10 +99,12 @@ describe("sourceSampleRows", () => {
 describe("selectedSource", () => {
   it("drops a selection made on an earlier plan, so a revision starts unselected", () => {
     const current = preview({ sources: [source()] });
-    expect(selectedSource({ planId: "plan", itemId: "item-1" }, current)).toEqual(source());
-    expect(selectedSource({ planId: "older", itemId: "item-1" }, current)).toBeNull();
-    expect(selectedSource({ planId: "plan", itemId: "gone" }, current)).toBeNull();
-    expect(selectedSource(null, current)).toBeNull();
+    const selection = { planId: "plan", itemId: "item-1" };
+    expect(selectedSource(selection, current, threadId)).toEqual(source());
+    expect(selectedSource(selection, current, ThreadId.make("other"))).toBeNull();
+    expect(selectedSource({ planId: "older", itemId: "item-1" }, current, threadId)).toBeNull();
+    expect(selectedSource({ planId: "plan", itemId: "gone" }, current, threadId)).toBeNull();
+    expect(selectedSource(null, current, threadId)).toBeNull();
   });
 });
 
@@ -114,6 +116,9 @@ describe("sourceDetailView", () => {
   });
 
   it("waits while the item loads, and explains a failed read", () => {
+    expect(
+      sourceDetailView(source(), { isPending: true, failure: new Error("old"), data: null }),
+    ).toEqual({ status: "loading" });
     expect(sourceDetailView(source(), { isPending: true, failure: null, data: null })).toEqual({
       status: "loading",
     });
@@ -124,6 +129,9 @@ describe("sourceDetailView", () => {
   });
 
   it("refuses an item of another thread or kind than the preview named", () => {
+    expect(
+      sourceDetailView(source(), ready(item({ id: "other", type: "user_message", text: "hi" }))),
+    ).toMatchObject({ status: "mismatch" });
     expect(
       sourceDetailView(
         source(),
@@ -136,6 +144,9 @@ describe("sourceDetailView", () => {
   });
 
   it("shows message text and plan markdown", () => {
+    expect(
+      sourceDetailView(source(), ready(item({ type: "user_message", text: "" }))),
+    ).toMatchObject({ status: "unavailable" });
     expect(
       sourceDetailView(source(), ready(item({ type: "user_message", text: "Ship it" }))),
     ).toEqual({ status: "ready", text: "Ship it", totalChars: 7, truncated: false });

@@ -105,7 +105,7 @@ export function ProviderSwitchSources(props: {
                 <li key={`${entry.threadId}:${entry.itemId}`}>
                   <Button
                     size="xs"
-                    variant="ghost"
+                    variant="ghost-toggle"
                     aria-pressed={selected === index}
                     onClick={() => setSelected(selected === index ? null : index)}
                   >
