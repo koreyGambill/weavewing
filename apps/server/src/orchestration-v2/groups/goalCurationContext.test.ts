@@ -1,5 +1,6 @@
 import { GroupId } from "@weave/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import {
   curationReasons,
   renderGoalCurationContext,
@@ -8,7 +9,8 @@ import {
 } from "./goalCurationContext.ts";
 
 const now = Date.parse("2026-06-02T12:00:00.000Z");
-const hoursAgo = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+const hoursAgo = (hours: number) =>
+  DateTime.formatIso(DateTime.makeUnsafe(now - hours * 3_600_000));
 
 function goal(
   index: number,
