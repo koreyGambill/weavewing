@@ -15,6 +15,7 @@ import {
   decisionScopeKey,
 } from "@weave/client-runtime/decisions";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { useId, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -46,10 +47,12 @@ const widening = (from: Decision["scope"], choice: DecisionScopeChoice) =>
     ? { widening: { threadCount: choice.wideningCount } }
     : {};
 
+const isDecisionError = Schema.is(DecisionError);
+
 /** Whether the server refused a wider scope because its reach changed since the user accepted. */
 const reachChanged = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
-  return error instanceof DecisionError && error.code === "widen";
+  return isDecisionError(error) && error.code === "widen";
 };
 
 function Refusal({ message }: { readonly message: string | null }) {

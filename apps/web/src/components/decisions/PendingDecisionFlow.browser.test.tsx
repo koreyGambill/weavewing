@@ -22,6 +22,7 @@ import {
   answerRpc,
   emitThreadShell,
   installFakeEnvironment,
+  runningRun,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
@@ -185,4 +186,34 @@ it("focuses the decision picked in Waiting while the Decisions panel is already 
   const d4 = panel.getByRole("region", { name: "D-4: decision awaiting your confirmation" });
   await expect.element(d4).toBeVisible();
   expect(document.activeElement).toBe(d4.element().parentElement);
+});
+
+it("reads an open run's decisions at most once per tick however often its shell updates", async () => {
+  const idle = threadWithHistory("decision-burst", 1);
+  const running = {
+    ...idle,
+    runs: [...idle.runs, runningRun(idle.id, "decision-burst-run-1", 2, "decision-burst-user-1")],
+  };
+  let reads = 0;
+  using _list = answerRpc(WS_METHODS.decisionsList, () =>
+    Effect.sync(() => {
+      reads += 1;
+      return { decisions: [awaitingDecision(idle.id, "D-3")], scopes: [], replaced: [] };
+    }),
+  );
+  const { stack, screen } = await mountThread(running);
+  await using _app = stack;
+  await expect
+    .element(screen.getByRole("button", { name: "Show Waiting: 1 decision to confirm" }))
+    .toBeVisible();
+
+  const before = reads;
+  // The open run streams: its shell updates five times without a new run.
+  for (const step of [1, 2, 3, 4, 5]) {
+    const title = `Thread decision-burst, update ${step}`;
+    await emitThreadShell({ ...running, title });
+    await expect.element(screen.getByText(title).first()).toBeVisible();
+  }
+  // At most the 5-second tick may land during the burst, never one read per update.
+  expect(reads - before).toBeLessThanOrEqual(1);
 });

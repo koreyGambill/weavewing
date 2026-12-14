@@ -10,23 +10,32 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentThreadShells } from "../../state/threads";
 import { settleDecisionFocusRequest } from "./decisionReveal";
 
-// Changes when the thread starts or finishes a run, and every 5 seconds while one runs, which is
-// when its agent records decisions. An idle thread's signal holds still.
-const runSignal = Atom.family((key: string) => {
+// The thread's latest run and whether it is still open. Shell updates within one run leave it
+// unchanged, so nothing that reads it refreshes on them.
+const runKey = Atom.family((key: string) => {
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
   return Atom.make((get) => {
-    const shell = get(
+    const run = get(
       environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, threadId)),
-    );
-    if (!shell) return null;
-    const run = `${shell.latestRunId}:${shell.activeRunId}`;
-    if (shell.activeRunId === null) return run;
-    // @effect-diagnostics-next-line globalTimers:off - Ticks the signal outside an Effect runtime, as `Atom.withRefresh` does.
-    const handle = setTimeout(() => get.refreshSelf(), 5_000);
-    get.addFinalizer(() => clearTimeout(handle));
-    return `${run}:${Date.now()}`;
-  }).pipe(Atom.withLabel(`decisions:run-signal:${key}`));
+    )?.latestRun;
+    return run ? `${run.runId}:${run.completedAt === null ? "open" : "done"}` : null;
+  }).pipe(Atom.withLabel(`decisions:run-key:${key}`));
 });
+
+// Ticks every 5 seconds while a thread with an open run reads it, and stops once none does.
+const openRunTick = Atom.make(() => Date.now()).pipe(
+  Atom.withRefresh("5 seconds"),
+  Atom.withLabel("decisions:open-run-tick"),
+);
+
+// Changes when the thread starts or finishes a run, and every 5 seconds while one is open, which
+// is when its agent records decisions. An idle thread's signal holds still.
+const runSignal = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const run = get(runKey(key));
+    return run?.endsWith(":open") ? `${run}:${get(openRunTick)}` : run;
+  }).pipe(Atom.withLabel(`decisions:run-signal:${key}`)),
+);
 
 /**
  * The decisions a thread recorded, which its chat cards, the Waiting strip and the Decisions

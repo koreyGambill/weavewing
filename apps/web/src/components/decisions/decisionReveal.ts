@@ -3,6 +3,7 @@ import type { DecisionId, ScopedThreadRef } from "@weave/contracts";
 import { create } from "zustand";
 
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../../toolSidebarStore";
 
 const useDecisionFocusStore = create<{
   readonly requests: Readonly<Record<string, DecisionId>>;
@@ -15,6 +16,9 @@ const useDecisionFocusStore = create<{
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
   focusDecision(threadRef, id);
   useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef });
+  // The panel focuses the decision's card once it shows, so the side area keeps its heading
+  // from taking focus after it.
+  takeSideAreaFocusRequest(sideAreaOpenRequests());
 }
 
 /** Asks the thread's open Decisions panel to show one awaiting decision's card. */
