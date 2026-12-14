@@ -193,15 +193,19 @@ const make = Effect.gen(function* () {
           ProcessReadError: (cause) => Effect.fail(failed(cause)),
           ProcessTimeoutError: (cause) => Effect.fail(failed(cause)),
         }),
-        permits.withPermits(1),
         Effect.exit,
       );
-    // Bitwing may have been turned off while the CLI ran; nothing it said may outlive that.
-    if ((yield* wingTools.bitwingInvocation) === null) {
+    // Only publish results from the copy and ledger that are still selected.
+    const current = yield* wingTools.bitwingInvocation;
+    if (
+      current === null ||
+      current.command !== invocation.command ||
+      current.env.BITWING_DB !== invocation.env.BITWING_DB
+    ) {
       return yield* new BitwingError({ reason: "off" });
     }
     return yield* exit;
-  });
+  }, permits.withPermits(1));
 
   return Bitwing.of({
     tickets: Effect.fn("Bitwing.tickets")(function* (input) {

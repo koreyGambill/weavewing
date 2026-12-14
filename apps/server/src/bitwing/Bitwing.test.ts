@@ -68,7 +68,7 @@ const harness = (
   executable: string | null | (() => string | null),
   reply: (args: ReadonlyArray<string>) => Reply,
   before: Effect.Effect<void> = Effect.void,
-  env: Readonly<Record<string, string>> = {},
+  env: WingTools.BitwingInvocation["env"] | (() => WingTools.BitwingInvocation["env"]) = {},
 ) =>
   Effect.gen(function* () {
     const calls: Array<{
@@ -93,7 +93,9 @@ const harness = (
           Layer.mock(WingTools.WingTools)({
             bitwingInvocation: Effect.sync(() => {
               const command = typeof executable === "function" ? executable() : executable;
-              return command === null ? null : { command, env };
+              return command === null
+                ? null
+                : { command, env: typeof env === "function" ? env() : env };
             }),
           }),
         ),
@@ -298,6 +300,42 @@ it.effect("runs at most four Bitwing commands at once", () =>
     yield* Fiber.join(lookups);
     expect(most).toBe(4);
     expect(h.calls).toHaveLength(10);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not start a queued read after Bitwing is turned off", () =>
+  Effect.gen(function* () {
+    let enabled = true;
+    const gate = yield* Deferred.make<void>();
+    const h = yield* harness(
+      () => (enabled ? "bitwing" : null),
+      () => ({ stdout: "" }),
+      Deferred.await(gate),
+    );
+    const reads = yield* Effect.forEach([1, 2, 3, 4, 5], () =>
+      h.bitwing.groups({}).pipe(Effect.flip, Effect.forkChild({ startImmediately: true })),
+    );
+    expect(h.calls).toHaveLength(4);
+    enabled = false;
+    yield* Deferred.succeed(gate, undefined);
+    for (const read of reads) expect((yield* Fiber.join(read)).reason).toBe("off");
+    expect(h.calls).toHaveLength(4);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("discards results if the approved ledger changes during a read", () =>
+  Effect.gen(function* () {
+    let ledger = "/data/first.db";
+    const h = yield* harness(
+      "bitwing",
+      () => {
+        ledger = "/data/second.db";
+        return { stdout: "" };
+      },
+      Effect.void,
+      () => ({ BITWING_DB: ledger }),
+    );
+    expect((yield* Effect.flip(h.bitwing.groups({}))).reason).toBe("off");
   }).pipe(Effect.scoped),
 );
 
