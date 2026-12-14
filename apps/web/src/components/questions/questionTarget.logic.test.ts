@@ -30,6 +30,7 @@ const projection = {
     group("Old", "goal", { parentId: "Ship" as Group["id"], status: "done" }),
     group("Shelved", "initiative", { status: "dropped" }),
     group("Left open", "goal", { parentId: "Shelved" as Group["id"] }),
+    group("Grandchild", "goal", { parentId: "Old" as Group["id"] }),
   ],
 };
 
@@ -42,12 +43,16 @@ describe("questionTargets", () => {
       "Build / Faster CI",
       "Ship",
       "Ship / Launch",
+      "Ship / Old",
+      "Ship / Old / Grandchild",
     ]);
     expect(options.map((option) => option.kind)).toEqual([
       "initiative",
       "goal",
       "goal",
       "initiative",
+      "goal",
+      "goal",
       "goal",
     ]);
   });
@@ -60,15 +65,35 @@ describe("questionTargets", () => {
   it("names a live tag with its initiative", () => {
     expect(questionTargets(projection, "Launch" as GroupId).current).toEqual({
       kind: "group",
-      option: { id: "Launch", name: "Launch", kind: "goal", path: "Ship / Launch" },
+      option: {
+        id: "Launch",
+        name: "Launch",
+        kind: "goal",
+        path: "Ship / Launch",
+        depth: 1,
+        context: false,
+      },
       settled: false,
     });
   });
 
-  it("keeps naming a done or dropped tag, marked settled, without offering it", () => {
+  it("keeps naming a done or dropped tag, marked settled, and lists it only as context", () => {
     const { options, current } = questionTargets(projection, "Old" as GroupId);
     expect(current).toMatchObject({ kind: "group", settled: true, option: { path: "Ship / Old" } });
-    expect(options.some((option) => option.id === "Old")).toBe(false);
+    expect(options.find((option) => option.id === "Old")).toMatchObject({ context: true });
+  });
+
+  it("offers an open grandchild below a finished goal, nested under it with its full path", () => {
+    const { options, current } = questionTargets(projection, "Grandchild" as GroupId);
+    expect(current).toMatchObject({ kind: "group", settled: false });
+    expect(options.find((option) => option.id === "Grandchild")).toEqual({
+      id: "Grandchild",
+      name: "Grandchild",
+      kind: "goal",
+      path: "Ship / Old / Grandchild",
+      depth: 2,
+      context: false,
+    });
   });
 
   it("treats an open goal of a closed initiative as closed", () => {

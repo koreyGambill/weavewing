@@ -19,6 +19,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { questionTargets } from "./questionTarget.logic";
 
 const NONE = "";
+// Indent stops growing after a few levels, so deep goals keep room for their names.
+const OPTION_INDENT = ["", "ps-4", "ps-7", "ps-10", "ps-13"];
 
 /**
  * The goal or initiative a question is tagged with, as one compact menu: the current tag on the
@@ -128,10 +130,17 @@ export function QuestionTargetMenu({
               key={option.id}
               value={option.id}
               closeOnClick
-              aria-label={`${option.kind === "goal" ? "Goal" : "Initiative"} ${option.path}`}
+              disabled={option.context}
+              aria-label={`${option.kind === "goal" ? "Goal" : "Initiative"} ${option.path}${option.context ? " (finished)" : ""}`}
             >
               <CheckedLabel>
-                <span className={cn("min-w-0 wrap-break-word", option.kind === "goal" && "ps-4")}>
+                <span
+                  className={cn(
+                    "min-w-0 wrap-break-word",
+                    OPTION_INDENT[Math.min(option.depth, OPTION_INDENT.length - 1)],
+                    option.context && "text-muted-foreground",
+                  )}
+                >
                   {option.name}
                 </span>
               </CheckedLabel>
