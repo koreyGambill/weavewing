@@ -1759,16 +1759,14 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
 
-  // The details shortcut opens this thread's Details in the side panel, not a card in the chat.
+  // The details shortcut opens this thread's Context in the side panel, not a card in the chat.
   await using _panel = {
     [Symbol.asyncDispose]: () =>
       act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
   };
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
-  await expect
-    .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
-    .toBeVisible();
+  await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
   await expect.element(card).not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "Close thread details" }))
@@ -1776,6 +1774,16 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   await expect
     .element(page.getByRole("button", { name: "Toggle thread details panel" }))
     .not.toBeInTheDocument();
+  // The thread's agents are with its related threads on Work's Activity tab.
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "work-map", section: "work-map:activity" }),
+  );
+  await expect
+    .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))
+    .toBeVisible();
+  await expect.element(card).not.toBeInTheDocument();
 });
 
 it("opens the agents list and the thread menu's entries by keyboard, returning focus", async () => {
