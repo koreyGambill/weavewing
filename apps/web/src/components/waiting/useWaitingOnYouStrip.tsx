@@ -8,8 +8,8 @@ import type {
   TrackedAnswerWaitingRow,
   WaitingItemSummary,
 } from "@weave/contracts";
-import { ChevronDownIcon, ChevronUpIcon, UserRoundIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronDownIcon, ChevronUpIcon, CloudOffIcon, UserRoundIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useComposerArtifactAnswers } from "../../composerDraftStore";
 import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
@@ -26,13 +26,20 @@ import {
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { reconcileQuestionNoteImages } from "../questions/questionNoteImages";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WaitingItemsList } from "./WaitingItemsList";
-import { WaitingAnswerIcon, WaitingDecisionIcon, WAITING_KIND_ICON } from "./waitingKindIcon";
+import { WaitingThreadsList } from "./threadList/WaitingOnYouRow";
+import {
+  useOfflineMachines,
+  useWaitingAttention,
+  useWaitingOnYou,
+} from "./threadList/waitingOnYou";
 import {
   NOTHING_WAITING,
   WAITING_KIND_LABEL,
   decisionCountLabel,
   groupWaitingItems,
+  proposalCountLabel,
   trackedAnswerCountLabel,
   waitingStripSummary,
 } from "./waitingStrip.logic";
@@ -40,10 +47,9 @@ import { openWaitingTile } from "../questions/openThreadQuestions";
 import { useAwaitingDecisions } from "../decisions/useAwaitingDecisions";
 
 /**
- * The one strip above the composer for what waits on the user: questions, landed changes to
- * check, tasks and decisions to confirm. Collapsed it counts each kind; expanded it lists them with each kind's
- * one-click answer. It owns the thread's question refresh, since the waiting items or the latest
- * run moving is when questions change, and keeps the composer's answers in step with them.
+ * The strip above the composer for what waits on the user, counted in this thread and in every
+ * thread; each count opens its own list. It owns the thread's question refresh, since questions
+ * change when the waiting items or the latest run move, and keeps the composer's answers in step.
  */
 export function useWaitingOnYouStrip(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -54,6 +60,10 @@ export function useWaitingOnYouStrip(input: {
   readonly waiting: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingCounts: WaitingCounts | undefined;
   readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+  /** The thread's decisions awaiting confirmation, from its shell; absent from older servers. */
+  readonly pendingDecisionCount?: number | undefined;
+  /** The thread record's proposals awaiting review, from its shell. */
+  readonly recordDraftCount?: number | undefined;
   readonly refreshKey: string;
 }): ComposerBannerStackItem | null {
   const { threadRef, enabled } = input;
@@ -61,13 +71,18 @@ export function useWaitingOnYouStrip(input: {
   // last question: the timeline's cards and the composer's chips still follow the new state.
   const { workspace, refresh } = useThreadQuestionsWorkspace(threadRef, enabled);
   const threadKey = threadRef === null ? "" : scopedThreadKey(threadRef);
-  const [openForThread, setOpenForThread] = useState<string | null>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
+  const [openList, setOpenList] = useState<{
+    readonly thread: string;
+    readonly list: "thread" | "all";
+  } | null>(null);
+  const threadToggle = useRef<HTMLButtonElement>(null);
+  const allToggle = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
   const composerAnswers = useComposerArtifactAnswers(threadRef);
   const decisions = useAwaitingDecisions(threadRef);
+  const attention = useWaitingAttention(threadRef);
   useWorkspaceMutationRefresh({
     enabled: enabled && threadRef !== null,
     mutationId: input.refreshKey,
@@ -99,17 +114,25 @@ export function useWaitingOnYouStrip(input: {
     removeWaitingItemDiscusses(threadRef);
   }, [threadRef, cardsEnabled]);
   if (threadRef === null) return null;
+  // An older server sends no decision count, so the rows it lists stand in for it.
+  const decisionCount = Math.max(input.pendingDecisionCount ?? 0, decisions.length);
+  const unmirrored = decisionCount - (input.pendingDecisionCount ?? 0);
+  const proposals = input.recordDraftCount ?? 0;
+  const thisThread = attention.thisThread + unmirrored;
+  const allThreads = attention.allThreads + unmirrored;
   const summary =
     (enabled
       ? waitingStripSummary(input.waiting, input.waitingCounts, input.waitingAnswers?.length)
-      : null) ?? (decisions.length > 0 ? NOTHING_WAITING : null);
+      : null) ?? (thisThread > 0 || allThreads > 0 ? NOTHING_WAITING : null);
   if (summary === null) return null;
-  const open = openForThread === threadKey;
-  // Closing the list hands focus back to the strip, so the same key reopens it.
+  const open = openList?.thread === threadKey ? openList.list : null;
+  // Closing a list hands focus back to its count, so the same key reopens it.
   const close = () => {
-    setOpenForThread(null);
-    toggle.current?.focus();
+    setOpenList(null);
+    (open === "all" ? allToggle : threadToggle).current?.focus();
   };
+  const toggleList = (list: "thread" | "all") =>
+    open === list ? close() : setOpenList({ thread: threadKey, list });
   const toAdd =
     workspace?.questions.filter(
       (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
@@ -129,7 +152,8 @@ export function useWaitingOnYouStrip(input: {
       ({ kind, count }) =>
         `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
     ),
-    ...(decisions.length > 0 ? [decisionCountLabel(decisions.length)] : []),
+    ...(decisionCount > 0 ? [decisionCountLabel(decisionCount)] : []),
+    ...(proposals > 0 ? [proposalCountLabel(proposals)] : []),
     ...(summary.answersToRead ? [trackedAnswerCountLabel(summary.answersToRead, "to read")] : []),
     ...(summary.owedAnswers ? [trackedAnswerCountLabel(summary.owedAnswers, "owed")] : []),
     ...(summary.discussing > 0 ? [`${summary.discussing} discussing`] : []),
@@ -139,39 +163,23 @@ export function useWaitingOnYouStrip(input: {
     variant: "default",
     icon: <UserRoundIcon />,
     title: (
-      <button
-        ref={toggle}
-        type="button"
-        aria-expanded={open}
-        aria-label={`${open ? "Hide" : "Show"} Waiting: ${spoken}`}
-        onClick={() => (open ? close() : setOpenForThread(threadKey))}
-        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      >
+      <span className="flex min-w-0 items-center gap-1.5">
         <span className="shrink-0">Waiting</span>
-        {summary.counts.map(({ kind, count }) => {
-          const Icon = WAITING_KIND_ICON[kind];
-          return (
-            <span
-              key={kind}
-              className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums"
-            >
-              <Icon aria-hidden className="size-3.5" />
-              {count}
-            </span>
-          );
-        })}
-        {decisions.length > 0 ? (
-          <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
-            <WaitingDecisionIcon aria-hidden="true" className="size-3.5" />
-            {decisions.length}
-          </span>
-        ) : null}
-        {summary.answersToRead ? (
-          <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
-            <WaitingAnswerIcon aria-hidden="true" className="size-3.5" />
-            {summary.answersToRead}
-          </span>
-        ) : null}
+        <CountToggle
+          toggleRef={threadToggle}
+          label="This thread"
+          count={thisThread}
+          open={open === "thread"}
+          spoken={spoken}
+          onToggle={() => toggleList("thread")}
+        />
+        <AllThreadsToggle
+          toggleRef={allToggle}
+          count={allThreads}
+          threads={attention.threads}
+          open={open === "all"}
+          onToggle={() => toggleList("all")}
+        />
         {summary.owedAnswers ? (
           <span className="truncate text-muted-foreground">
             · {summary.owedAnswers}{" "}
@@ -184,14 +192,9 @@ export function useWaitingOnYouStrip(input: {
         {summary.discussing > 0 ? (
           <span className="truncate text-muted-foreground">· {summary.discussing} discussing</span>
         ) : null}
-        {open ? (
-          <ChevronDownIcon className="size-3.5 shrink-0" />
-        ) : (
-          <ChevronUpIcon className="size-3.5 shrink-0" />
-        )}
-      </button>
+      </span>
     ),
-    ...(open
+    ...(open === "thread"
       ? {
           actions: (
             <>
@@ -212,20 +215,138 @@ export function useWaitingOnYouStrip(input: {
               ) : null}
             </>
           ),
-          children: (
-            <WaitingItemsList
-              threadRef={threadRef}
-              groups={enabled ? groupWaitingItems(input.waiting) : []}
-              workspace={workspace ?? null}
-              unlisted={summary.unlisted}
-              hasQuestions={summary.hasQuestions}
-              answerRows={enabled ? input.waitingAnswers : undefined}
-              decisions={decisions}
-            />
-          ),
+          children:
+            thisThread === 0 && summary.total === 0 && summary.discussing === 0 ? (
+              <p className="px-2 pb-1 text-xs text-muted-foreground">
+                Nothing in this thread waits on you.
+              </p>
+            ) : (
+              <WaitingItemsList
+                threadRef={threadRef}
+                groups={enabled ? groupWaitingItems(input.waiting) : []}
+                workspace={workspace ?? null}
+                unlisted={summary.unlisted}
+                hasQuestions={summary.hasQuestions}
+                answerRows={enabled ? input.waitingAnswers : undefined}
+                decisions={decisions}
+                decisionCount={decisionCount}
+                proposals={proposals}
+              />
+            ),
           // Escape from a row or a header control closes the list and returns to the toggle.
           onEscape: close,
         }
-      : {}),
+      : open === "all"
+        ? { children: <AllWaitingThreads onDone={() => setOpenList(null)} />, onEscape: close }
+        : {}),
   };
+}
+
+function CountToggle({
+  toggleRef,
+  label,
+  count,
+  open,
+  spoken,
+  marker,
+  onToggle,
+}: {
+  readonly toggleRef: RefObject<HTMLButtonElement | null>;
+  readonly label: string;
+  readonly count: number;
+  readonly open: boolean;
+  /** What the count is made of, for screen readers. */
+  readonly spoken: string;
+  /** Shown after the count, such as a note that it may be out of date. */
+  readonly marker?: ReactNode;
+  readonly onToggle: () => void;
+}) {
+  const Chevron = open ? ChevronDownIcon : ChevronUpIcon;
+  return (
+    <button
+      ref={toggleRef}
+      type="button"
+      aria-expanded={open}
+      aria-label={`${open ? "Hide" : "Show"} Waiting in ${label.toLowerCase()}: ${spoken}`}
+      onClick={onToggle}
+      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-expanded:text-foreground"
+    >
+      <span>{label}</span>
+      <span className="font-medium text-foreground tabular-nums">{count}</span>
+      {marker}
+      <Chevron aria-hidden className="size-3.5" />
+    </button>
+  );
+}
+
+/**
+ * Every thread's count. Counts come from the shells this client holds, so while a machine is
+ * offline its threads' numbers are the last ones it sent, and the count says so.
+ */
+function AllThreadsToggle({
+  toggleRef,
+  count,
+  threads,
+  open,
+  onToggle,
+}: {
+  readonly toggleRef: RefObject<HTMLButtonElement | null>;
+  readonly count: number;
+  readonly threads: number;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}) {
+  const stale = useStaleCountNote();
+  const spoken =
+    count === 0
+      ? "nothing waiting"
+      : `${count} waiting in ${threads} ${threads === 1 ? "thread" : "threads"}`;
+  return (
+    <CountToggle
+      toggleRef={toggleRef}
+      label="All threads"
+      count={count}
+      open={open}
+      spoken={stale === null ? spoken : `${spoken}. ${stale}`}
+      marker={
+        stale === null ? null : (
+          <Tooltip>
+            <TooltipTrigger render={<span />}>
+              <CloudOffIcon aria-hidden className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="top">{stale}</TooltipPopup>
+          </Tooltip>
+        )
+      }
+      onToggle={onToggle}
+    />
+  );
+}
+
+/** Says which offline machines' threads count from the last numbers they sent, else null. */
+function useStaleCountNote(): string | null {
+  const offline = useOfflineMachines();
+  return offline.length === 0 ? null : `Last known counts from ${offline.join(", ")}, offline now`;
+}
+
+function AllWaitingThreads({ onDone }: { readonly onDone: () => void }): ReactNode {
+  const { threads } = useWaitingOnYou();
+  const stale = useStaleCountNote();
+  return (
+    <div className="max-h-[min(18rem,40vh)] overflow-y-auto">
+      {threads.waiting.length === 0 && threads.onAgent.length === 0 ? (
+        <p className="px-2 pb-1 text-xs text-muted-foreground">
+          Nothing waits on you in any thread.
+        </p>
+      ) : (
+        <WaitingThreadsList threads={threads} onDone={onDone} />
+      )}
+      {stale === null ? null : (
+        <p className="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground">
+          <CloudOffIcon aria-hidden className="size-3.5 shrink-0" />
+          {stale}.
+        </p>
+      )}
+    </div>
+  );
 }

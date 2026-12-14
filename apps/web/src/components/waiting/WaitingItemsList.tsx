@@ -15,7 +15,7 @@ import {
 } from "@weave/contracts";
 import { useState } from "react";
 import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
-import { WaitingDecisionRows } from "./WaitingDecisionRows";
+import { WaitingDecisionRows, WaitingProposalRow } from "./WaitingDecisionRows";
 
 import { cn } from "~/lib/utils";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
@@ -70,6 +70,8 @@ export function WaitingItemsList({
   hasQuestions,
   answerRows,
   decisions = [],
+  decisionCount = decisions.length,
+  proposals = 0,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly groups: ReadonlyArray<{
@@ -83,6 +85,10 @@ export function WaitingItemsList({
   readonly answerRows?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
   /** Decisions awaiting confirmation, which the Decisions panel settles. */
   readonly decisions?: ReadonlyArray<Decision>;
+  /** The thread's exact count of decisions awaiting confirmation, listed or not. */
+  readonly decisionCount?: number;
+  /** Thread-record proposals awaiting review. */
+  readonly proposals?: number;
 }) {
   const sidebar = useThreadContextSidebarStore.getState;
   return (
@@ -110,7 +116,8 @@ export function WaitingItemsList({
           </ul>
         </section>
       ))}
-      <WaitingDecisionRows threadRef={threadRef} decisions={decisions} />
+      <WaitingDecisionRows threadRef={threadRef} decisions={decisions} count={decisionCount} />
+      <WaitingProposalRow threadRef={threadRef} count={proposals} />
       {answerRows?.length ? <WaitingAnswerRows threadRef={threadRef} rows={answerRows} /> : null}
       {unlisted > 0 ? (
         <p className="flex flex-wrap items-center gap-x-1 px-2 pb-1 text-xs text-muted-foreground">

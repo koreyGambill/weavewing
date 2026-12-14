@@ -83,7 +83,9 @@ it("lists a decision awaiting confirmation and opens it in the Decisions panel",
   useThreadContextSidebarStore.setState({ show });
   await using screen = await render(<Strip />, { router: false });
 
-  await screen.getByRole("button", { name: "Show Waiting: 1 decision to confirm" }).click();
+  await screen
+    .getByRole("button", { name: "Show Waiting in this thread: 1 decision to confirm" })
+    .click();
   await expect.element(screen.getByRole("region", { name: "Decisions" })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /^Confirm D-2/ }))

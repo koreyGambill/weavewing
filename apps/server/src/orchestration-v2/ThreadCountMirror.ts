@@ -19,13 +19,13 @@ export interface ThreadCountMirror {
  * Mirrors a per-thread count from a store onto the thread, so clients learn it from the thread
  * list instead of reading every thread's store.
  */
-export const makeThreadCountMirror = Effect.fn("makeThreadCountMirror")(function* <E>(options: {
+export const makeThreadCountMirror = Effect.fn("makeThreadCountMirror")(function* <E, F>(options: {
   readonly name: string;
   readonly what: string;
   readonly command: "thread.record-drafts.sync" | "thread.pending-decisions.sync";
   /** Null when the thread is gone, so there is nothing to mirror. */
   readonly count: (threadId: ThreadId) => Effect.Effect<number | null, E>;
-  readonly threads: Effect.Effect<ReadonlyArray<ThreadId>, unknown>;
+  readonly threads: Effect.Effect<ReadonlyArray<ThreadId>, F>;
   readonly changes: Stream.Stream<ThreadId>;
 }) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;

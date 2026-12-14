@@ -1,18 +1,27 @@
 import { withoutInvisibleCharacters, type Decision, type ScopedThreadRef } from "@weave/contracts";
 
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { openDecisionInPanel } from "../decisions/decisionReveal";
 import { Button } from "../ui/button";
-import { WaitingDecisionIcon } from "./waitingKindIcon";
+import { WaitingDecisionIcon, WaitingProposalIcon } from "./waitingKindIcon";
+import { decisionCountLabel, proposalCountLabel } from "./waitingStrip.logic";
 
-/** Decisions awaiting confirmation; each opens its card in the Decisions panel. */
+/**
+ * Decisions awaiting confirmation; each opens its card in the Decisions panel. `count` is the
+ * thread's exact number, so decisions this client cannot list, while they load or without read
+ * access, still say they wait and where.
+ */
 export function WaitingDecisionRows({
   threadRef,
   decisions,
+  count,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly decisions: ReadonlyArray<Decision>;
+  readonly count: number;
 }) {
-  if (decisions.length === 0) return null;
+  const unlisted = count - decisions.length;
+  if (count === 0) return null;
   return (
     <section aria-label="Decisions" className="min-w-0">
       <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Decisions</h4>
@@ -37,7 +46,51 @@ export function WaitingDecisionRows({
             </li>
           );
         })}
+        {unlisted > 0 ? (
+          <li data-waiting-row className="min-w-0">
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() =>
+                useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef })
+              }
+            >
+              <WaitingDecisionIcon aria-hidden="true" />
+              {decisions.length === 0
+                ? `${decisionCountLabel(unlisted)} in Decisions`
+                : `${unlisted} more to confirm in Decisions`}
+            </Button>
+          </li>
+        ) : null}
       </ul>
+    </section>
+  );
+}
+
+/** The thread record's proposals awaiting review, as one row that opens the record. */
+export function WaitingProposalRow({
+  threadRef,
+  count,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly count: number;
+}) {
+  if (count === 0) return null;
+  return (
+    <section aria-label="Thread record" className="min-w-0">
+      <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Thread record</h4>
+      <div data-waiting-row className="min-w-0">
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          onClick={() =>
+            useThreadContextSidebarStore.getState().show("thread-record", { thread: threadRef })
+          }
+        >
+          <WaitingProposalIcon aria-hidden="true" />
+          {proposalCountLabel(count)}
+        </Button>
+      </div>
     </section>
   );
 }
