@@ -24,6 +24,7 @@ interface DeliverResult {
   readonly runBound?: boolean;
   readonly wireBound?: boolean;
   readonly continueRefused?: boolean;
+  readonly editRefused?: boolean;
 }
 
 /** Runs one phase in a fresh Node process against the shared state, as a server restart would. */
@@ -97,6 +98,20 @@ describe("provider switch across a process restart", () => {
       assert.deepEqual(continued.codexTurns, []);
       assert.isTrue(continued.continueRefused === true || continued.switchRunStatus === "failed");
       assert.equal((yield* phase("repropose")).proposed, "awaiting_consent");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("refuses an edit to a held approved switch and still sends the approved message", () =>
+    Effect.gen(function* () {
+      const phase = yield* setUp("switch-restart-edit");
+      yield* phase("accept");
+      yield* phase("deliver");
+      assert.isTrue((yield* phase("edit-held")).editRefused);
+
+      const resumed = yield* phase("resume");
+      assert.lengthOf(resumed.codexTurns, 1);
+      assert.include(resumed.codexTurns[0]!.text, "Switch 1");
+      assert.notInclude(resumed.codexTurns[0]!.text, "Switch 1, edited");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

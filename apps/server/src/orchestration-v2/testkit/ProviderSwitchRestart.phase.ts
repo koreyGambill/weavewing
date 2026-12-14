@@ -210,6 +210,19 @@ const program = Effect.gen(function* () {
         `;
         return {};
       }
+      case "edit-held": {
+        const held = (yield* orchestrator.getThreadProjection(RESTART_THREAD_ID)).runs.at(-1)!;
+        const edited = yield* orchestrator
+          .dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("switch-restart-edit"),
+            threadId: RESTART_THREAD_ID,
+            runId: held.id,
+            text: "Switch 1, edited",
+          })
+          .pipe(Effect.exit);
+        return { codexTurns: [], editRefused: edited._tag === "Failure" };
+      }
       case "mutate-payload": {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
