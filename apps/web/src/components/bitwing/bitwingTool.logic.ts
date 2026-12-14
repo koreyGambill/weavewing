@@ -102,6 +102,8 @@ export function bitwingUnavailableReason(view: WingToolsView, permitted: boolean
               return "Weavewing's own Bitwing waits for you to allow it to open this computer's ledger. Allow it in Settings, Tools, Wing tools.";
             case "blocked":
               return "Weavewing's own Bitwing cannot tell which ledger it would open, so it stays unused.";
+            case "missing":
+              return "Weavewing's own Bitwing has no ledger on this computer yet. Create one in Settings, Tools, Wing tools.";
           }
         case "off":
           return "Bitwing is turned off on this environment. Turn it on in Settings, Tools, Wing tools.";

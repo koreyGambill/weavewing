@@ -68,12 +68,21 @@ const harness = (
   executable: string | null | (() => string | null),
   reply: (args: ReadonlyArray<string>) => Reply,
   before: Effect.Effect<void> = Effect.void,
+  env: Readonly<Record<string, string>> = {},
 ) =>
   Effect.gen(function* () {
-    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+    const calls: Array<{
+      command: string;
+      args: ReadonlyArray<string>;
+      env?: NodeJS.ProcessEnv | undefined;
+    }> = [];
     const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
       run: (input) => {
-        calls.push({ command: input.command, args: input.args });
+        calls.push({
+          command: input.command,
+          args: input.args,
+          ...(input.env === undefined ? {} : { env: input.env }),
+        });
         return before.pipe(Effect.flatMap(() => answerWith(input, reply(input.args))));
       },
     });
@@ -82,9 +91,10 @@ const harness = (
         Layer.provide(runner),
         Layer.provide(
           Layer.mock(WingTools.WingTools)({
-            bitwingExecutable: Effect.sync(() =>
-              typeof executable === "function" ? executable() : executable,
-            ),
+            bitwingInvocation: Effect.sync(() => {
+              const command = typeof executable === "function" ? executable() : executable;
+              return command === null ? null : { command, env };
+            }),
           }),
         ),
       ),
@@ -354,5 +364,18 @@ it.effect("reads a CLI that cannot start for another reason as a failure, not of
   Effect.gen(function* () {
     const h = yield* harness("bitwing", () => ({ spawnError: "EACCES" }));
     expect((yield* Effect.flip(h.bitwing.tickets({}))).reason).toBe("failed");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("runs Weavewing's own copy with the environment that pins its approved ledger", () =>
+  Effect.gen(function* () {
+    const pinned = { BITWING_DB: "/data/approved.db", BITWING_REMOTE: "off", HOME: "/weave/bw" };
+    const own = yield* harness("/weave/tools/bitwing", () => ({ stdout: "" }), Effect.void, pinned);
+    yield* own.bitwing.tickets({});
+    yield* own.bitwing.groups({});
+    expect(own.calls.map((call) => call.env)).toEqual([pinned, pinned]);
+    const users = yield* harness("bitwing", () => ({ stdout: "" }));
+    yield* users.bitwing.tickets({});
+    expect(users.calls[0]?.env).toBeUndefined();
   }).pipe(Effect.scoped),
 );

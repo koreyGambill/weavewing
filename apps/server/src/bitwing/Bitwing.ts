@@ -171,12 +171,14 @@ const make = Effect.gen(function* () {
   // Each read is a process; a thread that mentions many tickets must not start them all at once.
   const permits = yield* Semaphore.make(MAX_CONCURRENT_RUNS);
   const run = Effect.fn("Bitwing.run")(function* (args: ReadonlyArray<string>) {
-    const command = yield* wingTools.bitwingExecutable;
-    if (command === null) return yield* new BitwingError({ reason: "off" });
+    // Weavewing's own copy runs only with the environment that pins its approved ledger.
+    const invocation = yield* wingTools.bitwingInvocation;
+    if (invocation === null) return yield* new BitwingError({ reason: "off" });
     const exit = yield* processes
       .run({
-        command,
+        command: invocation.command,
         args: [...args, "-o", "json"],
+        ...(Object.keys(invocation.env).length === 0 ? {} : { env: invocation.env }),
         timeout: "10 seconds",
         maxOutputBytes: 16 * 1024 * 1024,
       })
@@ -195,7 +197,7 @@ const make = Effect.gen(function* () {
         Effect.exit,
       );
     // Bitwing may have been turned off while the CLI ran; nothing it said may outlive that.
-    if ((yield* wingTools.bitwingExecutable) === null) {
+    if ((yield* wingTools.bitwingInvocation) === null) {
       return yield* new BitwingError({ reason: "off" });
     }
     return yield* exit;

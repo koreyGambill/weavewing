@@ -97,7 +97,7 @@ describe("bitwingUnavailableReason", () => {
 });
 
 describe("bitwingUnavailableReason for Weavewing's own copy", () => {
-  const managed = (ledger: "needs-approval" | "approved" | "blocked") =>
+  const managed = (ledger: "needs-approval" | "approved" | "blocked" | "missing") =>
     ({
       kind: "ready",
       installs: false,
@@ -108,5 +108,6 @@ describe("bitwingUnavailableReason for Weavewing's own copy", () => {
     expect(bitwingUnavailableReason(managed("approved"), true)).toBeNull();
     expect(bitwingUnavailableReason(managed("needs-approval"), true)).toMatch(/Settings/);
     expect(bitwingUnavailableReason(managed("blocked"), true)).toMatch(/cannot tell which ledger/);
+    expect(bitwingUnavailableReason(managed("missing"), true)).toMatch(/no ledger/);
   });
 });
