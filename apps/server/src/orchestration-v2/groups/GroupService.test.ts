@@ -16,6 +16,7 @@ import {
   RunId,
   ThreadId,
   type GroupCommand,
+  type GroupMembershipActor,
   type GroupProjection,
   type GroupThreadSource,
 } from "@weave/contracts";
@@ -868,20 +869,37 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
     yield* groups.dispatch({
       commandId: CommandId.make("setup-halted-goal"),
       commands: [
-        { type: "group.create", groupId: first, kind: "initiative", homeProjectId: projectId, name: "Ship" },
+        {
+          type: "group.create",
+          groupId: first,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Ship",
+        },
         { type: "membership.add", groupId: first, threadId: parentThread },
         { type: "group.set-lead", groupId: first, threadId: parentThread },
-        { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Migrate data" },
+        {
+          type: "group.create",
+          groupId: goalId,
+          parentId: first,
+          kind: "goal",
+          name: "Migrate data",
+        },
       ],
     });
     const goal = Effect.map(groups.list(), ({ groups }) => groups.find(({ id }) => id === goalId));
-    const reject = (id: string, command: GroupCommand) =>
+    const user = { kind: "user" as const };
+    const reject = (id: string, command: GroupCommand, actor: GroupMembershipActor = lead) =>
       Effect.map(
-        Effect.flip(groups.dispatch({ commandId: CommandId.make(id), commands: [command] }, lead)),
+        Effect.flip(groups.dispatch({ commandId: CommandId.make(id), commands: [command] }, actor)),
         (error) => error.reason,
       );
     assert.equal(
-      yield* reject("pause-without-reason", { type: "group.set-status", groupId: goalId, status: "paused" }),
+      yield* reject("pause-without-reason", {
+        type: "group.set-status",
+        groupId: goalId,
+        status: "paused",
+      }),
       "invalid-status-reason",
     );
     assert.equal(
@@ -897,7 +915,12 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       {
         commandId: CommandId.make("block-goal"),
         commands: [
-          { type: "group.set-status", groupId: goalId, status: "blocked", reason: "Waiting on staging access" },
+          {
+            type: "group.set-status",
+            groupId: goalId,
+            status: "blocked",
+            reason: "Waiting on staging access",
+          },
         ],
       },
       lead,
@@ -912,7 +935,12 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
     yield* groups.dispatch({
       commandId: CommandId.make("reword-block"),
       commands: [
-        { type: "group.set-status", groupId: goalId, status: "blocked", reason: "Waiting on the ops team" },
+        {
+          type: "group.set-status",
+          groupId: goalId,
+          status: "blocked",
+          reason: "Waiting on the ops team",
+        },
       ],
     });
     const reworded = yield* goal;
@@ -920,7 +948,9 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
     assert.equal(reworded?.statusChangedAt, blocked?.statusChangedAt);
     yield* groups.dispatch({
       commandId: CommandId.make("pause-goal"),
-      commands: [{ type: "group.set-status", groupId: goalId, status: "paused", reason: "Release freeze" }],
+      commands: [
+        { type: "group.set-status", groupId: goalId, status: "paused", reason: "Release freeze" },
+      ],
     });
     assert.deepInclude(yield* goal, { status: "paused", statusReason: "Release freeze" });
     const history = yield* groups.history({ initiativeId: first, limit: 1 });
@@ -948,22 +978,30 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       commands: [{ type: "group.set-status", groupId: first, status: "paused" }],
     });
     assert.equal(
-      yield* reject("initiative-blocked", { type: "group.set-status", groupId: first, status: "blocked" }),
+      yield* reject(
+        "initiative-blocked",
+        { type: "group.set-status", groupId: first, status: "blocked" },
+        user,
+      ),
       "invalid-status",
     );
     assert.equal(
-      (yield* Effect.flip(
-        groups.dispatch({
-          commandId: CommandId.make("initiative-reason"),
-          commands: [{ type: "group.set-status", groupId: first, status: "active", reason: "Resumed" }],
-        }),
-      )).reason,
+      yield* reject(
+        "initiative-reason",
+        { type: "group.set-status", groupId: first, status: "active", reason: "Resumed" },
+        user,
+      ),
       "invalid-status-reason",
     );
     yield* groups.dispatch({
       commandId: CommandId.make("block-then-orphan"),
       commands: [
-        { type: "group.set-status", groupId: goalId, status: "blocked", reason: "Waiting on access" },
+        {
+          type: "group.set-status",
+          groupId: goalId,
+          status: "blocked",
+          reason: "Waiting on access",
+        },
         { type: "group.delete", groupId: first },
       ],
     });

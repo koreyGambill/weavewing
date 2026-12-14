@@ -947,28 +947,29 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect.element(dialog.getByRole("button", { name: "Pause" })).toBeDisabled();
       await dialog.getByLabelText("Why is it paused?").fill("  Release freeze  ");
       await dialog.getByRole("button", { name: "Pause" }).click();
-      await expect.element(strip.getByText("Release freeze")).toBeVisible();
-      await expect.element(goalLine("First goal")).toHaveAccessibleName(/paused: Release freeze/);
+      await expect.element(strip.getByText("Paused: Release freeze")).toBeVisible();
+      await expect.element(goalLine("First goal")).toHaveAccessibleName(/paused\W+Release freeze/);
       await strip.getByRole("button", { name: "Edit reason" }).click();
       dialog = page.getByRole("dialog", { name: "Edit reason" });
-      await expect.element(dialog.getByLabelText("Why is it paused?")).toHaveValue("Release freeze");
-      await dialog.getByLabelText("Why is it paused?").fill("Freeze until Monday");
+      // The label's accessible name includes the field's current text, so find the field by role.
+      await expect.element(dialog.getByRole("textbox")).toHaveValue("Release freeze");
+      await dialog.getByRole("textbox").fill("Freeze until Monday");
       await dialog.getByRole("button", { name: "Save" }).click();
-      await expect.element(strip.getByText("Freeze until Monday")).toBeVisible();
+      await expect.element(strip.getByText("Paused: Freeze until Monday")).toBeVisible();
       await strip.getByRole("button", { name: "Resume" }).click();
-      await expect.element(strip.getByText("Freeze until Monday")).not.toBeInTheDocument();
+      await expect.element(strip.getByText("Paused: Freeze until Monday")).not.toBeInTheDocument();
       await goalAction("First goal", "Mark blocked…");
       dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
       await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
       await dialog.getByRole("button", { name: "Mark blocked" }).click();
-      await expect.element(strip.getByText("Staging access from ops")).toBeVisible();
+      await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
       await goalAction("First goal", "Resume");
-      await expect.element(strip.getByText("Staging access from ops")).not.toBeInTheDocument();
+      await expect
+        .element(strip.getByText("Blocked: Staging access from ops"))
+        .not.toBeInTheDocument();
       expect(
         fixture.commands.map((command) =>
-          command.type === "group.set-status"
-            ? [command.status, command.reason]
-            : [command.type],
+          command.type === "group.set-status" ? [command.status, command.reason] : [command.type],
         ),
       ).toEqual([
         ["paused", "Release freeze"],
