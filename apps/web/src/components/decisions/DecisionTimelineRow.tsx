@@ -118,7 +118,7 @@ function decisionIdFacts(decision: Decision) {
 
 function DecisionHeading({ decision, waiting }: { decision: Decision; waiting: boolean }) {
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-2">
+    <span className="flex min-w-52 flex-1 items-center gap-2">
       <ScaleIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <ThreadCardHeading
         refLabel={decision.id}

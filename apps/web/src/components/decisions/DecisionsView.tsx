@@ -582,7 +582,7 @@ function DecisionBody({
         </blockquote>
       )}
       <div className="ml-5.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1">
+        <span className="flex min-w-0 flex-1 basis-48 flex-wrap items-baseline gap-x-1">
           <DecisionSource decision={decision} threadRef={threadRef} sources={sources} />
           <span aria-hidden>·</span>
           <DecisionUntil decision={decision} />
