@@ -364,7 +364,7 @@ export function projectProviderTurnsForWire(
 }
 
 /** The approval a run carries is checked on the server only and never leaves it. */
-function projectRunForWire(run: OrchestrationV2Run): OrchestrationV2Run {
+export function projectRunForWire(run: OrchestrationV2Run): OrchestrationV2Run {
   if (run.approvedSwitch === undefined) return run;
   const { approvedSwitch: _approvedSwitch, ...projected } = run;
   return projected;

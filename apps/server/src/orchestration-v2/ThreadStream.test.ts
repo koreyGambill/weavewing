@@ -2,13 +2,16 @@ import {
   ContextHandoffId,
   ContextTransferId,
   EventId,
+  MessageId,
   OrchestrationV2ThreadStreamItem,
+  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
@@ -17,7 +20,9 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { boundedSnapshotProjection } from "@weave/shared/orchestrationV2BoundedSnapshot";
 
+import { buildBoundedThreadProjection } from "./threadHistoryPaging.ts";
 import {
+  boundedSnapshotResponseFields,
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
   isThreadReplayRawPayloadSafe,
@@ -33,6 +38,24 @@ const THREAD_ID = ThreadId.make("thread-stream-test");
 const LARGE_PROJECTABLE_OUTPUT_BYTES = 10 * 1_048_576;
 const LARGE_PROJECTABLE_RAW_PAYLOAD_BYTES = 10_486_214;
 const MAX_PROJECTED_DYNAMIC_REPLAY_BYTES = 2_048;
+
+const approvedSwitchRun = {
+  id: RunId.make("run-approved-switch"),
+  threadId: THREAD_ID,
+  ordinal: 1,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" },
+  providerThreadId: null,
+  userMessageId: MessageId.make("message-approved-switch"),
+  rootNodeId: null,
+  activeAttemptId: null,
+  status: "queued",
+  requestedAt: NOW,
+  startedAt: null,
+  completedAt: null,
+  checkpointId: null,
+  contextHandoffId: null,
+} satisfies OrchestrationV2Run;
 
 function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection {
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = Array.from(
@@ -151,6 +174,29 @@ describe("decideThreadResume", () => {
         replayEncodedBytes: 0,
       }),
     ).toEqual({ mode: "snapshot" });
+  });
+
+  it("keeps a run's provider switch approval out of a snapshot built from the stored projection", () => {
+    const projection = timelineProjection(3);
+    const approvedRun = {
+      ...approvedSwitchRun,
+      approvedSwitch: {
+        planId: "plan-approved",
+        carriedItemIds: [TurnItemId.make("item-0")],
+        sourceDigest: "source-digest",
+        payloadDigest: "payload-digest",
+      },
+    };
+    const fields = boundedSnapshotResponseFields({
+      bounded: buildBoundedThreadProjection({
+        snapshotSequence: 3,
+        projection: { ...projection, runs: [approvedRun] },
+      }),
+      compactTurnItems: false,
+      dedupeBodies: false,
+      compactIds: false,
+    });
+    expect(fields.projection.runs).toEqual([approvedSwitchRun]);
   });
 
   it("builds socket fallback snapshots with a bounded timeline and history cursor", () => {
