@@ -194,6 +194,22 @@ async function pick(within: ReturnType<typeof panel>, scope: RegExp) {
   await page.getByRole("option", { name: scope }).click();
 }
 
+it("asks for project reach when stepping down from Everywhere without accepting Project first", async () => {
+  const { stack, server, open } = await mountDecisions("scope-step-down");
+  await using _app = stack;
+  await open();
+  await startAdding();
+  await pick(addForm(), /^Everywhere/);
+  await addForm().getByRole("button", { name: "Widen to Everywhere" }).click();
+  await pick(addForm(), /^Project Checkout/);
+  await expect.element(widenAlert("5 more threads")).toBeVisible();
+  await addForm().getByRole("button", { name: "Widen to Project Checkout" }).click();
+  await addForm().getByRole("button", { name: "Add decision" }).click();
+  expect(server.sent).toEqual([
+    expect.objectContaining({ scope: project, widening: { threadCount: 6 } }),
+  ]);
+});
+
 it("widens thread to project to everywhere and back to project, sending the reach accepted for project", async () => {
   const { stack, server, open } = await mountDecisions("scope-steps");
   await using _app = stack;
