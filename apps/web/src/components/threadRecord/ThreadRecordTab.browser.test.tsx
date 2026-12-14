@@ -1,7 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
-  type ThreadRecordAddInput,
   type ThreadRecordEntry,
   type ThreadRecordReadInput,
   type ThreadRecordRetireInput,
@@ -18,6 +17,7 @@ import "../ChatView";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { openRecordEntryInPanel } from "../decisions/decisionReveal";
 import { useSideToolPreferences } from "../SideToolFrame";
 import {
   ENVIRONMENT_ID,
@@ -85,13 +85,35 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
   await router.load();
   // AppRoot supplies its router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  const rail = screen.getByRole("button", { name: "Thread record", exact: true });
+  const rail = screen.getByRole("button", { name: "Decisions", exact: true });
   await expect.element(rail).toBeVisible();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   return { stack: stack.move(), rail, panel };
 }
 
-it("shows the thread's pushed proposal count on the rail without reading the record", async () => {
+const emptyOverview = {
+  inForce: [],
+  awaiting: [],
+  scopes: [{ scope: { kind: "thread" }, threadCount: 1 }],
+  sources: [],
+  newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
+};
+
+/** Opens Decisions on its Thread record tab, through the tab list or the narrow tab menu. */
+async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typeof rail) {
+  await rail.click();
+  const picker = panel.getByRole("button", { name: /^Decisions views:/ });
+  const tab = panel.getByRole("tab", { name: /^Thread record/ });
+  await vi.waitFor(() => expect(picker.query() ?? tab.query()).not.toBeNull());
+  if (tab.query()?.checkVisibility()) {
+    await tab.click();
+  } else {
+    await picker.click();
+    await page.getByRole("menuitemradio", { name: /^Thread record/ }).click();
+  }
+}
+
+it("shows the thread's pushed record draft count on the Decisions rail without reading the record", async () => {
   const { thread } = recordThread("record-badge");
   let reads = 0;
   using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
@@ -118,13 +140,14 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
     Effect.succeed({ entries: [], next: null }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
   const preferences = useSideToolPreferences.getState();
   stack.defer(() => preferences.setUtc(preferences.utc));
   await act(() => preferences.setUtc(false));
-  await rail.click();
-  const actions = panel.getByRole("button", { name: "Thread record actions", exact: true });
+  await openRecordTab(rail, panel);
+  const actions = panel.getByRole("button", { name: "Decisions actions", exact: true });
   const utc = page.getByRole("menuitemcheckbox", { name: "Show times in UTC" });
   await actions.click();
   await expect.element(utc).toHaveAttribute("aria-checked", "false");
@@ -135,106 +158,129 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
   await rail.click();
   await expect.element(panel).not.toBeInTheDocument();
   await act(() => preferences.setUtc(true));
-  await rail.click();
+  await openRecordTab(rail, panel);
   await actions.click();
   await expect.element(utc).toHaveAttribute("aria-checked", "true");
 });
 
-it("counts the rows in Entries, including drafts, and updates the count when filtered", async () => {
+it("counts the record's rows, including drafts, and updates the count when filtered", async () => {
   const { thread, draft } = recordThread("record-count");
   using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
     Effect.succeed({ entries: view === "current" ? [draft] : [], next: null }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  await rail.click();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 360 }));
+  await openRecordTab(rail, panel);
   await expect
-    .element(panel.getByRole("button", { name: "Thread record views: Entries 1" }))
+    .element(panel.getByRole("button", { name: "Decisions views: Thread record 1" }))
+    .toBeVisible();
+  await expect
+    .element(panel.getByRole("cell", { name: "Standing instructions", exact: true }))
     .toBeVisible();
   await panel.getByRole("button", { name: "Filter record entries" }).click();
   await page.getByRole("menuitemradio", { name: "Expired" }).click();
   await expect.element(panel.getByText("No expired entries.")).toBeVisible();
   await expect
-    .element(panel.getByRole("button", { name: "Thread record views: Entries 0" }))
+    .element(panel.getByRole("button", { name: "Decisions views: Thread record 0" }))
     .toBeVisible();
 });
 
-it("creates an entry with local time, edits its UTC expiration, and clears it", async () => {
+it("keeps an entry's exact end date unless changed, sets one through a day, and clears it", async () => {
   const { thread, draft } = recordThread("record-editor");
-  let entry: ThreadRecordEntry | undefined;
+  const exact = "2030-06-13T15:09:00.000Z";
+  let entry: ThreadRecordEntry = {
+    ...draft,
+    author: "user",
+    state: "active",
+    until: exact,
+    source: { kind: "question", questionId: "Q-3" },
+  };
+  const writes: ThreadRecordReviseInput[] = [];
   using _entries = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
-    Effect.sync(() => ({
-      entries: view === "current" && entry ? [entry] : [],
-      next: null,
-    })),
+    Effect.sync(() => ({ entries: view === "current" ? [entry] : [], next: null })),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
-  using _add = answerRpc(WS_METHODS.threadRecordAdd, (input: ThreadRecordAddInput) =>
-    Effect.sync(() => {
-      entry = {
-        ...draft,
-        ...input.entry,
-        threadId: input.threadId,
-        author: "user",
-        state: "active",
-      };
-      return entry;
-    }),
-  );
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
   using _revise = answerRpc(WS_METHODS.threadRecordRevise, (input: ThreadRecordReviseInput) =>
     Effect.sync(() => {
-      entry = {
-        ...draft,
-        ...input.entry,
-        revision: input.expectedRevision + 1,
-        author: "user",
-        state: "active",
-      };
+      writes.push(input);
+      const { until: _until, ...rest } = entry;
+      entry = { ...rest, ...input.entry, revision: input.expectedRevision + 1 };
       return entry;
     }),
   );
 
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  const preferences = useSideToolPreferences.getState();
-  stack.defer(() => preferences.setUtc(preferences.utc));
-  await act(() => preferences.setUtc(false));
-
-  await rail.click();
-  await panel.getByRole("button", { name: "Thread record actions" }).click();
-  await page.getByRole("menuitem", { name: "Add", exact: true }).click();
-  await panel.getByLabelText("Label", { exact: true }).fill("Review before release");
-  await panel.getByLabelText("Entry text", { exact: true }).fill("Check the receipts.");
-  await panel.getByLabelText("Applies to", { exact: true }).fill("Release work");
-  const localUntil = "2030-06-12T12:34";
-  await panel.getByLabelText("Until (local time)", { exact: true }).fill(localUntil);
+  await openRecordTab(rail, panel);
+  const row = panel.getByRole("row", { name: /Release reports/ });
   const save = panel.getByRole("button", { name: "Save", exact: true });
-  await save.click();
-  const row = panel.getByRole("row", { name: /Review before release/ });
-  await expect.element(row).toBeVisible();
-  expect(entry).toMatchObject({
-    threadId: thread.id,
-    kind: "instruction",
-    label: "Review before release",
-    text: "Check the receipts.",
-    appliesTo: "Release work",
-    until: new Date(localUntil).toISOString(),
-  });
+  const until = panel.getByRole("combobox", { name: "Until" });
 
-  await act(() => preferences.setUtc(true));
   await row.getByRole("button", { name: "Edit", exact: true }).click();
-  const until = panel.getByLabelText("Until (UTC)", { exact: true });
-  await until.fill("2030-06-13T15:09");
+  await expect.element(until).toHaveTextContent("Keep its end date");
   await save.click();
   await expect.element(save).not.toBeInTheDocument();
-  expect(entry?.until).toBe("2030-06-13T15:09:00.000Z");
+  expect(writes[0]).toMatchObject({
+    id: draft.id,
+    expectedRevision: 1,
+    entry: {
+      kind: "instruction",
+      text: draft.text,
+      until: exact,
+      source: { kind: "question", questionId: "Q-3" },
+    },
+  });
 
   await row.getByRole("button", { name: "Edit", exact: true }).click();
-  await until.fill("");
+  await until.click();
+  await page.getByRole("option", { name: "Through a date…" }).click();
+  await panel.getByLabelText("Last day").fill("2030-07-04");
+  await save.click();
+  await expect.element(save).not.toBeInTheDocument();
+  expect(writes[1]?.entry.until).toBe(new Date(2030, 6, 5).toISOString());
+
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await until.click();
+  await page.getByRole("option", { name: "No end date" }).click();
   await save.click();
   await expect.element(row.getByRole("definition").filter({ hasText: /^Standing$/ })).toBeVisible();
-  expect(entry).not.toHaveProperty("until");
+  expect(writes[2]?.entry).not.toHaveProperty("until");
+});
+
+it("leaves a proposed entry awaiting until the user confirms it, then sends its exact wording", async () => {
+  const { thread, draft } = recordThread("record-confirm");
+  const long = { ...draft, text: "Keep every word. ".repeat(230).trim() };
+  expect(long.text.length).toBeGreaterThan(3_900);
+  let entry: ThreadRecordEntry = long;
+  const writes: ThreadRecordReviseInput[] = [];
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.sync(() => ({ entries: [entry], next: null })),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
+  using _revise = answerRpc(WS_METHODS.threadRecordRevise, (input: ThreadRecordReviseInput) =>
+    Effect.sync(() => {
+      writes.push(input);
+      entry = { ...entry, ...input.entry, revision: 2, author: "user", state: "active" };
+      return entry;
+    }),
+  );
+  const { stack, rail, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  await openRecordTab(rail, panel);
+  const row = panel.getByRole("row", { name: /Release reports/ });
+  await expect.element(row.getByText("Awaiting you")).toBeVisible();
+  // The whole wording shows, not a truncated preview.
+  expect(row.element().textContent).toContain(long.text);
+  expect(writes).toEqual([]);
+  await row.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect.element(row.getByText("Awaiting you")).not.toBeInTheDocument();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]?.entry.text).toBe(long.text);
 });
 
 it("retires a confirmed entry and rejects a proposed entry into Retired", async () => {
@@ -243,6 +289,7 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
     ...draft,
     id: "c8b28deb-1afe-4e9b-8847-64b159a96ae3",
     position: 2,
+    kind: "decision",
     label: "Release receipts",
     author: "user",
     state: "active",
@@ -259,6 +306,7 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
     })),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
   using _retire = answerRpc(WS_METHODS.threadRecordRetire, (input: ThreadRecordRetireInput) =>
     Effect.sync(() => {
       writes.push(input);
@@ -273,9 +321,11 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
 
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  await rail.click();
+  await openRecordTab(rail, panel);
   const activeRow = panel.getByRole("row", { name: /Release receipts/ });
   const draftRow = panel.getByRole("row", { name: /Release reports/ });
+  // Each legacy kind keeps its own heading.
+  await expect.element(panel.getByRole("cell", { name: "Decisions", exact: true })).toBeVisible();
   await activeRow.getByRole("button", { name: "Retire", exact: true }).click();
   await expect.element(activeRow).not.toBeInTheDocument();
   await draftRow.getByRole("button", { name: "Reject", exact: true }).click();
@@ -293,18 +343,45 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
   await expect.element(draftRow).toBeVisible();
 });
 
-it("keeps the copy action at the right edge of a wide preview strip", async () => {
+it("opens Decisions on one record entry from a link and focuses its row", async () => {
+  const { thread, draft } = recordThread("record-link");
+  const other: ThreadRecordEntry = {
+    ...draft,
+    id: "5b8f0d55-8d0f-4a7e-9b5e-2a3c6f0d1e44",
+    position: 2,
+    label: "Other entry",
+    state: "active",
+  };
+  using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [other, draft], next: null }),
+  );
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
+  const { stack, panel } = await mountRecordThread(thread);
+  await using _app = stack;
+  await act(() =>
+    openRecordEntryInPanel({ environmentId: ENVIRONMENT_ID, threadId: thread.id }, draft.id),
+  );
+  const row = panel.getByRole("row", { name: /Release reports/ });
+  await expect.element(row).toBeVisible();
+  await vi.waitFor(() => expect(document.activeElement).toBe(row.element()));
+});
+
+it("keeps the copy action at the right edge of a wide record strip", async () => {
   const { thread } = recordThread("record-preview-alignment");
   using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
     Effect.succeed({ entries: [], next: null }),
   );
-  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
+  using _preview = answerRpc(WS_METHODS.threadRecordPreview, () =>
+    Effect.succeed({ ...emptyPreview, text: "Weavewing thread record" }),
+  );
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
   await rail.click();
   await panel.getByRole("button", { name: "Maximize side panel" }).click();
-  await panel.getByRole("tab", { name: /^Preview/ }).click();
-  const strip = panel.getByRole("group", { name: "Thread record controls" });
+  await panel.getByRole("tab", { name: /^Thread record/ }).click();
+  const strip = panel.getByRole("group", { name: "Decisions controls" });
   const copy = strip.getByRole("button", { name: "Copy delivered record" });
   await expect.element(copy).toBeVisible();
   await vi.waitFor(() => {
@@ -314,7 +391,7 @@ it("keeps the copy action at the right edge of a wide preview strip", async () =
   });
 });
 
-it("fits the entry controls, confirmed token meter, and table in a 300 px panel", async () => {
+it("fits the record controls, token estimate, and table in a 300 px panel", async () => {
   const { thread, draft } = recordThread("record-compact");
   const entry = {
     ...draft,
@@ -329,33 +406,33 @@ it("fits the entry controls, confirmed token meter, and table in a 300 px panel"
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () =>
     Effect.succeed({ ...emptyPreview, budget: { maxTokens: 2_000, estimatedTokens: 354 } }),
   );
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
-  await rail.click();
+  await openRecordTab(rail, panel);
 
-  const strip = panel.getByRole("group", { name: "Thread record controls" });
+  const strip = panel.getByRole("group", { name: "Decisions controls" });
   const controls = [
-    strip.getByRole("button", { name: "Thread record views: Entries 1" }),
+    strip.getByRole("button", { name: "Decisions views: Thread record 1" }),
     strip.getByRole("button", { name: "Search record entries" }),
     strip.getByRole("button", { name: "Filter record entries" }),
-    strip.getByRole("button", { name: "Thread record actions" }),
+    strip.getByRole("button", { name: "Decisions actions" }),
   ];
-  const meter = panel.getByRole("meter", {
-    name: "Thread record token budget for confirmed entries",
-  });
+  const meter = panel.getByText("About 354 tokens", { exact: true });
   const table = panel.getByRole("table", { name: "Record entries" });
   await expect.element(meter).toBeVisible();
-  const budget = meter.element().parentElement!;
+  const budget = meter.element() as HTMLElement;
   await userEvent.keyboard("{Shift}");
   await act(() => budget.focus());
   expect(document.activeElement).toBe(budget);
   await vi.waitFor(() =>
     expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(
-      "Estimated tokens for confirmed entries",
+      "Estimated tokens the agent receives for confirmed entries",
     ),
   );
-  expect(budget.textContent).toContain("354 / 2,000 tokens");
+  // Confirmed entries reach the agent whole, so the estimate names no cap.
+  expect(budget.textContent).not.toContain("2,000");
   await expect.element(table).toBeVisible();
   await vi.waitFor(() => {
     const panelBounds = panel.element().getBoundingClientRect();

@@ -217,7 +217,7 @@ export function SideToolTabs({
   );
 }
 
-interface SideToolSearchProps {
+export interface SideToolSearchProps {
   label: string;
   value: string;
   onChange: (value: string) => void;

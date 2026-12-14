@@ -4,6 +4,7 @@ import {
   type Decision,
   type DecisionOverview,
   type DecisionScope,
+  type ThreadRecordEntry,
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -13,6 +14,7 @@ import {
   formatDecisionUntil,
   groupByReach,
   historyBadge,
+  inForceHeadline,
   inForceSummary,
   newThreadLeftOut,
   newThreadSize,
@@ -188,7 +190,33 @@ describe("inForceSummary", () => {
         { awaiting: ["D-3"] },
         here,
       ),
-    ).toEqual({ total: 2, fromOtherThreads: 1, awaiting: 1 });
+    ).toEqual({ total: 2, instructions: 0, fromOtherThreads: 1, awaiting: 1 });
+  });
+
+  it("counts record entries by kind, received ones, and record proposals", () => {
+    const entry = (kind: "instruction" | "decision", threadId: ThreadId) =>
+      ({ kind, threadId }) as ThreadRecordEntry;
+    const summary = inForceSummary(
+      [decision(1, project)],
+      {
+        awaiting: [],
+        record: {
+          inForce: [
+            entry("instruction", here),
+            entry("instruction", other),
+            entry("decision", here),
+          ],
+          proposed: [entry("instruction", here)],
+        },
+      },
+      here,
+    );
+    expect(summary).toEqual({ total: 2, instructions: 2, fromOtherThreads: 1, awaiting: 1 });
+    expect(inForceHeadline(summary)).toBe("2 decisions and 2 standing instructions apply");
+    expect(inForceHeadline({ ...summary, total: 0, instructions: 1 })).toBe(
+      "1 standing instruction applies",
+    );
+    expect(inForceHeadline({ ...summary, total: 1, instructions: 0 })).toBe("1 decision applies");
   });
 });
 

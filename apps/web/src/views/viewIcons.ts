@@ -1,7 +1,6 @@
 import {
   BellIcon,
   FlagIcon,
-  NotebookPenIcon,
   CalendarIcon,
   ChartNoAxesColumnIcon,
   SettingsIcon,
@@ -28,7 +27,6 @@ export const VIEW_ICONS: { readonly [Id in ViewId]: LucideIcon } = {
   initiative: FlagIcon,
   checklist: ListChecksIcon,
   questions: HourglassIcon,
-  "thread-record": NotebookPenIcon,
   decisions: ScaleIcon,
   artifacts: FilesIcon,
   links: LinkIcon,

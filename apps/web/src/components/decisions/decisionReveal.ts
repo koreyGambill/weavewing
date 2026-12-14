@@ -14,18 +14,54 @@ export interface DecisionFocusRequest {
 
 const useDecisionFocusStore = create<{
   readonly requests: Readonly<Record<string, DecisionFocusRequest>>;
-}>(() => ({ requests: {} }));
+  /** Thread record entries asked for, by scoped thread key: an entry UUID per thread. */
+  readonly entries: Readonly<Record<string, string>>;
+}>(() => ({ requests: {}, entries: {} }));
+
+function showDecisionsPanel(threadRef: ScopedThreadRef) {
+  useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef });
+  // The panel focuses the requested item once it shows, so the side area keeps its heading
+  // from taking focus after it.
+  takeSideAreaFocusRequest(sideAreaOpenRequests());
+}
 
 /**
  * Opens the thread's Decisions panel on one decision. The panel takes the request once its
  * list has loaded, so it lands on the decision however the panel was closed before.
  */
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
+  clearRecordEntryFocusRequest(threadRef);
   focusDecision(threadRef, id);
-  useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef });
-  // The panel focuses the decision's card once it shows, so the side area keeps its heading
-  // from taking focus after it.
-  takeSideAreaFocusRequest(sideAreaOpenRequests());
+  showDecisionsPanel(threadRef);
+}
+
+/**
+ * Opens the thread's Decisions panel on one thread record entry, by its UUID, in the Thread record
+ * tab among the entries in force.
+ */
+export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: string) {
+  const key = scopedThreadKey(threadRef);
+  clearDecisionFocusRequest(threadRef);
+  useDecisionFocusStore.setState(({ entries }) => ({ entries: { ...entries, [key]: entryId } }));
+  showDecisionsPanel(threadRef);
+}
+
+/** The thread record entry the thread's Decisions panel was asked to show, until it clears it. */
+export function useRecordEntryFocusRequest(threadRef: ScopedThreadRef): string | null {
+  const key = scopedThreadKey(threadRef);
+  return useDecisionFocusStore((state) => state.entries[key] ?? null);
+}
+
+export function clearRecordEntryFocusRequest(threadRef: ScopedThreadRef) {
+  clearEntryRequest(scopedThreadKey(threadRef));
+}
+
+function clearEntryRequest(key: string) {
+  useDecisionFocusStore.setState(({ entries }) => {
+    if (!(key in entries)) return { entries };
+    const { [key]: _cleared, ...rest } = entries;
+    return { entries: rest };
+  });
 }
 
 /** Asks the thread's open Decisions panel to show one awaiting decision's card. */
@@ -50,6 +86,12 @@ export function useDecisionFocusRequest(threadRef: ScopedThreadRef): DecisionFoc
         return;
       }
       mountedPanels.delete(key);
+      const entry = useDecisionFocusStore.getState().entries[key];
+      if (entry !== undefined)
+        queueMicrotask(() => {
+          if (!mountedPanels.has(key) && useDecisionFocusStore.getState().entries[key] === entry)
+            clearEntryRequest(key);
+        });
       const request = useDecisionFocusStore.getState().requests[key];
       if (!request) return;
       queueMicrotask(() => {

@@ -11,6 +11,7 @@ import {
   decisionScopeLabel,
   type DecisionSourceThread,
   type ScopedThreadRef,
+  type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
@@ -25,6 +26,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 
 import { cn } from "~/lib/utils";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -47,9 +49,19 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
 import {
+  AddInstructionForm,
+  RecordHistory,
+  RecordInForceRow,
+  RecordProposalCard,
+} from "./RecordEntryRows";
+import { threadRecordAdd } from "../threadRecord/threadRecordState";
+import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
+import {
   clearDecisionFocusRequest,
+  clearRecordEntryFocusRequest,
   focusDecision,
   useDecisionFocusRequest,
+  useRecordEntryFocusRequest,
 } from "./decisionReveal";
 import {
   decisionsHistory,
@@ -70,6 +82,7 @@ import {
   formatDecisionUntil,
   groupByReach,
   historyBadge,
+  inForceHeadline,
   inForceSummary,
   newThreadLeftOut,
   newThreadSize,
@@ -109,6 +122,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
   const canAuthor = useAtomValue(decisionsAuthor.permissionAtom(environmentId));
   const canRescope = useAtomValue(decisionsRescope.permissionAtom(environmentId));
+  const canAddInstruction = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const withdraw = useAtomCommand(decisionsWithdraw);
   const restore = useAtomCommand(decisionsRestore);
   const query = useEnvironmentQuery(
@@ -124,7 +138,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     ({ id, state }) => state === "awaiting" && awaitingIds.includes(id),
   );
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"decision" | "instruction" | null>(null);
   const [rescoping, setRescoping] = useState<string | null>(null);
   const focusRequest = useDecisionFocusRequest(threadRef);
   const focusId =
@@ -132,6 +146,26 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
       ? focusRequest.id
       : null;
   if (focusId !== null && tab !== "in-force") setTab("in-force");
+  const entryFocusId = useRecordEntryFocusRequest(threadRef);
+  const recordOverview = query.data?.record;
+  // An entry in force or awaiting shows in In force; any other entry, or one from a server
+  // without record entries in its overview, shows in the Thread record tab.
+  const entryTab =
+    entryFocusId === null || query.data === null
+      ? null
+      : recordOverview !== undefined &&
+          [...recordOverview.inForce, ...recordOverview.proposed].some(
+            ({ id }) => id === entryFocusId,
+          )
+        ? "in-force"
+        : "record";
+  if (entryTab !== null && tab !== entryTab) setTab(entryTab);
+  const record = useThreadRecordTab({
+    threadRef,
+    focusEntryId: entryTab === "record" ? entryFocusId : null,
+    onFocused: () => clearRecordEntryFocusRequest(threadRef),
+  });
+  const recordDrafts = useThreadShell(threadRef)?.recordDraftCount ?? 0;
   const overviewData = query.data;
   const overviewRead = { at: query.dataUpdatedAt, busy: query.isPending || query.error !== null };
   const listRead = { at: list.dataUpdatedAt, busy: list.isPending || list.error !== null };
@@ -209,7 +243,9 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const reconciled = overview
     ? reconcileInForce(overview.inForce, changes)
     : { rows: [], withdrawn: new Set<string>() };
-  const groups = overview ? groupByReach(reconciled.rows, overview.scopes) : [];
+  const groups = overview
+    ? groupByReach(reconciled.rows, overview.scopes, overview.record?.inForce)
+    : [];
   const applying = reconciled.rows.filter(({ id }) => !reconciled.withdrawn.has(id));
   const sources = [
     ...(overview?.sources ?? []),
@@ -220,10 +256,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const chooseTab = (value: DecisionsViewTab) => {
     setTab(value);
     clearDecisionFocusRequest(threadRef);
+    clearRecordEntryFocusRequest(threadRef);
   };
-  const startAdding = () => {
+  const startAdding = (kind: "decision" | "instruction") => {
     setTab("in-force");
-    setAdding(true);
+    setAdding(kind);
   };
   const settled = (title: string) => {
     toastManager.add(stackedThreadToast({ type: "success", title }));
@@ -243,27 +280,51 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             value={tab}
             onChange={(value) => chooseTab(value as DecisionsViewTab)}
             tabs={[
-              { value: "in-force", label: "In force", count: applying.length },
+              {
+                value: "in-force",
+                label: "In force",
+                count: applying.length + (overview?.record?.inForce.length ?? 0),
+              },
               { value: "history", label: "History" },
+              { value: "record", label: "Thread record", count: record.count },
               { value: "new-thread", label: "New thread" },
             ]}
           />
         }
-        search={null}
-        filter={null}
+        search={tab === "record" ? record.search : null}
+        filter={tab === "record" ? record.filter : null}
         actions={
           tab === "in-force" ? (
-            <HelpButton
-              help={
-                canAuthor ? "Write a decision of your own; it applies once added." : READ_ONLY_HELP
-              }
-              variant="ghost-muted"
-              disabled={!canAuthor || adding}
-              onClick={startAdding}
-            >
-              <PlusIcon />
-              Add decision
-            </HelpButton>
+            <>
+              <HelpButton
+                help={
+                  canAuthor
+                    ? "Write a decision of your own, up to 1,000 characters; it applies once added."
+                    : READ_ONLY_HELP
+                }
+                variant="ghost-muted"
+                disabled={!canAuthor || adding !== null}
+                onClick={() => startAdding("decision")}
+              >
+                <PlusIcon />
+                Add decision
+              </HelpButton>
+              <HelpButton
+                help={
+                  canAddInstruction
+                    ? "Write a standing instruction with a label, up to 4,000 characters; it applies once added."
+                    : READ_ONLY_HELP
+                }
+                variant="ghost-muted"
+                disabled={!canAddInstruction || adding !== null}
+                onClick={() => startAdding("instruction")}
+              >
+                <PlusIcon />
+                Add instruction
+              </HelpButton>
+            </>
+          ) : tab === "record" ? (
+            record.actions
           ) : tab === "new-thread" ? (
             <SideToolCopyButton
               label="Copy what a new thread receives"
@@ -275,9 +336,22 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
         }
         overflowActions={
           tab === "in-force" ? (
-            <MenuItem disabled={!canAuthor || adding} onClick={startAdding}>
-              Add decision
-            </MenuItem>
+            <>
+              <MenuItem
+                disabled={!canAuthor || adding !== null}
+                onClick={() => startAdding("decision")}
+              >
+                Add decision
+              </MenuItem>
+              <MenuItem
+                disabled={!canAddInstruction || adding !== null}
+                onClick={() => startAdding("instruction")}
+              >
+                Add standing instruction
+              </MenuItem>
+            </>
+          ) : tab === "record" ? (
+            record.overflowActions
           ) : tab === "new-thread" ? (
             <MenuItem disabled={previewText === ""} onClick={copyPreview}>
               {copy.isCopied("preview") ? "Copied" : "Copy what a new thread receives"}
@@ -285,7 +359,10 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
           ) : null
         }
       />
-      {!canRead ? (
+      {tab === "record" ? (
+        // The record has its own store, so it shows even when decisions can't be read.
+        <Tabs.Panel value="record">{record.body}</Tabs.Panel>
+      ) : !canRead ? (
         <SideToolEmpty>This connection can’t read decisions.</SideToolEmpty>
       ) : !overview ? (
         query.error ? (
@@ -317,24 +394,53 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               threadRef={threadRef}
               leading={
                 <>
-                  {adding ? (
+                  {adding === "instruction" ? (
+                    <AddInstructionForm
+                      threadRef={threadRef}
+                      scopes={overview.scopes}
+                      onAdded={(entry) => {
+                        setAdding(null);
+                        settled(`${withoutInvisibleCharacters(entry.label)} added`);
+                      }}
+                      onReachChanged={query.refresh}
+                      onCancel={() => setAdding(null)}
+                    />
+                  ) : null}
+                  {adding === "decision" ? (
                     <AddDecisionForm
                       threadRef={threadRef}
                       scopes={overview.scopes}
                       onAdded={(decision) => {
-                        setAdding(false);
+                        setAdding(null);
                         settled(`${decision.id} added`);
                       }}
                       onReachChanged={query.refresh}
-                      onCancel={() => setAdding(false)}
+                      onCancel={() => setAdding(null)}
                     />
                   ) : null}
-                  {awaiting.length === 0 || !list.data ? null : (
+                  {overview.record !== undefined || recordDrafts === 0 ? null : (
+                    <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
+                      <span className="min-w-0 flex-1">
+                        {recordDrafts === 1
+                          ? "1 thread record draft awaits you"
+                          : `${recordDrafts} thread record drafts await you`}
+                      </span>
+                      <Button size="xs" variant="outline" onClick={() => chooseTab("record")}>
+                        Review
+                      </Button>
+                    </p>
+                  )}
+                  {(awaiting.length === 0 || !list.data) &&
+                  (overview.record?.proposed.length ?? 0) === 0 ? null : (
                     <AwaitingSection
-                      decisions={awaiting}
+                      decisions={list.data ? awaiting : []}
+                      proposals={overview.record?.proposed ?? []}
                       focusId={focusId}
                       onFocused={() => clearDecisionFocusRequest(threadRef)}
-                      list={list.data}
+                      entryFocusId={entryTab === "in-force" ? entryFocusId : null}
+                      onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
+                      scopes={list.data?.scopes ?? overview.scopes}
+                      replaced={list.data?.replaced ?? []}
                       threadRef={threadRef}
                       onChanged={() => {
                         list.refresh();
@@ -367,6 +473,9 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                   ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id],
                 )
               }
+              entryFocusId={entryTab === "in-force" ? entryFocusId : null}
+              onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
+              onRecordChanged={query.refresh}
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
@@ -378,6 +487,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                 focusDecision(threadRef, decision.id);
               }}
             />
+            <RecordHistory
+              threadRef={threadRef}
+              onRestored={query.refresh}
+              onShowAll={() => chooseTab("record")}
+            />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">
             <NewThread overview={overview} />
@@ -388,20 +502,31 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   );
 }
 
-/** The decisions this thread recorded that await the user, as the cards the chat shows. */
+/**
+ * What this thread's agent proposed and awaits the user: its decisions, as the cards the chat
+ * shows, and its thread record proposals.
+ */
 function AwaitingSection({
   decisions,
+  proposals,
   focusId,
   onFocused,
-  list,
+  entryFocusId,
+  onEntryFocused,
+  scopes,
+  replaced,
   threadRef,
   onChanged,
 }: {
   readonly decisions: ReadonlyArray<Decision>;
+  readonly proposals: ReadonlyArray<ThreadRecordEntry>;
   /** The card another surface asked to show: it is scrolled to and focused once, on mount. */
   readonly focusId: string | null;
   readonly onFocused: () => void;
-  readonly list: DecisionList;
+  readonly entryFocusId: string | null;
+  readonly onEntryFocused: () => void;
+  readonly scopes: DecisionList["scopes"];
+  readonly replaced: DecisionList["replaced"];
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
@@ -409,7 +534,8 @@ function AwaitingSection({
     <section aria-label="Awaiting you">
       <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
-          Awaiting you <span className="tabular-nums opacity-75">{decisions.length}</span>
+          Awaiting you{" "}
+          <span className="tabular-nums opacity-75">{decisions.length + proposals.length}</span>
         </span>
         <span className="shrink-0 font-normal">applies once confirmed</span>
       </h3>
@@ -433,12 +559,22 @@ function AwaitingSection({
             <AwaitingDecisionCard
               elementId={`decisions-panel-${decision.id}`}
               decision={decision}
-              scopes={list.scopes}
-              replaces={list.replaced.find(({ id }) => id === decision.replaces)}
+              scopes={scopes}
+              replaces={replaced.find(({ id }) => id === decision.replaces)}
               threadRef={threadRef}
               onChanged={onChanged}
             />
           </div>
+        ))}
+        {proposals.map((entry) => (
+          <RecordProposalCard
+            key={`${entry.id}:${entry.revision}`}
+            entry={entry}
+            threadRef={threadRef}
+            focused={entry.id === entryFocusId}
+            onFocused={onEntryFocused}
+            onChanged={onChanged}
+          />
         ))}
       </div>
     </section>
@@ -465,6 +601,9 @@ function InForce({
   onWithdraw,
   onUndo,
   onToggle,
+  entryFocusId,
+  onEntryFocused,
+  onRecordChanged,
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
@@ -486,6 +625,10 @@ function InForce({
   readonly onWithdraw: (decision: Decision) => void;
   readonly onUndo: (decision: Decision) => void;
   readonly onToggle: (id: string) => void;
+  /** The record entry another surface asked to show. */
+  readonly entryFocusId: string | null;
+  readonly onEntryFocused: () => void;
+  readonly onRecordChanged: () => void;
 }) {
   if (groups.length === 0)
     return (
@@ -502,10 +645,8 @@ function InForce({
     <div className="text-xs">
       {leading}
       <p className="border-b px-2.5 py-1.5 text-muted-foreground">
-        <span className="font-medium text-foreground">
-          {summary.total} {summary.total === 1 ? "decision applies" : "decisions apply"}
-        </span>{" "}
-        from this thread’s next turn
+        <span className="font-medium text-foreground">{inForceHeadline(summary)}</span> from this
+        thread’s next turn
         {summary.fromOtherThreads > 0 ? ` · ${summary.fromOtherThreads} from other threads` : ""}
         {summary.awaiting > 0 ? ` · ${summary.awaiting} awaiting you` : ""}
       </p>
@@ -515,7 +656,8 @@ function InForce({
             <span className="min-w-0 flex-1 truncate">
               {group.label}{" "}
               <span className="tabular-nums opacity-75">
-                {group.decisions.filter(({ id }) => !withdrawn.has(id)).length}
+                {group.decisions.filter(({ id }) => !withdrawn.has(id)).length +
+                  group.entries.length}
               </span>
             </span>
             <span className="shrink-0 font-normal">{group.reach}</span>
@@ -588,6 +730,19 @@ function InForce({
                 </li>
               ),
             )}
+            {group.entries.map((entry) => (
+              <RecordInForceRow
+                key={`${entry.id}:${entry.revision}`}
+                entry={entry}
+                threadRef={threadRef}
+                scopes={overview.scopes}
+                sources={sources}
+                focused={entry.id === entryFocusId}
+                onFocused={onEntryFocused}
+                onChanged={onRecordChanged}
+                onReachChanged={onReachChanged}
+              />
+            ))}
           </ul>
         </section>
       ))}

@@ -146,7 +146,7 @@ it("confirms with the agent's date after the user picks a preset and then picks 
   await until.click();
   await page.getByRole("option", { name: "For a week" }).click();
   await until.click();
-  await page.getByRole("option", { name: /^until / }).click();
+  await page.getByRole("option", { name: "Keep its end date" }).click();
   await screen.getByRole("button", { name: "Confirm" }).click();
   await expect
     .poll(() => server.sent)
@@ -154,6 +154,81 @@ it("confirms with the agent's date after the user picks a preset and then picks 
       {
         command: "confirm",
         input: { id: "D-6", scope: { kind: "thread" }, expiry: proposed },
+      },
+    ]);
+});
+
+it("confirms through a calendar day the user picks, ending at the next local midnight", async () => {
+  server.sent.length = 0;
+  server.list = {
+    decisions: [decision({ id: "D-8", text: "Use Opus for reviews." })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-8" />,
+    { router: false },
+  );
+  await screen.getByRole("combobox", { name: "Until" }).click();
+  await page.getByRole("option", { name: "Through a date…" }).click();
+  await screen.getByLabelText("Last day").fill("2030-06-12");
+  await expect.element(screen.getByText(/^Applies through .*2030 and stops at/)).toBeVisible();
+  await expect
+    .element(screen.getByText(new RegExp(Intl.DateTimeFormat().resolvedOptions().timeZone)))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "confirm",
+        input: {
+          id: "D-8",
+          scope: { kind: "thread" },
+          expiry: { kind: "date", at: new Date(2030, 5, 13).toISOString() },
+        },
+      },
+    ]);
+});
+
+it("refuses a day already over and accepts today, which runs to tomorrow's local midnight", async () => {
+  server.sent.length = 0;
+  server.list = {
+    decisions: [decision({ id: "D-9", text: "Use Opus until the release." })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-9" />,
+    { router: false },
+  );
+  const now = new Date(2030, 5, 12, 15, 0);
+  vi.setSystemTime(now);
+  using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+  const day = (offset: number) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+  await screen.getByRole("combobox", { name: "Until" }).click();
+  await page.getByRole("option", { name: "Through a date…" }).click();
+  await screen.getByLabelText("Last day").fill(day(-1));
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Pick today or a later day.");
+  await expect.element(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await screen.getByLabelText("Last day").fill(day(0));
+  await screen.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "confirm",
+        input: {
+          id: "D-9",
+          scope: { kind: "thread" },
+          expiry: {
+            kind: "date",
+            at: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString(),
+          },
+        },
       },
     ]);
 });

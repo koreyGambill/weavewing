@@ -27,17 +27,12 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import {
-  DECISION_EXPIRY_CHOICES,
-  DECISION_EXPIRY_LABEL,
   DECISION_STATE_LABEL,
-  decisionExpiryFromChoice,
   decisionExpiryLabel,
   decisionNarrowWarning,
   decisionScopeKey,
-  type DecisionExpiryChoice,
 } from "@weave/client-runtime/decisions";
 import {
   decisionsConfirm,
@@ -47,6 +42,7 @@ import {
   decisionsWithdraw,
 } from "./decisionState";
 import { useDockedToolClearanceRef } from "../dockedToolClearance";
+import { ExpiryPicker } from "./ExpiryPicker";
 import {
   DecisionScopeSelect,
   DecisionWarning,
@@ -205,17 +201,15 @@ export function AwaitingDecisionCard({
     ? scopes
     : [{ scope: decision.scope, threadCount: 0 }, ...scopes];
   const scopeChoice = useDecisionScopeChoice(options, decision.scope);
-  const [expiry, setExpiry] = useState<DecisionExpiry>(decision.expiry);
-  const [expiryChoice, setExpiryChoice] = useState<DecisionExpiryChoice>(
-    decision.expiry.kind === "replaced" ? "replaced" : "date",
-  );
+  // An agent's end date stays exactly as proposed unless the user picks another.
+  const [expiry, setExpiry] = useState<DecisionExpiry | null>(decision.expiry);
   const [correction, setCorrection] = useState<string | null>(null);
   const [conditionDraft, setConditionDraft] = useState(decision.condition ?? "");
   const [busy, setBusy] = useState(false);
   const conditionFieldId = useId();
   const { chosen, pending } = scopeChoice;
   const narrowing = decisionNarrowWarning(chosen.scope, replaces);
-  const choice = { scope: chosen.scope, expiry };
+  const choice = { scope: chosen.scope, expiry: expiry ?? decision.expiry };
   // The contract refuses invisible characters; a paste often carries them, so the user's own
   // wording drops them here rather than failing on save.
   const wording = withoutInvisibleCharacters(correction ?? "").trim();
@@ -249,7 +243,7 @@ export function AwaitingDecisionCard({
           showLabel
           value={correction}
           maxLength={1_000}
-          disabled={busy || pending !== undefined || wording === ""}
+          disabled={busy || pending !== undefined || wording === "" || expiry === null}
           placeholder="Write the decision as you want it recorded"
           submitLabel="Save and confirm"
           onChange={setCorrection}
@@ -291,40 +285,11 @@ export function AwaitingDecisionCard({
         </dd>
         <dt>Until</dt>
         <dd>
-          <Select
-            value={expiryChoice}
+          <ExpiryPicker
+            original={decision.expiry}
             disabled={!canConfirm || busy}
-            onValueChange={(value) => {
-              if (value === null) return;
-              setExpiryChoice(value);
-              setExpiry(
-                value === "date" ? decision.expiry : decisionExpiryFromChoice(value, Date.now()),
-              );
-            }}
-            items={[
-              ...(decision.expiry.kind === "date"
-                ? [{ value: "date", label: decisionExpiryLabel(decision.expiry) }]
-                : []),
-              ...DECISION_EXPIRY_CHOICES.map((value) => ({
-                value,
-                label: DECISION_EXPIRY_LABEL[value],
-              })),
-            ]}
-          >
-            <SelectTrigger size="xs" className="max-w-full" aria-label="Until">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {decision.expiry.kind === "date" ? (
-                <SelectItem value="date">{decisionExpiryLabel(decision.expiry)}</SelectItem>
-              ) : null}
-              {DECISION_EXPIRY_CHOICES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {DECISION_EXPIRY_LABEL[value]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+            onChange={setExpiry}
+          />
         </dd>
         {decision.replaces === undefined ? null : (
           <>
@@ -352,7 +317,7 @@ export function AwaitingDecisionCard({
           <HelpButton
             help="The decision takes effect, with the scope and expiry shown here."
             variant="default"
-            disabled={!canConfirm || busy || pending !== undefined}
+            disabled={!canConfirm || busy || pending !== undefined || expiry === null}
             onClick={() =>
               void run(() => confirm({ environmentId, input: { id: decision.id, ...choice } }))
             }

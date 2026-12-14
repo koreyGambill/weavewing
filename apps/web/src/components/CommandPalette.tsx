@@ -905,7 +905,7 @@ function OpenCommandPaletteDialog(props: {
     return surface?.kind === "file" && surface.attachment === undefined ? surface : null;
   });
   const openForgeLink = useOpenLink(previewPanelThreadRef);
-  const canReadThreadRecord = useEnvironmentScope(
+  const canReadDecisions = useEnvironmentScope(
     activeThread?.environmentId ?? null,
     AuthOrchestrationReadScope,
   );
@@ -2391,29 +2391,23 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null && canReadThreadRecord) {
-    const definition = viewDefinition("thread-record");
-    actionItems.push({
-      kind: "action",
-      value: "action:thread-record",
-      title: "Open thread record",
-      searchTerms: ["thread record", "standing instructions", "decisions", "compaction", "drafts"],
-      icon: <definition.icon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        useThreadContextSidebarStore.getState().show(definition.id, {
-          thread: scopeThreadRef(activeThread.environmentId, activeThread.id),
-        });
-      },
-    });
-  }
-
-  if (activeThread !== null && canReadThreadRecord) {
+  if (activeThread !== null && canReadDecisions) {
     const definition = viewDefinition("decisions");
     actionItems.push({
       kind: "action",
       value: "action:decisions",
       title: "Open decisions",
-      searchTerms: ["decisions", "in force", "withdraw", "decision history", "new thread"],
+      searchTerms: [
+        "decisions",
+        "standing instructions",
+        "thread record",
+        "in force",
+        "withdraw",
+        "decision history",
+        "new thread",
+        "compaction",
+        "drafts",
+      ],
       icon: <definition.icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useThreadContextSidebarStore.getState().show(definition.id, {
