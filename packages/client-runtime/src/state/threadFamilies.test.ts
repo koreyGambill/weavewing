@@ -188,7 +188,18 @@ const liveShell = (generation: number): AsyncResult.AsyncResult<EnvironmentShell
 
 /** Family reads the test answers by hand; `outstanding` counts reads the server still holds. */
 // Retries wait for the registry's task scheduler; as microtasks, a test's yields run them.
-const makeRegistry = () => AtomRegistry.make({ scheduleTask: (task) => queueMicrotask(task) });
+const makeRegistry = () =>
+  AtomRegistry.make({
+    scheduleTask: (task) => {
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) task();
+      });
+      return () => {
+        cancelled = true;
+      };
+    },
+  });
 
 const familyHarness = Effect.gen(function* () {
   const requests = yield* Queue.unbounded<FamilyRequest>();
