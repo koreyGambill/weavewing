@@ -569,6 +569,11 @@ describe("context carry on a provider switch", () => {
     readonly codexDeclinesLater?: boolean;
     /** The text of each later switch, overriding `Switch n`. */
     readonly laterSwitchTexts?: ReadonlyArray<string>;
+    /**
+     * The consented switch is a fork's second send: its first, on Claude, fails before the native
+     * fork resolves, so the switch also carries the fork's history.
+     */
+    readonly consentOnFork?: boolean;
     /** A newer draft is proposed while the approved destination is being prepared. */
     readonly reproposeWhilePreparing?: boolean;
     /** The consented switch's upload is gone by the time it is approved. */
@@ -798,6 +803,8 @@ describe("context carry on a provider switch", () => {
         yield* settle;
       }
       yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
+      // The thread whose switch goes through consent: this one, or a fork of it.
+      let switchThreadId = carryThreadId;
       /** Sends one switch through consent, recording what the approval did. */
       const approveSwitch = Effect.fn("ContextCarryTest.approveSwitch")(function* (
         text: string,
@@ -832,6 +839,7 @@ describe("context carry on a provider switch", () => {
             : [];
         const command = {
           ...sendCommand(text, to, carry),
+          threadId: switchThreadId,
           attachments: upload,
         };
         const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
@@ -902,7 +910,7 @@ describe("context carry on a provider switch", () => {
           planId: "consent-a",
           verify: () =>
             Effect.gen(function* () {
-              const saved = (yield* readPendingProviderSwitch(carryThreadId))!;
+              const saved = (yield* readPendingProviderSwitch(switchThreadId))!;
               return {
                 binding: {
                   planId: "consent-a",
@@ -954,12 +962,45 @@ describe("context carry on a provider switch", () => {
           proposed,
           approval,
           wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
-          pending: yield* readPendingProviderSwitch(carryThreadId),
+          pending: yield* readPendingProviderSwitch(switchThreadId),
           pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
           claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
           lastTurnStart: outbox?.payload_json ?? "",
         };
       });
+      const forkThreadId = ThreadId.make("thread:context-carry-fork");
+      if (input.consentOnFork === true) {
+        yield* settle;
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("context-carry-fork"),
+          sourceThreadId: carryThreadId,
+          targetThreadId: forkThreadId,
+          sourcePoint: {
+            type: "run",
+            runId: (yield* orchestrator.getThreadProjection(carryThreadId)).runs.at(-1)!.id,
+          },
+          title: "Fork",
+        });
+        // The first send is stopped while it starts, before the native fork resolves.
+        yield* orchestrator.dispatch({
+          ...sendCommand("Fork request", CLAUDE_MODEL_SELECTION),
+          commandId: CommandId.make("context-carry-fork-request"),
+          messageId: MessageId.make("context-carry-fork-request"),
+          threadId: forkThreadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("context-carry-fork-interrupt"),
+          threadId: forkThreadId,
+          runId: (yield* orchestrator.getThreadProjection(forkThreadId)).runs[0]!.id,
+        });
+        yield* waitForIdle(forkThreadId);
+        yield* worker.drain();
+        switchThreadId = forkThreadId;
+      }
       const [firstSwitch, ...laterSwitches] = input.sends;
       if (input.queueFirstSwitch === true) {
         yield* Deferred.await(lastClaudeStarted);
@@ -1022,6 +1063,13 @@ describe("context carry on a provider switch", () => {
         consent,
         injected: yield* Ref.get(injectedHistory),
         prepared: yield* Ref.get(preparedThreads),
+        forkProjection:
+          input.consentOnFork === true
+            ? yield* waitForIdle(forkThreadId).pipe(
+                Effect.andThen(worker.drain()),
+                Effect.andThen(orchestrator.getThreadProjection(forkThreadId)),
+              )
+            : undefined,
         codexClosedSessions: yield* Ref.get(codexClosedSessions),
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
@@ -1670,6 +1718,33 @@ describe("context carry on a provider switch", () => {
         planId: "consent-newer",
         status: "awaiting_consent",
       });
+    }),
+  );
+
+  it.live("records the fork history a prepared destination took with a fork's switch", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-fork",
+        codexWindow: 128_000,
+        sends: [{ mode: "whole" }],
+        consentOnFork: true,
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+      });
+      const fork = result.forkProjection!;
+      assert.equal(fork.runs[0]!.status, "interrupted");
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      assert.lengthOf(result.prepared, 1);
+      const switched = latestRunOf(fork);
+      assert.equal(switched.status, "completed");
+      // The fork's record and the switch's were each injected once and recorded once.
+      const carried = fork.contextHandoffs.filter((handoff) => handoff.targetRunId === switched.id);
+      assert.lengthOf(carried, 2);
+      for (const record of carried) {
+        assert.equal(record.delivery?.status, "injected");
+        assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }
     }),
   );
 

@@ -157,6 +157,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
+import { matchAdoptedHandoffs } from "./ApprovedSwitchAdoption.ts";
 import { notificationTurnItem } from "@weave/provider-core/server/notification";
 import {
   cancelledBeforeStart,
@@ -516,6 +517,8 @@ export interface ApprovedProviderSwitchAdoption {
   readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
   /** What the switch delivered, for its handoff row. */
   readonly carry?: OrchestrationV2HandoffCarry;
+  /** Records preparation created itself rather than took from the send's plan. */
+  readonly createdByPreparation?: ReadonlyArray<string>;
 }
 
 export interface ApprovedProviderSwitch {
@@ -19090,20 +19093,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.payload.id,
         events: plan.events,
       });
-      // Every record the prepared destination took is recorded with the send. The run's own
-      // switch record was prepared from an earlier plan of this send, so it is matched by the run
-      // it serves; records riding along keep their IDs.
-      const ownRecord = (handoff: OrchestrationV2ContextHandoff) =>
-        handoff.targetRunId === run.payload.id && handoff.history?.carry !== undefined;
-      const adopted = adoption?.handoffs.filter((handoff) => handoff.delivery !== undefined) ?? [];
-      const adoptedOwn = adopted.filter(ownRecord);
-      const plannedOwn = plan.events.filter(
-        (event) => event.type === "context-handoff.updated" && ownRecord(event.payload),
+      // Every record the prepared destination took is recorded with the send, each paired with
+      // exactly one record of this plan or riding along under its own ID.
+      const plannedHandoffs = plan.events.flatMap((event) =>
+        event.type === "context-handoff.updated" ? [event.payload] : [],
       );
-      if (
-        adoption !== undefined &&
-        (adopted.length === 0 || adoptedOwn.length > 1 || adoptedOwn.length !== plannedOwn.length)
-      ) {
+      const matched =
+        adoption === undefined
+          ? undefined
+          : matchAdoptedHandoffs({
+              runId: run.payload.id,
+              planned: plannedHandoffs,
+              plannedTransferIds: new Set(
+                plan.events.flatMap((event) =>
+                  event.type === "context-transfer.created" ? [event.payload.id] : [],
+                ),
+              ),
+              adopted: adoption.handoffs.filter((handoff) => handoff.delivery !== undefined),
+              createdByPreparation: new Set(adoption.createdByPreparation ?? []),
+            });
+      if (matched?.type === "refused") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -19111,9 +19120,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const adoptedFor = (handoff: OrchestrationV2ContextHandoff) =>
-        ownRecord(handoff)
-          ? adoptedOwn[0]
-          : adopted.find((candidate) => candidate.id === handoff.id);
+        matched?.delivered.get(handoff.id);
       const withAdoptedDelivery = (
         handoff: OrchestrationV2ContextHandoff,
         delivered: OrchestrationV2ContextHandoff,
@@ -19125,13 +19132,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { history: { ...handoff.history, carry: delivered.history.carry } }),
         ...(delivered.delivery === undefined ? {} : { delivery: delivered.delivery }),
       });
-      const plannedHandoffIds = new Set(
-        plan.events.flatMap((event) =>
-          event.type === "context-handoff.updated" ? [event.payload.id] : [],
-        ),
-      );
       const ridingEvents = yield* Effect.forEach(
-        adopted.filter((handoff) => !ownRecord(handoff) && !plannedHandoffIds.has(handoff.id)),
+        matched?.riding ?? [],
         Effect.fnUntraced(function* (handoff) {
           return yield* makeEvent(command, {
             type: "context-handoff.updated",

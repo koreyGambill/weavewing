@@ -290,6 +290,8 @@ export type PreparedApprovedSwitch =
       readonly carry?: OrchestrationV2HandoffCarry;
       /** Lets go of a session opened only for this preparation, when the send is not recorded. */
       readonly release: Effect.Effect<void>;
+      /** Records preparation created itself, such as a retry's delta. */
+      readonly createdByPreparation: ReadonlyArray<string>;
     }
   | {
       readonly type: "existing_native" | "not_native" | "refused" | "mismatch" | "uncertain";
@@ -4077,6 +4079,7 @@ export const layer: Layer.Layer<
               handoffs: [...persisted.values()],
               ...(reportedCarry === undefined ? {} : { carry: reportedCarry }),
               release: discard,
+              createdByPreparation: retryHandoff.map((handoff) => handoff.id),
             };
           }
           yield* discard;
