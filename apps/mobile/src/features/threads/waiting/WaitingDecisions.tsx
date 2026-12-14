@@ -18,19 +18,17 @@ import * as Dialog from "../../../components/ui/Dialog";
 import { decisionsList } from "../../../state/decisions";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
-import {
-  threadRecordRead,
-  threadRecordRetire,
-  threadRecordRevise,
-} from "../../../state/thread-record";
+import { threadRecordRetire, threadRecordRevise } from "../../../state/thread-record";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { AwaitingDecisionCard } from "../decisions/DecisionCard";
+import { useRecordProposals } from "./useRecordProposals";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
 
 /**
  * The thread's decisions and instruction drafts awaiting the user, reviewed together in the
- * Waiting sheet. It reads the record only when the thread's summary counts drafts in it.
+ * Waiting sheet. It reads the record only when the thread's summary counts drafts in it, a page
+ * at a time, with Load more while counted drafts remain past the pages read.
  */
 export function WaitingDecisions(props: {
   readonly threadRef: ScopedThreadRef;
@@ -42,14 +40,10 @@ export function WaitingDecisions(props: {
   const decisions = useEnvironmentQuery(
     canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
-  const record = useEnvironmentQuery(
-    canRead && props.recordDrafts > 0
-      ? threadRecordRead({ environmentId, input: { threadId, view: "current" } })
-      : null,
-  );
+  const record = useRecordProposals(props.threadRef, canRead && props.recordDrafts > 0);
   const awaiting = decisions.data?.decisions.filter(({ state }) => state === "awaiting") ?? [];
-  const drafts = record.data?.entries.filter(({ state }) => state === "proposed") ?? [];
-  const unlisted = Math.max(0, props.recordDrafts - drafts.length);
+  const drafts = record.proposals;
+  const unloaded = record.hasMore ? Math.max(0, props.recordDrafts - drafts.length) : 0;
   const error = decisions.error ?? record.error;
   if (!canRead || (awaiting.length === 0 && props.recordDrafts === 0 && error === null)) {
     return null;
@@ -95,11 +89,21 @@ export function WaitingDecisions(props: {
       {record.isPending && drafts.length === 0 ? (
         <Text className="px-2 font-sans text-sm text-foreground-secondary">Loading…</Text>
       ) : null}
-      {!record.isPending && record.error === null && unlisted > 0 ? (
-        <Text className="px-1 font-sans text-xs text-foreground-muted">
-          {unlisted} more {unlisted === 1 ? "draft" : "drafts"} not listed here. See them in the
-          thread record on web or desktop.
-        </Text>
+      {unloaded > 0 ? (
+        <View className="items-start gap-2 px-1">
+          <Text className="font-sans text-xs text-foreground-muted">
+            {unloaded} more {unloaded === 1 ? "draft" : "drafts"} not loaded yet.
+          </Text>
+          <Button
+            label="Load more"
+            accessibilityLabel={`Load more drafts, ${unloaded} not loaded yet`}
+            size="compact"
+            tone="secondary"
+            loading={record.isPending}
+            disabled={record.isPending}
+            onPress={record.loadMore}
+          />
+        </View>
       ) : null}
     </View>
   );
