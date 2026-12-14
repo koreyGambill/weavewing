@@ -10,13 +10,13 @@ const INITIATIVE_SECTION = "thread-map:initiative:";
 // Builds before thread targets named an initiative `thread-map:<environment>:<group>`.
 const LEGACY_INITIATIVE_SECTION = "thread-map:";
 
-/** What the Workmap panel should focus: an initiative's row or one thread on the map. */
+/** What Work's Workmap tab should focus: an initiative's row or one thread on the map. */
 export type WorkmapTarget =
   | { readonly kind: "initiative"; readonly key: string }
   | { readonly kind: "thread"; readonly key: string };
 
 function showWorkmap(section: ViewSectionId) {
-  useToolSidebarStore.getState().dispatch({ type: "show", view: "thread-map", section });
+  useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map", section });
 }
 
 /** The side panel section that targets an initiative's row. */

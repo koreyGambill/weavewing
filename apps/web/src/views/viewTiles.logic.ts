@@ -3,6 +3,7 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 import {
+  DEFAULT_WORK_TAB,
   isGlobalViewId,
   migrateViewId,
   migrateViewTarget,
@@ -50,6 +51,7 @@ export function viewSurface(
 
 /** A Work tile's id names its tab, so one tile shows each tab of a thread. */
 const WORK_TILE_KEYS: { readonly [Tab in WorkTab]: string } = {
+  "work-map:workmap": "thread-map",
   "work-map:map": "work-map",
   "work-map:activity": "timeline",
   "work-map:pull-requests": "pull-requests",
@@ -59,7 +61,7 @@ const WORK_TILE_KEYS: { readonly [Tab in WorkTab]: string } = {
 export function workTileTab(surface: ViewSurface): WorkTab | undefined {
   if (surface.viewId !== "work-map") return undefined;
   const [key] = surface.id.slice("view:".length).split(":");
-  return WORK_TABS.find((tab) => WORK_TILE_KEYS[tab] === key) ?? WORK_TABS[0];
+  return WORK_TABS.find((tab) => WORK_TILE_KEYS[tab] === key) ?? DEFAULT_WORK_TAB;
 }
 
 /** The thread a view tab shows: the one it was locked to, else its tile's; none for global views. */
@@ -107,7 +109,7 @@ export function restoreViewSurface(
   if (!isViewArea(tabId)) return null;
   const isRetiredWorkTile =
     view.view === "work-map" &&
-    (tabId === `view:timeline${target}` || tabId === `view:pull-requests${target}`);
+    WORK_TABS.some((tab) => tabId === `view:${WORK_TILE_KEYS[tab]}${target}`);
   if (tabId !== canonical && !isRetiredWorkTile) return null;
   const storedTab = view.view === "work-map" ? workTab(decoded.value.workTab) : undefined;
   const free = [tabId, ...(storedTab ? [`view:${WORK_TILE_KEYS[storedTab]}${target}`] : [])].find(
@@ -124,7 +126,9 @@ export function restoreViewSurface(
 
 /** The stored form uses IDs a build before the view merge can reopen. */
 export function persistViewSurface(surface: ViewSurface) {
-  return { ...surface, viewId: storedViewId(surface.viewId) };
+  const viewId =
+    workTileTab(surface) === "work-map:workmap" ? "thread-map" : storedViewId(surface.viewId);
+  return { ...surface, viewId };
 }
 
 export function isViewArea(area: string): area is `view:${string}` {
@@ -145,24 +149,22 @@ export function normalizeStoredViewTabId(tabId: string): string {
   const view = normalizeStoredViewId(id);
   if (view === null) return tabId;
   if (view === "questions") return `view:${storedViewId(view)}`;
-  const tileId =
-    id === "activity" || id === "timeline"
-      ? "timeline"
-      : id === "pull-requests"
-        ? id
-        : storedViewId(view);
+  const section = migrateViewTarget(id)?.section;
+  const tab = view === "work-map" ? workTab(section) : undefined;
+  const tileId = tab ? WORK_TILE_KEYS[tab] : storedViewId(view);
   return ["view", tileId, ...target].join(":");
 }
 
 const WORK_TILE_TITLES: { readonly [Tab in WorkTab]: string } = {
-  "work-map:map": "Work map",
+  "work-map:workmap": "Workmap",
+  "work-map:map": "Environments",
   "work-map:activity": "Activity",
   "work-map:pull-requests": "Pull requests",
 };
 
 /** A view tile's name; a Work tile is named for its tab, so several can be told apart. */
 export function viewTileTitle(viewId: ViewId, tab: WorkTab | undefined): string {
-  return viewId === "work-map" ? WORK_TILE_TITLES[tab ?? WORK_TABS[0]] : VIEW_TITLES[viewId];
+  return viewId === "work-map" ? WORK_TILE_TITLES[tab ?? DEFAULT_WORK_TAB] : VIEW_TITLES[viewId];
 }
 
 /** The name of the view tile a saved-layout area opens, or null for a view that no longer exists. */

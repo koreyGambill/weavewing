@@ -19,7 +19,6 @@ const GLOBAL_VIEW_IDS = [
   "calendar",
   "throughput",
   "work-map",
-  "thread-map",
   "bitwing",
   "usage",
   "settings",
@@ -400,7 +399,6 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   calendar: "Calendar",
   throughput: "Throughput",
   "work-map": "Work",
-  "thread-map": "Workmap",
   bitwing: "Bitwing",
   usage: "Usage",
   settings: "Settings",
@@ -436,6 +434,18 @@ export function resolveViewLayout(
     ? "compact"
     : "full";
 }
+
+/** Work's tabs in their order. `work-map:map` is Environments, named for when it was Work's map. */
+export const WORK_TABS = [
+  "work-map:workmap",
+  "work-map:map",
+  "work-map:activity",
+  "work-map:pull-requests",
+] as const;
+export type WorkTab = (typeof WORK_TABS)[number];
+
+/** The tab Work opens on without a remembered or requested one, as before Workmap joined it. */
+export const DEFAULT_WORK_TAB: WorkTab = "work-map:map";
 
 const PersistedSideArea = Schema.Struct({
   open: Schema.Boolean,
@@ -505,7 +515,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   floating: false,
   threadView: "details",
   threadSection: null,
-  workTab: "work-map:map",
+  workTab: DEFAULT_WORK_TAB,
   revealSection: null,
   arrival: null,
 };
@@ -606,12 +616,16 @@ export function restoreSideArea(value: unknown): SideAreaState {
       maximized: false,
       floating: false,
       arrival: null,
-      hidden:
+      hidden: restoreWorkmapHidden(
+        current.value.hidden,
         current.value.workTab === undefined
           ? restoreWorkHidden(current.value.hidden)
           : restoreHiddenViews(current.value.hidden),
+      ),
       workTab:
-        workTab(shown?.section) ?? workTab(current.value.workTab) ?? INITIAL_SIDE_AREA.workTab,
+        workTabOfSection(shown?.section) ??
+        workTab(current.value.workTab) ??
+        INITIAL_SIDE_AREA.workTab,
       toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
       revealSection: shown?.section ?? null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
@@ -654,13 +668,16 @@ const RETIRED_VIEWS: Partial<
   waiting: { view: "questions" },
   // The thread record's standing instructions and decisions joined the Decisions view.
   "thread-record": { view: "decisions" },
+  "thread-map": { view: "work-map", section: "work-map:workmap" },
 };
-
-export const WORK_TABS = ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const;
-export type WorkTab = (typeof WORK_TABS)[number];
 
 export function workTab(value: unknown): WorkTab | undefined {
   return WORK_TABS.find((tab) => tab === value);
+}
+
+/** The Work tab a section belongs to: a tab itself, or Workmap for a target on the map. */
+function workTabOfSection(section: ViewSectionId | null | undefined): WorkTab | undefined {
+  return section?.startsWith("thread-map:") ? "work-map:workmap" : workTab(section);
 }
 
 /** A section of a merged view, named `<view>:<section>`. */
@@ -756,6 +773,23 @@ function restoreWorkHidden(value: unknown): ReadonlyArray<ViewId> {
   );
 }
 
+/** Work absorbed Workmap, so it stays hidden only when both were. */
+function restoreWorkmapHidden(
+  stored: unknown,
+  hidden: ReadonlyArray<ViewId>,
+): ReadonlyArray<ViewId> {
+  const workmapHidden = Array.isArray(stored) && stored.includes("thread-map");
+  return workmapHidden ? hidden : hidden.filter((id) => id !== "work-map");
+}
+
+/**
+ * The hidden views to store. A hidden Work also names Workmap, which tells this build Work was
+ * hidden after the two merged and keeps Workmap hidden in older builds.
+ */
+export function storedHiddenViews(hidden: ReadonlyArray<ViewId>): ReadonlyArray<string> {
+  return hidden.includes("work-map") ? [...hidden, "thread-map"] : hidden;
+}
+
 function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
   if (!Array.isArray(value)) return [];
   const old = new Set(value);
@@ -809,7 +843,7 @@ export function adoptRetiredRail(state: SideAreaState, rail: RetiredRailSelectio
     open: true,
     view: shown.view,
     revealSection: shown.section ?? null,
-    workTab: workTab(shown.section) ?? state.workTab,
+    workTab: workTabOfSection(shown.section) ?? state.workTab,
   };
 }
 
@@ -835,7 +869,7 @@ function withView(
     view,
     floating: state.view === view && state.floating,
     revealSection: section,
-    workTab: view === "work-map" ? (workTab(section) ?? state.workTab) : state.workTab,
+    workTab: view === "work-map" ? (workTabOfSection(section) ?? state.workTab) : state.workTab,
     ...(isThreadViewId(view) ? { threadView: view, threadSection: section } : {}),
   };
 }

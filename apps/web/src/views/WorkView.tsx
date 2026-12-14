@@ -13,7 +13,12 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "../components/ui/empty";
-import { WORK_TABS, workTab, type WorkTab } from "../components/ToolSidebar.logic";
+import {
+  DEFAULT_WORK_TAB,
+  WORK_TABS,
+  workTab,
+  type WorkTab,
+} from "../components/ToolSidebar.logic";
 import { navigateAndFocus } from "../lib/workspaceFocus";
 import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
@@ -26,23 +31,26 @@ import { workMapSnapshot } from "../state/workMap";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { WorkActivitySummary, WorkMapView } from "./WorkMapView";
+import { WorkmapView } from "./workmap/WorkmapView";
 import type { ViewHost, ViewTarget } from "./viewRegistry";
 
 const PullRequestsTool = lazy(async () => ({
   default: (await import("../components/pullRequest/PullRequestsPage")).PullRequestsTool,
 }));
 
-const WORK_TAB_LABELS: Record<WorkTab, string> = {
-  "work-map:map": "Map",
-  "work-map:activity": "Activity",
-  "work-map:pull-requests": "Pull requests",
+const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?: string }> = {
+  "work-map:workmap": { full: "Workmap" },
+  "work-map:map": { full: "Environments", short: "Envs" },
+  "work-map:activity": { full: "Activity" },
+  "work-map:pull-requests": { full: "Pull requests", short: "PRs" },
 };
 
 /**
- * Which Work tabs this connection may read, in `WORK_TABS` order. Pull requests needs a server
- * that has sent its config and grants orchestration reads, which the server requires to list them.
+ * Which Work tabs this connection may read. Workmap draws only threads this client already holds.
+ * Pull requests needs a server that has sent its config and grants orchestration reads, which the
+ * server requires to list them.
  */
-function useWorkTabAccess(thread: ScopedThreadRef | null) {
+function useWorkTabAccess(thread: ScopedThreadRef | null): Record<WorkTab, boolean> {
   const environmentId = useGlobalViewEnvironmentId(thread);
   const { environments } = useEnvironments();
   const mapEnvironments = useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom);
@@ -51,7 +59,12 @@ function useWorkTabAccess(thread: ScopedThreadRef | null) {
     environments.filter((environment) => environment.serverConfig !== null),
     AuthOrchestrationReadScope,
   );
-  return [mapEnvironments.size > 0, canReadActivity, pullRequestEnvironments.size > 0];
+  return {
+    "work-map:workmap": true,
+    "work-map:map": mapEnvironments.size > 0,
+    "work-map:activity": canReadActivity,
+    "work-map:pull-requests": pullRequestEnvironments.size > 0,
+  };
 }
 
 /**
@@ -82,7 +95,7 @@ export function WorkTabs({
       }}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className="shrink-0 px-2.5 py-2">
+      <div className="@container/work-tabs shrink-0 px-2.5 py-2">
         <Tabs.List
           aria-label="Work tabs"
           data-work-tabs={fill ? "fill" : "page"}
@@ -91,15 +104,15 @@ export function WorkTabs({
             fill ? "w-full *:flex-1" : "w-fit",
           )}
         >
-          {WORK_TABS.map((id, index) => (
+          {WORK_TABS.map((id) => (
             <Tabs.Tab
               key={id}
               value={id}
               data-work-tab={id}
-              disabled={id !== tab && !allowed[index]}
+              disabled={id !== tab && !allowed[id]}
               className="inline-flex h-6 min-w-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none transition-colors hover:bg-background/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-background data-active:text-foreground data-active:shadow-xs/10 data-disabled:pointer-events-none data-disabled:opacity-64 dark:hover:bg-input/32 dark:data-active:bg-input pointer-coarse:min-h-8"
             >
-              {WORK_TAB_LABELS[id]}
+              <WorkTabLabel {...WORK_TAB_LABELS[id]} />
             </Tabs.Tab>
           ))}
         </Tabs.List>
@@ -115,6 +128,19 @@ export function WorkTabs({
         children
       )}
     </Tabs.Root>
+  );
+}
+
+/** A tab's name, shortened where four full names would not fit; it keeps its full accessible name. */
+function WorkTabLabel({ full, short }: { full: string; short?: string }) {
+  if (!short) return full;
+  return (
+    <>
+      <span className="@max-[21rem]/work-tabs:sr-only">{full}</span>
+      <span aria-hidden className="hidden @max-[21rem]/work-tabs:inline">
+        {short}
+      </span>
+    </>
   );
 }
 
@@ -153,12 +179,10 @@ export function WorkView({
   onOpenInSidePanel?: () => void;
 }) {
   const panelTab = useToolSidebarStore((state) => state.workTab);
-  const preferredTab = host === "panel" ? panelTab : (selectedTab ?? WORK_TABS[0]);
+  const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
   const thread = target.threadRef;
   const allowed = useWorkTabAccess(thread);
-  const tab = allowed[WORK_TABS.indexOf(preferredTab)]
-    ? preferredTab
-    : WORK_TABS.find((_, index) => allowed[index]);
+  const tab = allowed[preferredTab] ? preferredTab : WORK_TABS.find((id) => allowed[id]);
 
   function selectTab(value: WorkTab) {
     if (host === "panel")
@@ -169,6 +193,7 @@ export function WorkView({
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkTabs tab={tab} thread={thread} onSelect={selectTab} fill={host !== "page"}>
+        {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
         {tab === "work-map:map" ? <WorkMapView width={width} /> : null}
         {tab === "work-map:activity" ? (
           <WorkActivity

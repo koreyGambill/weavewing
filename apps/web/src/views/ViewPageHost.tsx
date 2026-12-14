@@ -19,7 +19,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { observeResize } from "../lib/observeResize";
-import { VIEW_IDS, WORK_TABS, type WorkTab } from "../components/ToolSidebar.logic";
+import { DEFAULT_WORK_TAB, VIEW_IDS, type WorkTab } from "../components/ToolSidebar.logic";
 import {
   cancelSideAreaHandoff,
   requestSideAreaHandoff,
@@ -228,7 +228,7 @@ function ViewPageBody({
     [router],
   );
 
-  const shownTab = definition.id === "work-map" ? (workTab ?? WORK_TABS[0]) : undefined;
+  const shownTab = definition.id === "work-map" ? (workTab ?? DEFAULT_WORK_TAB) : undefined;
   const openInSidePanel = () => {
     if (!isSideAreaViewId(definition.id)) return;
     const { pathname, state } = router.state.location;

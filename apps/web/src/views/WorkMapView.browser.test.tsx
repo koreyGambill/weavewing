@@ -210,12 +210,12 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   expect(side.element().getBoundingClientRect().width).toBe(300);
   expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
   await expect
-    .element(tabs.getByRole("tab", { name: "Map" }))
+    .element(tabs.getByRole("tab", { name: "Environments" }))
     .toHaveAttribute("aria-selected", "true");
   await expect.element(tabs.getByRole("tab", { name: "Pull requests", exact: true })).toBeEnabled();
   await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
   await expect.element(side.getByLabelText("Work summary")).not.toBeInTheDocument();
-  await userEvent.click(tabs.getByRole("tab", { name: "Map" }));
+  await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
   await userEvent.click(page.getByRole("link", { name: "Runs", exact: true }));
   await expect
     .element(tabs.getByRole("tab", { name: "Activity" }))
@@ -307,11 +307,11 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   expect(Math.abs(workStrip.top - pageStrip.top)).toBeLessThanOrEqual(1);
   const workHeading = page.getByRole("heading", { name: "Work", level: 1 }).element();
   // Switching tabs keeps the page mounted, so focus stays on the tab.
-  await userEvent.click(workTabs.getByRole("tab", { name: "Map" }));
+  await userEvent.click(workTabs.getByRole("tab", { name: "Environments" }));
   await expect
-    .element(workTabs.getByRole("tab", { name: "Map" }))
+    .element(workTabs.getByRole("tab", { name: "Environments" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(workTabs.getByRole("tab", { name: "Map" })).toHaveFocus();
+  await expect.element(workTabs.getByRole("tab", { name: "Environments" })).toHaveFocus();
   expect(page.getByRole("heading", { name: "Work", level: 1 }).element()).toBe(workHeading);
   await userEvent.click(workTabs.getByRole("tab", { name: "Pull requests", exact: true }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
@@ -339,7 +339,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     .toHaveAttribute("aria-selected", "true");
 });
 
-it("disables every Work tab and reads no pull requests without orchestration reads", async () => {
+it("leaves only Workmap enabled and reads no pull requests without orchestration reads", async () => {
   const thread = threadWithHistory("restricted-work", 1);
   await page.viewport(1280, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
@@ -368,7 +368,7 @@ it("disables every Work tab and reads no pull requests without orchestration rea
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
   const tabs = page.getByRole("tablist", { name: "Work tabs" });
   await expect
-    .element(tabs.getByRole("tab", { name: "Map" }))
+    .element(tabs.getByRole("tab", { name: "Environments" }))
     .toHaveAttribute("aria-disabled", "true");
   await expect
     .element(tabs.getByRole("tab", { name: "Activity" }))
@@ -376,7 +376,9 @@ it("disables every Work tab and reads no pull requests without orchestration rea
   await expect
     .element(tabs.getByRole("tab", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-disabled", "true");
-  await expect.element(page.getByText("Work is unavailable on this connection.")).toBeVisible();
+  await expect
+    .element(tabs.getByRole("tab", { name: "Workmap" }))
+    .toHaveAttribute("aria-selected", "true");
   expect(deniedRead).not.toHaveBeenCalled();
   expect(pullRequestReads.lists).not.toHaveBeenCalled();
   expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
@@ -418,13 +420,13 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
   const strip = tabs.element();
   const tab = (name: string) => tabs.getByRole("tab", { name, exact: true });
 
-  for (const name of ["Activity", "Pull requests", "Map"]) {
+  for (const name of ["Activity", "Pull requests", "Environments"]) {
     await userEvent.click(tab(name));
     await expect.element(tab(name)).toHaveAttribute("aria-selected", "true");
     await expect.element(tab(name)).toHaveFocus();
     expect(tabs.element()).toBe(strip);
   }
-  // Back on Map, the pieces already read stay on screen.
+  // Back on Environments, the pieces already read stay on screen.
   expect(side.getByText("Deterministic piece card").elements()).toHaveLength(1);
 
   for (const name of ["Activity", "Pull requests"]) {
@@ -436,7 +438,7 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
     expect(tabs.element()).toBe(strip);
   }
 
-  // The full page opened without a tab shows Map, and hands Map back to the side panel.
+  // The full page opened without a tab shows Environments, and hands it back to the side panel.
   await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "work-map" } }));
   await userEvent.click(page.getByRole("button", { name: "Open in side panel" }));
   await vi.waitFor(() =>

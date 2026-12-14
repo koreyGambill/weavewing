@@ -27,6 +27,15 @@ export const Route = createFileRoute("/_chat/view/$viewId")({
         replace: true,
       });
     }
+    // Workmap became Work's first tab; its links keep their initiative target.
+    if (params.viewId === "thread-map") {
+      throw redirect({
+        to: "/view/$viewId",
+        params: { viewId: "work-map" },
+        search: { ...search, tab: "work-map:workmap" },
+        replace: true,
+      });
+    }
     if (
       params.viewId === "pull-requests" ||
       (params.viewId === "work-map" && search.tab === "work-map:pull-requests")

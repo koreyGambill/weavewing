@@ -18,6 +18,7 @@ import {
   stepTool,
   stepToolGroup,
   toolGroupEntryId,
+  storedHiddenViews,
   toolOrderOf,
   updateToolGroup,
   type ToolGroup,
@@ -254,7 +255,6 @@ describe("side area", () => {
       "calendar",
       "throughput",
       "work-map",
-      "thread-map",
       "bitwing",
       "usage",
       "settings",
@@ -643,9 +643,69 @@ it.each([
       width: 300,
       pinned: false,
       locked: null,
-      hidden: ["work-map", "pull-requests", "activity"],
+      hidden: ["work-map", "thread-map", "pull-requests", "activity"],
     }).hidden,
   ).toEqual(["work-map"]);
+});
+
+describe("Workmap inside Work", () => {
+  it("opens a stored Workmap panel as Work on its Workmap tab", () => {
+    expect(migrateViewTarget("thread-map")).toEqual({
+      view: "work-map",
+      section: "work-map:workmap",
+    });
+    const panel = restoreSideArea({
+      open: true,
+      view: "thread-map",
+      width: 300,
+      pinned: true,
+      locked: null,
+      workTab: "work-map:map",
+      toolOrder: ["calendar", "thread-map", "usage", "work-map"],
+    });
+    expect(panel).toMatchObject({ open: true, pinned: true, view: "work-map" });
+    expect(panel.workTab).toBe("work-map:workmap");
+    expect(toolOrderOf(panel.toolGroups).slice(0, 3)).toEqual(["calendar", "work-map", "usage"]);
+  });
+
+  it.each([
+    [["work-map", "thread-map"], ["work-map"]],
+    [["work-map"], []],
+    [["thread-map"], []],
+  ])("keeps Work hidden only when both it and Workmap were: %o", (stored, expected) => {
+    const panel = restoreSideArea({
+      open: false,
+      view: "details",
+      width: 300,
+      pinned: false,
+      locked: null,
+      workTab: "work-map:map",
+      hidden: stored,
+    });
+    expect(panel.hidden).toEqual(expected);
+    const reloaded = restoreSideArea({
+      open: false,
+      view: "details",
+      width: 300,
+      pinned: false,
+      locked: null,
+      workTab: panel.workTab,
+      hidden: storedHiddenViews(panel.hidden),
+    });
+    expect(reloaded.hidden).toEqual(expected);
+  });
+
+  it("selects the Workmap tab for a reveal aimed at an initiative or thread", () => {
+    const section = "thread-map:initiative:env:group" as const;
+    const shown = run(INITIAL_SIDE_AREA, { type: "show", view: "work-map", section });
+    expect(shown).toMatchObject({
+      open: true,
+      view: "work-map",
+      workTab: "work-map:workmap",
+      revealSection: section,
+    });
+    expect(viewFollowsThread("work-map", shown.workTab, null)).toBe(false);
+  });
 });
 
 it("offers lock controls for thread views, and for Work on Activity or under a lock", () => {
@@ -665,7 +725,7 @@ it("keeps a hidden Work hidden on reload, and restores Work without a stored tab
     width: 300,
     pinned: true,
     locked: null,
-    hidden: ["work-map", "pull-requests", "timeline"],
+    hidden: ["work-map", "thread-map", "pull-requests", "timeline"],
   });
   expect(migrated).toMatchObject({
     view: "work-map",
@@ -678,7 +738,7 @@ it("keeps a hidden Work hidden on reload, and restores Work without a stored tab
     width: migrated.width,
     pinned: migrated.pinned,
     locked: migrated.locked,
-    hidden: migrated.hidden,
+    hidden: storedHiddenViews(migrated.hidden),
     workTab: migrated.workTab,
   });
   expect(reloaded).toMatchObject({ hidden: ["work-map"], workTab: "work-map:map" });

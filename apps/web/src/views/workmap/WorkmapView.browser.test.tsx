@@ -14,6 +14,7 @@ import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useWaitingToolStore } from "~/components/questions/waitingToolState";
 import { openThreadInWorkmap } from "~/views/workmap/openInWorkmap";
+import { WORK_TABS } from "~/components/ToolSidebar.logic";
 
 import {
   ENVIRONMENT_ID,
@@ -276,6 +277,26 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       search: { initiative: `${ENVIRONMENT_ID}:${initiatives[3]!.id}` },
     }),
   );
+  // A link from before Workmap joined Work opens Work on its Workmap tab, on the same target.
+  await vi.waitFor(() =>
+    expect(router.state.location).toMatchObject({
+      pathname: "/view/work-map",
+      search: {
+        tab: "work-map:workmap",
+        initiative: `${ENVIRONMENT_ID}:${initiatives[3]!.id}`,
+      },
+    }),
+  );
+  const workTabs = screen.getByRole("tablist", { name: "Work tabs" });
+  await expect
+    .element(workTabs.getByRole("tab", { name: "Workmap" }))
+    .toHaveAttribute("aria-selected", "true");
+  expect(
+    workTabs
+      .getByRole("tab")
+      .elements()
+      .map((tab) => tab.getAttribute("data-work-tab")),
+  ).toEqual(WORK_TABS);
   const target = screen.getByRole("region", { name: "Docs refresh" });
   await expect.element(target).toBeVisible();
   await vi.waitFor(() => {
@@ -358,6 +379,13 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   expect(timeline.scrollTop).toBe(scrollTop);
   await expect.element(editor).toHaveTextContent("Draft beside the map");
   const panelNode = panel.element();
+  const workmapTab = panel
+    .getByRole("tablist", { name: "Work tabs" })
+    .getByRole("tab", { name: "Workmap" });
+  await expect.element(workmapTab).toHaveAttribute("aria-selected", "true");
+  // Leaving for another tab, a reveal brings the Workmap tab back with its target.
+  await panel.getByRole("tab", { name: "Environments" }).click();
+  await expect.element(canvas).not.toBeInTheDocument();
 
   const leadRow = page.getByRole("button", { name: new RegExp(`^${lead.title}`) });
   // The sidebar's shift guard drops pointer presses on rows that just moved.
@@ -399,7 +427,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   await act(() =>
     useToolSidebarStore.getState().dispatch({
       type: "show",
-      view: "thread-map",
+      view: "work-map",
       section: `thread-map:thread:${ENVIRONMENT_ID}:missing`,
     }),
   );

@@ -127,11 +127,11 @@ export function WorkmapView({ host }: { host: ViewHost }) {
   const pageInitiative = useSearch({ strict: false, select: (search) => search.initiative });
   const panelTarget = workmapTarget(
     useToolSidebarStore((state) =>
-      host === "panel" && state.view === "thread-map" ? state.revealSection : null,
+      host === "panel" && state.view === "work-map" ? state.revealSection : null,
     ),
   );
   const focusRequest = useToolSidebarStore((state) =>
-    host === "panel" && state.open && state.view === "thread-map" ? sideAreaOpenRequests() : 0,
+    host === "panel" && state.open && state.view === "work-map" ? sideAreaOpenRequests() : 0,
   );
   const target =
     host === "page"

@@ -2135,21 +2135,22 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:work",
     title: "Work",
-    searchTerms: ["work map", "stages", "gates"],
+    searchTerms: ["work map", "environments", "xwing", "stages", "gates"],
     icon: <work.icon className={ITEM_ICON_CLASS} />,
     run: async () => {
       useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" });
     },
   });
-  const workmap = viewDefinition("thread-map");
   actionItems.push({
     kind: "action",
     value: "action:workmap",
-    title: workmap.title,
-    searchTerms: ["workmap", "map", "initiatives", "lanes", "canvas", "stalled"],
-    icon: <workmap.icon className={ITEM_ICON_CLASS} />,
+    title: "Workmap",
+    searchTerms: ["workmap", "map", "initiatives", "lanes", "canvas", "stalled", "work"],
+    icon: <work.icon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      useToolSidebarStore.getState().dispatch({ type: "show", view: "thread-map" });
+      useToolSidebarStore
+        .getState()
+        .dispatch({ type: "show", view: "work-map", section: "work-map:workmap" });
     },
   });
   if (activeThread && canOpenThreadInWorkmap(activeThread)) {
@@ -2159,7 +2160,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:workmap-thread",
       title: "Open in Workmap",
       searchTerms: ["workmap", "map", "locate", "current thread", "initiative"],
-      icon: <workmap.icon className={ITEM_ICON_CLASS} />,
+      icon: <work.icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openThreadInWorkmap(threadRef);
       },

@@ -8,6 +8,7 @@ import {
   adoptRetiredRail,
   restoreSideArea,
   storedSideAreaView,
+  storedHiddenViews,
   storedViewId,
   toolOrderOf,
   type RetiredRailSelection,
@@ -211,7 +212,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         width,
         pinned,
         takesRoom,
-        hidden,
+        hidden: storedHiddenViews(hidden),
         toolGroups,
         // Builds from before groups read the flat order.
         toolOrder: toolOrderOf(toolGroups),

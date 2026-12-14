@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { WORK_TABS } from "../components/ToolSidebar.logic";
 import {
   normalizeStoredViewTabId,
   restoreViewSurface,
@@ -46,11 +47,11 @@ describe("view tiles", () => {
   });
 
   it("names Work tiles and their saved areas for their tab, so several can be told apart", () => {
-    expect(viewTileTitle("work-map", undefined)).toBe("Work map");
+    expect(viewTileTitle("work-map", undefined)).toBe("Environments");
     expect(viewTileTitle("work-map", "work-map:activity")).toBe("Activity");
     expect(viewTileTitle("work-map", "work-map:pull-requests")).toBe("Pull requests");
     expect(viewTileTitle("links", undefined)).toBe("Links");
-    expect(viewAreaTitle("view:work-map")).toBe("Work map");
+    expect(viewAreaTitle("view:work-map")).toBe("Environments");
     expect(viewAreaTitle("view:timeline")).toBe("Activity");
     expect(viewAreaTitle("view:activity:runs")).toBe("Activity");
     expect(viewAreaTitle("view:pull-requests")).toBe("Pull requests");
@@ -59,7 +60,7 @@ describe("view tiles", () => {
   });
 
   it("names a Work tile's tab by its id, with a thread suffix when it shows another thread", () => {
-    for (const tab of ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const) {
+    for (const tab of WORK_TABS) {
       expect(workTileTab(viewSurface("work-map", owner, owner, tab))).toBe(tab);
       expect(workTileTab(viewSurface("work-map", owner, other, tab))).toBe(tab);
     }
@@ -112,6 +113,19 @@ describe("view tiles", () => {
     expect(viewIdFromArea("view:related")).toBe("links");
     expect(viewIdFromArea("view:activity")).toBe("work-map");
     expect(normalizeStoredViewTabId("view:activity:env:other")).toBe("view:timeline:env:other");
+  });
+
+  it("reopens a Workmap tile as Work on its Workmap tab, stored so older builds still read it", () => {
+    const stored = { id: "view:thread-map", kind: "view", viewId: "thread-map" };
+    const restored = restoreViewSurface(stored);
+    expect(restored).toEqual({ id: "view:thread-map", kind: "view", viewId: "work-map" });
+    expect(restored && workTileTab(restored)).toBe("work-map:workmap");
+    expect(restored && persistViewSurface(restored)).toEqual(stored);
+    expect(viewSurface("work-map", owner, owner, "work-map:workmap")).toEqual(restored);
+    expect(viewTileTitle("work-map", "work-map:workmap")).toBe("Workmap");
+    expect(viewAreaTitle("view:thread-map")).toBe("Workmap");
+    expect(normalizeStoredViewTabId("view:thread-map")).toBe("view:thread-map");
+    expect(restoreViewSurface(stored, new Set(["view:work-map"]))).toEqual(restored);
   });
 
   it("keeps a migrated Checklist tab when the store reads it again", () => {

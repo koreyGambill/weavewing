@@ -331,6 +331,11 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
     const side = useToolSidebarStore.getState();
     side.dispatch({ type: "show", view: "work-map", section: "work-map:map" });
     side.dispatch({ type: "pin" });
+    // Docked, the panel leaves the tiles' Work tabs uncovered.
+    useToolSidebarStore.setState({ takesRoom: true });
+  });
+  stack.defer(() => {
+    useToolSidebarStore.setState({ takesRoom: false });
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const lockToggle = panel.getByRole("button", { name: /^(Lock to|Unlock from) thread$/ });
@@ -346,8 +351,8 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   await expect
     .element(panel.getByText(`Locked to ${elsewhere.title}`, { exact: false }))
     .toBeVisible();
-  // A lock outlives the tab that set it, so its controls stay reachable on Map.
-  await userEvent.click(tabs.getByRole("tab", { name: "Map" }));
+  // A lock outlives the tab that set it, so its controls stay reachable on Environments.
+  await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
   await expect.element(panel.getByRole("button", { name: "Unlock from thread" })).toBeVisible();
   await expect
     .element(panel.getByText(`Activity is locked to ${elsewhere.title}`, { exact: false }))
@@ -368,7 +373,13 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
   const tabName = `Activity · ${elsewhere.title}`;
   await expect.element(screen.getByRole("tab", { name: tabName, exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: "Work map", exact: true })).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("tablist", { name: "Tile tabs" })
+        .getByRole("tab", { name: "Environments", exact: true }),
+    )
+    .toBeVisible();
   const surfaces = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     refOf(here),
@@ -384,11 +395,11 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   ]);
   expect(useToolSidebarStore.getState().workTab).toBe("work-map:activity");
 
-  // Switched to Map in its tile, the locked tile says the lock is Activity's.
+  // Switched to Environments in its tile, the locked tile says the lock is Activity's.
   const tileTabs = document.querySelector<HTMLElement>(
     `[data-tile-content="view:timeline:${ENVIRONMENT_ID}:${elsewhere.id}"] [role="tablist"][aria-label="Work tabs"]`,
   )!;
-  await userEvent.click(page.elementLocator(tileTabs).getByRole("tab", { name: "Map" }));
+  await userEvent.click(page.elementLocator(tileTabs).getByRole("tab", { name: "Environments" }));
   const switched = document.querySelector<HTMLElement>(
     `[data-tile-content="view:work-map:${ENVIRONMENT_ID}:${elsewhere.id}"]`,
   );
@@ -418,6 +429,11 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
     const side = useToolSidebarStore.getState();
     side.dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
     side.dispatch({ type: "pin" });
+    // Docked, the panel leaves the tiles' Work tabs uncovered.
+    useToolSidebarStore.setState({ takesRoom: true });
+  });
+  stack.defer(() => {
+    useToolSidebarStore.setState({ takesRoom: false });
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
@@ -429,7 +445,7 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
     "view:timeline",
   ]);
 
-  // Switching the Activity tile to Map renames it in place, keeping its name, theme and focus.
+  // Switching the Activity tile to Environments renames it in place, keeping its name, theme and focus.
   const names = tabNamesKey(refOf(here));
   const themes = tabThemesKey(refOf(here));
   stack.defer(() => {
@@ -453,7 +469,7 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
     page.elementLocator(
       document.querySelector<HTMLElement>(`[data-tile-content="${id}"] [aria-label="Work tabs"]`)!,
     );
-  await userEvent.click(workTabsIn("view:timeline").getByRole("tab", { name: "Map" }));
+  await userEvent.click(workTabsIn("view:timeline").getByRole("tab", { name: "Environments" }));
   expect(state().surfaces.map((surface) => surface.id)).toEqual([
     "view:pull-requests",
     "view:work-map",
@@ -464,8 +480,10 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
   expect(readLocalStorageValue(themes, EMPTY_TILE_PREFERENCES, TILE_PREFERENCES)).toEqual({
     "view:work-map": "theme-1",
   });
-  await expect.element(workTabsIn("view:work-map").getByRole("tab", { name: "Map" })).toHaveFocus();
-  // Pull requests already has its tile, so that tile takes focus and Map stays as it is.
+  await expect
+    .element(workTabsIn("view:work-map").getByRole("tab", { name: "Environments" }))
+    .toHaveFocus();
+  // Pull requests already has its tile, so that tile takes focus and Environments stays as it is.
   await act(() =>
     useRightPanelStore
       .getState()

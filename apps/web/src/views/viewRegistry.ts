@@ -19,7 +19,6 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
-import { WorkmapView } from "./workmap/WorkmapView";
 import type { WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
@@ -283,28 +282,12 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES["work-map"],
     icon: VIEW_ICONS["work-map"],
     about:
-      "Track work in flight across environments, see when this thread and its delegates ran, and check pull request reviews and checks.",
+      "Workmap draws each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Environments tracks work in flight across Xwing environments, Activity shows when this thread and its delegates ran, and Pull requests checks reviews and checks.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
     page: "/view/$viewId",
     render: (props) => createElement(WorkView, props),
-  },
-  "thread-map": {
-    id: "thread-map",
-    title: VIEW_TITLES["thread-map"],
-    icon: VIEW_ICONS["thread-map"],
-    about:
-      "Each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, drawn as a canvas or a list from the threads and initiatives this client already holds. Settled threads stay hidden until you show them.",
-    scope: "global",
-    minWidthPx: 280,
-    page: "/view/$viewId",
-    render: ({ host }) =>
-      createElement(
-        GlobalViewBody,
-        { title: VIEW_TITLES["thread-map"], flush: true },
-        createElement(WorkmapView, { host }),
-      ),
   },
   bitwing: {
     id: "bitwing",
