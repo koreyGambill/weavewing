@@ -130,3 +130,89 @@ export function waitingRowNote(row: WaitingItemSummary): string | null {
   if (row.state === "discussing") return "Discussing";
   return null;
 }
+
+/** What needs the user in one thread, each item counted once; matches the shared summary shape. */
+export interface WaitingAttention {
+  readonly questions: number;
+  readonly tasks: number;
+  readonly answers: number;
+  readonly decisions: number;
+  readonly instructions: number;
+  readonly total: number;
+}
+
+const ATTENTION_PARTS: ReadonlyArray<{
+  readonly key: Exclude<keyof WaitingAttention, "total">;
+  readonly one: string;
+  readonly many: string;
+}> = [
+  { key: "questions", one: "question", many: "questions" },
+  { key: "tasks", one: "task", many: "tasks" },
+  { key: "answers", one: "answer to read", many: "answers to read" },
+  { key: "decisions", one: "decision", many: "decisions" },
+  { key: "instructions", one: "instruction to review", many: "instructions to review" },
+];
+
+/** What needs the user in words, such as "1 question, 2 decisions". */
+export function waitingAttentionPhrase(attention: WaitingAttention): string {
+  return ATTENTION_PARTS.flatMap(({ key, one, many }) =>
+    attention[key] > 0 ? [`${attention[key]} ${attention[key] === 1 ? one : many}`] : [],
+  ).join(", ");
+}
+
+export interface WaitingScopeLabel {
+  /** The visible number; a trailing "+" means some machines were not counted. */
+  readonly count: string;
+  readonly label: string;
+}
+
+export interface WaitingScopeStrip {
+  readonly thisThread: WaitingScopeLabel;
+  readonly allThreads: WaitingScopeLabel;
+  /** What waits on the agent in this thread, which the counts leave out. */
+  readonly notes: ReadonlyArray<string>;
+}
+
+/**
+ * The strip's This thread and All threads labels, or null when nothing anywhere needs the user
+ * and nothing in this thread waits on the agent. All threads always includes this thread, so
+ * this thread can read 0 while others need the user.
+ */
+export function waitingScopeStrip(input: {
+  readonly thisThread: WaitingAttention;
+  readonly allThreads: number;
+  /** Threads with anything needing the user. */
+  readonly threads: number;
+  /** Some machine's threads are not counted, so the all-threads number is a floor. */
+  readonly incomplete: boolean;
+  readonly summary: WaitingSummary | null;
+}): WaitingScopeStrip | null {
+  const here = input.thisThread.total;
+  const all = Math.max(input.allThreads, here);
+  const threads = Math.max(input.threads, here > 0 ? 1 : 0);
+  const notes = [
+    ...(input.summary?.owedAnswers
+      ? [trackedAnswerCountLabel(input.summary.owedAnswers, "owed")]
+      : []),
+    ...(input.summary && input.summary.discussing > 0
+      ? [`${input.summary.discussing} discussing`]
+      : []),
+  ];
+  if (all === 0 && notes.length === 0) return null;
+  const phrase = waitingAttentionPhrase(input.thisThread);
+  const amount = input.incomplete ? `at least ${all}` : `${all}`;
+  return {
+    thisThread: {
+      count: `${here}`,
+      label:
+        here === 0
+          ? "This thread: nothing waiting on you"
+          : `This thread: ${here} waiting on you: ${phrase}`,
+    },
+    allThreads: {
+      count: input.incomplete ? `${all}+` : `${all}`,
+      label: `All threads: ${amount} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${here > 0 ? ", including this one" : ""}${input.incomplete ? "; some machines are not counted" : ""}`,
+    },
+    notes,
+  };
+}

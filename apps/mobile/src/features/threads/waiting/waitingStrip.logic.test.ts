@@ -3,10 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   groupWaitingRows,
+  waitingAttentionPhrase,
   waitingBadgeLabel,
   waitingCountsPhrase,
+  waitingScopeStrip,
   waitingSummary,
   withQuestionRows,
+  type WaitingAttention,
 } from "./waitingStrip.logic";
 
 const row = (overrides: Partial<WaitingItemSummary> & Pick<WaitingItemSummary, "kind" | "ref">) =>
@@ -145,5 +148,119 @@ describe("withQuestionRows", () => {
   it("keeps the thread's rows until the questions have loaded", () => {
     const capped = [row({ kind: "question", ref: "Q1" })];
     expect(withQuestionRows(capped, undefined)).toBe(capped);
+  });
+});
+
+const attention = (overrides: Partial<WaitingAttention>): WaitingAttention => {
+  const base = { questions: 0, tasks: 0, answers: 0, decisions: 0, instructions: 0, ...overrides };
+  return {
+    ...base,
+    total: base.questions + base.tasks + base.answers + base.decisions + base.instructions,
+  };
+};
+
+describe("waitingAttentionPhrase", () => {
+  it("names every kind that needs the user, singular and plural", () => {
+    expect(
+      waitingAttentionPhrase(
+        attention({ questions: 1, tasks: 2, answers: 1, decisions: 2, instructions: 1 }),
+      ),
+    ).toBe("1 question, 2 tasks, 1 answer to read, 2 decisions, 1 instruction to review");
+  });
+
+  it("is empty when nothing needs the user", () => {
+    expect(waitingAttentionPhrase(attention({}))).toBe("");
+  });
+});
+
+describe("waitingScopeStrip", () => {
+  it("hides when nothing anywhere needs the user and nothing is discussed", () => {
+    expect(
+      waitingScopeStrip({
+        thisThread: attention({}),
+        allThreads: 0,
+        threads: 0,
+        incomplete: false,
+        summary: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("shows this thread's count inside the all-threads count", () => {
+    expect(
+      waitingScopeStrip({
+        thisThread: attention({ questions: 1, decisions: 1 }),
+        allThreads: 7,
+        threads: 3,
+        incomplete: false,
+        summary: null,
+      }),
+    ).toEqual({
+      thisThread: {
+        count: "2",
+        label: "This thread: 2 waiting on you: 1 question, 1 decision",
+      },
+      allThreads: {
+        count: "7",
+        label: "All threads: 7 waiting on you in 3 threads, including this one",
+      },
+      notes: [],
+    });
+  });
+
+  it("shows zero for this thread while other threads need the user", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({}),
+      allThreads: 7,
+      threads: 2,
+      incomplete: false,
+      summary: null,
+    });
+    expect(strip?.thisThread).toEqual({
+      count: "0",
+      label: "This thread: nothing waiting on you",
+    });
+    expect(strip?.allThreads).toEqual({
+      count: "7",
+      label: "All threads: 7 waiting on you in 2 threads",
+    });
+  });
+
+  it("marks the all-threads count as a floor when a machine is not counted", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({ tasks: 1 }),
+      allThreads: 1,
+      threads: 1,
+      incomplete: true,
+      summary: null,
+    });
+    expect(strip?.allThreads).toEqual({
+      count: "1+",
+      label:
+        "All threads: at least 1 waiting on you in 1 thread, including this one; some machines are not counted",
+    });
+  });
+
+  it("never shows fewer for all threads than for this thread", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({ questions: 3 }),
+      allThreads: 1,
+      threads: 0,
+      incomplete: false,
+      summary: null,
+    });
+    expect(strip?.allThreads.count).toBe("3");
+  });
+
+  it("keeps discussing and owed answers visible while nothing waits on the user", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({}),
+      allThreads: 0,
+      threads: 0,
+      incomplete: false,
+      summary: { counts: [], discussing: 2, owedAnswers: 1, total: 0, unlisted: 0 },
+    });
+    expect(strip?.notes).toEqual(["1 answer owed", "2 discussing"]);
+    expect(strip?.thisThread.count).toBe("0");
   });
 });
