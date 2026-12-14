@@ -496,6 +496,8 @@ export interface ProviderTurnStartServiceV2Shape {
       readonly target: OrchestrationV2ProviderThread;
       readonly refresh?: string;
       readonly retryingHandoff?: boolean;
+      /** A Resume that continues the provider's own turn, measured without per-prompt blocks. */
+      readonly resume?: boolean;
     },
   ) => Effect.Effect<
     {
@@ -739,6 +741,8 @@ export const layer: Layer.Layer<
         input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
         compact?: boolean,
       ) => ReturnType<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>,
+      /** Resume once through history delivery, for a provider without native resume. */
+      continuesInline = false,
     ) => {
       let deliver: typeof startWithHandoffs | undefined = startWithHandoffs;
       const start = (
@@ -767,12 +771,27 @@ export const layer: Layer.Layer<
       return {
         ...session,
         startTurn: (input: Parameters<typeof session.startTurn>[0]) => start(input),
-        ...(session.resumeTurn === undefined
-          ? {}
-          : {
+        ...(session.resumeTurn !== undefined
+          ? {
               resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                 start(ProviderAdapter.resumeTurnInput(input)),
-            }),
+            }
+          : continuesInline
+            ? {
+                // Only the delivering start can carry the history; a later call has none.
+                resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+                  Effect.suspend(() =>
+                    deliver === undefined
+                      ? Effect.fail(
+                          new ProviderAdapter.ProviderResumeUnsupportedError({
+                            driver: session.driver,
+                            providerThreadId: input.providerThread.id,
+                          }),
+                        )
+                      : start(ProviderAdapter.resumeTurnInput(input)),
+                  ),
+              }
+            : {}),
         ...(session.compactThread === undefined
           ? {}
           : {
@@ -2445,7 +2464,21 @@ export const layer: Layer.Layer<
         legacyInputRunIds,
         budgetFor,
       } = handoffContext;
-      if (manualResume && unsentResumeMessage === undefined && session.resumeTurn === undefined) {
+      // A provider that cannot resume natively continues an approved switch's stopped turn with
+      // the approved history sent inline; without that history it has nothing to send.
+      const continuesInline =
+        manualResume &&
+        unsentResumeMessage === undefined &&
+        session.resumeTurn === undefined &&
+        run.approvedSwitch !== undefined &&
+        session.injectHistory === undefined &&
+        effectiveHandoffs.some((handoff) => handoff.history?.carry !== undefined);
+      if (
+        manualResume &&
+        unsentResumeMessage === undefined &&
+        session.resumeTurn === undefined &&
+        !continuesInline
+      ) {
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
@@ -3111,8 +3144,16 @@ export const layer: Layer.Layer<
             const { resume: _resume, ...contextInput } = startInput;
             const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
             const operation =
-              turnInput.resume && context === "" && session.resumeTurn !== undefined
-                ? session.resumeTurn({ ...resumeInput, messageId: resumeMessage.messageId })
+              turnInput.resume && context === ""
+                ? session.resumeTurn !== undefined
+                  ? session.resumeTurn({ ...resumeInput, messageId: resumeMessage.messageId })
+                  : // Never an empty prompt in place of a resume.
+                    Effect.fail(
+                      new ProviderAdapter.ProviderResumeUnsupportedError({
+                        driver: session.driver,
+                        providerThreadId: providerThread.id,
+                      }),
+                    )
                 : start({
                     ...(context === "" ? startInput : contextInput),
                     message: { ...turnInput.message, text: renderedText },
@@ -3124,7 +3165,8 @@ export const layer: Layer.Layer<
             yield* operation.pipe(
               // Clear pending handoff markers for refused prompts so the next turn retains the native session.
               Effect.tapError((error) =>
-                refusedBeforePrompt(error)
+                refusedBeforePrompt(error) ||
+                Predicate.isTagged(error, "ProviderResumeUnsupportedError")
                   ? delivery.unsent.pipe(
                       Effect.catchCause(() =>
                         Effect.logWarning("Failed to restore unsent context handoffs", {
@@ -3249,7 +3291,12 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = makeDeliverySession(session, renderInput, startWithHandoffs);
+      const deliverySession = makeDeliverySession(
+        session,
+        renderInput,
+        startWithHandoffs,
+        continuesInline,
+      );
       const scratchSession = isScratch
         ? {
             ...deliverySession,
@@ -3752,7 +3799,7 @@ export const layer: Layer.Layer<
           text: prompt.measuredPrompt({
             target: input.target,
             compact,
-            resume: false,
+            resume: input.resume === true,
             refresh: input.refresh,
             retryingHandoff: input.retryingHandoff === true,
           }),
@@ -3772,7 +3819,7 @@ export const layer: Layer.Layer<
         const plannedMessage = input.planned.findLast(
           (event) => event.type === "message.updated" && event.payload.runId === runId,
         );
-        const projection = withPlannedEvents(
+        const planned = withPlannedEvents(
           yield* projectionStore
             .getTurnStartContext(
               input.threadId,
@@ -3785,13 +3832,45 @@ export const layer: Layer.Layer<
           input.planned,
           runId,
         );
-        const run = projection.runs.find((candidate) => candidate.id === runId);
+        const run = planned.runs.find((candidate) => candidate.id === runId);
         if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
+        // The store reads a Resume's unsent messages only for a stored run, so a planned Resume
+        // loads them here, as turn start will find them.
+        const unsentSource = unsentManualContinuationSource(run, planned);
+        const missingIds = (
+          unsentSource === undefined
+            ? []
+            : [unsentSource.userMessageId, ...(unsentSource.inputMessageIds ?? [])]
+        ).filter((id) => !planned.messages.some((message) => message.id === id));
+        const projection =
+          missingIds.length === 0
+            ? planned
+            : {
+                ...planned,
+                messages: [
+                  ...planned.messages,
+                  ...(yield* projectionStore
+                    .getMessagesById(input.threadId, missingIds)
+                    .pipe(Effect.mapError(failPlan))).values(),
+                ].toSorted(
+                  (a, b) =>
+                    DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt) ||
+                    a.id.localeCompare(b.id),
+                ),
+              };
         const inputs = turnHandoffInputs(projection, run);
-        const { attempt, providerThread, message } = inputs;
+        const { attempt, providerThread, message, manualResume, resumeSource } = inputs;
         if (attempt === undefined || providerThread === undefined || message === undefined) {
           return yield* failPlan(`Run ${runId} is missing its planned projection state.`);
         }
+        // As turn start sends it: a Resume of an unsent run sends that run's message, and a
+        // Resume of an accepted turn continues it without per-prompt blocks.
+        const unsentResumeMessage =
+          resumeSource === undefined
+            ? undefined
+            : projection.messages.find((source) => source.id === resumeSource.userMessageId);
+        const providerMessage = unsentResumeMessage ?? message;
+        const resume = manualResume && unsentResumeMessage === undefined;
         const policy = yield* runtimePolicy
           .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
           .pipe(Effect.mapError(failPlan));
@@ -3803,6 +3882,8 @@ export const layer: Layer.Layer<
           attempt,
           providerThread,
           message,
+          providerMessage,
+          resume,
           failPlan,
           projection,
           run,
@@ -3823,6 +3904,8 @@ export const layer: Layer.Layer<
         attempt,
         providerThread,
         message,
+        providerMessage,
+        resume,
         inputMessages,
         resumeSource,
         archivedRunIds,
@@ -3845,7 +3928,7 @@ export const layer: Layer.Layer<
         projection,
         run,
         providerThread,
-        providerMessage: message,
+        providerMessage,
         resumeSource,
         archivedRunIds,
         session: {
@@ -3884,7 +3967,7 @@ export const layer: Layer.Layer<
         run,
         attempt,
         inputMessages,
-        providerMessage: message,
+        providerMessage,
         now: yield* DateTime.now,
       }).pipe(Effect.mapError(failPlan));
       const refresh = explicitRefresh ?? automaticRefresh;
@@ -3903,7 +3986,7 @@ export const layer: Layer.Layer<
           providerSession: { capabilities },
         },
         providerThread,
-        providerMessage: message,
+        providerMessage,
         inputMessages,
         sideChatHandoff,
         rewindSummaryFor,
@@ -3911,11 +3994,14 @@ export const layer: Layer.Layer<
         target,
         ...(refresh === undefined ? {} : { refresh }),
         retryingHandoff: retryHandoff.length > 0,
+        resume,
       });
       const promptCharsLeft =
         sizing?.promptCharsLeft === undefined
           ? undefined
-          : yield* sizing.promptCharsLeft(providerTurnMessage(message, measured.text));
+          : yield* sizing.promptCharsLeft(
+              providerTurnMessage(message, measured.text, providerMessage.attachments),
+            );
       const routes: ReadonlyArray<"native" | "inline"> =
         sizing?.injectsHistory === true ? ["native", "inline"] : ["inline"];
       const resumesNative = providerThread.nativeThreadRef?.nativeId != null;
@@ -4007,6 +4093,8 @@ export const layer: Layer.Layer<
           attempt,
           providerThread,
           message,
+          providerMessage,
+          resume,
           inputMessages,
           resumeSource,
           archivedRunIds,
@@ -4071,7 +4159,7 @@ export const layer: Layer.Layer<
             projection,
             run,
             providerThread,
-            providerMessage: message,
+            providerMessage,
             resumeSource,
             archivedRunIds,
             session,
@@ -4090,7 +4178,7 @@ export const layer: Layer.Layer<
             run,
             attempt,
             inputMessages,
-            providerMessage: message,
+            providerMessage,
             now: yield* DateTime.now,
           }).pipe(Effect.mapError(failPlan));
           const refresh = explicitRefresh ?? automaticRefresh;
@@ -4107,7 +4195,7 @@ export const layer: Layer.Layer<
             run,
             session,
             providerThread,
-            providerMessage: message,
+            providerMessage,
             inputMessages,
             sideChatHandoff,
             rewindSummaryFor,
@@ -4115,11 +4203,14 @@ export const layer: Layer.Layer<
             target: running,
             ...(refresh === undefined ? {} : { refresh }),
             retryingHandoff: retryHandoff.length > 0,
+            resume,
           });
           const promptCharsLeft =
             session.promptCharsLeft === undefined
               ? undefined
-              : yield* session.promptCharsLeft(providerTurnMessage(message, measured.text));
+              : yield* session.promptCharsLeft(
+                  providerTurnMessage(message, measured.text, providerMessage.attachments),
+                );
           const persisted = new Map<string, OrchestrationV2ContextHandoff>();
           let reportedCarry: OrchestrationV2HandoffCarry | undefined;
           let refused = false;

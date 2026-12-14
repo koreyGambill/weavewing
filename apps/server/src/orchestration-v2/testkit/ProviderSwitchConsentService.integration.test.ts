@@ -212,14 +212,45 @@ const resume = (runId: RunId, modelSelection: ModelSelection, attempt = "a"): Sw
 });
 
 describe("provider switch consent for a manual resume", () => {
+  const longRequest = `Request 6 ${"b".repeat(24_000)}`;
+  const record = `Standing rule ${"r".repeat(24_000)}`;
   it.live.each([
-    { stop: "unsent", label: "before its provider took the prompt" },
-    { stop: "accepted", label: "while its provider was running" },
+    { name: "unsent", label: "stopped before its provider took the prompt", stop: "unsent" },
+    {
+      name: "unsent-long",
+      label: "stopped before its provider took a long prompt",
+      stop: "unsent",
+      lastRequestText: longRequest,
+    },
+    {
+      name: "accepted-native",
+      label: "stopped mid-turn, to a destination that resumes natively",
+      stop: "accepted",
+      codexResumesTurns: true,
+    },
+    {
+      name: "accepted-inline",
+      label: "stopped mid-turn, to a destination that cannot resume natively",
+      stop: "accepted",
+    },
+    {
+      name: "accepted-native-record",
+      label: "stopped mid-turn with a thread record, to a destination that resumes natively",
+      stop: "accepted",
+      codexResumesTurns: true,
+      recordText: record,
+    },
+    {
+      name: "accepted-inline-record",
+      label: "stopped mid-turn with a thread record, to a destination that cannot resume natively",
+      stop: "accepted",
+      recordText: record,
+    },
   ] as const)(
-    "previews a resume that switches provider for a run stopped $label, then sends it once",
-    ({ stop }) =>
+    "previews a resume that switches provider for a run $label, then sends it once",
+    ({ name, stop, ...options }) =>
       withConsent(
-        `resume-approve-${stop}`,
+        `resume-approve-${name}`,
         (h) =>
           Effect.gen(function* () {
             const command = resume(h.stoppedRunId!, CODEX_MODEL_SELECTION);
@@ -255,6 +286,12 @@ describe("provider switch consent for a manual resume", () => {
               (run) => run.manualContinuationOfRunId === h.stoppedRunId,
             );
             assert.lengthOf(resumed, 1);
+            const errors = projection.turnItems.flatMap((item) =>
+              item.runId === resumed[0]!.id && item.type === "error"
+                ? [`${item.title}: ${item.failure.message}`]
+                : [],
+            );
+            assert.deepEqual(errors, []);
             assert.deepInclude(resumed[0]!, {
               status: "completed",
               providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
@@ -265,12 +302,42 @@ describe("provider switch consent for a manual resume", () => {
             assert.include(codexTurns[0]!.text, "ANSWER-5 ");
             if (stop === "unsent") {
               // The stopped prompt never reached Claude, so the resume sends it.
-              assert.isTrue(codexTurns[0]!.text.endsWith("Request 6"));
+              assert.isTrue(codexTurns[0]!.text.endsWith(options.lastRequestText ?? "Request 6"));
             }
             assert.isNull(yield* h.pending);
           }),
-        { stopLastRun: stop },
+        { stopLastRun: stop, ...options },
       ),
+  );
+
+  it.live.each([
+    { label: "on the same provider", to: CLAUDE_MODEL_SELECTION },
+    { label: "to another provider without approval", to: CODEX_MODEL_SELECTION },
+  ])("refuses a mid-turn resume $label that the destination cannot continue natively", ({ to }) =>
+    withConsent(
+      `resume-unsupported-${to.instanceId}`,
+      (h) =>
+        Effect.gen(function* () {
+          const claudeBefore = (yield* h.claudeTurns).length;
+          yield* h.dispatch(resume(h.stoppedRunId!, to));
+          yield* h.settle;
+          const projection = yield* h.projection;
+          const resumed = projection.runs.find(
+            (run) => run.manualContinuationOfRunId === h.stoppedRunId,
+          );
+          assert.equal(resumed?.status, "failed");
+          assert.include(
+            projection.turnItems.flatMap((item) =>
+              item.runId === resumed?.id && item.type === "error" ? [item.title] : [],
+            ),
+            "Native resume is unavailable",
+          );
+          // Nothing reached either provider, so no empty prompt was sent.
+          assert.lengthOf(yield* h.claudeTurns, claudeBefore);
+          assert.lengthOf(yield* h.codexTurns, 0);
+        }),
+      { stopLastRun: "accepted" },
+    ),
   );
 
   it.live("refuses a resume approval sent for another send or with changed runtime settings", () =>
