@@ -1,5 +1,6 @@
 import {
   GoalStatus,
+  GoalStatusReason,
   Group,
   GroupHistoryInput,
   GroupHistoryPage,
@@ -649,6 +650,7 @@ const GroupSummary = Schema.Struct({
   kind: Group.fields.kind,
   order: Group.fields.order,
   status: Group.fields.status,
+  statusReason: Group.fields.statusReason,
 });
 export const OrchestratorMcpGroupListInput = Schema.Struct({
   history: Schema.optionalKey(GroupHistoryInput),
@@ -732,6 +734,12 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("set_status"),
     status: GoalStatus,
+    reason: Schema.optionalKey(
+      GoalStatusReason.annotate({
+        description:
+          "Required for paused or blocked: what it waits on or why it stopped. Omit for other statuses.",
+      }),
+    ),
   }),
 ]);
 export type OrchestratorMcpThreadGroupUpdateInput =

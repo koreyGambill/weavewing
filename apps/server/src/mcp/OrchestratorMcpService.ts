@@ -1473,8 +1473,17 @@ function timelineItemsWithinBudget(
 }
 
 function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][number] {
-  const { id, name, parentId, homeProject, kind, order, status } = group;
-  return { id, name, parentId, homeProject, kind, order, status };
+  const { id, name, parentId, homeProject, kind, order, status, statusReason } = group;
+  return {
+    id,
+    name,
+    parentId,
+    homeProject,
+    kind,
+    order,
+    status,
+    ...(statusReason === undefined ? {} : { statusReason }),
+  };
 }
 
 const make = Effect.gen(function* () {
@@ -4360,7 +4369,12 @@ const make = Effect.gen(function* () {
               commands.push({ type: "group.confirm", groupId });
               break;
             case "set_status":
-              commands.push({ type: "group.set-status", groupId, status: input.status });
+              commands.push({
+                type: "group.set-status",
+                groupId,
+                status: input.status,
+                ...(input.reason === undefined ? {} : { reason: input.reason }),
+              });
               break;
           }
         } else {

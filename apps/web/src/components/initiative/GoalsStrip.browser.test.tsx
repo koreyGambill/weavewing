@@ -268,8 +268,14 @@ const setup = Effect.fnUntraced(function* (
               return { ...record, name: command.name };
             case "group.set-notes":
               return { ...record, notes: command.notes, notesEditedAt: timestamp };
-            case "group.set-status":
-              return { ...record, status: command.status };
+            case "group.set-status": {
+              const { statusReason: _previous, ...rest } = record;
+              return {
+                ...rest,
+                status: command.status,
+                ...(command.reason === undefined ? {} : { statusReason: command.reason }),
+              };
+            }
             case "group.confirm":
               return {
                 ...record,
@@ -925,4 +931,52 @@ it.effect(
         });
       });
     }),
+);
+
+it.effect("pauses and blocks a goal with a reason it shows, edits and clears on resume", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+      );
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+      await goalAction("First goal", "Pause…");
+      let dialog = page.getByRole("dialog", { name: "Pause goal" });
+      await expect.element(dialog.getByRole("button", { name: "Pause" })).toBeDisabled();
+      await dialog.getByLabelText("Why is it paused?").fill("  Release freeze  ");
+      await dialog.getByRole("button", { name: "Pause" }).click();
+      await expect.element(strip.getByText("Release freeze")).toBeVisible();
+      await expect.element(goalLine("First goal")).toHaveAccessibleName(/paused: Release freeze/);
+      await strip.getByRole("button", { name: "Edit reason" }).click();
+      dialog = page.getByRole("dialog", { name: "Edit reason" });
+      await expect.element(dialog.getByLabelText("Why is it paused?")).toHaveValue("Release freeze");
+      await dialog.getByLabelText("Why is it paused?").fill("Freeze until Monday");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect.element(strip.getByText("Freeze until Monday")).toBeVisible();
+      await strip.getByRole("button", { name: "Resume" }).click();
+      await expect.element(strip.getByText("Freeze until Monday")).not.toBeInTheDocument();
+      await goalAction("First goal", "Mark blocked…");
+      dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      await expect.element(strip.getByText("Staging access from ops")).toBeVisible();
+      await goalAction("First goal", "Resume");
+      await expect.element(strip.getByText("Staging access from ops")).not.toBeInTheDocument();
+      expect(
+        fixture.commands.map((command) =>
+          command.type === "group.set-status"
+            ? [command.status, command.reason]
+            : [command.type],
+        ),
+      ).toEqual([
+        ["paused", "Release freeze"],
+        ["paused", "Freeze until Monday"],
+        ["active", undefined],
+        ["blocked", "Staging access from ops"],
+        ["active", undefined],
+      ]);
+    });
+  }),
 );

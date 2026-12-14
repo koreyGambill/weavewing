@@ -31,6 +31,12 @@ import {
   type InitiativeGoalRow,
 } from "./goals";
 import { useGoalMutation } from "./state";
+import {
+  goalReason,
+  GoalReasonDialog,
+  GoalStatusReason,
+  type ReasonStatus,
+} from "./GoalStatusReason";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
@@ -203,7 +209,9 @@ export function GoalRow({
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
   const groupId = goal.id;
+  const halted = goalReason(goal);
   const closed = status.kind === "done" || status.kind === "dropped";
   const stale = goalStale(goal, activityAt, now);
   const confirmed = goal.confirmed;
@@ -247,6 +255,21 @@ export function GoalRow({
           >
             {closed ? "Reopen" : "Mark done"}
           </MenuItem>
+          {!closed &&
+            (halted ? (
+              <MenuItem
+                onClick={() =>
+                  void mutation.change({ type: "group.set-status", groupId, status: "active" })
+                }
+              >
+                Resume
+              </MenuItem>
+            ) : (
+              <>
+                <MenuItem onClick={() => setReasonFor("paused")}>Pause…</MenuItem>
+                <MenuItem onClick={() => setReasonFor("blocked")}>Mark blocked…</MenuItem>
+              </>
+            ))}
           {!closed && (
             <MenuItem
               onClick={() =>
@@ -285,6 +308,21 @@ export function GoalRow({
     </Menu>
   );
   const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
+  const reason = (
+    <GoalStatusReason
+      goal={goal}
+      actions={
+        mutation.allowed
+          ? {
+              pending: mutation.pending,
+              onEdit: setReasonFor,
+              onResume: () =>
+                void mutation.change({ type: "group.set-status", groupId, status: "active" }),
+            }
+          : null
+      }
+    />
+  );
   const details = (
     <>
       {(updatedAt || confirmed || stale) && (
@@ -399,6 +437,14 @@ export function GoalRow({
           onClose={() => setEditing(false)}
         />
       )}
+      {reasonFor && (
+        <GoalReasonDialog
+          environmentId={environmentId}
+          goal={goal}
+          status={reasonFor}
+          onClose={() => setReasonFor(null)}
+        />
+      )}
       {linking && (
         <LinkThreadDialog
           environmentId={environmentId}
@@ -446,7 +492,20 @@ export function GoalRow({
             {goal.name}
             <span className="sr-only">{`, threads ${derivedStatusLabel(status)}`}</span>
           </span>
-          {statusLabel && <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>}
+          {statusLabel &&
+            (halted ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={<span className="max-w-[40%] shrink-0 truncate" />}
+                >
+                  <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+                  <span className="sr-only">{`: ${halted.reason}`}</span>
+                </TooltipTrigger>
+                <TooltipPopup className="max-w-80 break-words">{halted.reason}</TooltipPopup>
+              </Tooltip>
+            ) : (
+              <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+            ))}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -473,6 +532,7 @@ export function GoalRow({
         </button>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
+            {reason}
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1 text-xs text-muted-foreground">
                 {notes || <p>No notes yet.</p>}
@@ -502,6 +562,7 @@ export function GoalRow({
           {menu}
         </div>
       </div>
+      {reason}
       {notes}
       {details}
     </article>

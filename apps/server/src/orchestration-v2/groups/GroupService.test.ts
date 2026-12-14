@@ -756,13 +756,6 @@ it.effect(
         }),
       );
       assert.equal(unparented.reason, "goal-requires-initiative");
-      const invalid = yield* Effect.flip(
-        groups.dispatch({
-          commandId: CommandId.make("invalid-goal-status"),
-          commands: [{ type: "group.set-status", groupId: goalId, status: "paused" }],
-        }),
-      );
-      assert.equal(invalid.reason, "invalid-status");
       const drop = yield* groups.dispatch(
         {
           commandId: CommandId.make("drop-goal"),
@@ -863,6 +856,121 @@ it.effect(
       });
       assert.isNull((yield* groups.list()).groups.find(({ id }) => id === second)?.leadThread);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a paused or blocked goal open with its reason until it resumes", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    yield* createThread(parentThread);
+    yield* (yield* OrchestrationEffectWorkerV2).drain();
+    const groups = yield* Groups.GroupService;
+    const lead = { kind: "thread" as const, environmentId, threadId: parentThread };
+    yield* groups.dispatch({
+      commandId: CommandId.make("setup-halted-goal"),
+      commands: [
+        { type: "group.create", groupId: first, kind: "initiative", homeProjectId: projectId, name: "Ship" },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Migrate data" },
+      ],
+    });
+    const goal = Effect.map(groups.list(), ({ groups }) => groups.find(({ id }) => id === goalId));
+    const reject = (id: string, command: GroupCommand) =>
+      Effect.map(
+        Effect.flip(groups.dispatch({ commandId: CommandId.make(id), commands: [command] }, lead)),
+        (error) => error.reason,
+      );
+    assert.equal(
+      yield* reject("pause-without-reason", { type: "group.set-status", groupId: goalId, status: "paused" }),
+      "invalid-status-reason",
+    );
+    assert.equal(
+      yield* reject("active-with-reason", {
+        type: "group.set-status",
+        groupId: goalId,
+        status: "active",
+        reason: "No reason applies",
+      }),
+      "invalid-status-reason",
+    );
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("block-goal"),
+        commands: [
+          { type: "group.set-status", groupId: goalId, status: "blocked", reason: "Waiting on staging access" },
+        ],
+      },
+      lead,
+    );
+    const blocked = yield* goal;
+    assert.deepInclude(blocked, { status: "blocked", statusReason: "Waiting on staging access" });
+    assert.deepEqual(
+      (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.id),
+      [goalId],
+    );
+    yield* groups.validateGoalAssignment(goalId);
+    yield* groups.dispatch({
+      commandId: CommandId.make("reword-block"),
+      commands: [
+        { type: "group.set-status", groupId: goalId, status: "blocked", reason: "Waiting on the ops team" },
+      ],
+    });
+    const reworded = yield* goal;
+    assert.equal(reworded?.statusReason, "Waiting on the ops team");
+    assert.equal(reworded?.statusChangedAt, blocked?.statusChangedAt);
+    yield* groups.dispatch({
+      commandId: CommandId.make("pause-goal"),
+      commands: [{ type: "group.set-status", groupId: goalId, status: "paused", reason: "Release freeze" }],
+    });
+    assert.deepInclude(yield* goal, { status: "paused", statusReason: "Release freeze" });
+    const history = yield* groups.history({ initiativeId: first, limit: 1 });
+    const change = history.entries[0]?.changes.find((change) => change.entity === "group");
+    assert.equal(change?.before?.statusReason, "Waiting on the ops team");
+    assert.equal(change?.after?.statusReason, "Release freeze");
+    yield* groups.dispatch({
+      commandId: CommandId.make("resume-goal"),
+      commands: [{ type: "group.set-status", groupId: goalId, status: "active" }],
+    });
+    const resumed = yield* goal;
+    assert.equal(resumed?.status, "active");
+    assert.notProperty(resumed, "statusReason");
+    assert.equal(
+      yield* reject("initiative-pause-with-reason", {
+        type: "group.set-status",
+        groupId: first,
+        status: "paused",
+        reason: "Initiatives pause without one",
+      }),
+      "goal-required",
+    );
+    yield* groups.dispatch({
+      commandId: CommandId.make("pause-initiative"),
+      commands: [{ type: "group.set-status", groupId: first, status: "paused" }],
+    });
+    assert.equal(
+      yield* reject("initiative-blocked", { type: "group.set-status", groupId: first, status: "blocked" }),
+      "invalid-status",
+    );
+    assert.equal(
+      (yield* Effect.flip(
+        groups.dispatch({
+          commandId: CommandId.make("initiative-reason"),
+          commands: [{ type: "group.set-status", groupId: first, status: "active", reason: "Resumed" }],
+        }),
+      )).reason,
+      "invalid-status-reason",
+    );
+    yield* groups.dispatch({
+      commandId: CommandId.make("block-then-orphan"),
+      commands: [
+        { type: "group.set-status", groupId: goalId, status: "blocked", reason: "Waiting on access" },
+        { type: "group.delete", groupId: first },
+      ],
+    });
+    const orphan = yield* goal;
+    assert.deepInclude(orphan, { kind: "group", status: null });
+    assert.notProperty(orphan, "statusReason");
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("reuses a membership slot vacated by a move in the same batch", () =>

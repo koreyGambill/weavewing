@@ -74,6 +74,7 @@ const GOAL_STATUS_ORDER: ReadonlyArray<string | null> = [
   "needs_you",
   "active",
   null,
+  "blocked",
   "paused",
   "done",
   "dropped",

@@ -620,6 +620,9 @@ type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number]
 const GOAL_DOTS: Partial<Record<string, string>> = {
   active: "bg-info",
   needs_you: "bg-warning",
+  // Hollow: the goal is open but not moving.
+  paused: "border border-muted-foreground",
+  blocked: "border border-muted-foreground",
   done: "bg-success",
   dropped: "bg-muted-foreground/50",
 };
@@ -627,12 +630,14 @@ const GOAL_DOTS: Partial<Record<string, string>> = {
 function GoalBox({
   title,
   status,
+  reason,
   leadKey,
   threads,
   selectedThreadKey,
 }: {
   title: string;
   status?: string | null;
+  reason?: string | undefined;
   leadKey?: string | null;
   threads: InitiativeRowModel["unassigned"];
   selectedThreadKey: string | undefined;
@@ -650,6 +655,11 @@ function GoalBox({
         ) : null}
         <span className="min-w-0">{title}</span>
       </h4>
+      {status && reason ? (
+        <p className="mt-1 text-xs break-words text-muted-foreground">
+          {`${status === "blocked" ? "Blocked" : "Paused"}: ${reason}`}
+        </p>
+      ) : null}
       {threads.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-1.5">
           {threads.map((thread) => {
@@ -734,6 +744,7 @@ function InitiativeRow({
               key={goal.id}
               title={goal.name}
               status={goal.status}
+              reason={goal.statusReason}
               leadKey={leadKey}
               threads={threads}
               selectedThreadKey={selectedThreadKey}
