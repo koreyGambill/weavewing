@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
+  TurnItemId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -20,6 +21,22 @@ const mocks = vi.hoisted(() => ({
   cancel: null as CommandMock | null,
   sendCommand: null as unknown,
   released: [] as Array<readonly [unknown, unknown]>,
+  detailRequests: [] as Array<unknown>,
+  detail: { data: null, isPending: true, error: null } as {
+    data: { item: unknown } | null;
+    isPending: boolean;
+    error: string | null;
+  },
+}));
+
+vi.mock(import("../../state/queries"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTurnItemDetail: ((target: unknown) => {
+    if (target !== null) mocks.detailRequests.push(target);
+    return target === null
+      ? { data: null, isPending: false, error: null, refresh: () => {} }
+      : { ...mocks.detail, refresh: () => {} };
+  }) as never,
 }));
 
 vi.mock(import("./ComposerRuntimeModeChange"), async (importOriginal) => ({
@@ -131,6 +148,8 @@ function setup(
   mocks.cancel = cancel;
   mocks.sendCommand = threadEnvironment.sendApprovedProviderSwitch;
   mocks.released = [];
+  mocks.detailRequests = [];
+  mocks.detail = { data: null, isPending: true, error: null };
   const prompt = () => useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt;
   const consent = () => appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey));
   return { routeThreadKey, draftTarget, send, cancel, prompt, consent };
@@ -316,4 +335,112 @@ it("drops the first preview's window once a revision re-plans coverage", async (
     .element(page.getByText("different history than you approved", { exact: false }))
     .toBeVisible();
   await expect.element(page.getByText("128k window", { exact: false })).not.toBeInTheDocument();
+});
+
+const sources = [
+  {
+    threadId: ThreadId.make("thread-sources"),
+    itemId: TurnItemId.make("item-first-request"),
+    kind: "user_message" as const,
+    disposition: "carried" as const,
+  },
+  {
+    threadId: ThreadId.make("thread-sources"),
+    itemId: TurnItemId.make("item-old-answer"),
+    kind: "assistant_message" as const,
+    disposition: "omitted" as const,
+  },
+  {
+    threadId: ThreadId.make("thread-elsewhere"),
+    itemId: TurnItemId.make("item-elsewhere"),
+    kind: "user_message" as const,
+    disposition: "omitted" as const,
+  },
+];
+
+it("reads no item until the user opens one, then reads only that one", async () => {
+  const { routeThreadKey } = setup("sources", { preview: { ...preview, sources } });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  const toggle = page.getByRole("button", { name: /Review sampled items/ });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(mocks.detailRequests).toEqual([]);
+  await toggle.click();
+  await expect.element(page.getByText("1 included, 2 left out", { exact: false })).toBeVisible();
+  expect(mocks.detailRequests).toEqual([]);
+  mocks.detail = {
+    data: {
+      item: {
+        type: "assistant_message",
+        id: "item-old-answer",
+        threadId: "thread-sources",
+        text: "An answer the switch leaves out",
+      },
+    },
+    isPending: false,
+    error: null,
+  };
+  await page.getByRole("button", { name: /Assistant.*left out/ }).click();
+  await expect.element(page.getByText("An answer the switch leaves out")).toBeVisible();
+  expect(mocks.detailRequests.at(-1)).toMatchObject({
+    environmentId,
+    threadId: "thread-sources",
+    itemId: "item-old-answer",
+  });
+  await expect.element(page.getByRole("button", { name: "Send with this history" })).toBeVisible();
+});
+
+it("never reads an item that names another thread", async () => {
+  const { routeThreadKey } = setup("sources", { preview: { ...preview, sources } });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: /Review sampled items/ }).click();
+  await page.getByRole("button", { name: /You.*left out/ }).click();
+  await expect.element(page.getByText("isn't in this thread", { exact: false })).toBeVisible();
+  expect(mocks.detailRequests).toEqual([]);
+});
+
+it("shows an item the server no longer has as unavailable", async () => {
+  const { routeThreadKey } = setup("sources", { preview: { ...preview, sources } });
+  mocks.detail = { data: { item: null }, isPending: false, error: null };
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: /Review sampled items/ }).click();
+  await page.getByRole("button", { name: /You.*included/ }).click();
+  await expect.element(page.getByText("no longer available", { exact: false })).toBeVisible();
+});
+
+it("offers no sample from an older server", async () => {
+  const { routeThreadKey } = setup("no-sources");
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await expect.element(page.getByRole("button", { name: "Send with this history" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /Review sampled items/ }))
+    .not.toBeInTheDocument();
+});
+
+it("clears the opened item when a revision replaces the sample", async () => {
+  const { routeThreadKey, send } = setup("sources", { preview: { ...preview, sources } });
+  mocks.detail = {
+    data: {
+      item: {
+        type: "user_message",
+        id: "item-first-request",
+        threadId: "thread-sources",
+        text: "The first request",
+      },
+    },
+    isPending: false,
+    error: null,
+  };
+  send.mockResolvedValue({
+    _tag: "Success",
+    value: { type: "revised", preview: { ...preview, planId: "plan-b", sources } },
+  } as never);
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: /Review sampled items/ }).click();
+  await page.getByRole("button", { name: /You.*included/ }).click();
+  await expect.element(page.getByText("The first request")).toBeVisible();
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await expect
+    .element(page.getByText("different history than you approved", { exact: false }))
+    .toBeVisible();
+  await expect.element(page.getByText("The first request")).not.toBeInTheDocument();
 });

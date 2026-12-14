@@ -1,0 +1,66 @@
+import { ThreadId, TurnItemId } from "@weave/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { describeSwitchSample, switchSourceDetail } from "./providerSwitchSources.logic";
+
+const threadId = ThreadId.make("thread-a");
+const source = (
+  itemId: string,
+  kind: "user_message" | "assistant_message" | "proposed_plan",
+  disposition: "carried" | "omitted",
+) => ({ threadId, itemId: TurnItemId.make(itemId), kind, disposition });
+
+describe("provider switch source review", () => {
+  it("counts the sample apart from the coverage totals", () => {
+    expect(
+      describeSwitchSample({
+        sources: [
+          source("a", "user_message", "carried"),
+          source("b", "assistant_message", "omitted"),
+          source("c", "proposed_plan", "omitted"),
+        ],
+        coverage: {
+          carriedMessages: 40,
+          carriedToolItems: 0,
+          omittedMessages: 171,
+          omittedToolItems: 2_632,
+          unavailableItems: 0,
+        },
+      }),
+    ).toEqual({
+      sampled: 3,
+      sampledIncluded: 1,
+      sampledLeftOut: 2,
+      totals: "Of 211 messages, 40 included and 171 left out",
+    });
+  });
+
+  it("reads one item's text, refusing an answer for another thread or kind", () => {
+    const user = source("a", "user_message", "carried");
+    const item = {
+      type: "user_message",
+      id: user.itemId,
+      threadId,
+      text: "Ship the preview",
+    } as never;
+    expect(switchSourceDetail(user, { item })).toEqual({
+      state: "ready",
+      text: "Ship the preview",
+    });
+    expect(switchSourceDetail(user, { item: null })).toEqual({ state: "unavailable" });
+    expect(
+      switchSourceDetail(user, { item: { ...(item as object), threadId: "thread-b" } as never }),
+    ).toEqual({ state: "mismatch" });
+    expect(
+      switchSourceDetail(user, {
+        item: { ...(item as object), type: "assistant_message" } as never,
+      }),
+    ).toEqual({ state: "mismatch" });
+    const plan = source("p", "proposed_plan", "omitted");
+    expect(
+      switchSourceDetail(plan, {
+        item: { type: "proposed_plan", id: plan.itemId, threadId, markdown: "1. Plan" } as never,
+      }),
+    ).toEqual({ state: "ready", text: "1. Plan" });
+  });
+});

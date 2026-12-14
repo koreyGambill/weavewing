@@ -23,6 +23,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
+import { ProviderSwitchSources } from "./ProviderSwitchSources";
 import {
   type AwaitingProviderSwitch,
   consentNoLongerMatches,
@@ -249,10 +250,18 @@ export function ProviderSwitchConsentPanel(props: {
         </Button>
         {omits ? (
           <span className="text-muted-foreground">
-            Or choose other history above and send again.
+            {consent.preview.carry.mode === "messages"
+              ? "Or choose other history above and send again."
+              : "To keep more of the conversation, choose Messages first above and send again."}
           </span>
         ) : null}
       </div>
+      <ProviderSwitchSources
+        key={consent.preview.planId}
+        environmentId={props.environmentId}
+        threadId={consent.command.threadId}
+        preview={consent.preview}
+      />
     </div>
   );
 }
