@@ -63,7 +63,7 @@ const ready = (value: "on" | "off") => ({
 });
 const statusView = Atom.make(ready("on"));
 
-it("refreshes mounted queries on a switch change but not an unrelated settings update", () => {
+it("refreshes mounted queries when Bitwing comes back on, not when it goes off", () => {
   const registry = AtomRegistry.make();
   expect(state.signals).toHaveLength(3);
   for (const signal of state.signals) {
@@ -71,9 +71,12 @@ it("refreshes mounted queries on a switch change but not an unrelated settings u
     const unsubscribe = registry.subscribe(signal({ environmentId: laptop }), changes);
     registry.set(statusView, ready("on"));
     expect(changes).not.toHaveBeenCalled();
+    // The panel closes as Bitwing goes off or out of reach; a refresh then only sends doomed reads.
     registry.set(statusView, ready("off"));
+    registry.set(statusView, { kind: "unreachable" } as never);
+    expect(changes).not.toHaveBeenCalled();
     registry.set(statusView, ready("on"));
-    expect(changes).toHaveBeenCalledTimes(2);
+    expect(changes).toHaveBeenCalledTimes(1);
     unsubscribe();
   }
 });
@@ -104,6 +107,11 @@ it("refreshes when another copy or ledger answers, but not for install progress"
     );
     expect(changes).toHaveBeenCalledTimes(2);
     registry.set(statusView, status({ managed: "in-use", ledger: { state: "blocked" } }));
+    expect(changes).toHaveBeenCalledTimes(2);
+    registry.set(
+      statusView,
+      status({ managed: "in-use", ledger: { state: "approved", key: "b" } }),
+    );
     expect(changes).toHaveBeenCalledTimes(3);
     unsubscribe();
     registry.set(statusView, status({}));

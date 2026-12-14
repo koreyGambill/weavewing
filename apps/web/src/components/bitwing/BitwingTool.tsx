@@ -25,6 +25,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { DeferEnvironmentQueries, useEnvironmentQuery } from "../../state/query";
 import { useEnvironment, useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentScope } from "../../state/session";
 import { sidebarWorkspaceGet } from "../../state/threadWorkspace";
 import { threadTickets } from "../../threadTickets";
@@ -137,7 +138,20 @@ function BitwingGate({
   const environment = useEnvironment(environmentId);
   // A server's label defaults to its host name, so it shows only when there are servers to tell apart.
   const severalEnvironments = useEnvironments().environments.length > 1;
+  const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
+  const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
+    label: "check for wing tools",
+  });
   const reason = bitwingUnavailableReason(view, permitted);
+  // A failed status check stays failed until someone asks again.
+  if (reason !== null && view.kind === "unreachable" && permitted && canRecheck) {
+    return (
+      <QueryState
+        query={{ error: reason, refresh: () => void recheck({ environmentId, input: {} }) }}
+        loading=""
+      />
+    );
+  }
   if (reason !== null) return <SideToolEmpty icon={<TicketIcon />}>{reason}</SideToolEmpty>;
   // Selection, open group and search belong to one machine's ledger, so another machine starts fresh.
   return (
@@ -303,7 +317,15 @@ function BitwingBrowser({
   if (tab === "thread") {
     const rows = thread.tickets
       .map((ticket, index) => ({ ...ticket, result: threadResults[index] }))
-      .filter((row) => ticketMatches({ key: row.key, title: row.result?.ticket?.title }, search));
+      .filter((row) =>
+        ticketMatches(
+          {
+            key: row.key,
+            title: row.result?.error === null ? row.result.ticket?.title : undefined,
+          },
+          search,
+        ),
+      );
     list =
       threadRef === null ? (
         <SideToolEmpty icon={<TicketIcon />}>

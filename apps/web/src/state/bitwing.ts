@@ -1,24 +1,38 @@
 import { WS_METHODS, type BitwingTicketDetail, type EnvironmentId } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
+import { isBitwingOn } from "@weave/client-runtime/state/server";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { formatEnvironmentQueryError } from "./query";
 import { serverEnvironment } from "./server";
 
-// Unrelated configuration pushes rebuild the view. Only a change to Bitwing itself should
-// rerun every mounted ticket query, each of which starts a CLI process.
-const bitwingSource = Atom.family((environmentId: EnvironmentId) =>
+// Which copy answers and which ledger it may open decide what a read returns, so they name the
+// source while Bitwing is usable. Install progress and unrelated configuration pushes do not.
+const bitwingActiveSource = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const view = get(serverEnvironment.wingTools(environmentId));
-    if (view.kind !== "ready") return view.kind;
-    // Which copy answers and which ledger it may open decide what a read returns; install
-    // progress does not.
-    const { state, version, managed, ledger } = view.status.bitwing;
+    if (view.kind !== "ready" || !isBitwingOn(view)) return null;
+    const { version, managed, ledger } = view.status.bitwing;
     const copy = managed === "in-use" ? "managed" : "path";
-    return [state, version ?? "", copy, ledger?.state ?? "", ledger?.key ?? ""].join(":");
-  }).pipe(Atom.withLabel("bitwing:source")),
+    return [version ?? "", copy, ledger?.key ?? ""].join(":");
+  }).pipe(Atom.withLabel("bitwing:active-source")),
 );
+
+/**
+ * Advances when Bitwing becomes usable or another copy or ledger answers, and holds while it is
+ * not usable: the panel closes then, so a refresh would only send reads that fail.
+ */
+const bitwingSource = Atom.family((environmentId: EnvironmentId) => {
+  let lastActive: string | null = null;
+  let generation = 0;
+  return Atom.make((get) => {
+    const active = get(bitwingActiveSource(environmentId));
+    if (active !== null && active !== lastActive) generation++;
+    lastActive = active;
+    return generation;
+  }).pipe(Atom.withLabel("bitwing:source"));
+});
 
 const queryOptions = {
   staleTimeMs: 30_000,

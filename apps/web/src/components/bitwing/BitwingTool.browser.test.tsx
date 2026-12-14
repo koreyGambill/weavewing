@@ -78,6 +78,9 @@ const state = vi.hoisted(() => ({
   threadTargets: [] as Array<unknown>,
   details: new Map<string, unknown>(),
   groups: [] as ReadonlyArray<unknown>,
+  view: null as unknown as Atom.Writable<unknown>,
+  rechecks: [] as Array<unknown>,
+  on: { kind: "ready", installs: false, status: { bitwing: { state: "on" } } } as unknown,
 }));
 
 vi.mock(import("../../state/bitwing"), async () => {
@@ -131,12 +134,22 @@ vi.mock(import("../../state/bitwing"), async () => {
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const on = Atom.make({ kind: "ready", installs: false, status: { bitwing: { state: "on" } } });
+  state.view = Atom.make<unknown>(state.on);
   return {
     ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, wingTools: (() => on) as never },
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      wingTools: (() => state.view) as never,
+      refreshWingTools: { permissionAtom: () => Atom.make(true) } as never,
+    },
   };
 });
+vi.mock(import("../../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => async (target: unknown) => {
+    state.rechecks.push(target);
+  }) as never,
+}));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((environmentId: string) => ({ label: environmentId })) as never,
@@ -350,4 +363,19 @@ it("keeps titles readable beside open details in a wide panel", async () => {
     element: screen.getByTestId("frame"),
   });
   document.documentElement.classList.remove("dark");
+});
+
+it("offers to check Bitwing again when its status cannot be reached", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(panel(registry, { width: 400 }));
+  await act(() => registry.set(state.view, { kind: "unreachable" }));
+  const retry = screen.getByRole("button", { name: "Try again" });
+  await expect.element(retry).toBeVisible();
+  state.rechecks.length = 0;
+  await userEvent.click(retry);
+  expect(state.rechecks).toEqual([{ environmentId: laptop, input: {} }]);
+  await act(() => registry.set(state.view, state.on));
+  await expect
+    .element(screen.getByRole("table", { name: "Tickets linked to this thread" }))
+    .toBeVisible();
 });
