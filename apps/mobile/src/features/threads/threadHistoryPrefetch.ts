@@ -19,6 +19,8 @@ export interface ThreadHistoryPrefetchSnapshot {
   /** Scroll distance from the top of the content, header and top inset included. */
   readonly distanceFromStart: number;
   readonly viewportLength: number;
+  /** The settled first window holds few messages to read, so one page loads at any distance. */
+  readonly warmUp?: boolean;
 }
 
 /** The controller's state for the thread it last saw; replaced, never mutated. */
@@ -69,6 +71,7 @@ export class ThreadHistoryPrefetchController {
   private inFlightToken: number | null = null;
   private loadsWithoutScroll = 0;
   private cursorAtLastLoad: string | null = null;
+  private warmed = false;
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -103,7 +106,13 @@ export class ThreadHistoryPrefetchController {
       snapshot.suspended ||
       !snapshot.hasMoreHistory ||
       snapshot.cursor === null ||
-      snapshot.viewportLength <= 0 ||
+      snapshot.viewportLength <= 0
+    ) {
+      return false;
+    }
+    const warming = snapshot.warmUp === true && !this.warmed;
+    if (
+      !warming &&
       snapshot.distanceFromStart > snapshot.viewportLength * THREAD_HISTORY_PREFETCH_SCREENS
     ) {
       return false;
@@ -117,6 +126,7 @@ export class ThreadHistoryPrefetchController {
       return false;
     }
     this.loadsWithoutScroll += 1;
+    this.warmed = true;
     this.start(snapshot.cursor, load);
     return true;
   }
@@ -148,6 +158,7 @@ export class ThreadHistoryPrefetchController {
     this.inFlightToken = null;
     this.loadsWithoutScroll = 0;
     this.cursorAtLastLoad = null;
+    this.warmed = false;
     this.state = { ...INITIAL_STATE, threadKey };
     this.notify();
   }

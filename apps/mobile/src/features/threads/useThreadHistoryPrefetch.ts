@@ -43,8 +43,11 @@ export function useThreadHistoryPrefetch(input: {
   readonly suspended: boolean;
   /** A native top content inset, which puts the list's scroll origin above zero. */
   readonly topInset: number;
+  /** True while the feed is visible and its loaded messages are too few to read. */
+  readonly warmUp?: boolean;
 }) {
   const { threadKey, controls, listRef, ready, suspended, topInset } = input;
+  const warmUp = input.warmUp === true;
   const [controller] = useState(() => new ThreadHistoryPrefetchController());
   const state = useSyncExternalStore(
     controller.subscribe,
@@ -68,6 +71,7 @@ export function useThreadHistoryPrefetch(input: {
         suspended: !ready || suspended,
         distanceFromStart: (list?.scroll ?? 0) + topInset,
         viewportLength: list?.scrollLength ?? 0,
+        warmUp,
       },
       controls?.onLoadEarlier ?? skipLoad,
     );
@@ -77,7 +81,7 @@ export function useThreadHistoryPrefetch(input: {
   useLayoutEffect(() => {
     evaluateAfterCommit();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect event reads these values; listing them re-asks after each change, including the controller's own state
-  }, [state, threadKey, ready, suspended, hasMoreHistory, cursor, loading, failed]);
+  }, [state, threadKey, ready, suspended, hasMoreHistory, cursor, loading, failed, warmUp]);
 
   return {
     status: threadHistoryPrefetchStatus(state, threadKey, { loading, failed, hasMoreHistory }),

@@ -315,6 +315,8 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 } as const;
 
 const TURN_FOLD_HEIGHT = 42;
+/** Fewer loaded messages than this leaves a first window with too little to read. */
+const SPARSE_FEED_MESSAGES = 6;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
@@ -3715,6 +3717,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ready: !settling,
     suspended: props.suspendHistoryPrefetch === true,
     topInset: usesNativeAutomaticInsets ? anchorTopInset : 0,
+    // A first window of mostly tool rows shows little to read; one older page fills it.
+    warmUp:
+      focused &&
+      props.feed.reduce((count, entry) => count + (entry.type === "message" ? 1 : 0), 0) <
+        SPARSE_FEED_MESSAGES,
   });
   const handleMetricsChange = () => {
     const state = listRef.current?.getState();

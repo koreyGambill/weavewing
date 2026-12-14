@@ -74,6 +74,7 @@ function Host(props: {
   readonly ready: boolean;
   readonly suspended: boolean;
   readonly topInset: number;
+  readonly warmUp: boolean;
   readonly onPrefetch: (prefetch: ReturnType<typeof useThreadHistoryPrefetch>) => void;
 }) {
   const store = props.store;
@@ -96,6 +97,7 @@ function Host(props: {
     ready: props.ready,
     suspended: props.suspended,
     topInset: props.topInset,
+    warmUp: props.warmUp,
   });
   props.onPrefetch(prefetch);
   return (
@@ -111,6 +113,7 @@ function render(initial: {
   ready?: boolean;
   suspended?: boolean;
   topInset?: number;
+  warmUp?: boolean;
 }) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
@@ -122,6 +125,7 @@ function render(initial: {
     ready: true,
     suspended: false,
     topInset: 0,
+    warmUp: false,
     ...initial,
   };
   const draw = () =>
@@ -294,5 +298,44 @@ describe("useThreadHistoryPrefetch", () => {
     expect(second.onLoadEarlier).toHaveBeenCalledTimes(1);
     await first.finish({ historyCursor: "c1" }, "failed");
     expect(view.status()).toBe("loading");
+  });
+
+  describe("useThreadHistoryPrefetch warm-up", () => {
+    it("loads one older page when a settled first window is sparse, far from the top", async () => {
+      const store = historyStore(HAS_MORE);
+      using view = render({ store, ready: false, warmUp: true });
+      view.list.scroll = 5_000;
+      expect(store.onLoadEarlier).not.toHaveBeenCalled();
+
+      view.update({ ready: true });
+      expect(store.onLoadEarlier).toHaveBeenCalledTimes(1);
+      await store.finish({ historyCursor: "c1" });
+      view.scrollTo(4_900);
+      expect(store.onLoadEarlier).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not warm a window with enough messages, a hidden feed or a jump in flight", () => {
+      const store = historyStore(HAS_MORE);
+      using view = render({ store, warmUp: false, ready: false });
+      view.list.scroll = 5_000;
+      view.update({ ready: true });
+      view.update({ suspended: true, warmUp: true });
+      expect(store.onLoadEarlier).not.toHaveBeenCalled();
+      view.update({ suspended: false });
+      expect(store.onLoadEarlier).toHaveBeenCalledTimes(1);
+    });
+
+    it("warms once per thread", async () => {
+      const first = historyStore(HAS_MORE);
+      using view = render({ store: first, ready: false, warmUp: true });
+      view.list.scroll = 5_000;
+      view.update({ ready: true });
+      await first.finish({ historyCursor: "c1" });
+      expect(first.onLoadEarlier).toHaveBeenCalledTimes(1);
+
+      const second = historyStore(HAS_MORE);
+      view.update({ threadKey: "t2", store: second });
+      expect(second.onLoadEarlier).toHaveBeenCalledTimes(1);
+    });
   });
 });
