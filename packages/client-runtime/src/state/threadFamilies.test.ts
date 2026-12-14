@@ -77,46 +77,75 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://family.example.test",
 });
 
+const SECOND_TARGET = new PrimaryConnectionTarget({
+  environmentId: EnvironmentId.make("environment-family-second"),
+  label: "Second family environment",
+  httpBaseUrl: "https://second.example.test",
+  wsBaseUrl: "wss://second.example.test",
+});
+
 const familyRuntime = (
-  getThreadFamily: (input: {
-    readonly threadId: ThreadId;
-  }) => Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>,
+  getThreadFamily: (
+    environmentId: EnvironmentId,
+    input: { readonly threadId: ThreadId },
+  ) => Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>,
 ) =>
   Effect.gen(function* () {
-    const client = {
-      [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: getThreadFamily,
-    } as unknown as WsRpcProtocolClient;
-    const session = {
-      client,
-      initialConfig: Effect.succeed({ shellThreadFamilies: true } as never),
-      ready: Effect.void,
-      probe: Effect.void,
-      closed: Effect.never,
-    } as unknown as RpcSession.RpcSession;
-    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-      target: TARGET,
-      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-        ...AVAILABLE_CONNECTION_STATE,
-        desired: true,
-        network: "online",
-        phase: "connected",
-        attempt: 1,
-        generation: 1,
-      }),
-      session: yield* SubscriptionRef.make(Option.some(session)),
-      prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-      connect: Effect.void,
-      disconnect: Effect.void,
-      retryNow: Effect.void,
-    } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    const supervisors = new Map<
+      EnvironmentId,
+      EnvironmentSupervisor.EnvironmentSupervisor["Service"]
+    >();
+    for (const target of [TARGET, SECOND_TARGET]) {
+      const client = {
+        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) =>
+          getThreadFamily(target.environmentId, input),
+      } as unknown as WsRpcProtocolClient;
+      const session = {
+        client,
+        initialConfig: Effect.succeed({ shellThreadFamilies: true } as never),
+        ready: Effect.void,
+        probe: Effect.void,
+        closed: Effect.never,
+      } as unknown as RpcSession.RpcSession;
+      supervisors.set(
+        target.environmentId,
+        EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network: "online",
+            phase: "connected",
+            attempt: 1,
+            generation: 1,
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session)),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]),
+      );
+    }
+    const supervisorFor = (environmentId: EnvironmentId) => supervisors.get(environmentId)!;
     const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
-      _environmentId,
+      environmentId,
       effect,
-    ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    ) =>
+      Effect.provideService(
+        effect,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        supervisorFor(environmentId),
+      );
     const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
-      _environmentId,
+      environmentId,
       stream,
-    ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    ) =>
+      Stream.provideService(
+        stream,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        supervisorFor(environmentId),
+      );
     return Atom.runtime(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
@@ -127,6 +156,87 @@ const familyRuntime = (
       ),
     );
   });
+
+interface FamilyRequest {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly reply: Deferred.Deferred<
+    OrchestrationV2ThreadFamily,
+    OrchestrationV2GetShellSnapshotError
+  >;
+}
+
+const liveShell = (generation: number): AsyncResult.AsyncResult<EnvironmentShellState> =>
+  AsyncResult.success({
+    ...EMPTY_SHELL_STATE,
+    status: "live",
+    generation,
+    snapshot: Option.some({
+      schemaVersion: 1,
+      snapshotSequence: 3,
+      projects: [],
+      threads: [row("lead")],
+      archivedThreads: [],
+    } as OrchestrationV2ShellSnapshot),
+  });
+
+/** Family reads the test answers by hand; `outstanding` counts reads the server still holds. */
+const familyHarness = Effect.gen(function* () {
+  const requests = yield* Queue.unbounded<FamilyRequest>();
+  const load = { outstanding: 0, peak: 0 };
+  const runtime = yield* familyRuntime((environmentId, { threadId }) =>
+    Effect.gen(function* () {
+      const reply = yield* Deferred.make<
+        OrchestrationV2ThreadFamily,
+        OrchestrationV2GetShellSnapshotError
+      >();
+      load.outstanding += 1;
+      load.peak = Math.max(load.peak, load.outstanding);
+      yield* Queue.offer(requests, { environmentId, threadId, reply });
+      return yield* Deferred.await(reply);
+    }),
+  );
+  const shells = new Map(
+    [TARGET, SECOND_TARGET].map((target) => [
+      target.environmentId,
+      Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(liveShell(1)),
+    ]),
+  );
+  const families = createThreadFamilyAtoms(runtime, (environmentId) => shells.get(environmentId)!);
+  const newRegistry = Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+    Effect.sync(() => registry.dispose()),
+  );
+  const next = Effect.gen(function* () {
+    yield* Effect.yieldNow;
+    return yield* Queue.take(requests);
+  });
+  const waiting = Effect.gen(function* () {
+    for (let i = 0; i < 5; i++) yield* Effect.yieldNow;
+    return yield* Queue.size(requests);
+  });
+  const answer = (request: FamilyRequest, ids: ReadonlyArray<string>) => {
+    load.outstanding -= 1;
+    return Deferred.succeed(request.reply, {
+      snapshotSequence: 3,
+      threads: ids.map((id) => row(id)),
+    }).pipe(Effect.andThen(Effect.yieldNow));
+  };
+  const fail = (request: FamilyRequest) => {
+    load.outstanding -= 1;
+    return Deferred.fail(
+      request.reply,
+      new OrchestrationV2GetShellSnapshotError({ message: "read failed" }),
+    ).pipe(Effect.andThen(Effect.yieldNow));
+  };
+  const watch = (registry: AtomRegistry.AtomRegistry, environmentId = TARGET.environmentId) => {
+    registry.mount(families.snapshotAtom(environmentId));
+    return () =>
+      registry.get(families.snapshotAtom(environmentId))?.threads.map(({ id }) => id as string);
+  };
+  return { families, shells, load, newRegistry, next, waiting, answer, fail, watch };
+});
+
+const ids = (...values: string[]) => values.map((value) => ThreadId.make(value));
 
 describe("createThreadFamilyAtoms", () => {
   it("merges mounted rows behind shell rows until released", () => {
@@ -294,101 +404,183 @@ describe("createThreadFamilyAtoms", () => {
     }),
   );
 
-  it.effect("reads a linked thread only when no current family read already holds it", () =>
+  it.effect("overlapping background mounts share one read of a shared family", () =>
     Effect.gen(function* () {
-      const requests = yield* Queue.unbounded<{
-        readonly threadId: ThreadId;
-        readonly reply: Deferred.Deferred<
-          OrchestrationV2ThreadFamily,
-          OrchestrationV2GetShellSnapshotError
-        >;
-      }>();
-      const runtime = yield* familyRuntime(({ threadId }) =>
-        Effect.gen(function* () {
-          const reply = yield* Deferred.make<
-            OrchestrationV2ThreadFamily,
-            OrchestrationV2GetShellSnapshotError
-          >();
-          yield* Queue.offer(requests, { threadId, reply });
-          return yield* Deferred.await(reply);
-        }),
-      );
-      const shellAt = (generation: number): EnvironmentShellState => ({
-        ...EMPTY_SHELL_STATE,
-        status: "live",
-        generation,
-        snapshot: Option.some({
-          schemaVersion: 1,
-          snapshotSequence: 3,
-          projects: [],
-          threads: [row("lead")],
-          archivedThreads: [],
-        } as OrchestrationV2ShellSnapshot),
-      });
-      const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
-        AsyncResult.success(shellAt(1)),
-      );
-      const families = createThreadFamilyAtoms(runtime, () => shellState);
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
       const environmentId = TARGET.environmentId;
-      const mergedIds = () =>
-        registry.get(families.snapshotAtom(environmentId))?.threads.map(({ id }) => id);
-      const asked = () => Queue.size(requests).pipe(Effect.tap(() => Effect.yieldNow));
-      const take = Effect.gen(function* () {
-        yield* Effect.yieldNow;
-        return yield* Queue.take(requests);
-      });
-      registry.mount(families.snapshotAtom(environmentId));
+      harness.families.mountMany(registry, environmentId, ids("a-3", "a-1"));
+      harness.families.mountMany(registry, environmentId, ids("a-2", "a-4"));
 
-      const shared = ["a-1", "a-2", "a-3", "a-4", "a-5"].map((id) => ThreadId.make(id));
-      const other = ThreadId.make("b-1");
-      const gone = ThreadId.make("c-1");
-      const linked = [...shared, other, gone];
-      const release = families.mountMany(registry, environmentId, linked.toReversed());
+      const first = yield* harness.next;
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(first, ["a-1", "a-2", "a-3", "a-4"]);
+      expect(yield* harness.waiting).toBe(0);
+      expect(merged()).toEqual(["lead", "a-1", "a-2", "a-3", "a-4"]);
+    }),
+  );
 
-      const first = yield* take;
-      expect(first.threadId).toBe("a-1");
-      expect(yield* asked()).toBe(0);
-      yield* Deferred.succeed(first.reply, {
-        snapshotSequence: 3,
-        threads: [row("a-root"), ...shared.map((id) => row(id))],
-      });
-      // Threads the first family left out are read together, not one after another.
-      const second = yield* take;
-      const third = yield* take;
-      expect([second.threadId, third.threadId]).toEqual([other, gone]);
-      expect(yield* asked()).toBe(0);
-      yield* Deferred.succeed(second.reply, { snapshotSequence: 3, threads: [row("b-1")] });
-      yield* Deferred.fail(
-        third.reply,
-        new OrchestrationV2GetShellSnapshotError({ message: "read failed" }),
+  it.effect("background reads stay at two, counting reads a later answer made redundant", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
+      harness.families.mountMany(
+        registry,
+        TARGET.environmentId,
+        ids("deleted", "b-1", "b-2", "b-3", "c-1", "c-2"),
       );
-      yield* Effect.yieldNow;
-      expect(mergedIds()).toEqual(["lead", "a-root", ...shared, "b-1"]);
 
-      // Mounting the same threads again retries only the failed read.
-      const retryRelease = families.mountMany(registry, environmentId, linked);
-      const retry = yield* take;
-      expect(retry.threadId).toBe(gone);
-      expect(yield* asked()).toBe(0);
-      yield* Deferred.succeed(retry.reply, { snapshotSequence: 3, threads: [] });
-      retryRelease();
+      // Until one family arrives, reads go one at a time.
+      const deleted = yield* harness.next;
+      expect(deleted.threadId).toBe("deleted");
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(deleted, []);
 
-      // A new authoritative snapshot drops every earlier read and starts over from one read.
-      registry.set(shellState, AsyncResult.success(shellAt(2)));
-      expect(mergedIds()).toEqual(["lead"]);
-      const fresh = yield* take;
-      expect(fresh.threadId).toBe("a-1");
-      expect(yield* asked()).toBe(0);
-      yield* Deferred.succeed(fresh.reply, { snapshotSequence: 4, threads: [row("a-1")] });
-      const rest = [yield* take, yield* take, yield* take, yield* take];
-      expect(rest.map(({ threadId }) => threadId)).toEqual(["a-2", "a-3", "a-4", "a-5"]);
-      expect(yield* asked()).toBe(0);
+      const [b1, b2] = [yield* harness.next, yield* harness.next];
+      expect([b1.threadId, b2.threadId]).toEqual(["b-1", "b-2"]);
+      expect(yield* harness.waiting).toBe(0);
+      // b-2's read is now redundant but still holds a server reader, so only one more starts.
+      yield* harness.answer(b1, ["b-1", "b-2", "b-3"]);
+      const c1 = yield* harness.next;
+      expect(c1.threadId).toBe("c-1");
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(b2, ["b-1", "b-2", "b-3"]);
+      const c2 = yield* harness.next;
+      expect(c2.threadId).toBe("c-2");
+      yield* harness.answer(c1, ["c-1", "c-2"]);
+      yield* harness.answer(c2, ["c-1", "c-2"]);
+      expect(yield* harness.waiting).toBe(0);
+      expect(harness.load.peak).toBe(2);
+      expect(merged()).toEqual(["lead", "b-1", "b-2", "b-3", "c-1", "c-2"]);
+    }),
+  );
 
-      release();
-      expect(mergedIds()).toEqual(["lead"]);
+  it.effect("a foreground mount reads at once while background reads wait", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      harness.families.mountMany(registry, environmentId, ids("p-1", "p-2", "p-3", "p-4"));
+      const p1 = yield* harness.next;
+      expect(p1.threadId).toBe("p-1");
+
+      const releaseOpen = harness.families.mount(registry, environmentId, ThreadId.make("open"));
+      const open = yield* harness.next;
+      expect(open.threadId).toBe("open");
+      yield* harness.answer(open, ["open"]);
+      // An open thread's family says nothing about the background threads, so they still wait.
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(p1, ["p-1"]);
+      const later = [yield* harness.next, yield* harness.next];
+      expect(later.map(({ threadId }) => threadId)).toEqual(["p-2", "p-3"]);
+      expect(yield* harness.waiting).toBe(0);
+
+      // A thread opened while background reads fill their share is still read at once.
+      const releaseSecond = harness.families.mount(
+        registry,
+        environmentId,
+        ThreadId.make("second-open"),
+      );
+      const second = yield* harness.next;
+      expect(second.threadId).toBe("second-open");
+      yield* harness.answer(second, ["second-open"]);
+      for (const request of later) yield* harness.answer(request, [request.threadId]);
+      yield* harness.answer(yield* harness.next, ["p-4"]);
+      expect(merged()?.toSorted()).toEqual(
+        ["lead", "open", "p-1", "p-2", "p-3", "p-4", "second-open"].toSorted(),
+      );
+      releaseOpen();
+      releaseSecond();
+      expect(merged()).not.toContain("open");
+      expect(merged()).toContain("p-4");
+    }),
+  );
+
+  it.effect("mounting again retries a failed read, even behind a pending one", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      const releaseFailed = harness.families.mountMany(registry, environmentId, ids("z-failed"));
+      yield* harness.fail(yield* harness.next);
+      expect(yield* harness.waiting).toBe(0);
+      releaseFailed();
+
+      harness.families.mountMany(registry, environmentId, ids("a-leader", "z-failed"));
+      const leader = yield* harness.next;
+      expect(leader.threadId).toBe("a-leader");
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(leader, ["a-leader"]);
+      const retry = yield* harness.next;
+      expect(retry.threadId).toBe("z-failed");
+      yield* harness.answer(retry, ["z-failed"]);
+      expect(merged()).toEqual(["lead", "a-leader", "z-failed"]);
+    }),
+  );
+
+  it.effect("a new snapshot never shows the previous generation's rows and reads again", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      harness.families.mountMany(registry, environmentId, ids("g-1", "g-2", "g-3"));
+      yield* harness.answer(yield* harness.next, ["g-1", "g-2", "g-3"]);
+      expect(merged()).toEqual(["lead", "g-1", "g-2", "g-3"]);
+
+      const seen: Array<ReadonlyArray<string> | undefined> = [];
+      const unsubscribe = registry.subscribe(
+        harness.families.snapshotAtom(environmentId),
+        (value) => seen.push(value?.threads.map(({ id }) => id)),
+      );
+      registry.set(harness.shells.get(environmentId)!, liveShell(2));
+      expect(seen.every((threads) => threads?.length === 1)).toBe(true);
+      expect(merged()).toEqual(["lead"]);
+
+      // A reconnect leaves the old session's read unanswered; the new generation still reads.
+      const fresh = yield* harness.next;
+      expect(fresh.threadId).toBe("g-1");
+      registry.set(harness.shells.get(environmentId)!, liveShell(3));
+      const again = yield* harness.next;
+      expect(again.threadId).toBe("g-1");
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(again, ["g-1", "g-2", "g-3"]);
+      expect(merged()).toEqual(["lead", "g-1", "g-2", "g-3"]);
+      unsubscribe();
+    }),
+  );
+
+  it.effect("environments and registries read their families independently", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const first = yield* harness.newRegistry;
+      const second = yield* harness.newRegistry;
+      const mergedFirst = harness.watch(first);
+      const mergedOther = harness.watch(first, SECOND_TARGET.environmentId);
+      const mergedSecond = harness.watch(second);
+      harness.families.mountMany(first, TARGET.environmentId, ids("shared"));
+      harness.families.mountMany(first, SECOND_TARGET.environmentId, ids("shared"));
+      harness.families.mountMany(second, TARGET.environmentId, ids("shared"));
+
+      const reads = [yield* harness.next, yield* harness.next, yield* harness.next];
+      expect(yield* harness.waiting).toBe(0);
+      expect(reads.map(({ environmentId }) => environmentId).toSorted()).toEqual(
+        [TARGET.environmentId, TARGET.environmentId, SECOND_TARGET.environmentId].toSorted(),
+      );
+      const other = reads.find(
+        ({ environmentId }) => environmentId === SECOND_TARGET.environmentId,
+      )!;
+      yield* harness.answer(other, ["shared", "other-only"]);
+      expect(mergedOther()).toEqual(["lead", "shared", "other-only"]);
+      expect(mergedFirst()).toEqual(["lead"]);
+      expect(mergedSecond()).toEqual(["lead"]);
+      for (const read of reads) if (read !== other) yield* harness.answer(read, ["shared"]);
+      expect(mergedFirst()).toEqual(["lead", "shared"]);
+      expect(mergedSecond()).toEqual(["lead", "shared"]);
     }),
   );
 });
