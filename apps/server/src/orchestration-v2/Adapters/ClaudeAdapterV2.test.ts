@@ -12451,11 +12451,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const harness = yield* makeWakeHarness.pipe(
           Effect.provide(
             Layer.mock(ThreadRecord)({
-              compactionRestore: (_threadId, { check, key }) => {
+              compactionRestore: (_threadId, { check }) => {
                 checks.push(check);
-                keys.push(key);
-                return Effect.succeed("Restored record.");
+                return Effect.succeed({ text: "Restored record.", fingerprint: "restored" });
               },
+              noteRestoreDelivery: (key) =>
+                Effect.sync(() => {
+                  keys.push(key);
+                }),
             }),
           ),
         );
@@ -12576,8 +12579,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Layer.mock(ThreadRecord)({
               compactionRestore: (_threadId, { check }) => {
                 checks.push(check);
-                return Effect.succeed("Restored record.");
+                return Effect.succeed({ text: "Restored record.", fingerprint: "restored" });
               },
+              noteRestoreDelivery: () => Effect.void,
             }),
           ),
         );
@@ -12668,8 +12672,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Layer.mock(ThreadRecord)({
               compactionRestore: (_threadId, { check }) => {
                 checks.push(check);
-                return Ref.get(recordText);
+                return Effect.map(Ref.get(recordText), (text) => ({ text, fingerprint: text }));
               },
+              noteRestoreDelivery: () => Effect.void,
             }),
           ),
         );

@@ -4835,6 +4835,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
       const restoreChecks: Array<boolean> = [];
+      const notedRestores: Array<{ readonly key: unknown; readonly fingerprint: string }> = [];
       const duplicateHandled = yield* Deferred.make<void>();
       let completionCount = 0;
       const harness = yield* makeCodexReplayHarness(
@@ -4890,8 +4891,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               restoreChecks.push(check);
               return deleted
                 ? Effect.fail(new ThreadRecordError({ code: "not_found" }))
-                : Effect.succeed(recordText);
+                : Effect.succeed({ text: recordText, fingerprint: "restored entries" });
             },
+            noteRestoreDelivery: (key, fingerprint) =>
+              Effect.sync(() => {
+                notedRestores.push({ key, fingerprint });
+              }),
           }),
         ),
       );
@@ -4958,6 +4963,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       if (rejected)
         assert.include(warnings, "Failed to restore Codex additional context after compaction.");
       if (deleted) assert.include(warnings, "Could not read the Codex thread record");
+      // The record counts as delivered only once Codex accepted the injection.
+      assert.deepEqual(
+        notedRestores,
+        rejected || deleted
+          ? []
+          : [
+              {
+                key: { providerThreadId: harness.providerThread.id, nativeThreadId },
+                fingerprint: "restored entries",
+              },
+            ],
+      );
       // Only a top-level thread with Weave's MCP server attached can propose what its summary kept.
       assert.deepEqual(restoreChecks, [
         outcome !== "delegated thread" &&
