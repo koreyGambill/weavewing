@@ -1,14 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   describeProviderSwitchCoverage,
-  describeProviderSwitchWindow,
   providerSwitchOmitsHistory,
 } from "@weave/client-runtime/handoff";
-import type {
-  EnvironmentId,
-  OrchestrationV2ProviderSwitchProvisional,
-  OrchestrationV2ProviderSwitchSizing,
-} from "@weave/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
@@ -33,23 +28,11 @@ import {
   type AwaitingProviderSwitch,
   approveProviderSwitch,
   clearProviderSwitch,
+  switchWindowLine,
   providerSwitchConsentAtom,
   switchDraftChanged,
 } from "./provider-switch-consent";
 import { ProviderSwitchSourceReview } from "./ProviderSwitchSourceReview";
-
-function windowLine(
-  sizing: OrchestrationV2ProviderSwitchSizing | undefined,
-  provisional: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional>,
-): string | null {
-  if (sizing === undefined) return null;
-  const window = describeProviderSwitchWindow({ sizing, provisional });
-  return [
-    window.window,
-    ...window.parts,
-    ...(window.provisional ? ["estimate until the model starts"] : []),
-  ].join(" · ");
-}
 
 /**
  * Settles the composer after the server accepted the switch. What the user changed while it was
@@ -164,7 +147,7 @@ export function ProviderSwitchConsentNotice(props: {
   }
 
   if (consent.phase === "blocked") {
-    const sizing = windowLine(consent.sizing, consent.provisional);
+    const sizing = switchWindowLine(consent);
     return (
       <ConsentCard>
         <AppText selectable textRole="footnote" className="text-warning-foreground">
@@ -213,7 +196,7 @@ export function ProviderSwitchConsentNotice(props: {
   };
 
   const omits = providerSwitchOmitsHistory(consent.preview);
-  const sizing = windowLine(consent.sizing, consent.provisional);
+  const sizing = switchWindowLine(consent);
   const sendsDraft = consent.afterSend === "clear_draft";
   return (
     <ConsentCard>

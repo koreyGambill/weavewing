@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { projectTurnItemForDetail } from "../WireProjection.ts";
 import { CommandId, MessageId, type ModelSelection, type RunId } from "@weave/contracts";
 
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
@@ -83,6 +84,8 @@ describe("provider switch consent service", () => {
           };
           const preview = yield* h.provide(h.consent.preview({ command, planId: "plan-a" }));
           assert.equal(preview.type, "awaiting_consent");
+          if (preview.type !== "awaiting_consent") return;
+          assert.isNotEmpty(preview.preview.sources);
           yield* h.lowerCodexWindow();
           const before = yield* h.messages;
 
@@ -92,6 +95,22 @@ describe("provider switch consent service", () => {
           assert.equal(revised.type, "revised");
           if (revised.type !== "revised") return;
           assert.equal(revised.preview.planId, "plan-b");
+          assert.isBelow(
+            revised.preview.sizing!.budgetTokens,
+            preview.preview.sizing!.budgetTokens,
+          );
+          assert.isNotEmpty(revised.preview.sources);
+          const carried = new Set((yield* h.pending)!.proposal.carriedItemIds);
+          for (const source of revised.preview.sources!) {
+            assert.equal(source.disposition === "carried", carried.has(source.itemId));
+            const item = yield* h.getTurnItem({ threadId: source.threadId, itemId: source.itemId });
+            assert.isNotNull(item);
+            assert.deepInclude(projectTurnItemForDetail(item!), {
+              id: source.itemId,
+              threadId,
+              type: source.kind,
+            });
+          }
           assert.notProperty(revised.preview, "carriedItemIds");
           // Nothing was sent, the draft's upload is still pending, and the revision awaits consent.
           assert.deepEqual(yield* h.messages, before);

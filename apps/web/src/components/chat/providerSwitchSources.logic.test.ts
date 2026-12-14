@@ -47,6 +47,15 @@ describe("provider switch source review", () => {
     expect(switchSourceDetail(reply, { item })).toEqual({ state: "unavailable" });
   });
 
+  it.each(["user_message", "assistant_message", "proposed_plan"] as const)(
+    "explains a blank %s instead of opening an empty detail box",
+    (type) => {
+      const entry = source("blank", type, "carried");
+      const item = { id: entry.itemId, threadId, type, text: "", markdown: "  " } as never;
+      expect(switchSourceDetail(entry, { item })).toEqual({ state: "unavailable" });
+    },
+  );
+
   it("reads one item's text, refusing an answer for another thread or kind", () => {
     const user = source("a", "user_message", "carried");
     const item = {

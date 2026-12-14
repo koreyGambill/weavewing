@@ -78,6 +78,7 @@ export const withConsent = <A, E, R>(
     readonly uploads: Effect.Effect<{ readonly pending: number; readonly claimed: number }>;
     readonly codexTurns: Effect.Effect<ReadonlyArray<CapturedTurn>>;
     readonly messages: Effect.Effect<ReadonlyArray<string>>;
+    readonly getTurnItem: Orchestrator.OrchestratorV2Shape["getTurnItem"];
     readonly pending: ReturnType<typeof readPendingProviderSwitch>;
     /** Codex compacts at `limit` tokens, so history approved under the 32k window may not fit. */
     readonly lowerCodexWindow: (limit?: number) => Effect.Effect<void>;
@@ -261,6 +262,7 @@ export const withConsent = <A, E, R>(
           Effect.map((projection) => projection.messages.map((message) => message.text)),
           Effect.orDie,
         ),
+        getTurnItem: orchestrator.getTurnItem,
         pending: readPendingProviderSwitch(threadId).pipe(Effect.provideContext(services)),
         // History the approval was sized for no longer fits once Codex compacts at 20k.
         lowerCodexWindow: (limit = 20_000) =>

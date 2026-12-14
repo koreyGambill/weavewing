@@ -24,6 +24,7 @@ import {
   resumeAfterPreview,
   switchDraftChanged,
   switchSendStep,
+  switchWindowLine,
 } from "./provider-switch-consent";
 import { appAtomRegistry } from "../../state/atom-registry";
 
@@ -54,8 +55,6 @@ const awaiting = (): AwaitingProviderSwitch => ({
   environmentId,
   command,
   preview: preview(3),
-  sizing: undefined,
-  provisional: [],
   revised: false,
   sending: false,
   draft,
@@ -291,18 +290,37 @@ describe("approveProviderSwitch", () => {
   });
 
   it("asks again when delivery would carry different history than approved", async () => {
+    const revision = {
+      ...preview(9, "revised"),
+      sizing: {
+        windowTokens: 32_000,
+        windowSource: "reported" as const,
+        reserveTokens: 8_000,
+        nativeTokens: 0,
+        turnTokens: 1_000,
+        budgetTokens: 23_000,
+      },
+      provisional: ["model_window"] as const,
+      inlineLimitApplied: true,
+      historyBudgetTokens: 9_000,
+    };
     const outcome = await approveProviderSwitch({
       consent: awaiting(),
       currentDraft: draft,
       revisedPlanId: "revised",
       sendApproved: async () =>
-        AsyncResult.success({ type: "revised" as const, preview: preview(9, "revised") }),
+        AsyncResult.success({ type: "revised" as const, preview: revision }),
       cancel: vi.fn(),
     });
     expect(outcome).toMatchObject({
       sent: false,
-      next: { phase: "awaiting", revised: true, preview: { planId: "revised" }, command },
+      next: { phase: "awaiting", revised: true, preview: revision, command },
     });
+    if (outcome.sent || outcome.next.phase !== "awaiting") return;
+    const line = switchWindowLine(outcome.next);
+    expect(line).toContain("32k window");
+    expect(line).toContain("9k for history");
+    expect(line).toContain("estimate until the model starts");
   });
 
   it("explains a stale refusal and keeps the switch unsent", async () => {

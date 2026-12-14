@@ -1,4 +1,5 @@
 import {
+  describeProviderSwitchWindow,
   providerSwitchNotApprovableMessage,
   providerSwitchRefusalMessage,
 } from "@weave/client-runtime/handoff";
@@ -40,9 +41,6 @@ export type AwaitingProviderSwitch = {
   readonly environmentId: EnvironmentId;
   readonly command: OrchestrationV2MessageDispatchCommand;
   readonly preview: OrchestrationV2ProviderSwitchPreview;
-  /** Sizing from the first preview, kept when a revision re-plans only coverage. */
-  readonly sizing: OrchestrationV2ProviderSwitchSizing | undefined;
-  readonly provisional: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional>;
   /** Set when sending found the history had changed and saved this revision instead. */
   readonly revised: boolean;
   readonly sending: boolean;
@@ -66,6 +64,27 @@ type ProviderSwitchConsent =
     }
   /** A switch sent while a turn runs; it waits in the composer for review once the turn ends. */
   | { readonly phase: "after_active_turn" };
+
+/** The window and history allowance shown on the current switch card. */
+export function switchWindowLine(
+  consent: Exclude<ProviderSwitchConsent, { phase: "after_active_turn" }>,
+): string | null {
+  const { sizing, provisional } = consent.phase === "awaiting" ? consent.preview : consent;
+  if (sizing === undefined) return null;
+  const window = describeProviderSwitchWindow({
+    sizing,
+    provisional,
+    historyBudgetTokens:
+      consent.phase === "awaiting" && consent.preview.inlineLimitApplied
+        ? consent.preview.historyBudgetTokens
+        : undefined,
+  });
+  return [
+    window.window,
+    ...window.parts,
+    ...(window.provisional ? ["estimate until the model starts"] : []),
+  ].join(" · ");
+}
 
 export const providerSwitchConsentAtom = Atom.family((_threadKey: string) =>
   Atom.make<ProviderSwitchConsent | null>(null).pipe(Atom.keepAlive),
@@ -300,8 +319,6 @@ export async function previewProviderSwitchSend<E1, E2>(input: {
           environmentId: input.environmentId,
           command: prepared.value,
           preview: result.preview,
-          sizing: result.preview.sizing,
-          provisional: result.preview.provisional ?? [],
           revised: false,
           sending: false,
           draft: input.draft,

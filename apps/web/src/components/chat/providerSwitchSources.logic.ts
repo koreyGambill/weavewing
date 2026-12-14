@@ -40,11 +40,13 @@ export function switchSourceDetail(
   switch (item.type) {
     case "user_message":
     case "assistant_message":
-      return item.textOmitted === undefined
+      return item.textOmitted === undefined && item.text.trim() !== ""
         ? { state: "ready", text: item.text }
         : { state: "unavailable" };
     case "proposed_plan":
-      return { state: "ready", text: item.markdown };
+      return item.markdown.trim() === ""
+        ? { state: "unavailable" }
+        : { state: "ready", text: item.markdown };
     default:
       return { state: "mismatch" };
   }
