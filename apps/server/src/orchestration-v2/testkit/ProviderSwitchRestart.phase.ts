@@ -33,6 +33,7 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderSwitchConsent from "../ProviderSwitchConsent.ts";
+import { projectThreadProjectionForWire } from "../WireProjection.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
@@ -72,7 +73,12 @@ const program = Effect.gen(function* () {
   const database = SqlitePersistence.layerFromPath(`${stateDir}/state.sqlite`).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  const worker = phase === "seed" || phase === "deliver" || phase === "resume";
+  const restarting =
+    phase === "deliver" ||
+    phase === "resume" ||
+    phase === "continue" ||
+    phase === "deliver-unattended";
+  const worker = phase === "seed" || restarting;
   const runtime = Layer.merge(
     ProviderReplayHarness.layerWithRegistry(
       {
@@ -88,7 +94,9 @@ const program = Effect.gen(function* () {
         databaseLayer: database,
         runEffectWorker: worker,
         // A restarted server requeues effects a stopped one left, like this approved turn start.
-        recoverOnStartup: phase === "deliver" || phase === "resume",
+        recoverOnStartup: restarting,
+        // A server update restart resends sends nobody was there to approve again.
+        continueThreadsAfterServerUpdate: phase === "deliver-unattended",
       },
     ),
     Layer.merge(database, CommandReceiptStore.layer.pipe(Layer.provide(database))),
@@ -102,8 +110,9 @@ const program = Effect.gen(function* () {
     attachments: [],
     modelSelection: prompt.startsWith("Switch") ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION,
     origin: { kind: "user" },
-    createdBy: "user",
-    creationSource: "web",
+    // An agent's MCP send is one nobody is there to approve again after a restart.
+    createdBy: phase === "accept-mcp" ? "agent" : "user",
+    creationSource: phase === "accept-mcp" ? "mcp" : "web",
     dispatchMode: { type: "start_immediately" },
     contextCarry: { mode: "whole" },
   });
@@ -137,12 +146,21 @@ const program = Effect.gen(function* () {
         }
         return {};
       }
+      case "repropose":
+      case "accept-mcp":
       case "accept": {
         // A stable folder stands in for the server's attachment store across processes.
         const serverConfig = {
           ...(yield* ProviderReplayHarness.makeReplayServerConfig("switch-restart-accept")),
           attachmentsDir: `${stateDir}/attachments`,
         };
+        if (phase === "repropose") {
+          const again = yield* ProviderSwitchConsent.proposeProviderSwitch({
+            command: { ...send("Switch 2") },
+            planId: "restart-c",
+          }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
+          return { proposed: again.type };
+        }
         const uploadId = createPendingAttachmentId()!;
         yield* fs.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
         yield* fs.writeFile(`${serverConfig.attachmentsDir}/${uploadId}.png`, new Uint8Array([1]));
@@ -204,8 +222,25 @@ const program = Effect.gen(function* () {
         });
         return {};
       }
+      case "inspect":
+      case "continue":
       case "resume":
+      case "deliver-unattended":
       case "deliver": {
+        if (phase === "continue") {
+          // Resume the refused switch as a new run that continues it.
+          const before = yield* orchestrator.getThreadProjection(RESTART_THREAD_ID);
+          const refused = before.runs.at(-1)!;
+          const continued = yield* orchestrator
+            .dispatch({
+              ...send("Switch 1"),
+              commandId: CommandId.make(`switch-restart-continue:${process.pid}`),
+              messageId: MessageId.make(`switch-restart-continue:${process.pid}`),
+              manualContinuationOfRunId: refused.id,
+            })
+            .pipe(Effect.exit);
+          if (continued._tag === "Failure") return { codexTurns: [], continueRefused: true };
+        }
         if (phase === "resume") {
           yield* orchestrator.dispatch({
             type: "queue.resume",
@@ -213,7 +248,7 @@ const program = Effect.gen(function* () {
             threadId: RESTART_THREAD_ID,
           });
         }
-        yield* settle;
+        if (phase !== "inspect") yield* settle;
         const projection = yield* orchestrator.getThreadProjection(RESTART_THREAD_ID);
         const codexTurns = (yield* Ref.get(capturedTurns)).filter(
           (turn) => turn.driver === "codex",
@@ -233,6 +268,10 @@ const program = Effect.gen(function* () {
           switchRunStatus: switchRun?.status,
           error: error?.type === "error" ? error.failure.message : undefined,
           delivered: record?.delivery?.status,
+          // The stored run keeps the approval; the copy clients receive never does.
+          runBound: switchRun?.approvedSwitch !== undefined,
+          wireBound:
+            projectThreadProjectionForWire(projection).runs.at(-1)?.approvedSwitch !== undefined,
         };
       }
       default:

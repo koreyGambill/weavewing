@@ -1229,10 +1229,14 @@ describe("context carry on a provider switch", () => {
         assert.equal(consent.proposed.type, "awaiting_consent");
         assert.isTrue(Exit.isSuccess(consent.approval));
         assert.isNull(consent.pending);
-        // The turn start a restart would replay carries the approval, not the history.
-        assert.include(consent.lastTurnStart, '"approvedSwitch"');
-        assert.include(consent.lastTurnStart, '"consent-a"');
-        assert.notInclude(consent.lastTurnStart, "ANSWER-");
+        // The run keeps the approval by reference only, and clients never receive it.
+        const switchRun = latestRunOf(result.projection);
+        assert.equal(switchRun.approvedSwitch?.planId, "consent-a");
+        assert.notInclude(JSON.stringify(switchRun.approvedSwitch), "ANSWER-");
+        assert.isUndefined(
+          projectThreadProjectionForWire(result.projection).runs.at(-1)?.approvedSwitch,
+        );
+        assert.notInclude(consent.lastTurnStart, "approvedSwitch");
         assert.deepEqual(
           { pending: consent.pendingUploads, claimed: consent.claimedUploads },
           { pending: 1, claimed: 1 },
