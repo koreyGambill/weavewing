@@ -94,7 +94,15 @@ export function bitwingUnavailableReason(view: WingToolsView, permitted: boolean
     case "ready":
       switch (view.status.bitwing.state) {
         case "on":
-          return null;
+          switch (view.status.bitwing.ledger?.state) {
+            case undefined:
+            case "approved":
+              return null;
+            case "needs-approval":
+              return "Weavewing's own Bitwing waits for you to allow it to open this computer's ledger. Allow it in Settings, Tools, Wing tools.";
+            case "blocked":
+              return "Weavewing's own Bitwing cannot tell which ledger it would open, so it stays unused.";
+          }
         case "off":
           return "Bitwing is turned off on this environment. Turn it on in Settings, Tools, Wing tools.";
         case "missing":

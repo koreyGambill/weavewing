@@ -79,7 +79,7 @@ describe("statusBadge", () => {
 
 describe("bitwingUnavailableReason", () => {
   const ready = (state: "on" | "off" | "missing") =>
-    ({ kind: "ready", status: { bitwing: { state } } }) as const;
+    ({ kind: "ready", installs: false, status: { bitwing: { state } } }) as const;
 
   it("lets the panel read only when Bitwing is on and the connection may read it", () => {
     expect(bitwingUnavailableReason(ready("on"), true)).toBeNull();
@@ -93,5 +93,20 @@ describe("bitwingUnavailableReason", () => {
     expect(bitwingUnavailableReason({ kind: "denied" }, true)).toMatch(/cannot read/);
     expect(bitwingUnavailableReason({ kind: "unreachable" }, true)).toMatch(/Could not check/);
     expect(bitwingUnavailableReason({ kind: "loading" }, true)).toMatch(/Checking/);
+  });
+});
+
+describe("bitwingUnavailableReason for Weavewing's own copy", () => {
+  const managed = (ledger: "needs-approval" | "approved" | "blocked") =>
+    ({
+      kind: "ready",
+      installs: false,
+      status: { bitwing: { state: "on", managed: "in-use", ledger: { state: ledger } } },
+    }) as const;
+
+  it("reads only once a person has allowed the copy to open the ledger", () => {
+    expect(bitwingUnavailableReason(managed("approved"), true)).toBeNull();
+    expect(bitwingUnavailableReason(managed("needs-approval"), true)).toMatch(/Settings/);
+    expect(bitwingUnavailableReason(managed("blocked"), true)).toMatch(/cannot tell which ledger/);
   });
 });

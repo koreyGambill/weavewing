@@ -58,6 +58,7 @@ it("never reads Bitwing's status where the connection may not read Bitwing", () 
 
 const ready = (value: "on" | "off") => ({
   kind: "ready" as const,
+  installs: false,
   status: { bitwing: { state: value, version: "1" } },
 });
 const statusView = Atom.make(ready("on"));
@@ -74,5 +75,37 @@ it("refreshes mounted queries on a switch change but not an unrelated settings u
     registry.set(statusView, ready("on"));
     expect(changes).toHaveBeenCalledTimes(2);
     unsubscribe();
+  }
+});
+
+it("refreshes when another copy or ledger answers, but not for install progress", () => {
+  const registry = AtomRegistry.make();
+  const status = (bitwing: Record<string, unknown>) =>
+    ({
+      kind: "ready",
+      installs: false,
+      status: { bitwing: { state: "on", version: "1", ...bitwing } },
+    }) as never;
+  registry.set(statusView, status({}));
+  for (const signal of state.signals) {
+    const changes = vi.fn();
+    const unsubscribe = registry.subscribe(signal({ environmentId: laptop }), changes);
+    registry.set(statusView, status({ install: { state: "installing" } }));
+    expect(changes).not.toHaveBeenCalled();
+    // The user's copy left PATH and Weavewing's own build, at the same version, answers now.
+    registry.set(
+      statusView,
+      status({ managed: "in-use", ledger: { state: "approved", key: "a" } }),
+    );
+    expect(changes).toHaveBeenCalledTimes(1);
+    registry.set(
+      statusView,
+      status({ managed: "in-use", ledger: { state: "approved", key: "b" } }),
+    );
+    expect(changes).toHaveBeenCalledTimes(2);
+    registry.set(statusView, status({ managed: "in-use", ledger: { state: "blocked" } }));
+    expect(changes).toHaveBeenCalledTimes(3);
+    unsubscribe();
+    registry.set(statusView, status({}));
   }
 });

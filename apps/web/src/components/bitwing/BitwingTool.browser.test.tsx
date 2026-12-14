@@ -131,7 +131,7 @@ vi.mock(import("../../state/bitwing"), async () => {
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const on = Atom.make({ kind: "ready", status: { bitwing: { state: "on" } } });
+  const on = Atom.make({ kind: "ready", installs: false, status: { bitwing: { state: "on" } } });
   return {
     ...actual,
     serverEnvironment: { ...actual.serverEnvironment, wingTools: (() => on) as never },

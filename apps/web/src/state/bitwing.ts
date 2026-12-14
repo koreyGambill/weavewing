@@ -12,8 +12,11 @@ const bitwingSource = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const view = get(serverEnvironment.wingTools(environmentId));
     if (view.kind !== "ready") return view.kind;
-    const { state, version } = view.status.bitwing;
-    return `${state}:${version ?? ""}`;
+    // Which copy answers and which ledger it may open decide what a read returns; install
+    // progress does not.
+    const { state, version, managed, ledger } = view.status.bitwing;
+    const copy = managed === "in-use" ? "managed" : "path";
+    return [state, version ?? "", copy, ledger?.state ?? "", ledger?.key ?? ""].join(":");
   }).pipe(Atom.withLabel("bitwing:source")),
 );
 
