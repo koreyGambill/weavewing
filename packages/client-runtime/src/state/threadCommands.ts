@@ -55,6 +55,7 @@ import {
   settleThread,
   snoozeThread,
   startThreadTurn,
+  prepareThreadTurnCommand,
   stopThreadSession,
   unarchiveThread,
   unlinkThreadPullRequest,
@@ -86,6 +87,17 @@ export function createThreadEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
+  };
+  // A preview and its approved send name the thread in the command they carry.
+  const switchConcurrency = {
+    mode: "serial" as const,
+    key: ({
+      environmentId,
+      input,
+    }: {
+      environmentId: string;
+      input: { command: { threadId: string } };
+    }) => JSON.stringify([environmentId, input.command.threadId]),
   };
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
@@ -432,6 +444,30 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
+    }),
+    prepareTurnCommand: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:prepare-turn-command",
+      execute: prepareThreadTurnCommand,
+      scheduler,
+      concurrency,
+    }),
+    previewProviderSwitch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:preview-provider-switch",
+      tag: ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch,
+      scheduler,
+      concurrency: switchConcurrency,
+    }),
+    sendApprovedProviderSwitch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:send-approved-provider-switch",
+      tag: ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch,
+      scheduler,
+      concurrency: switchConcurrency,
+    }),
+    cancelProviderSwitch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:cancel-provider-switch",
+      tag: ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch,
+      scheduler,
+      concurrency,
     }),
     prepareSummaryHandoff: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:prepare-summary-handoff",

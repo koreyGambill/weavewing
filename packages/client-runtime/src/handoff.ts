@@ -2,6 +2,10 @@ import type {
   ModelSelection,
   OrchestrationV2ContextCarry,
   OrchestrationV2ModelSwitch,
+  OrchestrationV2ProviderSwitchError,
+  OrchestrationV2ProviderSwitchPreview,
+  OrchestrationV2ProviderSwitchProvisional,
+  OrchestrationV2ProviderSwitchSizing,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
@@ -383,4 +387,102 @@ export function describeHandoffCarry(
 
 function countOf(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+type ProviderSwitchPreview = OrchestrationV2ProviderSwitchPreview;
+
+/**
+ * What a previewed switch carries and leaves out, in parts clients join with " · ".
+ * @example describeProviderSwitchCoverage(preview).join(" · ");
+ * // "Whole conversation · 44 of 215 messages · 135 of 2767 tool results"
+ */
+export function describeProviderSwitchCoverage(
+  preview: Pick<ProviderSwitchPreview, "carry" | "coverage">,
+): ReadonlyArray<string> {
+  const { coverage, carry } = preview;
+  const messages = coverage.carriedMessages + coverage.omittedMessages;
+  const tools = coverage.carriedToolItems + coverage.omittedToolItems;
+  const label =
+    carry.mode === "recent"
+      ? carry.recentTokens === undefined
+        ? "Recent conversation"
+        : `Last ${formatContextWindowTokens(carry.recentTokens)} tokens`
+      : contextCarryLabel({ mode: carry.mode });
+  return [
+    ...(carry.fellBack === true ? [`${label} didn't fit`, "messages first"] : [label]),
+    `${coverage.carriedMessages} of ${countOf(messages, "message")}`,
+    ...(tools === 0 ? [] : [`${coverage.carriedToolItems} of ${countOf(tools, "tool result")}`]),
+    ...(coverage.unavailableItems === 0
+      ? []
+      : [`${countOf(coverage.unavailableItems, "item")} unreadable`]),
+  ];
+}
+
+/** Whether a previewed switch leaves anything out, so the user must choose before it sends. */
+export function providerSwitchOmitsHistory(preview: Pick<ProviderSwitchPreview, "coverage">) {
+  const { coverage } = preview;
+  return coverage.omittedMessages + coverage.omittedToolItems + coverage.unavailableItems > 0;
+}
+
+const WINDOW_SOURCE_LABELS = {
+  model: "the model's window",
+  reported: "the provider's reported window",
+  compaction_limit: "the compaction limit",
+  default: "a fallback size",
+} as const;
+
+/**
+ * The destination's window, where its size came from, and how it divides. `provisional` is true
+ * when the real window is only known once the destination starts, so the numbers are estimates.
+ */
+export function describeProviderSwitchWindow(input: {
+  readonly sizing: OrchestrationV2ProviderSwitchSizing;
+  readonly provisional?: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional> | undefined;
+}) {
+  const { sizing } = input;
+  const provisional = input.provisional?.includes("model_window") === true;
+  const source =
+    provisional && sizing.windowSource === "model"
+      ? "local model information"
+      : WINDOW_SOURCE_LABELS[sizing.windowSource];
+  return {
+    provisional,
+    window: `${formatContextWindowTokens(sizing.windowTokens)} window, from ${source}`,
+    parts: [
+      `${formatContextWindowTokens(sizing.reserveTokens)} kept for work`,
+      `${formatContextWindowTokens(sizing.turnTokens + sizing.nativeTokens)} in use`,
+      `${formatContextWindowTokens(sizing.budgetTokens)} for history`,
+    ],
+  };
+}
+
+/** Why a switch cannot be approved as previewed, and what the user can do instead. */
+export function providerSwitchNotApprovableMessage(
+  outcome: "insufficient" | "summary" | "uncertain_delivery",
+): string {
+  switch (outcome) {
+    case "insufficient":
+      return "The new model has no room for this conversation's history. Choose less history or stay.";
+    case "summary":
+      return "A summary can't be reviewed before it's sent yet. Choose whole or recent history, or stay.";
+    case "uncertain_delivery":
+      return "The last handoff to this model wasn't confirmed, so its conversation would be replaced. Stay, or send again once it settles.";
+  }
+}
+
+/** What a refused approved send means for the user's draft, which is always kept. */
+export function providerSwitchRefusalMessage(
+  error: Pick<OrchestrationV2ProviderSwitchError, "reason" | "staleReason" | "message">,
+): string {
+  if (error.reason !== "stale") return error.message;
+  switch (error.staleReason) {
+    case "draft":
+      return "The message changed after the preview. Send again to preview it.";
+    case "uncertain_delivery":
+      return "The last handoff to this model wasn't confirmed. Send again once it settles.";
+    case "reservation":
+      return "Another send or preview replaced this one. Send again to preview it.";
+    default:
+      return "The conversation changed after the preview. Send again to preview it.";
+  }
 }

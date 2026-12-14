@@ -15,6 +15,11 @@ import {
   CONTEXT_CARRY_CHOICES,
   contextCarryLabel,
   describeHandoffCarry,
+  describeProviderSwitchCoverage,
+  describeProviderSwitchWindow,
+  providerSwitchNotApprovableMessage,
+  providerSwitchOmitsHistory,
+  providerSwitchRefusalMessage,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingContextCarry,
@@ -841,5 +846,69 @@ describe("context carry choice shared by web and mobile", () => {
     expect(contextCarryLabel({ mode: "messages" })).toBe("Messages first");
     expect(contextCarryLabel({ mode: "summary" })).toBe("Summary");
     expect(contextCarryLabel({ mode: "recent", tokens: 128_000 })).toBe("Last 128k tokens");
+  });
+});
+
+describe("provider switch previews", () => {
+  const preview = {
+    carry: { mode: "whole" as const, coveredItems: 2_982, omittedItems: 2_803 },
+    coverage: {
+      carriedMessages: 44,
+      carriedToolItems: 135,
+      omittedMessages: 171,
+      omittedToolItems: 2_632,
+      unavailableItems: 0,
+    },
+  };
+
+  it("names what a switch carries and leaves out of each kind", () => {
+    expect(describeProviderSwitchCoverage(preview)).toEqual([
+      "Whole conversation",
+      "44 of 215 messages",
+      "135 of 2767 tool results",
+    ]);
+    expect(providerSwitchOmitsHistory(preview)).toBe(true);
+    expect(
+      providerSwitchOmitsHistory({
+        coverage: { ...preview.coverage, omittedMessages: 0, omittedToolItems: 0 },
+      }),
+    ).toBe(false);
+    expect(
+      describeProviderSwitchCoverage({
+        carry: { ...preview.carry, mode: "messages", fellBack: true },
+        coverage: { ...preview.coverage, carriedToolItems: 0, omittedToolItems: 0 },
+      }),
+    ).toEqual(["Messages first didn't fit", "messages first", "44 of 215 messages"]);
+  });
+
+  it("marks a window sized from local model information or a fallback as an estimate", () => {
+    const sizing = {
+      windowTokens: 128_000,
+      windowSource: "default" as const,
+      reserveTokens: 32_000,
+      nativeTokens: 0,
+      turnTokens: 40,
+      budgetTokens: 95_960,
+    };
+    expect(describeProviderSwitchWindow({ sizing, provisional: ["model_window"] })).toMatchObject({
+      provisional: true,
+      window: "128k window, from a fallback size",
+    });
+    expect(
+      describeProviderSwitchWindow({
+        sizing: { ...sizing, windowTokens: 828_400, windowSource: "model" },
+        provisional: ["model_window"],
+      }).window,
+    ).toContain("local model information");
+    expect(
+      describeProviderSwitchWindow({ sizing: { ...sizing, windowSource: "model" } }),
+    ).toMatchObject({ provisional: false, window: "128k window, from the model's window" });
+  });
+
+  it("keeps the draft's next step in every refusal", () => {
+    expect(
+      providerSwitchRefusalMessage({ reason: "stale", staleReason: "draft", message: "" }),
+    ).toContain("message changed");
+    expect(providerSwitchNotApprovableMessage("summary")).toContain("Choose whole or recent");
   });
 });

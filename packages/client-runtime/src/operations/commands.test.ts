@@ -53,6 +53,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  prepareThreadTurnCommand,
   setThreadCompactionOverride,
 } from "./commands.ts";
 
@@ -305,6 +306,52 @@ describe("V2 environment commands", () => {
         { commandId: "offline-command", messageId: "offline-message" },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "prepares the same command a send dispatches, so a switch preview binds that send",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseContextCarry: true,
+          advertiseContextCarryMoves: true,
+        });
+        const input = {
+          commandId: CommandId.make("switch-command"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("switch-message"),
+            origin: { kind: "user" as const },
+            role: "user" as const,
+            text: "Continue on the other provider",
+            attachments: [],
+          },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          contextCarry: { mode: "recent" as const, tokens: 64_000 },
+        };
+        const provide = Effect.provideService(
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          supervisor,
+        );
+        const send = input;
+        const prepared = yield* prepareThreadTurnCommand(send).pipe(provide);
+        expect(commands).toEqual([]);
+        yield* startThreadTurn(send).pipe(provide);
+        expect(commands).toEqual([prepared]);
+        expect(prepared).toMatchObject({
+          contextCarry: { mode: "recent", tokens: 64_000 },
+          dispatchMode: { type: "start_immediately" },
+        });
+        const bootstrapped = yield* prepareThreadTurnCommand({
+          ...send,
+          bootstrap: { runSetupScript: true },
+        }).pipe(provide, Effect.flip);
+        expect(bootstrapped.message).toContain("existing thread");
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(

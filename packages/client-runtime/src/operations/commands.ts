@@ -1,6 +1,7 @@
 import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import {
   type ThreadLinkedPullRequest,
+  type OrchestrationV2MessageDispatchCommand,
   type TurnOrigin,
   type XwingEnvironmentId,
   CommandId,
@@ -797,7 +798,8 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
   },
 );
 
-export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
+/** Checks a send against the server and stores its uploads, as a dispatch or preview sends it. */
+const prepareTurnSend = Effect.fn("EnvironmentCommands.prepareTurnSend")(function* (
   input: StartThreadTurnInput,
 ) {
   if (input.refreshSideChatContext && input.bootstrap?.createThread !== undefined) {
@@ -854,6 +856,30 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? { kind: "system", event: "idle compaction" }
         : input.message.origin
   ) satisfies TurnOrigin;
+  return { config, commandId, attachments, context, origin, carryFields };
+});
+
+/**
+ * The message.dispatch a send on an existing thread would make, built exactly as
+ * `startThreadTurn` builds it, so a provider-switch preview and its approved send name the same
+ * text, uploads, carry and target.
+ */
+export const prepareThreadTurnCommand = Effect.fn("EnvironmentCommands.prepareThreadTurnCommand")(
+  function* (input: StartThreadTurnInput) {
+    if (input.bootstrap !== undefined) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        detail: "Only a send on an existing thread can switch providers.",
+      });
+    }
+    return messageDispatchCommand(input, yield* prepareTurnSend(input));
+  },
+);
+
+export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
+  input: StartThreadTurnInput,
+) {
+  const { commandId, attachments, context, origin, carryFields } = yield* prepareTurnSend(input);
   const bootstrap = input.bootstrap?.createThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
@@ -911,50 +937,27 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     });
   }
 
-  const requestedMode = input.dispatchMode ?? "auto";
-  const resendAfterSocketLoss = input.resendAfterSocketLoss ?? true;
-  if (requestedMode === "start") {
-    return yield* dispatchMessage(
-      {
-        type: "message.dispatch",
-        origin,
-        commandId,
-        createdBy: "user",
-        creationSource: input.creationSource ?? "web",
-        threadId: input.threadId,
-        messageId: input.message.messageId,
-        ...(input.manualContinuationOfRunId === undefined
-          ? {}
-          : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
-        text: input.message.text,
-        ...(context ? { context } : {}),
-        ...(input.message.idleCompaction === undefined
-          ? {}
-          : { idleCompaction: input.message.idleCompaction }),
-        attachments,
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-        ...(input.sourceProposedPlan === undefined
-          ? {}
-          : { sourcePlanRef: input.sourceProposedPlan }),
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...carryFields,
-        ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
-        ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
-        ...(input.expectedRuntimeMode === undefined
-          ? {}
-          : { expectedRuntimeMode: input.expectedRuntimeMode }),
-        dispatchMode: { type: "start_immediately" },
-      },
-      resendAfterSocketLoss,
-    );
-  }
-
-  const dispatchMode =
-    requestedMode === "queue"
-      ? ({ type: "queue_after_active" } as const)
-      : ({ type: "start_immediately" } as const);
   return yield* dispatchMessage(
-    {
+    messageDispatchCommand(input, { commandId, attachments, context, origin, carryFields }),
+    input.resendAfterSocketLoss ?? true,
+  );
+});
+
+/** The message.dispatch a send on an existing thread makes, for its dispatch or its preview. */
+function messageDispatchCommand(
+  input: StartThreadTurnInput,
+  prepared: {
+    readonly commandId: CommandId;
+    readonly attachments: ReadonlyArray<ChatAttachment>;
+    readonly context: import("@weave/contracts").OrchestrationMessageContext | undefined;
+    readonly origin: TurnOrigin;
+    readonly carryFields: ReturnType<typeof sentContextCarry>;
+  },
+): OrchestrationV2MessageDispatchCommand {
+  const { commandId, attachments, context, origin, carryFields } = prepared;
+  const requestedMode = input.dispatchMode ?? "auto";
+  if (requestedMode === "start") {
+    return {
       type: "message.dispatch",
       origin,
       commandId,
@@ -962,13 +965,15 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
       messageId: input.message.messageId,
+      ...(input.manualContinuationOfRunId === undefined
+        ? {}
+        : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
       text: input.message.text,
       ...(context ? { context } : {}),
       ...(input.message.idleCompaction === undefined
         ? {}
         : { idleCompaction: input.message.idleCompaction }),
       attachments,
-      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.sourceProposedPlan === undefined
         ? {}
@@ -976,16 +981,46 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(input.freshContext ? { freshContext: true } : {}),
       ...carryFields,
       ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
-      ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
       ...(input.expectedRuntimeMode === undefined
         ? {}
         : { expectedRuntimeMode: input.expectedRuntimeMode }),
-      dispatchMode,
-    },
-    resendAfterSocketLoss,
-  );
-});
+      dispatchMode: { type: "start_immediately" },
+    };
+  }
+
+  const dispatchMode =
+    requestedMode === "queue"
+      ? ({ type: "queue_after_active" } as const)
+      : ({ type: "start_immediately" } as const);
+  return {
+    type: "message.dispatch",
+    origin,
+    commandId,
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    messageId: input.message.messageId,
+    text: input.message.text,
+    ...(context ? { context } : {}),
+    ...(input.message.idleCompaction === undefined
+      ? {}
+      : { idleCompaction: input.message.idleCompaction }),
+    attachments,
+    ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+    ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+    ...(input.sourceProposedPlan === undefined ? {} : { sourcePlanRef: input.sourceProposedPlan }),
+    ...(input.freshContext ? { freshContext: true } : {}),
+    ...carryFields,
+    ...(input.refreshSideChatContext ? { refreshSideChatContext: true } : {}),
+    ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+    ...(input.runtimeModeChange === undefined ? {} : { runtimeMode: input.runtimeModeChange }),
+    ...(input.expectedRuntimeMode === undefined
+      ? {}
+      : { expectedRuntimeMode: input.expectedRuntimeMode }),
+    dispatchMode,
+  };
+}
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
   input: InterruptThreadTurnInput,
