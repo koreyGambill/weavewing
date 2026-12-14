@@ -762,6 +762,8 @@ it("leaves waiting threads to the Waiting tool instead of a Feed rail button", a
           counts: [{ kind: "question", count: 1 }],
           items: [],
           discussing: 0,
+          decisions: 0,
+          proposals: 0,
           updatedAtMs: 0,
         },
       ],

@@ -48,6 +48,10 @@ export function decisionCountLabel(count: number): string {
   return `${count} ${count === 1 ? "decision" : "decisions"} to confirm`;
 }
 
+export function proposalCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "record proposal" : "record proposals"} to review`;
+}
+
 export function trackedAnswerCountLabel(count: number, status: "to read" | "owed"): string {
   return `${count} ${count === 1 ? "answer" : "answers"} ${status}`;
 }
