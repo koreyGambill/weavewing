@@ -8,7 +8,7 @@ import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
-  switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
+  switchRef: (async () => undefined) as (input: unknown, command?: unknown) => Promise<unknown>,
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -19,12 +19,14 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => (input: unknown) => state.switchRef(input)) as never,
+  useAtomCommand: ((command: unknown) => (input: unknown) =>
+    state.switchRef(input, command)) as never,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useOrchestrationCommand: (() => (input: unknown) => state.switchRef(input)) as never,
+  useOrchestrationCommand: ((command: unknown) => (input: unknown) =>
+    state.switchRef(input, command)) as never,
 }));
 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
@@ -40,7 +42,9 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { environmentThreadDetails } from "../../state/threads";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { providerSwitchConsentAtom } from "./providerSwitchConsent";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -195,6 +199,7 @@ function RestoreBranchHarness(props: {
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
   readonly projection?: Parameters<typeof useThreadLifecycle>[0]["projection"];
+  readonly switching?: boolean;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -219,7 +224,26 @@ function RestoreBranchHarness(props: {
     activePendingUserInput: null as never,
     gitStatusQuery: { refresh: props.refreshGitStatus },
     nowMinute: "",
-    composerRef: { current: { focusAtEnd: props.focusComposer } } as never,
+    composerRef: {
+      current: {
+        focusAtEnd: props.focusComposer,
+        getSendContext: () => ({
+          providerAvailable: true,
+          selectedModelSelection: { instanceId: "codex", model: "gpt-5.5" },
+        }),
+      },
+    } as never,
+    providerSwitch: {
+      serverPreviews: props.switching !== undefined,
+      switchPending: props.switching === true,
+      handoffShown: props.switching === true,
+      threadBusy: false,
+      modelSelection: undefined,
+      runtimeMode: "full-access",
+      pendingRuntimeMode: null,
+      contextCarry: undefined,
+      refreshArmed: false,
+    },
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
     sendInFlightRef: { current: false },
     setOptimisticUserMessages: () => undefined,
@@ -237,6 +261,12 @@ function RestoreBranchHarness(props: {
       {lifecycle.workNow?.actions}
       <button
         type="button"
+        onClick={() => void lifecycle.sendStandaloneCommand("/compact", "Failed to compact.")}
+      >
+        Compact
+      </button>
+      <button
+        type="button"
         disabled={lifecycle.isRestoringThreadBranch}
         onClick={lifecycle.handleSwitchCheckoutToThreadStable}
       >
@@ -252,7 +282,10 @@ it.each(["a", "b", "navigation"] as const)(
     const first = scenario === "b" ? "b" : "a";
     setup();
     const completions: Array<(result: unknown) => void> = [];
-    const switchRef = vi.fn(() => new Promise<unknown>((resolve) => completions.push(resolve)));
+    const switchRef = vi.fn(
+      (_input: unknown, _command?: unknown) =>
+        new Promise<unknown>((resolve) => completions.push(resolve)),
+    );
     state.switchRef = switchRef;
     const threadA = threadInput("thread:a", "feature-a");
     const threadB = threadInput("thread:b", "feature-b");
@@ -282,7 +315,7 @@ it.each(["a", "b", "navigation"] as const)(
     await screen.rerender(harness(threadB));
     await expect.element(page.getByRole("button", { name: "Restore branch" })).toBeEnabled();
     await page.getByRole("button", { name: "Restore branch" }).click();
-    expect(switchRef).toHaveBeenLastCalledWith(
+    expect(switchRef.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({ input: { cwd: "/repo", refName: "feature-b" } }),
     );
 
@@ -361,5 +394,70 @@ it.each(["Success", "Failure"] as const)(
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     expect(state.switchRef).toHaveBeenCalledTimes(2);
     completions[1]!({ _tag: "Success", value: undefined });
+  },
+);
+
+it.each([
+  { switching: true, expected: ["prepare", "preview"] },
+  { switching: false, expected: ["start"] },
+])(
+  "sends a standalone command through a switch preview only when it switches ($switching)",
+  async ({ switching, expected }) => {
+    setup();
+    const thread = threadInput("thread:command", "main");
+    appAtomRegistry.set(providerSwitchConsentAtom(thread.routeThreadKey), null);
+    const calls: string[] = [];
+    state.switchRef = async (input, command) => {
+      const value = input as { readonly input: Record<string, unknown> };
+      if (command === threadEnvironment.prepareTurnCommand) {
+        calls.push("prepare");
+        return { _tag: "Success", value: { type: "message.dispatch", ...value.input } };
+      }
+      if (command === threadEnvironment.previewProviderSwitch) {
+        calls.push("preview");
+        return {
+          _tag: "Success",
+          value: {
+            type: "awaiting_consent",
+            preview: {
+              planId: "plan-command",
+              route: "inline",
+              carry: { mode: "whole", coveredItems: 2 },
+              historyBudgetTokens: 1_000,
+              inlineLimitApplied: false,
+              coverage: {
+                carriedMessages: 2,
+                carriedToolItems: 0,
+                omittedMessages: 0,
+                omittedToolItems: 0,
+                unavailableItems: 0,
+              },
+            },
+          },
+        };
+      }
+      if (command === threadEnvironment.startTurn) {
+        calls.push("start");
+        return { _tag: "Success", value: { sequence: 1 } };
+      }
+      return { _tag: "Success", value: undefined };
+    };
+    await using _screen = await render(
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        switching={switching}
+      />,
+    );
+    await page.getByRole("button", { name: "Compact" }).click();
+    await vi.waitFor(() => expect(calls).toEqual(expected));
+    if (switching) {
+      expect(appAtomRegistry.get(providerSwitchConsentAtom(thread.routeThreadKey))).toMatchObject({
+        phase: "awaiting",
+        kind: "command",
+      });
+    }
   },
 );

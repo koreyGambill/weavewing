@@ -87,6 +87,13 @@ import { environmentThreadDetails } from "../../state/threads";
 import { resolveThreadOpenRoute, revealWorkspaceThread } from "../../lib/sideChatPane";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
+import { holdSwitchForReview } from "./holdSwitchForReview";
+import {
+  type ProviderSwitchCurrent,
+  switchSendPlan,
+  threadRunsKeepBusy,
+} from "./providerSwitchConsent";
+import { modelSelectionsEqual } from "@weave/shared/model";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("web-thread-run-stop:empty"),
@@ -99,6 +106,8 @@ interface ThreadLifecycleInput {
   readonly environmentId: EnvironmentId;
   /** The carry chosen on the pending handoff row, for commands that switch providers. */
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
+  /** The composer's provider-switch state, which a held command is checked against. */
+  readonly providerSwitch: ProviderSwitchCurrent;
   readonly routeThreadKey: string;
   readonly workspaceThreadRef: ScopedThreadRef;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -204,6 +213,12 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     reportFailure: false,
   });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const prepareTurnCommand = useAtomCommand(threadEnvironment.prepareTurnCommand, {
+    reportFailure: false,
+  });
+  const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
     reportFailure: false,
   });
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
@@ -560,8 +575,85 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
-    beginLocalDispatch();
     setThreadError(threadId, null);
+    const switchState = input.providerSwitch;
+    const switchPlan = switchSendPlan({
+      serverPreviewsSwitches: switchState.serverPreviews,
+      isServerThread: true,
+      startsWorktree: false,
+      multipleModels: false,
+      queuesBehindActiveRun: isWorking,
+      threadBusy: switchState.threadBusy,
+      freshSession: false,
+      dispatchMode: "auto",
+      switchPending: switchState.switchPending,
+    });
+    if (switchPlan !== "ordinary") {
+      const settingsResult = await persistThreadSettingsForNextTurn({
+        threadId,
+        createdAt,
+        ...(localCheckoutBranchMismatch
+          ? { branch: localCheckoutBranchMismatch.currentBranch }
+          : {}),
+        interactionMode: DEFAULT_INTERACTION_MODE,
+      });
+      const threadRef = scopeThreadRef(environmentId, threadId);
+      await awaitPendingRuntimeModeApply(threadRef);
+      const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
+      const shownNow = composerRef.current?.getSendContext().selectedModelSelection;
+      const held =
+        settingsResult._tag === "Failure"
+          ? settingsResult
+          : shownNow === undefined ||
+              !modelSelectionsEqual(context.selectedModelSelection, shownNow)
+            ? null
+            : await holdSwitchForReview({
+                plan: switchPlan,
+                environmentId,
+                routeThreadKey,
+                kind: "command",
+                turn: {
+                  threadId,
+                  message: {
+                    messageId,
+                    origin: { kind: "system" as const, event: "command" },
+                    role: "user",
+                    text,
+                    attachments: [],
+                  },
+                  modelSelection: context.selectedModelSelection,
+                  ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
+                  runtimeMode,
+                  ...runtimeModeChange,
+                  interactionMode: DEFAULT_INTERACTION_MODE,
+                  createdAt,
+                },
+                draftTarget: composerDraftTarget,
+                baseline: switchState,
+                sent:
+                  runtimeModeChange === undefined
+                    ? {}
+                    : { runtimeModeChange: runtimeModeChange.runtimeModeChange },
+                holdNoSwitch: () =>
+                  threadRunsKeepBusy(
+                    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                      ?.projection?.runs ?? [],
+                  ),
+                prepareTurnCommand,
+                previewProviderSwitch,
+              });
+      if (held !== "send") {
+        sendInFlightRef.current = false;
+        if (held === null) {
+          setThreadError(threadId, "The model changed before the command was sent. Send it again.");
+        } else if (held !== "held" && held._tag === "Failure" && !isAtomCommandInterrupted(held)) {
+          const error = squashAtomCommandFailure(held);
+          setThreadError(threadId, error instanceof Error ? error.message : failureMessage);
+        }
+        return;
+      }
+    }
+    beginLocalDispatch();
     setOptimisticUserMessages((messages) => [
       ...messages,
       {

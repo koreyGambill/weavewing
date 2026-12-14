@@ -12,6 +12,9 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@weave/client-runtime/state/runtime";
+import { modelSelectionsEqual } from "@weave/shared/model";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -26,6 +29,9 @@ import {
   releaseRuntimeModeChange,
 } from "./ComposerRuntimeModeChange";
 import { draftSendState } from "./chatViewSend";
+import { holdSwitchForReview } from "./holdSwitchForReview";
+import { type ProviderSwitchCurrent, switchSendPlan } from "./providerSwitchConsent";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 
@@ -56,6 +62,8 @@ interface ComposerResumeInput {
   readonly clearUsageLimitsFor: ReturnType<typeof useUsageLimitsPanel>["clearFor"];
   readonly scrollToEnd: ReturnType<typeof useTimelineFollow>["scrollToEnd"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+  /** The composer's provider-switch state, which a held resume is checked against. */
+  readonly providerSwitch: ProviderSwitchCurrent;
 }
 
 /**
@@ -84,7 +92,14 @@ export function useComposerResume(input: ComposerResumeInput) {
     clearUsageLimitsFor,
     scrollToEnd,
     setThreadError,
+    providerSwitch,
   } = input;
+  const prepareTurnCommand = useAtomCommand(threadEnvironment.prepareTurnCommand, {
+    reportFailure: false,
+  });
+  const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
+    reportFailure: false,
+  });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -136,26 +151,68 @@ export function useComposerResume(input: ComposerResumeInput) {
       const threadRef = scopeThreadRef(environmentId, threadId);
       await awaitPendingRuntimeModeApply(threadRef);
       const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
-      const turnResult = await startThreadTurn({
-        environmentId,
-        input: {
-          threadId,
-          manualContinuationOfRunId: resumableRunId,
-          ...(modelSelection ? { modelSelection } : {}),
-          ...(contextCarry === undefined ? {} : { contextCarry }),
-          message: {
-            messageId: newMessageId(),
-            origin: { kind: "system" as const, event: "manual continuation" },
-            role: "user",
-            text: "",
-            attachments: [],
-          },
-          runtimeMode,
-          ...runtimeModeChange,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          dispatchMode: "start",
+      const turn = {
+        threadId,
+        manualContinuationOfRunId: resumableRunId,
+        ...(modelSelection ? { modelSelection } : {}),
+        ...(contextCarry === undefined ? {} : { contextCarry }),
+        message: {
+          messageId: newMessageId(),
+          origin: { kind: "system" as const, event: "manual continuation" },
+          role: "user" as const,
+          text: "",
+          attachments: [],
         },
+        runtimeMode,
+        ...runtimeModeChange,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        dispatchMode: "start" as const,
+      };
+      const switchPlan = switchSendPlan({
+        serverPreviewsSwitches: providerSwitch.serverPreviews,
+        isServerThread: true,
+        startsWorktree: false,
+        multipleModels: false,
+        queuesBehindActiveRun: false,
+        threadBusy: false,
+        freshSession: false,
+        dispatchMode: "start",
+        switchPending: providerSwitch.switchPending,
       });
+      if (switchPlan !== "ordinary") {
+        // Still on this thread, a model picked while the resume prepared is a different switch.
+        const shownNow = composerRef.current?.getSendContext().selectedModelSelection;
+        if (
+          currentRouteThreadKeyRef.current === routeThreadKey &&
+          modelSelection !== undefined &&
+          (shownNow === undefined || !modelSelectionsEqual(modelSelection, shownNow))
+        ) {
+          return switchRefused("The model changed while resuming. Resume again to review it.");
+        }
+        const held = await holdSwitchForReview({
+          plan: switchPlan,
+          environmentId,
+          routeThreadKey,
+          kind: "resume",
+          turn,
+          draftTarget: composerDraftTarget,
+          baseline: providerSwitch,
+          sent: {
+            ...(runtimeModeChange === undefined
+              ? {}
+              : { runtimeModeChange: runtimeModeChange.runtimeModeChange }),
+            ...(hasHeldQueuedRuns ? { resumeQueue: true } : {}),
+          },
+          // A server that cannot yet plan a manual continuation answers no_switch for one that
+          // does switch, so while a switch is shown that answer is held, never sent.
+          holdNoSwitch: () => providerSwitch.handoffShown,
+          prepareTurnCommand,
+          previewProviderSwitch,
+        });
+        if (held === "held") return HELD;
+        if (held !== "send") return held;
+      }
+      const turnResult = await startThreadTurn({ environmentId, input: turn });
       if (turnResult._tag === "Success" && contextCarry !== undefined) {
         setComposerContextCarry(composerDraftTarget, null);
       }
@@ -171,7 +228,9 @@ export function useComposerResume(input: ComposerResumeInput) {
       return resumeThreadQueue({ environmentId, input: { threadId } });
     };
     const result = await resume();
-    if (result._tag === "Failure") {
+    if (result === HELD) {
+      // The consent panel finishes the resume; nothing was sent yet.
+    } else if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -193,3 +252,7 @@ export function useComposerResume(input: ComposerResumeInput) {
 
   return { onResume, isResuming };
 }
+
+const HELD = Symbol("held for review");
+
+const switchRefused = (message: string) => AsyncResult.failure(Cause.fail(new Error(message)));

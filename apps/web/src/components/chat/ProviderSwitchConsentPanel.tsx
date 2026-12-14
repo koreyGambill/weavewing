@@ -21,8 +21,10 @@ import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
+import { draftSendState } from "./chatViewSend";
 import { ProviderSwitchSources } from "./ProviderSwitchSources";
 import {
   type AwaitingProviderSwitch,
@@ -89,7 +91,9 @@ export function ProviderSwitchConsentPanel(props: {
   /** Returns the composer to the model the thread is on, so the next send does not switch. */
   readonly onStay?: (() => void) | undefined;
   /** Runs once an approved send is accepted, as an ordinary send clears its error. */
-  readonly onSent?: (() => void) | undefined;
+  readonly onSent?:
+    | ((sent: AwaitingProviderSwitch, outcome: { readonly draftCleared: boolean }) => void)
+    | undefined;
 }) {
   const consentAtom = providerSwitchConsentAtom(props.routeThreadKey);
   const consent = useAtomValue(consentAtom);
@@ -102,6 +106,9 @@ export function ProviderSwitchConsentPanel(props: {
   const canCancel = useAtomValue(
     threadEnvironment.cancelProviderSwitch.permissionAtom(props.environmentId),
   );
+  const resumeQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
+    reportFailure: false,
+  });
   const sendApproved = useAtomCommand(threadEnvironment.sendApprovedProviderSwitch, {
     reportFailure: false,
   });
@@ -109,16 +116,23 @@ export function ProviderSwitchConsentPanel(props: {
 
   const release = (held: AwaitingProviderSwitch) =>
     releaseHeldSwitch({ held, canCancel, cancel, environmentId: props.environmentId, consentAtom });
+  // A notice about a switch is moot once no switch is pending; a preview, once it no longer
+  // describes what the composer would send.
   const stale =
-    consent?.phase === "awaiting" &&
-    !consent.sending &&
-    consentNoLongerMatches(consent, props.current, draft);
+    consent?.phase === "blocked"
+      ? !props.current.switchPending
+      : consent?.phase === "awaiting" &&
+        !consent.sending &&
+        consentNoLongerMatches(consent, props.current, draft);
   const { environmentId } = props;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- releases the server's reservation for a preview the composer no longer matches
   useEffect(() => {
+    if (!stale) return;
     const held = appAtomRegistry.get(consentAtom);
-    if (stale && held?.phase === "awaiting") {
+    if (held?.phase === "awaiting") {
       releaseHeldSwitch({ held, canCancel, cancel, environmentId, consentAtom });
+    } else if (held?.phase === "blocked") {
+      appAtomRegistry.set(consentAtom, null);
     }
   }, [stale, consentAtom, canCancel, cancel, environmentId]);
 
@@ -161,64 +175,91 @@ export function ProviderSwitchConsentPanel(props: {
 
   const approve = async () => {
     const store = useComposerDraftStore.getState();
-    if (consentNoLongerMatches(consent, props.current, store.getComposerDraft(consent.draftTarget)))
-      return release(consent);
-    appAtomRegistry.set(consentAtom, { ...consent, sending: true });
+    const sendLock = draftSendState(props.routeThreadKey).sendInFlight;
+    const live = appAtomRegistry.get(consentAtom);
+    // One send per thread at a time: the composer, Resume and this approval share the lock.
+    if (sendLock.current || live?.phase !== "awaiting" || live.sending) return;
+    if (consentNoLongerMatches(live, props.current, store.getComposerDraft(live.draftTarget)))
+      return release(live);
+    sendLock.current = true;
+    appAtomRegistry.set(consentAtom, { ...live, sending: true });
+    await sendHeld(live, store).finally(() => {
+      sendLock.current = false;
+    });
+  };
+
+  const sendHeld = async (
+    held: AwaitingProviderSwitch,
+    store: ReturnType<typeof useComposerDraftStore.getState>,
+  ) => {
     const result = await sendApproved({
       environmentId: props.environmentId,
       input: {
-        command: consent.command,
-        planId: consent.preview.planId,
+        command: held.command,
+        planId: held.preview.planId,
         revisedPlanId: randomUUID(),
       },
     });
-    if (result._tag === "Success") {
-      if (result.value.type === "revised") {
-        const { preview } = result.value;
-        appAtomRegistry.set(consentAtom, {
-          ...consent,
-          preview,
-          sizing: preview.sizing,
-          provisional: preview.provisional ?? [],
-          revised: true,
-          sending: false,
-        });
-        return;
-      }
-      appAtomRegistry.set(consentAtom, null);
-      const { sent } = consent;
-      if (sent.runtimeModeChange !== undefined) {
-        releaseRuntimeModeChange(
-          consent.draftTarget,
-          sent.runtimeModeChange,
-          result.value.sequence,
-        );
-      }
-      if (sent.answerDraft !== undefined)
-        clearSentTrackedAnswer(consent.draftTarget, sent.answerDraft);
-      if (sent.refreshArm !== undefined)
-        consumeSideChatRefresh(props.routeThreadKey, sent.refreshArm);
-      props.onSent?.();
-      // Anything typed while the switch was sending is a new message and stays.
-      const now = store.getComposerDraft(consent.draftTarget);
-      if (!switchDraftChanged(consent.draft, now)) {
-        if (now !== null) releaseDraftAttachments([...now.images, ...now.files]);
-        store.clearComposerContent(consent.draftTarget, { retainTrackedAnswer: true });
-        store.setContextCarry(consent.draftTarget, null);
-      }
+    if (result._tag === "Failure") {
+      const failure = squashAtomCommandFailure(result);
+      appAtomRegistry.set(consentAtom, {
+        phase: "blocked",
+        message: isSwitchError(failure)
+          ? providerSwitchRefusalMessage(failure)
+          : failure instanceof Error
+            ? failure.message
+            : "The switch was not sent. Your message is still in the composer.",
+        sizing: undefined,
+        provisional: [],
+      });
       return;
     }
-    const failure = squashAtomCommandFailure(result);
-    appAtomRegistry.set(consentAtom, {
-      phase: "blocked",
-      message: isSwitchError(failure)
-        ? providerSwitchRefusalMessage(failure)
-        : failure instanceof Error
-          ? failure.message
-          : "The switch was not sent. Your message is still in the composer.",
-      sizing: undefined,
-      provisional: [],
-    });
+    if (result.value.type === "revised") {
+      const { preview } = result.value;
+      appAtomRegistry.set(consentAtom, {
+        ...held,
+        preview,
+        sizing: preview.sizing,
+        provisional: preview.provisional ?? [],
+        revised: true,
+        sending: false,
+      });
+      return;
+    }
+    appAtomRegistry.set(consentAtom, null);
+    // Judge the draft before the cleanup below changes it: anything typed meanwhile stays.
+    const now = store.getComposerDraft(held.draftTarget);
+    const draftUnchanged = held.kind === "send" && !switchDraftChanged(held.draft, now);
+    const carryUnchanged =
+      JSON.stringify(now?.contextCarry) === JSON.stringify(held.draft?.contextCarry);
+    const { sent } = held;
+    if (sent.runtimeModeChange !== undefined) {
+      releaseRuntimeModeChange(held.draftTarget, sent.runtimeModeChange, result.value.sequence);
+    }
+    if (sent.answerDraft !== undefined) clearSentTrackedAnswer(held.draftTarget, sent.answerDraft);
+    if (sent.refreshArm !== undefined)
+      consumeSideChatRefresh(props.routeThreadKey, sent.refreshArm);
+    if (draftUnchanged) {
+      if (now !== null) releaseDraftAttachments([...now.images, ...now.files]);
+      store.clearComposerContent(held.draftTarget, { retainTrackedAnswer: true });
+    }
+    // The send spent the history choice it carried, unless the user picked another meanwhile.
+    if (held.kind !== "send" || carryUnchanged) store.setContextCarry(held.draftTarget, null);
+    props.onSent?.(held, { draftCleared: draftUnchanged });
+    if (sent.resumeQueue === true) {
+      const released = await resumeQueue({
+        environmentId: props.environmentId,
+        input: { threadId: held.command.threadId },
+      });
+      if (released._tag === "Failure") {
+        appAtomRegistry.set(consentAtom, {
+          phase: "blocked",
+          message: "The run resumed, but its held messages stayed queued. Resume them again.",
+          sizing: undefined,
+          provisional: [],
+        });
+      }
+    }
   };
 
   const omits = providerSwitchOmitsHistory(consent.preview);

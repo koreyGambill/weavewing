@@ -136,14 +136,20 @@ import {
 import {
   resolvePendingContextCarry,
   resolvePendingHandoff,
-  hasUndeliveredSwitchHandoff,
   shouldRevealPendingHandoff,
   type PendingHandoffRevealState,
 } from "@weave/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { ContextCarryMenu } from "./chat/ContextCarryMenu";
 import { ProviderSwitchConsentPanel } from "./chat/ProviderSwitchConsentPanel";
-import { providerSwitchConsentAtom } from "./chat/providerSwitchConsent";
+import {
+  providerSwitchConsentAtom,
+  type ProviderSwitchCurrent,
+  switchSummaryAvailable,
+  threadHasUndeliveredSwitch,
+  threadRunsKeepBusy,
+} from "./chat/providerSwitchConsent";
+import { useSideChatRefreshArmed } from "./chat/sideChatContextRefresh";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -542,6 +548,7 @@ export default function ChatView(props: ChatViewProps) {
   const relatedWorkspace = useContext(RelatedThreadWorkspaceContext);
   const workspaceThreadRef = relatedWorkspace ?? parentPanel?.hostRef ?? routeThreadRef;
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const sideChatRefreshArmed = useSideChatRefreshArmed(routeThreadKey);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -2616,8 +2623,12 @@ export default function ChatView(props: ChatViewProps) {
     },
   );
   const contextCarryAvailable = serverConfig?.environment.capabilities.contextCarry === true;
-  const contextCarrySummaryAvailable =
-    serverConfig?.environment.capabilities.contextCarrySummary === true;
+  const serverPreviewsSwitches =
+    serverConfig?.environment.capabilities.providerSwitchConsent === true;
+  // A switch the user approves can't carry a summary written after the send.
+  const contextCarrySummaryAvailable = switchSummaryAvailable(
+    serverConfig?.environment.capabilities ?? {},
+  );
   // A send with no choice carries the whole conversation; startThreadTurn names it.
   const pendingContextCarry = resolvePendingContextCarry({
     pendingHandoff,
@@ -2625,6 +2636,25 @@ export default function ChatView(props: ChatViewProps) {
     threadPendingCarry: serverProjection?.thread.pendingContextCarry,
     summaryAvailable: contextCarrySummaryAvailable,
   });
+  const providerSwitch: ProviderSwitchCurrent = {
+    serverPreviews: serverPreviewsSwitches,
+    switchPending:
+      pendingHandoff !== null ||
+      threadHasUndeliveredSwitch({
+        contextHandoffs: serverProjection?.contextHandoffs ?? [],
+        activeProviderThreadId: serverProjection?.thread.activeProviderThreadId ?? null,
+      }),
+    handoffShown: pendingHandoff !== null,
+    threadBusy:
+      phase === "running" ||
+      phase === "connecting" ||
+      threadRunsKeepBusy(serverProjection?.runs ?? []),
+    modelSelection: pendingHandoffSelection,
+    runtimeMode,
+    pendingRuntimeMode,
+    contextCarry: pendingContextCarry,
+    refreshArmed: sideChatRefreshArmed,
+  };
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,
@@ -2646,6 +2676,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useThreadLifecycle({
     environmentId,
     contextCarry: pendingContextCarry,
+    providerSwitch,
     routeThreadKey,
     workspaceThreadRef,
     currentRouteThreadKeyRef,
@@ -3147,6 +3178,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onResume, isResuming } = useComposerResume({
     environmentId,
+    providerSwitch,
     routeThreadKey,
     currentRouteThreadKeyRef,
     activeThread,
@@ -3167,14 +3199,6 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const providerSwitchPending =
-    pendingHandoff !== null || hasUndeliveredSwitchHandoff(serverProjection?.contextHandoffs ?? []);
-  const providerSwitchCurrent = {
-    switchPending: providerSwitchPending,
-    modelSelection: pendingHandoffSelection,
-    runtimeMode,
-    contextCarry: pendingContextCarry,
-  };
   const providerSwitchSource = pendingHandoff?.from.at(-1);
   const stayOnSourceModel =
     providerSwitchSource?.model === undefined
@@ -3186,9 +3210,17 @@ export default function ChatView(props: ChatViewProps) {
     <ProviderSwitchConsentPanel
       environmentId={environmentId}
       routeThreadKey={routeThreadKey}
-      current={providerSwitchCurrent}
+      current={providerSwitch}
       onStay={stayOnSourceModel}
-      onSent={() => setThreadError(activeThread?.id ?? null, null)}
+      onSent={(sent, { draftCleared }) => {
+        // As an ordinary send finishes: clear the error, limits notice and wake, then the cursor.
+        setThreadError(activeThread?.id ?? null, null);
+        clearUsageLimitsFor(routeThreadKey);
+        acknowledgeActiveThreadWoke();
+        if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
+        if (draftCleared) composerRef.current?.resetCursorState();
+        if (sent.kind === "resume") scrollToEnd();
+      }}
     />
   );
   const { onSend, onSendLater } = useComposerSend({
@@ -3234,8 +3266,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     freshSessionAvailable: freshSessionCommandAvailable,
     contextCarry: pendingContextCarry,
-    providerSwitchPending,
-    providerSwitchHandoffShown: pendingHandoff !== null,
+    providerSwitch,
     sideChatRefreshAvailable,
     usageLimitsKey,
     usageLimitsOffered,
