@@ -122,10 +122,12 @@ it("opens a decision from Waiting on its focused card, and drops it from both on
   await expect.element(panel.getByRole("listitem", { name: "D-3, in force" })).toBeVisible();
 
   // Nothing still asks for D-3: History stays open, and no card takes focus.
-  await panel.getByRole("tab", { name: /History/ }).click();
+  // The side panel is narrower than the tab row, so its views are a menu.
+  await panel.getByRole("button", { name: /^Decisions views:/ }).click();
+  await page.getByRole("menuitemradio", { name: "History" }).click();
   await expect
-    .element(panel.getByRole("tab", { name: /History/ }))
-    .toHaveAttribute("aria-selected", "true");
+    .element(panel.getByRole("button", { name: "Decisions views: History" }))
+    .toBeVisible();
   expect(panel.element().querySelector("[tabindex='-1']:focus")).toBeNull();
 });
 
