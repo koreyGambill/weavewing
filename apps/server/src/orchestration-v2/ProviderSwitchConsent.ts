@@ -89,6 +89,9 @@ const draftFingerprint = (command: SwitchCommand, planned: PlannedSend | undefin
           ? {}
           : { carryExplicit: command.contextCarryExplicit }),
         ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+        ...(command.manualContinuationOfRunId === undefined
+          ? {}
+          : { continuesRunId: command.manualContinuationOfRunId }),
       }).pipe(Effect.provide(Digest.layerWebCrypto));
 };
 

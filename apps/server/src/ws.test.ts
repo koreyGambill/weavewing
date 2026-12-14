@@ -3271,7 +3271,7 @@ describe("provider switch consent over RPC", () => {
           assert.include(switchFailure(cancelled), '"staleReason":"reservation"');
 
           assert.equal((yield* preview({ command, planId: "rpc-c" })).type, "awaiting_consent");
-          yield* h.lowerCodexWindow;
+          yield* h.lowerCodexWindow();
           const revised = yield* sendApproved({ command, planId: "rpc-c", revisedPlanId: "rpc-d" });
           assert.equal(revised.type, "revised");
           assert.equal(revised.type === "revised" ? revised.preview.planId : undefined, "rpc-d");

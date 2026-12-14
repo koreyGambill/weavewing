@@ -20098,10 +20098,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     planProviderSwitch: Effect.fn("OrchestratorV2.planProviderSwitch")(function* (command) {
+      // A user's Resume can switch provider like any send; automatic resumes keep their provider.
       if (
         command.dispatchMode.type !== "start_immediately" ||
         command.restartContinuationOfRunId !== undefined ||
-        command.manualContinuationOfRunId !== undefined ||
         command.usageLimitContinuationOfRunId !== undefined
       )
         return null;

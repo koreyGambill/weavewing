@@ -89,6 +89,8 @@ export function makeTestAdapter(input: {
     Record<number, Omit<OrchestrationV2ProviderTurnTokenUsage, "updatedAt">>
   >;
   readonly failure?: ReturnType<typeof makeProviderFailure>;
+  /** Resumes a stopped turn natively, as adapters with `resumeTurn` do. */
+  readonly resumesTurns?: boolean;
   readonly failedRunOrdinals?: ReadonlySet<number>;
   readonly interruptedRunOrdinals?: ReadonlySet<number>;
   readonly cancelledRunOrdinals?: ReadonlySet<number>;
@@ -584,6 +586,12 @@ export function makeTestAdapter(input: {
             }),
           steerTurn: () => Effect.void,
           interruptTurn: () => Effect.void,
+          ...(input.resumesTurns === true
+            ? {
+                resumeTurn: (resumeInput: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+                  runtime.startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
+              }
+            : {}),
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () =>
             unimplemented(input.driver, "readThreadSnapshot unused in provider switch test"),

@@ -5,6 +5,7 @@ import {
   OrchestrationMessageContext,
   OrchestrationV2ContextCarry,
   OrchestrationV2HandoffCarry,
+  RunId,
   RuntimeMode,
   ThreadId,
   TurnItemId,
@@ -47,6 +48,8 @@ const draftSchema = Schema.fromJsonString(
     carry: Schema.optional(OrchestrationV2ContextCarry),
     carryExplicit: Schema.optional(Schema.Boolean),
     runtimeMode: Schema.optional(RuntimeMode),
+    /** The stopped run a Resume continues, so its approval sends nothing else. */
+    continuesRunId: Schema.optional(RunId),
   }),
 );
 const encodeDraft = Schema.encodeEffect(draftSchema);

@@ -6,11 +6,15 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadProjection,
+  type RunId,
+  TurnItemId,
   ProjectId,
   ProviderDriverKind,
   ThreadId,
 } from "@weave/contracts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -75,13 +79,41 @@ export const withConsent = <A, E, R>(
     readonly codexTurns: Effect.Effect<ReadonlyArray<CapturedTurn>>;
     readonly messages: Effect.Effect<ReadonlyArray<string>>;
     readonly pending: ReturnType<typeof readPendingProviderSwitch>;
-    readonly lowerCodexWindow: Effect.Effect<void>;
+    /** Codex compacts at `limit` tokens, so history approved under the 32k window may not fit. */
+    readonly lowerCodexWindow: (limit?: number) => Effect.Effect<void>;
     readonly settle: Effect.Effect<void>;
+    /** The sixth run, when the user stopped it. */
+    readonly stoppedRunId: RunId | undefined;
+    readonly projection: Effect.Effect<OrchestrationV2ThreadProjection>;
+    readonly claudeTurns: Effect.Effect<ReadonlyArray<CapturedTurn>>;
+    /** A send without consent, as clients sent before previews. */
+    readonly dispatch: (
+      command: SwitchCommand,
+    ) => Effect.Effect<
+      void,
+      Orchestrator.OrchestratorV2Error | Orchestrator.OrchestratorDispatchError
+    >;
+    readonly planSwitch: (
+      command: SwitchCommand,
+    ) => Effect.Effect<
+      unknown,
+      Orchestrator.OrchestratorV2Error | Orchestrator.OrchestratorDispatchError
+    >;
   }) => Effect.Effect<A, E, R>,
+  options: {
+    /**
+     * The user stops the sixth run: before its provider accepted the prompt (`unsent`), or while
+     * it was running (`accepted`).
+     */
+    readonly stopLastRun?: "unsent" | "accepted";
+    /** Another send queues behind the sixth run before the user stops it. */
+    readonly queueBehindStop?: boolean;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(`switch-consent-${name}`);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const lastRunHeld = yield* Deferred.make<void>();
     const registry = ProviderAdapterRegistry.layerFromAdapters([
       makeTestAdapter({
         instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -90,6 +122,20 @@ export const withConsent = <A, E, R>(
         modelSelection: CLAUDE_MODEL_SELECTION,
         responseByRunOrdinal: answers,
         capturedTurns,
+        ...(options.stopLastRun === undefined
+          ? {}
+          : {
+              holdRunOrdinal: 6,
+              holdFirstTurn: lastRunHeld,
+              ...(options.stopLastRun === "accepted"
+                ? {
+                    heldRunningToolCall: {
+                      id: TurnItemId.make("switch-consent:held-tool"),
+                      toolName: "work",
+                    },
+                  }
+                : {}),
+            }),
       }),
       makeTestAdapter({
         instanceId: CODEX_MODEL_SELECTION.instanceId,
@@ -99,6 +145,7 @@ export const withConsent = <A, E, R>(
         responseByRunOrdinal: {},
         capturedTurns,
         readModelContextWindow: () => Effect.succeed(CODEX_WINDOW),
+        resumesTurns: true,
         cachedModelContextWindow: { tokens: CODEX_WINDOW, provisional: false },
       }),
     ]);
@@ -146,6 +193,28 @@ export const withConsent = <A, E, R>(
       });
       for (const run of [1, 2, 3, 4, 5, 6]) {
         yield* orchestrator.dispatch(send(`Request ${run}`, CLAUDE_MODEL_SELECTION));
+        if (run === 6 && options.stopLastRun !== undefined) yield* Deferred.await(lastRunHeld);
+        else yield* settle;
+      }
+      if (options.queueBehindStop === true) {
+        yield* orchestrator.dispatch({
+          ...send("Queued request", CLAUDE_MODEL_SELECTION),
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      let stoppedRunId: RunId | undefined;
+      if (options.stopLastRun !== undefined) {
+        stoppedRunId = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.ordinal === 6,
+        )!.id;
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("switch-consent-stop"),
+          threadId,
+          runId: stoppedRunId,
+          // As a client's Stop sends it.
+          holdQueue: true,
+        });
         yield* settle;
       }
       const storedUploads = fs
@@ -194,18 +263,26 @@ export const withConsent = <A, E, R>(
         ),
         pending: readPendingProviderSwitch(threadId).pipe(Effect.provideContext(services)),
         // History the approval was sized for no longer fits once Codex compacts at 20k.
-        lowerCodexWindow: orchestrator
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make("switch-consent-compaction"),
-            threadId,
-            compactionOverride: {
-              instanceId: CODEX_MODEL_SELECTION.instanceId,
-              value: { driver: "codex", limit: 20_000, scope: "total" },
-            },
-          })
-          .pipe(Effect.asVoid, Effect.orDie),
+        lowerCodexWindow: (limit = 20_000) =>
+          orchestrator
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`switch-consent-compaction:${limit}`),
+              threadId,
+              compactionOverride: {
+                instanceId: CODEX_MODEL_SELECTION.instanceId,
+                value: { driver: "codex", limit, scope: "total" },
+              },
+            })
+            .pipe(Effect.asVoid, Effect.orDie),
         settle: settle.pipe(Effect.provideContext(services), Effect.orDie),
+        stoppedRunId,
+        dispatch: (command) => orchestrator.dispatch(command).pipe(Effect.asVoid),
+        planSwitch: (command) => orchestrator.planProviderSwitch(command),
+        projection: orchestrator.getThreadProjection(threadId).pipe(Effect.orDie),
+        claudeTurns: Ref.get(capturedTurns).pipe(
+          Effect.map((turns) => turns.filter((turn) => turn.driver === "claudeAgent")),
+        ),
       });
     }).pipe(Effect.provide(Layer.provideMerge(ProviderSwitchConsentService.layer, runtime)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
