@@ -449,6 +449,7 @@ function ThreadRouteContent(
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
+      historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
       onLoadEarlier: async (): Promise<ThreadHistoryLoadOutcome> => {
@@ -457,7 +458,8 @@ function ThreadRouteContent(
           input: { threadId: selectedThread.id },
         });
         if (result._tag === "Failure" || result.value._tag === "error") return "failed";
-        return result.value._tag === "loaded" ? "loaded" : "skipped";
+        if (result.value._tag === "noop") return "skipped";
+        return result.value._tag;
       },
       onLoadThrough: (throughEntryId: string) => {
         void loadEarlierHistory({

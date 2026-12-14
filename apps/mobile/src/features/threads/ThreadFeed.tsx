@@ -124,7 +124,6 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -190,11 +189,7 @@ import {
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ThreadHistoryStatusRow } from "./ThreadHistoryStatusRow";
-import {
-  ThreadHistoryPrefetchController,
-  type ThreadHistoryLoadOutcome,
-  type ThreadHistoryPrefetchSnapshot,
-} from "./threadHistoryPrefetch";
+import { useThreadHistoryPrefetch, type ThreadHistoryControls } from "./useThreadHistoryPrefetch";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import { attachmentVideoPreviewSource } from "../../lib/videoPreviewSource";
@@ -331,15 +326,7 @@ function isFreshTimestamp(input: string): boolean {
   return Number.isFinite(timestamp) && Date.now() - timestamp < FRESH_ENTRY_WINDOW_MS;
 }
 
-export interface ThreadFeedHistoryControls {
-  readonly hasMoreHistory: boolean;
-  readonly loading: boolean;
-  readonly error: string | null;
-  /** Loads the next earlier page; the feed calls it ahead of the reader's scroll. */
-  readonly onLoadEarlier: () => Promise<ThreadHistoryLoadOutcome>;
-  /** Loads earlier history down to the entry, in one request. */
-  readonly onLoadThrough: (entryId: string) => void;
-}
+export type ThreadFeedHistoryControls = ThreadHistoryControls;
 
 export interface ThreadFeedProps {
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -374,6 +361,8 @@ export interface ThreadFeedProps {
   readonly fitShortFeedToViewport?: boolean;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
+  /** True while a jump to a message loads history through its target. */
+  readonly suspendHistoryPrefetch?: boolean;
   readonly contentMaxWidth?: number;
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
@@ -3677,69 +3666,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
-  // LegendList hides rows until it has scrolled to the end, but not its header.
-  const settling = props.feed.length > 0 && loadedListKey !== feedThreadKey;
-  const { historyControls } = props;
-  const [, refreshHistoryPrefetch] = useReducer((version: number) => version + 1, 0);
-  const [historyPrefetch] = useState(
-    () => new ThreadHistoryPrefetchController(refreshHistoryPrefetch),
-  );
-  const historyPrefetchState = {
-    loading: historyControls?.loading === true,
-    failed: historyControls?.error != null,
-    rowCount: props.feed.length,
-  };
-  const historyStatus = historyPrefetch.status(feedThreadKey, historyPrefetchState);
-  const prefetchHistory = (state: ReturnType<LegendListRef["getState"]>) => {
-    if (!historyControls) return;
-    const snapshot: ThreadHistoryPrefetchSnapshot = {
-      ...historyPrefetchState,
-      hasMoreHistory: historyControls.hasMoreHistory,
-      // A jump loads history through its target on its own.
-      suspended: settling || !!props.jumpToMessageId,
-      distanceFromStart: state.scroll,
-      viewportLength: state.scrollLength,
-    };
-    historyPrefetch.evaluate(feedThreadKey, snapshot, historyControls.onLoadEarlier);
-  };
-  const loadEarlierNow = () => {
-    if (historyControls)
-      historyPrefetch.loadNow(feedThreadKey, historyPrefetchState, historyControls.onLoadEarlier);
-  };
-  const handleScrollBeginDrag = () => {
-    historyPrefetch.noteUserScroll(feedThreadKey);
-    props.onScrollBeginDrag?.();
-  };
-  const handleMetricsChange = () => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
-    prefetchHistory(state);
-  };
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
-    );
-    handleMetricsChange();
-  };
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
-  useLayoutEffect(() => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    handleMetricsChange();
-    const stops = [
-      state.listen("isAtEnd", handleMetricsChange),
-      state.listen("isFollowingEnd", handleMetricsChange),
-      state.listen("totalSize", handleMetricsChange),
-      state.listen("footerSize", handleMetricsChange),
-      state.listen("headerSize", handleMetricsChange),
-    ];
-    return () => {
-      for (const stop of stops) stop();
-    };
-  }, [listRef, handleMetricsChange]);
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -3780,6 +3706,46 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ? setupAnchorIndex
         : undefined,
   });
+  // LegendList hides rows until it has scrolled to the end, but not its header.
+  const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
+  const historyPrefetch = useThreadHistoryPrefetch({
+    threadKey: feedThreadKey,
+    controls: props.historyControls,
+    listRef,
+    ready: !settling,
+    suspended: props.suspendHistoryPrefetch === true,
+    topInset: usesNativeAutomaticInsets ? anchorTopInset : 0,
+  });
+  const handleMetricsChange = () => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
+    // user leaving the end; only a scroll away stops end following.
+    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    historyPrefetch.evaluate();
+  };
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    reportHeaderMaterialVisibility(
+      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
+    );
+    handleMetricsChange();
+  };
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
+  useLayoutEffect(() => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    handleMetricsChange();
+    const stops = [
+      state.listen("isAtEnd", handleMetricsChange),
+      state.listen("isFollowingEnd", handleMetricsChange),
+      state.listen("totalSize", handleMetricsChange),
+      state.listen("footerSize", handleMetricsChange),
+      state.listen("headerSize", handleMetricsChange),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [listRef, handleMetricsChange]);
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -4258,7 +4224,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
-            onScrollBeginDrag={handleScrollBeginDrag}
+            onScrollBeginDrag={props.onScrollBeginDrag}
+            onUserScroll={historyPrefetch.noteUserScroll}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <View style={settling ? { opacity: 0 } : undefined}>
@@ -4268,8 +4235,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
                   <WorktreePreparingHeader />
                 ) : null}
-                {historyControls?.hasMoreHistory || historyControls?.error != null ? (
-                  <ThreadHistoryStatusRow status={historyStatus} onLoad={loadEarlierNow} />
+                {historyPrefetch.showRow ? (
+                  <ThreadHistoryStatusRow
+                    status={historyPrefetch.status}
+                    onLoad={historyPrefetch.loadNow}
+                  />
                 ) : null}
               </View>
             }

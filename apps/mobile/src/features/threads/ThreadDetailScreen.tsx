@@ -1610,7 +1610,7 @@ function ThreadDetailBody(
             );
           }
         : undefined;
-    let dismissingKeyboard = false;
+    const keyboardDismissal = { started: false };
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
         scope.aborted ||
@@ -1620,7 +1620,7 @@ function ThreadDetailBody(
       )
         return;
       setSendingWithKeyboard(true);
-      dismissingKeyboard = true;
+      keyboardDismissal.started = true;
     });
     if (messageId === null || scope.aborted) {
       return messageId;
@@ -1637,11 +1637,11 @@ function ThreadDetailBody(
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
-    if (!dismissingKeyboard) composerEditorRef.current?.blur();
+    if (!keyboardDismissal.started) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
-      (dismissingKeyboard || nextAnchorMessageId === messageId);
-    if (dismissingKeyboard || followSubmission) {
+      (keyboardDismissal.started || nextAnchorMessageId === messageId);
+    if (keyboardDismissal.started || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
         if (scope.aborted) return;
@@ -1858,6 +1858,7 @@ function ThreadDetailBody(
                   }
                   contentMaxWidth={contentMaxWidth}
                   historyControls={props.historyControls}
+                  suspendHistoryPrefetch={jumpMessageId !== null}
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}

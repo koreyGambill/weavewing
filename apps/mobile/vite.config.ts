@@ -44,6 +44,7 @@ const reactTests = [
   "src/features/threads/ThreadMarkdownImage.test.tsx",
   "src/features/threads/ComposerContextMeter.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
+  "src/features/threads/useThreadHistoryPrefetch.test.tsx",
   "src/features/threads/ThreadNoteSheet.test.tsx",
   "src/features/threads/checklist/ThreadChecklistSheet.test.tsx",
   "src/features/threads/ThreadToolsControl.test.tsx",
