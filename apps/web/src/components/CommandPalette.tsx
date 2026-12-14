@@ -115,6 +115,7 @@ import {
   CalendarDaysIcon,
   CalendarPlusIcon,
   ExternalLinkIcon,
+  ScaleIcon,
 } from "lucide-react";
 import { dispatchMenuAction, hasMenuAction } from "../shortcuts/dispatcher";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -228,7 +229,7 @@ import { useQueuedRunEditTarget } from "./chat/useQueuedRunEdit";
 import { openTrackedAnswersSection } from "./answers/AnswersSection";
 import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
-import { openWaitingTile } from "./questions/openThreadQuestions";
+import { openThreadDecisions, openWaitingTile } from "./questions/openThreadQuestions";
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
@@ -2392,7 +2393,6 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (activeThread !== null && canReadDecisions) {
-    const definition = viewDefinition("decisions");
     actionItems.push({
       kind: "action",
       value: "action:decisions",
@@ -2408,11 +2408,9 @@ function OpenCommandPaletteDialog(props: {
         "compaction",
         "drafts",
       ],
-      icon: <definition.icon className={ITEM_ICON_CLASS} />,
+      icon: <ScaleIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useThreadContextSidebarStore.getState().show(definition.id, {
-          thread: scopeThreadRef(activeThread.environmentId, activeThread.id),
-        });
+        openThreadDecisions(scopeThreadRef(activeThread.environmentId, activeThread.id));
       },
     });
   }

@@ -13,7 +13,10 @@ import "~/index.css";
 
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
+import { RegistryContext } from "@effect/atom-react";
+
 import { act, render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   ALL_THREADS_SCOPE,
   setPanelThreadScope,
@@ -31,6 +34,8 @@ const commands = vi.hoisted(() => vi.fn());
 const permission = vi.hoisted(() => ({ allowed: true }));
 // While set, every draft save is refused, as a server that cannot store one does.
 const refusal = vi.hoisted(() => ({ drafts: false }));
+// Sets which environments have waiting cards on, in the app registry.
+const cards = vi.hoisted(() => ({ set: (_ids: ReadonlyArray<EnvironmentId>) => {} }));
 
 const { ENV, here, elsewhere, designing } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
@@ -106,10 +111,13 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const { appAtomRegistry } = await import("../../rpc/atomRegistry");
   const actual = await original();
+  const enabled = Atom.make<ReadonlyArray<EnvironmentId>>([ENV]).pipe(Atom.keepAlive);
+  cards.set = (ids) => appAtomRegistry.set(enabled, ids);
   return {
     ...actual,
-    waitingCardsEnvironmentIdsAtom: Atom.make([ENV] as ReadonlyArray<EnvironmentId>),
+    waitingCardsEnvironmentIdsAtom: enabled,
     threadQuestionDraft: {
       ...actual.threadQuestionDraft,
       permissionAtom: () => Atom.make(permission.allowed),
@@ -131,6 +139,13 @@ vi.mock(import("../../state/entities"), async (original) => {
       : actual.useQuietThreadShell(ref);
   return { ...actual, useQuietThreadShell };
 });
+
+// Decisions' own behavior has its tests; here it only says which thread it was given.
+vi.mock(import("../decisions/DecisionsView"), () => ({
+  DecisionsView: ({ threadRef }: { threadRef: { threadId: string } }) => (
+    <p>Decisions of {threadRef.threadId}</p>
+  ),
+}));
 
 vi.mock(import("./waitingToolState"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -160,6 +175,16 @@ vi.mock(import("./waitingToolState"), async (original) => {
     deferred: [row(here, "Q5", "Log each retry?")],
     answers: [],
     tasks: [],
+    decisions: [
+      {
+        threadKey: `${elsewhere.environmentId}:${elsewhere.threadId}`,
+        thread: elsewhere,
+        threadTitle: "Webhook backoff",
+        projectId: "project-1" as ProjectId,
+        decisions: 2,
+        proposals: 1,
+      },
+    ],
   };
   return { ...actual, waitingToolListsAtom: Atom.make(lists) };
 });
@@ -172,6 +197,7 @@ function setup() {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
+  cards.set([ENV]);
   const workspace = (threadId: string, questions: ThreadQuestion[]) => ({
     threadId,
     revision: 1,
@@ -563,4 +589,43 @@ it("shows This thread with a way to every thread when nothing waits in it", asyn
   await expect.element(screen.getByText("No questions are waiting on you")).toBeVisible();
   await screen.getByRole("button", { name: "Show all threads" }).click();
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+it("lists every thread's decisions awaiting you and acts on the one it opens", async () => {
+  setup();
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  act(() => useWaitingToolStore.setState({ tab: "decisions" }));
+  // This thread has nothing awaiting, but its decisions show so they can be read and edited.
+  await expect.element(screen.getByText("Decisions of thread-a")).toBeVisible();
+  await screen.getByRole("button", { name: "Show threads: This thread" }).click();
+  await page.getByRole("menuitemradio", { name: "All threads" }).click();
+  expect(document.body.textContent).not.toContain("Decisions of");
+  await screen
+    .getByRole("button", {
+      name: "Webhook backoff: 2 decisions to confirm, 1 record proposal to review",
+    })
+    .click();
+  await expect.element(screen.getByText("Decisions of thread-b")).toBeVisible();
+  expect(usePanelThreadScopes.getState().questions).toEqual({ kind: "thread", thread: elsewhere });
+});
+
+it("counts each thread's decisions and proposals once on the Decisions tab", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  await screen.getByRole("button", { name: /^Waiting tabs: / }).click();
+  await expect.element(page.getByRole("menuitemradio", { name: "Decisions 3" })).toBeVisible();
+});
+
+it("shows only Decisions while no environment has waiting cards on", async () => {
+  setup();
+  cards.set([]);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>{tool(here)}</RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+  await expect.element(screen.getByText("Decisions of thread-a")).toBeVisible();
+  await screen.getByRole("button", { name: "Waiting tabs: Decisions 0" }).click();
+  await expect.element(page.getByRole("menuitemradio")).toHaveTextContent("Decisions 0");
+  expect(document.body.textContent).not.toContain("Keep the retry cap");
 });

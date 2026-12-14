@@ -13,7 +13,7 @@ import {
   type ThreadQuestionSentNote,
 } from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon, ScaleIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -26,6 +26,7 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useProjects, useThreadShell } from "../../state/entities";
 import {
@@ -40,6 +41,8 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoute
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { TrackedAnswerBody } from "../answers/ThreadAnswerCard";
 import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
+import { focusDecision } from "../decisions/decisionReveal";
+import { DecisionsView } from "../decisions/DecisionsView";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
 import { ThreadTaskCard } from "../tasks/ThreadTaskCard";
@@ -52,6 +55,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
+import { decisionCountLabel, proposalCountLabel } from "../waiting/waitingStrip.logic";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
@@ -65,7 +69,10 @@ import { chooseWaitingScope, useWaitingToolStore, waitingToolListsAtom } from ".
 import {
   filterWaitingLists,
   WAITING_TABS,
+  waitingDecisionTotals,
   waitingFilterThreads,
+  type WaitingDecisionThread,
+  type WaitingRowTab,
   type WaitingTab,
   type WaitingToolRow,
 } from "./waitingTool.logic";
@@ -74,6 +81,7 @@ const TAB_LABELS: Record<WaitingTab, string> = {
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
+  decisions: "Decisions",
 };
 
 const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
@@ -88,6 +96,10 @@ const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
   tasks: {
     title: "No tasks are waiting on you",
     hint: "Work an agent asks only you to do appears here.",
+  },
+  decisions: {
+    title: "No decisions are waiting on you",
+    hint: "Decisions and standing instructions agents propose in any thread appear here.",
   },
 };
 
@@ -106,9 +118,10 @@ const toggleRow = (key: string) =>
 type DetailKeys = (key: string) => boolean;
 
 /**
- * What waits on you, in three tabs: questions to decide, tracked answers to read and tasks only you
- * can do. It opens on `threadRef`, the thread on screen, or every thread when none is. A row opens
- * under itself, and a question's answer goes into its thread's composer, as from its chat card.
+ * What waits on you: questions, tracked answers, tasks and decisions, opening on `threadRef` or
+ * every thread. A question's answer goes into its thread's composer. Decisions acts only on the
+ * one thread the filter names, so a change never lands on the wrong thread; without waiting
+ * cards, it is the only tab.
  */
 export function WaitingTool({
   threadRef,
@@ -133,7 +146,18 @@ export function WaitingTool({
   }, [active]);
   const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
   const lists = useAtomValue(waitingToolListsAtom);
-  const tab = useWaitingToolStore((state) => state.tab);
+  const storedTab = useWaitingToolStore((state) => state.tab);
+  const shownTabs: ReadonlyArray<WaitingTab> = enabled.length === 0 ? ["decisions"] : WAITING_TABS;
+  const tab = shownTabs.includes(storedTab) ? storedTab : "decisions";
+  const revealDecisions = useToolSidebarStore(
+    (state) => state.revealSection === "questions:decisions",
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a side area restored from a build with a Decisions view asks for this tab once, then releases the request
+  useEffect(() => {
+    if (!revealDecisions) return;
+    useWaitingToolStore.setState({ tab: "decisions", openKey: null, openChoice: null });
+    useToolSidebarStore.getState().consumeRevealSection("questions:decisions");
+  }, [revealDecisions]);
   const scope = usePanelThreadScopes((state) => state.questions);
   const currentKey = threadRef === null ? null : scopedThreadKey(threadRef);
   const scopedRef = scopedThreadRef(scope, threadRef);
@@ -142,7 +166,7 @@ export function WaitingTool({
   const storedOpenKey = useWaitingToolStore((state) => state.openKey);
   const focusThreadKey = useWaitingToolStore((state) => state.focusThreadKey);
   const shown = filterWaitingLists(lists, threadKey);
-  const rows = shown[tab];
+  const rows = tab === "decisions" ? [] : shown[tab];
   // A row the list no longer shows, after a thread switch say, is not open.
   const listed = tab === "questions" ? [...rows, ...shown.deferred] : rows;
   const openKey =
@@ -160,6 +184,8 @@ export function WaitingTool({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // Decisions' own editors take every key, Escape included.
+    if (tab === "decisions" && isEditableFocused(event.target)) return;
     if (event.key !== "Escape" && isEditableFocused(event.target)) return;
     const lower = event.key.toLowerCase();
     if (event.key === "Escape") {
@@ -184,10 +210,14 @@ export function WaitingTool({
     if (detailKeysRef.current?.(event.key)) event.preventDefault();
   };
 
-  const tabs = WAITING_TABS.map((value) => ({
+  const decisionTotals = waitingDecisionTotals(shown);
+  const tabs = shownTabs.map((value) => ({
     value,
     label: TAB_LABELS[value],
-    count: shown[value].length,
+    count:
+      value === "decisions"
+        ? decisionTotals.decisions + decisionTotals.proposals
+        : shown[value].length,
   }));
   const chosenTitle = showsThisThread ? "This thread" : (scopedTitle ?? "Chosen thread");
   // A chosen thread that is not on screen: the footer's actions land in its composer, so they open it.
@@ -206,149 +236,237 @@ export function WaitingTool({
       aria-keyshortcuts={QUESTION_PANEL_KEY_SHORTCUTS}
       onKeyDown={onKeyDown}
     >
-      {enabled.length === 0 ? (
-        <SideToolEmpty>
-          Turn on agent questions for an environment in Settings to see what waits on you.
-        </SideToolEmpty>
-      ) : (
-        <Tabs.Root
-          value={tab}
-          onValueChange={(value: WaitingTab) =>
-            useWaitingToolStore.setState({ tab: value, openChoice: null })
-          }
-          className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
-        >
-          <SideToolStrip
-            name="Waiting"
-            views={
-              <SideToolTabs
-                label="Waiting tabs"
-                tabs={tabs}
-                value={tab}
-                onChange={(value) =>
-                  useWaitingToolStore.setState({ tab: value as WaitingTab, openChoice: null })
-                }
-              />
-            }
-            search={null}
-            filter={
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      variant={threadKey === null ? "ghost" : "secondary"}
-                      size="xs"
-                      aria-label={`Show threads: ${threadKey === null ? "All threads" : chosenTitle}`}
-                      className="ml-auto min-w-0 max-w-48 shrink"
-                    />
-                  }
-                >
-                  {/* Narrow hosts keep only the icon, so the tab selector keeps its room. */}
-                  <ListFilterIcon className="@min-[400px]/side-tool:hidden" />
-                  <ThreadTitle
-                    thread={scopedRef}
-                    className="hidden @min-[400px]/side-tool:inline-flex"
-                  >
-                    {threadKey === null ? "All threads" : chosenTitle}
-                  </ThreadTitle>
-                  <ChevronDownIcon className="hidden @min-[400px]/side-tool:block" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="max-w-80">
-                  <MenuRadioGroup
-                    value={
-                      threadKey === null ? ALL_VALUE : showsThisThread ? THIS_VALUE : threadKey
-                    }
-                    onValueChange={(value) => {
-                      const picked = threads.find((entry) => entry.key === value);
-                      chooseWaitingScope(
-                        value === ALL_VALUE
-                          ? ALL_THREADS_SCOPE
-                          : value === THIS_VALUE || picked === undefined
-                            ? CURRENT_THREAD_SCOPE
-                            : { kind: "thread", thread: picked.ref },
-                      );
-                    }}
-                  >
-                    {currentKey === null ? null : (
-                      <MenuRadioItem value={THIS_VALUE} closeOnClick>
-                        <CheckedLabel>
-                          <ThreadTitle thread={threadRef}>This thread</ThreadTitle>
-                        </CheckedLabel>
-                      </MenuRadioItem>
-                    )}
-                    <MenuRadioItem value={ALL_VALUE} closeOnClick>
-                      <CheckedLabel>All threads</CheckedLabel>
-                    </MenuRadioItem>
-                    {threads
-                      .filter((entry) => entry.key !== currentKey)
-                      .map((entry) => (
-                        <MenuRadioItem key={entry.key} value={entry.key} closeOnClick>
-                          <CheckedLabel>
-                            <ThreadTitle thread={entry.ref}>{entry.title}</ThreadTitle>
-                          </CheckedLabel>
-                        </MenuRadioItem>
-                      ))}
-                  </MenuRadioGroup>
-                </MenuPopup>
-              </Menu>
-            }
-            actions={
-              tab === "questions" && footerThread !== null ? (
-                <RefreshQuestionsButton threadRef={footerThread} elsewhereTitle={elsewhereTitle} />
-              ) : null
-            }
-            overflowActions={
-              tab === "questions" && footerThread !== null ? (
-                <RefreshQuestionsButton
-                  threadRef={footerThread}
-                  elsewhereTitle={elsewhereTitle}
-                  asMenuItem
-                />
-              ) : null
-            }
-          />
-          <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
-            {rows.length === 0 ? (
-              <SideToolEmpty>
-                <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
-                {threadKey === null ? (
-                  EMPTY[tab].hint
-                ) : (
-                  <Button
-                    size="xs"
-                    variant="link"
-                    onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
-                  >
-                    Show all threads
-                  </Button>
-                )}
-              </SideToolEmpty>
-            ) : (
-              <WaitingRows rows={rows} openKey={openKey} places={places} detailKeys={detailKeys} />
-            )}
-            {tab === "questions" && shown.deferred.length > 0 ? (
-              <DeferredRows
-                expanded={deferredOpen}
-                onExpandedChange={setDeferredOpen}
-                rows={shown.deferred}
-                openKey={openKey}
-                places={places}
-                detailKeys={detailKeys}
-              />
-            ) : null}
-          </Tabs.Panel>
-          {tab === "questions" && footerThread !== null ? (
-            <AnswerFooter
-              threadRef={footerThread}
-              elsewhereTitle={elsewhereTitle}
-              threadTitle={
-                threadKey === null || showsThisThread ? "the thread on screen" : chosenTitle
+      <Tabs.Root
+        value={tab}
+        onValueChange={(value: WaitingTab) =>
+          useWaitingToolStore.setState({ tab: value, openChoice: null })
+        }
+        className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <SideToolStrip
+          name="Waiting"
+          views={
+            <SideToolTabs
+              label="Waiting tabs"
+              tabs={tabs}
+              value={tab}
+              onChange={(value) =>
+                useWaitingToolStore.setState({ tab: value as WaitingTab, openChoice: null })
               }
             />
+          }
+          search={null}
+          filter={
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    variant={threadKey === null ? "ghost" : "secondary"}
+                    size="xs"
+                    aria-label={`Show threads: ${threadKey === null ? "All threads" : chosenTitle}`}
+                    className="ml-auto min-w-0 max-w-48 shrink"
+                  />
+                }
+              >
+                {/* Narrow hosts keep only the icon, so the tab selector keeps its room. */}
+                <ListFilterIcon className="@min-[400px]/side-tool:hidden" />
+                <ThreadTitle
+                  thread={scopedRef}
+                  className="hidden @min-[400px]/side-tool:inline-flex"
+                >
+                  {threadKey === null ? "All threads" : chosenTitle}
+                </ThreadTitle>
+                <ChevronDownIcon className="hidden @min-[400px]/side-tool:block" />
+              </MenuTrigger>
+              <MenuPopup align="end" className="max-w-80">
+                <MenuRadioGroup
+                  value={threadKey === null ? ALL_VALUE : showsThisThread ? THIS_VALUE : threadKey}
+                  onValueChange={(value) => {
+                    const picked = threads.find((entry) => entry.key === value);
+                    chooseWaitingScope(
+                      value === ALL_VALUE
+                        ? ALL_THREADS_SCOPE
+                        : value === THIS_VALUE || picked === undefined
+                          ? CURRENT_THREAD_SCOPE
+                          : { kind: "thread", thread: picked.ref },
+                    );
+                  }}
+                >
+                  {currentKey === null ? null : (
+                    <MenuRadioItem value={THIS_VALUE} closeOnClick>
+                      <CheckedLabel>
+                        <ThreadTitle thread={threadRef}>This thread</ThreadTitle>
+                      </CheckedLabel>
+                    </MenuRadioItem>
+                  )}
+                  <MenuRadioItem value={ALL_VALUE} closeOnClick>
+                    <CheckedLabel>All threads</CheckedLabel>
+                  </MenuRadioItem>
+                  {threads
+                    .filter((entry) => entry.key !== currentKey)
+                    .map((entry) => (
+                      <MenuRadioItem key={entry.key} value={entry.key} closeOnClick>
+                        <CheckedLabel>
+                          <ThreadTitle thread={entry.ref}>{entry.title}</ThreadTitle>
+                        </CheckedLabel>
+                      </MenuRadioItem>
+                    ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
+          }
+          actions={
+            tab === "questions" && footerThread !== null ? (
+              <RefreshQuestionsButton threadRef={footerThread} elsewhereTitle={elsewhereTitle} />
+            ) : null
+          }
+          overflowActions={
+            tab === "questions" && footerThread !== null ? (
+              <RefreshQuestionsButton
+                threadRef={footerThread}
+                elsewhereTitle={elsewhereTitle}
+                asMenuItem
+              />
+            ) : null
+          }
+        />
+        <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
+          {tab === "decisions" ? (
+            scopedRef !== null ? (
+              <DecisionsView key={threadKey} threadRef={scopedRef} />
+            ) : (
+              <DecisionThreads
+                rows={shown.decisions}
+                currentKey={currentKey}
+                places={places}
+                questionsOff={enabled.length === 0}
+              />
+            )
+          ) : rows.length === 0 ? (
+            <SideToolEmpty>
+              <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
+              {threadKey === null ? (
+                EMPTY[tab].hint
+              ) : (
+                <Button
+                  size="xs"
+                  variant="link"
+                  onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
+                >
+                  Show all threads
+                </Button>
+              )}
+            </SideToolEmpty>
+          ) : (
+            <WaitingRows rows={rows} openKey={openKey} places={places} detailKeys={detailKeys} />
+          )}
+          {tab === "questions" && shown.deferred.length > 0 ? (
+            <DeferredRows
+              expanded={deferredOpen}
+              onExpandedChange={setDeferredOpen}
+              rows={shown.deferred}
+              openKey={openKey}
+              places={places}
+              detailKeys={detailKeys}
+            />
           ) : null}
-        </Tabs.Root>
-      )}
+        </Tabs.Panel>
+        {tab === "questions" && footerThread !== null ? (
+          <AnswerFooter
+            threadRef={footerThread}
+            elsewhereTitle={elsewhereTitle}
+            threadTitle={
+              threadKey === null || showsThisThread ? "the thread on screen" : chosenTitle
+            }
+          />
+        ) : null}
+      </Tabs.Root>
     </div>
+  );
+}
+
+/**
+ * Every thread with decisions or record proposals awaiting you, from the counts its summary
+ * streams. Choosing one names it in the filter, which shows its decisions to act on.
+ */
+function DecisionThreads({
+  rows,
+  currentKey,
+  places,
+  questionsOff,
+}: {
+  readonly rows: ReadonlyArray<WaitingDecisionThread>;
+  readonly currentKey: string | null;
+  readonly places: (row: Pick<WaitingToolRow, "thread" | "projectId">) => string;
+  /** No environment has waiting cards on, so this tab is all Waiting shows. */
+  readonly questionsOff: boolean;
+}) {
+  return (
+    <>
+      {rows.length === 0 ? (
+        <SideToolEmpty>
+          <span className="block font-medium text-foreground">{EMPTY.decisions.title}</span>
+          {EMPTY.decisions.hint}
+          {currentKey === null ? null : (
+            <Button
+              size="xs"
+              variant="link"
+              className="block"
+              onClick={() => chooseWaitingScope(CURRENT_THREAD_SCOPE)}
+            >
+              Show this thread’s decisions
+            </Button>
+          )}
+        </SideToolEmpty>
+      ) : (
+        <ul className="divide-y divide-border border-b border-border">
+          {rows.map((row) => {
+            const counts = [
+              row.decisions > 0 ? decisionCountLabel(row.decisions) : null,
+              row.proposals > 0 ? proposalCountLabel(row.proposals) : null,
+            ].filter((part) => part !== null);
+            const place = places(row);
+            return (
+              <li key={row.threadKey}>
+                <button
+                  type="button"
+                  aria-label={`${row.threadTitle}: ${counts.join(", ")}`}
+                  onClick={() => {
+                    focusDecision(row.thread, null);
+                    chooseWaitingScope(
+                      row.threadKey === currentKey
+                        ? CURRENT_THREAD_SCOPE
+                        : { kind: "thread", thread: row.thread },
+                    );
+                  }}
+                  className="flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                >
+                  <span className="flex w-full min-w-0 items-baseline gap-1.5">
+                    <ScaleIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 self-center text-muted-foreground"
+                    />
+                    <ThreadTitle thread={row.thread} className="min-w-0 flex-1 self-center">
+                      {row.threadTitle}
+                    </ThreadTitle>
+                  </span>
+                  <span className="flex min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
+                    <span className="shrink-0">{counts.join(" · ")}</span>
+                    {place ? <span className="min-w-0 truncate">· {place}</span> : null}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {questionsOff ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          Turn on agent questions for an environment in Settings to see questions, answers and tasks
+          here too.
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -356,7 +474,7 @@ export function WaitingTool({
 function usePlaces() {
   const projects = useProjects();
   const machines = useWaitingMachines();
-  return (row: WaitingToolRow) => {
+  return (row: Pick<WaitingToolRow, "thread" | "projectId">) => {
     const project = projects.find(
       (entry) => entry.environmentId === row.thread.environmentId && entry.id === row.projectId,
     );
@@ -425,7 +543,7 @@ function DeferredRows({
   );
 }
 
-const TAB_ICON: Record<WaitingTab, typeof WaitingAnswerIcon> = {
+const TAB_ICON: Record<WaitingRowTab, typeof WaitingAnswerIcon> = {
   questions: WAITING_KIND_ICON.question,
   answers: WaitingAnswerIcon,
   tasks: WAITING_KIND_ICON.task,

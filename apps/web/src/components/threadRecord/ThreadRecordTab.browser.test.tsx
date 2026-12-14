@@ -28,6 +28,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { showWaitingDecisions } from "../../../test/waitingDecisions";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -85,7 +86,7 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
   await router.load();
   // AppRoot supplies its router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  const rail = screen.getByRole("button", { name: "Decisions", exact: true });
+  const rail = screen.getByRole("button", { name: "Waiting", exact: true });
   await expect.element(rail).toBeVisible();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   return { stack: stack.move(), rail, panel };
@@ -99,9 +100,10 @@ const emptyOverview = {
   newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
 };
 
-/** Opens Decisions on its Thread record tab, through the tab list or the narrow tab menu. */
+/** Opens Waiting's Decisions on its Thread record tab, through the tab list or the narrow tab menu. */
 async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typeof rail) {
   await rail.click();
+  await showWaitingDecisions(panel);
   const picker = panel.getByRole("button", { name: /^Decisions views:/ });
   const tab = panel.getByRole("tab", { name: /^Thread record/ });
   await vi.waitFor(() => expect(picker.query() ?? tab.query()).not.toBeNull());
@@ -113,7 +115,7 @@ async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typ
   }
 }
 
-it("shows the thread's pushed record draft count on the Decisions rail without reading the record", async () => {
+it("shows the thread's pushed record draft count on the Waiting rail without reading the record", async () => {
   const { thread } = recordThread("record-badge");
   let reads = 0;
   using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>

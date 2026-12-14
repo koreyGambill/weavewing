@@ -177,7 +177,7 @@ it("opens record proposals in Decisions, from this thread's list and from every 
 
   await page.getByRole("button", { name: /^Show Waiting in this thread/ }).click();
   await page.getByRole("button", { name: "1 record proposal to review in Decisions" }).click();
-  await expect.element(panel.getByRole("heading", { name: "Decisions" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Decisions controls" })).toBeVisible();
 
   await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
   await page.getByRole("button", { name: /^Show Waiting in all threads/ }).click();
@@ -186,5 +186,5 @@ it("opens record proposals in Decisions, from this thread's list and from every 
       name: "Deciding thread: 1 decision to confirm, 1 record proposal to review",
     })
     .click();
-  await expect.element(panel.getByRole("heading", { name: "Decisions" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Decisions controls" })).toBeVisible();
 });

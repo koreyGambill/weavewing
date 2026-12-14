@@ -591,7 +591,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(otherHeader).not.toBeInTheDocument();
   await act(() => {
     const { dispatch } = useToolSidebarStore.getState();
-    dispatch({ type: "show", view: "decisions" });
+    dispatch({ type: "show", view: "checklist" });
     dispatch({ type: "pin" });
   });
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();

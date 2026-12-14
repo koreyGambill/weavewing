@@ -1316,7 +1316,10 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                       <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
                     ) : null}
                   </TooltipTrigger>
-                  <TooltipPopup side="left">{entry.title}</TooltipPopup>
+                  <TooltipPopup side="left">
+                    {entry.title}
+                    {entry.CountHint ? <entry.CountHint /> : null}
+                  </TooltipPopup>
                 </Tooltip>
                 {entry.id === "inbox" && expanded ? <ChannelRailToggle /> : null}
               </div>

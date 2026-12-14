@@ -5,8 +5,10 @@ import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { usePanelThreadScopes } from "../../panelThreadScope";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useDecisionFocusRequest } from "../decisions/decisionReveal";
+import { useWaitingToolStore } from "../questions/waitingToolState";
 import { useWaitingOnYouStrip } from "./useWaitingOnYouStrip";
 
 const server = vi.hoisted(() => ({ list: null as DecisionList | null }));
@@ -74,13 +76,12 @@ function Strip() {
   );
 }
 
-it("lists a decision awaiting confirmation and opens it in the Decisions panel", async () => {
+it("lists a decision awaiting confirmation and opens it in Waiting's Decisions for its thread", async () => {
   server.list = listWith([
     decision({ id: "D-2", text: "Deploys go through staging.", state: "confirmed" }),
     decision({ id: "D-3", text: "Benchmarks run on the shared runner.", state: "awaiting" }),
   ]);
-  const show = vi.fn();
-  useThreadContextSidebarStore.setState({ show });
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   await using screen = await render(<Strip />, { router: false });
 
   await screen
@@ -95,7 +96,10 @@ it("lists a decision awaiting confirmation and opens it in the Decisions panel",
       name: "Confirm D-3 in Decisions: Benchmarks run on the shared runner.",
     })
     .click();
-  expect(show).toHaveBeenCalledWith("decisions", { thread: threadRef });
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" });
+  expect(useWaitingToolStore.getState().tab).toBe("decisions");
+  // The strip's thread is not one the side area follows, so Waiting names it.
+  expect(usePanelThreadScopes.getState().questions).toEqual({ kind: "thread", thread: threadRef });
   await expect
     .element(screen.getByRole("status", { name: "Focus request" }))
     .toHaveTextContent("D-3");

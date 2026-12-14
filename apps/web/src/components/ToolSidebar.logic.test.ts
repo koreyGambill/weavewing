@@ -166,21 +166,38 @@ describe("side area", () => {
     expect(restoreSideArea(stored)).toMatchObject({ ...basePanel, view: "questions" });
   });
 
-  it("opens a stored Thread record panel, tool place or tile as Decisions", () => {
-    // Earlier builds stored the record behind Checklist, with its own id in selectedView.
-    const stored = { ...basePanel, view: "checklist", selectedView: "thread-record" };
-    expect(restoreSideArea(stored)).toMatchObject({ view: "decisions" });
-    const groups = restoreToolGroups(
-      [{ id: "g1", label: "", mark: "", tools: ["thread-record", "checklist", "decisions"] }],
-      undefined,
-    );
-    expect(toolOrderOf(groups).slice(0, 2)).toEqual(["decisions", "checklist"]);
-    expect(toolOrderOf(groups).filter((id) => id === "decisions")).toHaveLength(1);
+  it("opens a stored Decisions or Thread record panel as Waiting on its Decisions tab", () => {
+    // Earlier builds stored both behind Checklist, with their own id in selectedView.
+    for (const selectedView of ["decisions", "thread-record"]) {
+      const stored = { ...basePanel, view: "checklist", selectedView };
+      expect(restoreSideArea(stored)).toMatchObject({
+        view: "questions",
+        revealSection: "questions:decisions",
+      });
+    }
+    expect(migrateViewTarget("decisions")).toEqual({
+      view: "questions",
+      section: "questions:decisions",
+    });
   });
 
-  it("keeps Decisions shown when only the retired Thread record was hidden", () => {
-    expect(restoreSideArea({ ...basePanel, hidden: ["thread-record"] }).hidden).toEqual([]);
-    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["thread-record"] }).hidden).toEqual([]);
+  it("gives a stored Decisions tool place to Waiting once", () => {
+    const groups = restoreToolGroups(
+      [{ id: "g1", label: "", mark: "", tools: ["decisions", "checklist", "questions"] }],
+      undefined,
+    );
+    expect(toolOrderOf(groups).slice(0, 2)).toEqual(["questions", "checklist"]);
+    expect(toolOrderOf(groups).filter((id) => id === "questions")).toHaveLength(1);
+  });
+
+  it("keeps Waiting shown when only the retired Decisions or Thread record was hidden", () => {
+    for (const hidden of [["thread-record"], ["decisions"], ["decisions", "thread-record"]]) {
+      expect(restoreSideArea({ ...basePanel, hidden }).hidden).toEqual([]);
+      expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden }).hidden).toEqual([]);
+    }
+    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["waiting"] }).hidden).toEqual([
+      "questions",
+    ]);
   });
 
   it("opens a base panel with its pinned, locked, resized and hidden settings intact", () => {
@@ -236,7 +253,7 @@ describe("side area", () => {
   });
 
   it("keeps one thread view in the strip without counting Waiting as one", () => {
-    const others = ["checklist", "initiative", "decisions", "artifacts", "links"] as const;
+    const others = ["checklist", "initiative", "artifacts", "links"] as const;
     expect(canHideView("details", others)).toBe(false);
     expect(canHideView("questions", [...others, "details"])).toBe(true);
   });
@@ -244,7 +261,6 @@ describe("side area", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
       "initiative",
-      "decisions",
       "artifacts",
       "links",
       "details",
@@ -518,7 +534,8 @@ describe("side area", () => {
     ["inspect", { view: "details", section: "details:inspect" }],
     ["automations", { view: "automations" }],
     ["waiting", { view: "questions" }],
-    ["thread-record", { view: "decisions" }],
+    ["thread-record", { view: "questions", section: "questions:decisions" }],
+    ["decisions", { view: "questions", section: "questions:decisions" }],
     ["inbox", { view: "inbox" }],
     ["calendar", { view: "calendar" }],
     ["status", { view: "inbox" }],

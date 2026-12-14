@@ -22,7 +22,7 @@ import "../../index.css";
 import "../ChatView";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { openPendingDecisions } from "./decisionReveal";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import {
   ENVIRONMENT_ID,
@@ -169,8 +169,7 @@ async function mountDecisions(name: string) {
   // AppRoot supplies its router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  const open = () =>
-    act(() => useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef }));
+  const open = () => act(() => openPendingDecisions(threadRef));
   return { stack: stack.move(), screen, server, open };
 }
 

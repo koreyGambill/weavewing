@@ -13,38 +13,38 @@ import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import {
   hasWaitingItems,
-  NO_WAITING_ROWS,
   sameWaitingLists,
   waitingToolLists,
+  type WaitingRowTab,
   type WaitingTab,
 } from "./waitingTool.logic";
 
 /**
  * Every row of the Waiting tool, from the quiet shells the thread list already streams, so a
- * running agent's ticks never recompute it. It keeps its last value while no row changed, so
- * typing in a card, which changes no shell, re-renders nothing that reads it.
+ * running agent's ticks never recompute it and no thread is fetched for it. It keeps its last
+ * value while no row changed, so typing in a card, which changes no shell, re-renders nothing that
+ * reads it.
  */
 export const waitingToolListsAtom = Atom.make((get) => {
   const enabled = get(waitingCardsEnvironmentIdsAtom);
-  const next =
-    enabled.length === 0
-      ? NO_WAITING_ROWS
-      : waitingToolLists(
-          get(environmentThreadShells.quietThreadShellsAtom)
-            .filter(hasWaitingItems)
-            .map((shell) => ({
-              environmentId: shell.environmentId,
-              id: shell.id,
-              projectId: shell.projectId,
-              title: shell.title,
-              updatedAt: shell.updatedAt,
-              archivedAt: shell.archivedAt,
-              running: threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true,
-              waiting: shell.waiting,
-              waitingAnswers: shell.waitingAnswers,
-            })),
-          enabled,
-        );
+  const next = waitingToolLists(
+    get(environmentThreadShells.quietThreadShellsAtom)
+      .filter(hasWaitingItems)
+      .map((shell) => ({
+        environmentId: shell.environmentId,
+        id: shell.id,
+        projectId: shell.projectId,
+        title: shell.title,
+        updatedAt: shell.updatedAt,
+        archivedAt: shell.archivedAt,
+        running: threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true,
+        waiting: shell.waiting,
+        waitingAnswers: shell.waitingAnswers,
+        pendingDecisionCount: shell.pendingDecisionCount,
+        recordDraftCount: shell.recordDraftCount,
+      })),
+    enabled,
+  );
   const previous = get.self<typeof next>();
   return previous._tag === "Some" && sameWaitingLists(previous.value, next) ? previous.value : next;
 }).pipe(Atom.withLabel("web-waiting-tool-rows"));
@@ -76,7 +76,7 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
 export function focusWaitingThread(
   thread: ScopedThreadRef,
   attachedTo: ScopedThreadRef | null,
-  row?: { readonly tab: WaitingTab; readonly key: string; readonly questionId?: string },
+  row?: { readonly tab: WaitingRowTab; readonly key: string; readonly questionId?: string },
 ) {
   setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
   useWaitingToolStore.setState({
@@ -85,6 +85,20 @@ export function focusWaitingThread(
     openChoice:
       row?.questionId === undefined ? null : { rowKey: row.key, questionId: row.questionId },
     focusThreadKey: scopedThreadKey(thread),
+  });
+}
+
+/**
+ * Lands the Waiting tool on `thread`'s decisions, so whatever acts there acts on that thread; the
+ * tool lists it as `current` when it will be attached to it, else as a picked thread.
+ */
+export function focusWaitingDecisions(thread: ScopedThreadRef, attachedTo: ScopedThreadRef | null) {
+  setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
+  useWaitingToolStore.setState({
+    tab: "decisions",
+    openKey: null,
+    openChoice: null,
+    focusThreadKey: null,
   });
 }
 
