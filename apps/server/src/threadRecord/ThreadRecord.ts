@@ -126,6 +126,8 @@ export class ThreadRecord extends Context.Service<
         readonly latest: number;
         readonly guidanceCovered: number | null;
         readonly guidanceDigest: string | null;
+        /** The `recordDigest` of the record text last delivered; null before digests existed. */
+        readonly recordDigest: string | null;
       },
       ThreadRecordError
     >;
@@ -133,10 +135,14 @@ export class ThreadRecord extends Context.Service<
     readonly changes: Stream.Stream<ThreadId>;
     /** Threads holding live proposals, or whose thread row still counts some. */
     readonly draftThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadRecordError>;
-    /** Acknowledge only the compactions known before the accepted prompt. */
+    /**
+     * Acknowledge the record text with this digest, through only the compactions known before the
+     * accepted prompt.
+     */
     readonly notePromptDelivery: (
       key: PromptDeliveryKey,
       throughCompaction: number,
+      digest: string,
     ) => Effect.Effect<void, ThreadRecordError>;
     /** Acknowledge channel guidance with this digest, through the compactions known before it. */
     readonly noteGuidanceDelivery: (
@@ -410,11 +416,13 @@ const make = Effect.gen(function* () {
         latest: number;
         guidance_covered: number | null;
         guidance_digest: string | null;
+        record_digest: string | null;
       }>`
           SELECT
             delivered.compaction_ordinal AS covered,
             delivered.channel_guidance_ordinal AS guidance_covered,
             delivered.channel_guidance_digest AS guidance_digest,
+            delivered.record_digest,
             CASE WHEN ${replayCompactions ? 1 : 0} = 1 THEN COALESCE((
               SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
               WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThreadId}
@@ -429,17 +437,21 @@ const make = Effect.gen(function* () {
         latest: row!.latest,
         guidanceCovered: row!.guidance_covered,
         guidanceDigest: row!.guidance_digest,
+        recordDigest: row!.record_digest,
       };
     }, Effect.mapError(storage)),
     notePromptDelivery: Effect.fn("ThreadRecord.notePromptDelivery")(function* (
       { providerThreadId, nativeThreadId },
       throughCompaction,
+      digest,
     ) {
       yield* sql`
-          INSERT INTO thread_record_prompt_deliveries (provider_thread_id, native_thread_id, compaction_ordinal)
-          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction})
+          INSERT INTO thread_record_prompt_deliveries
+            (provider_thread_id, native_thread_id, compaction_ordinal, record_digest)
+          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${digest})
           ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
-            compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal)
+            compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
+            record_digest = excluded.record_digest
         `;
     }, Effect.mapError(storage)),
     noteGuidanceDelivery: Effect.fn("ThreadRecord.noteGuidanceDelivery")(function* (

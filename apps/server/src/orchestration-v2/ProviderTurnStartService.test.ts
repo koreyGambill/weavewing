@@ -36,6 +36,7 @@ import {
 } from "@weave/contracts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
+import { recordDigest, THREAD_RECORD_NONE_IN_FORCE } from "../threadRecord/renderThreadRecord.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
@@ -548,7 +549,12 @@ function makeLocalCommandHarness(input: {
   readonly nativeGuidance?: boolean;
   readonly noMcpSession?: boolean;
   readonly delegated?: boolean;
-  readonly recordBefore?: { readonly covered: number | null; readonly latest: number };
+  readonly recordBefore?: {
+    readonly covered: number | null;
+    readonly latest: number;
+    /** The digest of the record text the conversation last received. */
+    readonly digest?: string | null;
+  };
   /** The decisions block Weave would deliver, and whether it is due in this conversation. */
   readonly decisions?: {
     readonly text: string;
@@ -1515,6 +1521,7 @@ function makeLocalCommandHarness(input: {
               latest: replayCompactions ? (input.recordBefore?.latest ?? 0) : 0,
               guidanceCovered: input.guidanceBefore?.covered ?? null,
               guidanceDigest: input.guidanceBefore?.digest ?? null,
+              recordDigest: input.recordBefore?.digest ?? null,
             }),
           notePromptDelivery,
           noteGuidanceDelivery,
@@ -2751,7 +2758,49 @@ effectIt.effect(
           nativeThreadId: "side-chat-native",
         },
         12,
+        recordDigest(threadRecord),
       );
+    }),
+);
+
+effectIt.effect(
+  "sends the record again in one conversation only when it changed, and clears an emptied one",
+  () =>
+    Effect.gen(function* () {
+      const earlier = "A confirmed release record.";
+      const later = "A confirmed release record, revised.";
+      const turn = (threadRecord: string, digest: string | null) =>
+        Effect.gen(function* () {
+          const harness = makeLocalCommandHarness({
+            text: "Continue the release.",
+            threadRecord,
+            recordDriver: "opencode",
+            recordBefore: { covered: 4, latest: 4, digest },
+          });
+          yield* harness.start;
+          return {
+            prompt: harness.startTurn.mock.calls[0]?.[0].message.text,
+            notes: harness.notePromptDelivery.mock.calls.map(([, ordinal, sent]) => [
+              ordinal,
+              sent,
+            ]),
+          };
+        });
+
+      expect(yield* turn(earlier, recordDigest(earlier))).toEqual({
+        prompt: "Continue the release.",
+        notes: [],
+      });
+      expect(yield* turn(later, recordDigest(earlier))).toEqual({
+        prompt: withInlineContext(later, "Continue the release."),
+        notes: [[4, recordDigest(later)]],
+      });
+      expect(yield* turn("", recordDigest(later))).toEqual({
+        prompt: withInlineContext(THREAD_RECORD_NONE_IN_FORCE, "Continue the release."),
+        notes: [[4, ""]],
+      });
+      expect(yield* turn("", "")).toEqual({ prompt: "Continue the release.", notes: [] });
+      expect(yield* turn("", null)).toEqual({ prompt: "Continue the release.", notes: [] });
     }),
 );
 
@@ -2790,9 +2839,12 @@ effectIt.effect.each(
             ? withInlineContext(threadRecord, "Continue the release.")
             : "Continue the release.",
         );
-        if (shouldSend)
-          expect(harness.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), latest);
-        else expect(harness.notePromptDelivery).not.toHaveBeenCalled();
+        // A delivery from before digests is acknowledged as the record now stands, unsent.
+        expect(harness.notePromptDelivery).toHaveBeenCalledWith(
+          expect.anything(),
+          shouldSend ? latest : 0,
+          recordDigest(threadRecord),
+        );
       }
     }),
 );
@@ -2966,7 +3018,11 @@ effectIt.effect.each(["goal", "resume"] as const)(
       expect(followUp.startTurn.mock.calls[0]?.[0].message.text).toBe(
         withInlineContext(common.threadRecord, "Continue the release."),
       );
-      expect(followUp.notePromptDelivery).toHaveBeenCalledWith(expect.anything(), 12);
+      expect(followUp.notePromptDelivery).toHaveBeenCalledWith(
+        expect.anything(),
+        12,
+        recordDigest(common.threadRecord),
+      );
     }),
 );
 

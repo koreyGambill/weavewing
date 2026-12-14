@@ -561,11 +561,15 @@ it.effect(
       const selected = yield* record.promptDeliveryState(read);
       expect(selected).toMatchObject({ covered: null, latest: 10 });
       yield* compaction(12, "completed");
-      yield* record.notePromptDelivery(key, selected.latest);
+      yield* record.notePromptDelivery(key, selected.latest, "first");
       expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: 10, latest: 12 });
-      yield* record.notePromptDelivery(key, 12);
-      yield* record.notePromptDelivery(key, 10);
-      expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: 12, latest: 12 });
+      yield* record.notePromptDelivery(key, 12, "second");
+      yield* record.notePromptDelivery(key, 10, "third");
+      expect(yield* record.promptDeliveryState(read)).toMatchObject({
+        covered: 12,
+        latest: 12,
+        recordDigest: "third",
+      });
     }).pipe(Effect.provide(layer)),
 );
 
@@ -584,6 +588,7 @@ it.effect("tracks channel guidance delivery apart from the record's in the same 
       latest: 0,
       guidanceCovered: null,
       guidanceDigest: null,
+      recordDigest: null,
     });
     yield* record.noteGuidanceDelivery(key, 4, "first");
     yield* record.noteGuidanceDelivery(key, 2, "second");
@@ -592,12 +597,14 @@ it.effect("tracks channel guidance delivery apart from the record's in the same 
       latest: 0,
       guidanceCovered: 4,
       guidanceDigest: "second",
+      recordDigest: null,
     });
-    yield* record.notePromptDelivery(key, 3);
+    yield* record.notePromptDelivery(key, 3, "record");
     expect(yield* record.promptDeliveryState(read)).toMatchObject({
       covered: 3,
       guidanceCovered: 4,
       guidanceDigest: "second",
+      recordDigest: "record",
     });
     yield* record.resetPromptDelivery(key);
     expect(yield* record.promptDeliveryState(read)).toMatchObject({
