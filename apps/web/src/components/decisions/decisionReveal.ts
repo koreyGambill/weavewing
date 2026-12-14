@@ -5,8 +5,14 @@ import { create } from "zustand";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../../toolSidebarStore";
 
+/** A request to show one decision, and when it was made, so a panel can tell stale data from it. */
+export interface DecisionFocusRequest {
+  readonly id: DecisionId;
+  readonly at: number;
+}
+
 const useDecisionFocusStore = create<{
-  readonly requests: Readonly<Record<string, DecisionId>>;
+  readonly requests: Readonly<Record<string, DecisionFocusRequest>>;
 }>(() => ({ requests: {} }));
 
 /**
@@ -24,12 +30,12 @@ export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) 
 /** Asks the thread's open Decisions panel to show one awaiting decision's card. */
 export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId) {
   useDecisionFocusStore.setState(({ requests }) => ({
-    requests: { ...requests, [scopedThreadKey(threadRef)]: id },
+    requests: { ...requests, [scopedThreadKey(threadRef)]: { id, at: Date.now() } },
   }));
 }
 
 /** The decision the thread's Decisions panel was asked to show, until the panel clears it. */
-export function useDecisionFocusRequest(threadRef: ScopedThreadRef): DecisionId | null {
+export function useDecisionFocusRequest(threadRef: ScopedThreadRef): DecisionFocusRequest | null {
   const key = scopedThreadKey(threadRef);
   return useDecisionFocusStore((state) => state.requests[key] ?? null);
 }
@@ -46,5 +52,6 @@ export function clearDecisionFocusRequest(threadRef: ScopedThreadRef) {
 /** Drops the thread's request when it asks for `id`, which no longer awaits the user. */
 export function settleDecisionFocusRequest(threadRef: ScopedThreadRef, id: DecisionId) {
   const key = scopedThreadKey(threadRef);
-  if (useDecisionFocusStore.getState().requests[key] === id) clearDecisionFocusRequest(threadRef);
+  if (useDecisionFocusStore.getState().requests[key]?.id === id)
+    clearDecisionFocusRequest(threadRef);
 }

@@ -21,7 +21,7 @@ import {
   PlusIcon,
   Undo2Icon,
 } from "lucide-react";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -128,10 +128,41 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const [rescoping, setRescoping] = useState<string | null>(null);
   const focusRequest = useDecisionFocusRequest(threadRef);
   const focusId =
-    focusRequest !== null && awaiting.some(({ id }) => id === focusRequest) ? focusRequest : null;
-  // A request for a decision no longer awaiting matches no card, so it does nothing until the
-  // next request replaces it.
+    focusRequest !== null && awaiting.some(({ id }) => id === focusRequest.id)
+      ? focusRequest.id
+      : null;
   if (focusId !== null && tab !== "in-force") setTab("in-force");
+  const overviewData = query.data;
+  const overviewRead = { at: query.dataUpdatedAt, busy: query.isPending || query.error !== null };
+  const listRead = { at: list.dataUpdatedAt, busy: list.isPending || list.error !== null };
+  const refreshOverview = query.refresh;
+  const refreshList = list.refresh;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store Waiting shares; data read before it was made is re-read, and data read after it that does not list the decision as awaiting retires it, so it never lingers to grab focus later
+  useEffect(() => {
+    if (focusRequest === null || focusId !== null || overviewData === null) return;
+    if (overviewRead.at < focusRequest.at) {
+      if (!overviewRead.busy) refreshOverview();
+      return;
+    }
+    if (overviewData.awaiting.includes(focusRequest.id) && listRead.at < focusRequest.at) {
+      if (!listRead.busy) refreshList();
+      return;
+    }
+    clearDecisionFocusRequest(threadRef);
+  }, [
+    focusRequest,
+    focusId,
+    overviewData,
+    overviewRead.at,
+    overviewRead.busy,
+    listRead.at,
+    listRead.busy,
+    refreshOverview,
+    refreshList,
+    threadRef,
+  ]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a request this panel leaves behind as it closes would otherwise focus a card the next time it opens
+  useEffect(() => () => clearDecisionFocusRequest(threadRef), [threadRef]);
   const [changes, setChanges] = useState<Readonly<Record<string, ViewChange>>>({});
   const [expanded, setExpanded] = useState<ReadonlyArray<string>>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -296,6 +327,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                         setAdding(false);
                         settled(`${decision.id} added`);
                       }}
+                      onReachChanged={query.refresh}
                       onCancel={() => setAdding(false)}
                     />
                   ) : null}
@@ -325,6 +357,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               canRescope={canRescope}
               rescoping={rescoping}
               onRescope={setRescoping}
+              onReachChanged={query.refresh}
               onRescoped={(from, to) => {
                 setRescoping(null);
                 settled(`${from.id} now applies to ${decisionScopeLabel(to.scope)}, as ${to.id}`);
@@ -342,7 +375,10 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             <History
               threadRef={threadRef}
               onRestored={query.refresh}
-              onReview={(decision) => focusDecision(threadRef, decision.id)}
+              onReview={(decision) => {
+                setTab("in-force");
+                focusDecision(threadRef, decision.id);
+              }}
             />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">
@@ -427,6 +463,7 @@ function InForce({
   rescoping,
   onRescope,
   onRescoped,
+  onReachChanged,
   onWithdraw,
   onUndo,
   onToggle,
@@ -447,6 +484,7 @@ function InForce({
   readonly rescoping: string | null;
   readonly onRescope: (id: string | null) => void;
   readonly onRescoped: (from: Decision, to: Decision) => void;
+  readonly onReachChanged: () => void;
   readonly onWithdraw: (decision: Decision) => void;
   readonly onUndo: (decision: Decision) => void;
   readonly onToggle: (id: string) => void;
@@ -545,6 +583,7 @@ function InForce({
                       scopes={overview.scopes}
                       threadRef={threadRef}
                       onChanged={(next) => onRescoped(decision, next)}
+                      onReachChanged={onReachChanged}
                       onCancel={() => onRescope(null)}
                     />
                   ) : null}

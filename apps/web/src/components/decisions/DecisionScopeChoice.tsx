@@ -1,4 +1,9 @@
-import { decisionScopeLabel, type DecisionScope, type DecisionScopeOption } from "@weave/contracts";
+import {
+  decisionScopeLabel,
+  decisionScopeWidens,
+  type DecisionScope,
+  type DecisionScopeOption,
+} from "@weave/contracts";
 import {
   decisionScopeKey,
   decisionScopeOptionLabel,
@@ -11,66 +16,72 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 /**
- * A scope the user picks for a decision. A wider scope waits as `pending` until the user accepts
- * its reach, so a decision never widens on one click. The reach the user accepted is the one sent
- * as `wideningCount`; when the live count moves away from it, or the server refuses it, the scope
- * waits for the user's acceptance again.
+ * A decision's scope, from `initial`. A wider scope waits as `pending` until the user accepts its
+ * reach, whose thread count `wideningCount` sends. It stays accepted while that count holds; a
+ * moved count or a refusal asks again, falling back to the widest scope that still holds.
  */
 export function useDecisionScopeChoice(
   options: ReadonlyArray<DecisionScopeOption>,
   initial: DecisionScope,
 ) {
-  const [key, setKey] = useState(decisionScopeKey(initial));
+  const initialKey = decisionScopeKey(initial);
+  const [key, setKey] = useState(initialKey);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
-  const [accepted, setAccepted] = useState<{
-    readonly key: string;
-    readonly from: string;
-    readonly threadCount: number;
-  } | null>(null);
+  const [accepted, setAccepted] = useState<Readonly<Record<string, number>>>({});
   const optionFor = (value: string) =>
     options.find(({ scope }) => decisionScopeKey(scope) === value);
-  const acceptedHere = accepted !== null && accepted.key === key ? accepted : null;
-  // The reach changed since the user accepted it, so it waits on the user again.
-  const moved = acceptedHere !== null && optionFor(key)?.threadCount !== acceptedHere.threadCount;
-  const chosenKey = moved ? acceptedHere.from : key;
-  const chosen = optionFor(chosenKey) ?? options[0]!;
-  const pendingAt = pendingKey ?? (moved ? key : null);
+  const holds = (option: DecisionScopeOption) =>
+    !decisionScopeWidens(initial, option.scope) ||
+    accepted[decisionScopeKey(option.scope)] === option.threadCount;
+  const start = optionFor(initialKey) ?? options[0]!;
+  const wanted = optionFor(key) ?? start;
+  // The widest scope, from `initial` up to the one wanted, that needs nothing more from the user.
+  const fallback = options
+    .filter(
+      (option) =>
+        holds(option) &&
+        !decisionScopeWidens(option.scope, initial) &&
+        !decisionScopeWidens(wanted.scope, option.scope),
+    )
+    .reduce(
+      (widest, option) => (decisionScopeWidens(widest.scope, option.scope) ? option : widest),
+      start,
+    );
+  const chosen = holds(wanted) ? wanted : fallback;
+  const pendingAt = pendingKey ?? (holds(wanted) ? null : decisionScopeKey(wanted.scope));
   const pending = pendingAt === null ? undefined : optionFor(pendingAt);
+  const chosenKey = decisionScopeKey(chosen.scope);
   return {
     options,
     chosen,
     pending,
     selectedKey: pendingAt ?? chosenKey,
     /** The thread count the user accepted for the chosen scope, while it still holds. */
-    wideningCount: acceptedHere !== null && !moved ? acceptedHere.threadCount : undefined,
+    wideningCount: decisionScopeWidens(initial, chosen.scope) ? accepted[chosenKey] : undefined,
     select(value: string) {
       const next = optionFor(value);
       if (next === undefined) return;
-      if (decisionWidenWarning(chosen, next) === null) {
+      if (holds(next)) {
         setKey(value);
         setPendingKey(null);
-        setAccepted(null);
-      } else setPendingKey(value);
+      } else {
+        setKey(chosenKey);
+        setPendingKey(value);
+      }
     },
     accept() {
       if (pending === undefined || pendingAt === null) return;
-      setAccepted({ key: pendingAt, from: chosenKey, threadCount: pending.threadCount });
+      setAccepted((current) => ({ ...current, [pendingAt]: pending.threadCount }));
       setKey(pendingAt);
       setPendingKey(null);
     },
     keep() {
+      setKey(chosenKey);
       setPendingKey(null);
-      if (moved) {
-        setKey(chosenKey);
-        setAccepted(null);
-      }
     },
-    /** The server refused the accepted reach as out of date: ask the user again. */
+    /** The server refused the chosen scope's reach as out of date: ask the user again. */
     reconfirm() {
-      if (acceptedHere === null) return;
-      setKey(acceptedHere.from);
-      setAccepted(null);
-      setPendingKey(acceptedHere.key);
+      setAccepted(({ [chosenKey]: _refused, ...rest }) => rest);
     },
   };
 }

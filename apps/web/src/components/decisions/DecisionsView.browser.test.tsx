@@ -14,7 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { toastManager } from "../ui/toast";
 import { clearDecisionFocusRequest, openDecisionInPanel } from "./decisionReveal";
@@ -825,6 +825,23 @@ it("opens on a decision another surface asks for, focusing its awaiting card", a
   const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
   await expect.element(card).toBeVisible();
   expect(document.activeElement).toBe(card.element().parentElement);
+});
+
+it("retires a request the fresh overview does not list, so a later card keeps its place", async () => {
+  setup(fullOverview({ awaiting: [] }));
+  await using _screen = await render(view());
+
+  openDecisionInPanel(threadRef, "D-24");
+  // The overview on screen was read before the request, so the panel reads it again.
+  await expect.poll(() => server.refreshes).toBeGreaterThan(0);
+  await act(() => deliver(fullOverview({ awaiting: [] })));
+
+  // D-24 comes to await the user later, on its own; no stale request focuses it.
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  deliver(fullOverview());
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).not.toBe(card.element().parentElement);
 });
 
 it("ignores a request for a decision that no longer awaits the user", async () => {

@@ -69,11 +69,14 @@ export function AddDecisionForm({
   threadRef,
   scopes,
   onAdded,
+  onReachChanged,
   onCancel,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
   readonly onAdded: (decision: Decision) => void;
+  /** The server refused a reach as out of date, so the scopes' counts need reading again. */
+  readonly onReachChanged: () => void;
   readonly onCancel: () => void;
 }) {
   const { environmentId, threadId } = threadRef;
@@ -106,7 +109,10 @@ export function AddDecisionForm({
     });
     setBusy(false);
     if (result._tag === "Success") return onAdded(result.value);
-    if (reachChanged(result.cause)) scopeChoice.reconfirm();
+    if (reachChanged(result.cause)) {
+      scopeChoice.reconfirm();
+      onReachChanged();
+    }
     setRefusal(formatEnvironmentQueryError(result.cause));
   }
 
@@ -182,12 +188,15 @@ export function RescopeDecisionForm({
   scopes,
   threadRef,
   onChanged,
+  onReachChanged,
   onCancel,
 }: {
   readonly decision: Decision;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: (decision: Decision) => void;
+  /** The server refused a reach as out of date, so the scopes' counts need reading again. */
+  readonly onReachChanged: () => void;
   readonly onCancel: () => void;
 }) {
   const { environmentId } = threadRef;
@@ -223,7 +232,10 @@ export function RescopeDecisionForm({
     });
     setBusy(false);
     if (result._tag === "Success") return onChanged(result.value);
-    if (reachChanged(result.cause)) scopeChoice.reconfirm();
+    if (reachChanged(result.cause)) {
+      scopeChoice.reconfirm();
+      onReachChanged();
+    }
     setRefusal(formatEnvironmentQueryError(result.cause));
   }
 

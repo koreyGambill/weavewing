@@ -301,7 +301,7 @@ const reachPhrase = (scope: DecisionScope) =>
 
 /**
  * Whether a History row offers Restore: only a withdrawn decision does, and one whose end date
- * has passed or that a newer decision replaced says why instead, as the server would refuse it.
+ * has passed says why instead, as the server would refuse it.
  */
 export function restoreOffer(
   decision: Pick<Decision, "state" | "expiry" | "scope">,

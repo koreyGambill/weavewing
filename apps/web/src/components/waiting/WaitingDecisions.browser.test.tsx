@@ -69,7 +69,7 @@ function Strip() {
     <div>
       {strip?.title}
       {strip?.children}
-      <output aria-label="Focus request">{focus ?? ""}</output>
+      <output aria-label="Focus request">{focus?.id ?? ""}</output>
     </div>
   );
 }
