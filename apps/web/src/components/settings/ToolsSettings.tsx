@@ -939,8 +939,19 @@ function BitwingSettingsRow({
   readonly showMachine: boolean;
   readonly onEnabledChange: (enabled: boolean) => Promise<boolean>;
 }) {
-  const row = bitwingRow(useAtomValue(serverEnvironment.wingTools(environmentId)), machine, access);
+  const canManage = useAtomValue(serverEnvironment.installWingTool.permissionAtom(environmentId));
+  const row = bitwingRow(
+    useAtomValue(serverEnvironment.wingTools(environmentId)),
+    machine,
+    access,
+    canManage,
+  );
   const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
+  const install = useAtomCommand(serverEnvironment.installWingTool, { label: "install Bitwing" });
+  const remove = useAtomCommand(serverEnvironment.removeWingTool, { label: "remove Bitwing" });
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  if (confirmingRemove && row.lifecycle !== "remove") setConfirmingRemove(false);
+  const removeButtonRef = useRef<HTMLButtonElement>(null);
   const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
     label: "check for wing tools",
   });
@@ -972,13 +983,40 @@ function BitwingSettingsRow({
       description={row.description}
       className={row.checked ? undefined : "[&_h3]:text-muted-foreground"}
       onKeyDown={(event) => {
-        if (!confirming || event.key !== "Escape") return;
+        if (event.key !== "Escape" || !(confirming || confirmingRemove)) return;
         event.preventDefault();
         event.stopPropagation();
-        cancel();
+        if (confirming) cancel();
+        else {
+          setConfirmingRemove(false);
+          removeButtonRef.current?.focus();
+        }
       }}
       control={
         <>
+          {row.lifecycle === "install" || row.lifecycle === "installing" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={`Install Bitwing on ${machine}`}
+              disabled={row.lifecycle === "installing"}
+              onClick={() => void install({ environmentId, input: { tool: "bitwing" } })}
+            >
+              {row.lifecycle === "installing" ? "Installing…" : "Install"}
+            </Button>
+          ) : null}
+          {row.lifecycle === "remove" || row.lifecycle === "removing" ? (
+            <Button
+              ref={removeButtonRef}
+              size="xs"
+              variant="ghost"
+              aria-label={`Remove Weavewing's Bitwing on ${machine}`}
+              disabled={row.lifecycle === "removing"}
+              onClick={() => setConfirmingRemove((open) => !open)}
+            >
+              {row.lifecycle === "removing" ? "Removing…" : "Remove"}
+            </Button>
+          ) : null}
           {row.recheckable && canRecheck ? (
             <Button
               size="xs"
@@ -1034,6 +1072,41 @@ function BitwingSettingsRow({
               }}
             >
               Turn off
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {confirmingRemove ? (
+        <div
+          role="group"
+          aria-label={`Remove Weavewing's Bitwing on ${machine}`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>
+            This deletes only the Bitwing that Weavewing built on {machine}. Your Bitwing tickets
+            and ledger, the links in Weavewing and any Bitwing you installed yourself stay as they
+            are, and you can install it again later.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setConfirmingRemove(false);
+                removeButtonRef.current?.focus();
+              }}
+            >
+              Keep it
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              onClick={() => {
+                setConfirmingRemove(false);
+                void remove({ environmentId, input: { tool: "bitwing" } });
+              }}
+            >
+              Remove
             </Button>
           </div>
         </div>

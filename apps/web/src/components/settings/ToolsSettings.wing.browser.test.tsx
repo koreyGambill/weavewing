@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   writers: new Set(["env-a"]),
   views: {} as Record<string, Atom.Writable<WingToolsView>>,
   allowed: null as unknown as Atom.Atom<boolean>,
+  denied: null as unknown as Atom.Atom<boolean>,
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -21,9 +22,14 @@ vi.mock(import("../../state/server"), async (original) => {
   const on: WingToolsView = {
     kind: "ready",
     status: { bitwing: { state: "on", version: "v1.4.0" } },
+    installs: true,
   };
   state.views = { "env-a": Atom.make<WingToolsView>(on), "env-b": Atom.make<WingToolsView>(on) };
   state.allowed = Atom.make(true);
+  state.denied = Atom.make(false);
+  // Only laptop's connection may manage providers, which installing and removing need.
+  const manage = (environmentId: string) =>
+    environmentId === "env-a" ? state.allowed : state.denied;
   return {
     ...actual,
     serverEnvironment: {
@@ -32,6 +38,14 @@ vi.mock(import("../../state/server"), async (original) => {
       refreshWingTools: {
         ...actual.serverEnvironment.refreshWingTools,
         permissionAtom: () => state.allowed,
+      },
+      installWingTool: {
+        ...actual.serverEnvironment.installWingTool,
+        permissionAtom: manage as never,
+      },
+      removeWingTool: {
+        ...actual.serverEnvironment.removeWingTool,
+        permissionAtom: manage as never,
       },
     },
   };
@@ -130,6 +144,7 @@ it("forgets an open confirmation once Bitwing turns off elsewhere, even after it
       registry.set(state.views["env-a"]!, {
         kind: "ready",
         status: { bitwing: { state: next, version: "v1.4.0" } },
+        installs: true,
       }),
     );
   await turn("off");
@@ -158,4 +173,50 @@ it("cancels an open confirmation when the machine loses write access", async () 
   await screen.rerender(tools(registry));
   await expect.element(toggle).toBeEnabled();
   await expect.element(confirm).not.toBeInTheDocument();
+});
+
+const show = (registry: AtomRegistry.AtomRegistry, bitwing: Record<string, unknown>) =>
+  act(() => {
+    for (const view of Object.values(state.views)) {
+      registry.set(view, { kind: "ready", status: { bitwing }, installs: true } as WingToolsView);
+    }
+  });
+
+it("offers to install Bitwing only where the connection may manage providers", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, { state: "missing", install: { state: "available" } });
+  state.recheck.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: "Install Bitwing on laptop" }));
+  expect(state.recheck).toHaveBeenCalledWith({
+    environmentId: "env-a",
+    input: { tool: "bitwing" },
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Install Bitwing on desk" }))
+    .not.toBeInTheDocument();
+});
+
+it("asks before removing Weavewing's copy, and Escape keeps it", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, { state: "off", version: "v0.0.0", managed: true });
+  const removeButton = screen.getByRole("button", { name: "Remove Weavewing's Bitwing on laptop" });
+  const confirm = screen.getByRole("group", { name: "Remove Weavewing's Bitwing on laptop" });
+  state.recheck.mockClear();
+  await userEvent.click(removeButton);
+  await expect.element(confirm).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(confirm).not.toBeInTheDocument();
+  await expect.element(removeButton).toHaveFocus();
+  expect(state.recheck).not.toHaveBeenCalled();
+  await userEvent.click(removeButton);
+  await userEvent.click(confirm.getByRole("button", { name: "Remove" }));
+  expect(state.recheck).toHaveBeenCalledWith({
+    environmentId: "env-a",
+    input: { tool: "bitwing" },
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Remove Weavewing's Bitwing on desk" }))
+    .not.toBeInTheDocument();
 });

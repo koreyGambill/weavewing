@@ -74,7 +74,16 @@ describe("resolveWingToolsView", () => {
         status: () => status,
       });
     expect(view(AsyncResult.initial())).toEqual({ kind: "loading" });
-    expect(view(on)).toEqual({ kind: "ready", status: on.value });
+    expect(view(on)).toEqual({ kind: "ready", status: on.value, installs: false });
+    expect(
+      resolveWingToolsView({
+        config: {
+          environment: { capabilities: { wingTools: true, wingToolInstall: true } },
+        } as unknown as Pick<ServerConfig, "environment">,
+        session: session([AuthOrchestrationReadScope]),
+        status: () => on,
+      }),
+    ).toMatchObject({ kind: "ready", installs: true });
     expect(
       view(
         AsyncResult.failure(
@@ -117,6 +126,7 @@ describe("resolveWingToolsView", () => {
     expect(resolveWingToolsView({ config: config(true), session: stale, status })).toEqual({
       kind: "ready",
       status: on.value,
+      installs: false,
     });
   });
 });

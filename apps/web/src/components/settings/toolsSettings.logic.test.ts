@@ -493,7 +493,7 @@ describe("Wing tools", () => {
     expect(new Set(rows.map((row) => row.description)).size).toBe(4);
     expect(rows.map((row) => row.recheckable)).toEqual([false, false, false, true]);
     const missing = bitwingRow(
-      { kind: "ready", status: { bitwing: { state: "missing" } } },
+      { kind: "ready", installs: false, status: { bitwing: { state: "missing" } } },
       "laptop",
       "write",
     );
@@ -501,7 +501,11 @@ describe("Wing tools", () => {
   });
 
   it("lets only a connection with settings access switch a detected Bitwing", () => {
-    const on = { kind: "ready", status: { bitwing: { state: "on", version: "v1" } } } as const;
+    const on = {
+      kind: "ready",
+      installs: false,
+      status: { bitwing: { state: "on", version: "v1" } },
+    } as const;
     expect(bitwingRow(on, "laptop", "write")).toMatchObject({
       badge: "v1",
       checked: true,
@@ -511,10 +515,60 @@ describe("Wing tools", () => {
     expect(readOnly).toMatchObject({ checked: true, switchable: false });
     expect(readOnly.description).toContain("lacks permission to change it");
     expect(
-      bitwingRow({ kind: "ready", status: { bitwing: { state: "off" } } }, "laptop", "write"),
+      bitwingRow(
+        { kind: "ready", installs: false, status: { bitwing: { state: "off" } } },
+        "laptop",
+        "write",
+      ),
     ).toMatchObject({ checked: false, switchable: true });
     const project = bitwingRow(on, "laptop", "project");
     expect(project).toMatchObject({ switchable: false, recheckable: true });
     expect(project.description).toContain("choose All projects");
+  });
+
+  it("offers Weavewing's own install only to a connection that may manage it", () => {
+    const missing = {
+      kind: "ready",
+      installs: true,
+      status: { bitwing: { state: "missing", install: { state: "available" } } },
+    } as const;
+    expect(bitwingRow(missing, "laptop", "write", true).lifecycle).toBe("install");
+    expect(bitwingRow(missing, "laptop", "write", false).lifecycle).toBeNull();
+    expect(
+      bitwingRow({ ...missing, installs: false }, "laptop", "write", true).lifecycle,
+    ).toBeNull();
+    const failed = bitwingRow(
+      {
+        ...missing,
+        status: {
+          bitwing: { state: "missing", install: { state: "failed", reason: "go-missing" } },
+        },
+      },
+      "laptop",
+      "write",
+      true,
+    );
+    expect(failed).toMatchObject({ lifecycle: "install" });
+    expect(failed.description).toContain("Go is not installed");
+    expect(
+      bitwingRow(
+        { ...missing, status: { bitwing: { state: "missing", install: { state: "installing" } } } },
+        "laptop",
+        "write",
+        true,
+      ),
+    ).toMatchObject({ lifecycle: "installing", recheckable: false });
+  });
+
+  it("offers removal only for Weavewing's own copy, only while it is off", () => {
+    const view = (state: "on" | "off", managed: boolean) =>
+      ({ kind: "ready", installs: true, status: { bitwing: { state, managed } } }) as const;
+    expect(bitwingRow(view("off", true), "laptop", "write", true).lifecycle).toBe("remove");
+    expect(bitwingRow(view("on", true), "laptop", "write", true).lifecycle).toBeNull();
+    expect(bitwingRow(view("off", false), "laptop", "write", true).lifecycle).toBeNull();
+    expect(bitwingRow(view("off", true), "laptop", "write", false).lifecycle).toBeNull();
+    expect(bitwingRow(view("on", false), "laptop", "write", true).description).toContain(
+      "never updates or removes it",
+    );
   });
 });

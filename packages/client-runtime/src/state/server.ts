@@ -102,7 +102,12 @@ export type WingToolsView =
   | { readonly kind: "denied" }
   /** The status request failed, for example because the connection dropped. */
   | { readonly kind: "unreachable" }
-  | { readonly kind: "ready"; readonly status: WingToolsStatus };
+  | {
+      readonly kind: "ready";
+      readonly status: WingToolsStatus;
+      /** The server can install and remove its own copy of a tool. */
+      readonly installs: boolean;
+    };
 
 /** Restarts a subscription that ended in failure; a live or loading one is left alone. */
 export function restartIfFailed(
@@ -131,7 +136,13 @@ export function resolveWingToolsView(input: {
   }
   if (!sessionGrantsScope(known.value, AuthOrchestrationReadScope)) return { kind: "denied" };
   const result = input.status();
-  if (result._tag === "Success") return { kind: "ready", status: result.value };
+  if (result._tag === "Success") {
+    return {
+      kind: "ready",
+      status: result.value,
+      installs: config.environment.capabilities.wingToolInstall === true,
+    };
+  }
   if (result._tag === "Initial") return { kind: "loading" };
   return isEnvironmentAuthorizationError(Cause.squash(result.cause))
     ? { kind: "denied" }
@@ -1500,6 +1511,17 @@ export function createServerEnvironmentAtoms<R, E>(
       // A failed status stream has ended, so a recheck starts it again to see the new result.
       onSuccess: ({ environmentId }, registry) =>
         Effect.sync(() => restartIfFailed(registry, wingToolsStatus({ environmentId, input: {} }))),
+    }),
+    // Status streams the progress and outcome, so these need no follow-up of their own.
+    installWingTool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:install-wing-tool",
+      tag: WS_METHODS.serverInstallWingTool,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    removeWingTool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:remove-wing-tool",
+      tag: WS_METHODS.serverRemoveWingTool,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",
