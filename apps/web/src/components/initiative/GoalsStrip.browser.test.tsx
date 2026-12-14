@@ -1420,8 +1420,35 @@ it.effect(
           .toBeVisible();
         const summary = strip.getByRole("button", { name: /^Goals/ });
         await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
+        // The question waits on the user, so its dot stays solid on a blocked goal.
+        const dot = goalLine("First goal").element().closest("li")?.querySelector(".rounded-full");
+        expect(dot?.classList.contains("bg-warning")).toBe(true);
+        expect(dot?.classList.contains("border")).toBe(false);
       });
     }),
+);
+
+it.effect("names a tagged question on a blocked goal's page without the threads label", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect
+        .element(page.getByRole("heading", { name: "Improve navigation", level: 1 }), {
+          timeout: 5000,
+        })
+        .toBeVisible();
+      await goalAction("First goal", "Mark blocked…");
+      const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      const goal = page
+        .getByRole("heading", { name: "First goal", level: 3 })
+        .element().parentElement!;
+      await vi.waitFor(() => expect(goal.textContent).toMatch(/blocked.*1 question on you/));
+      expect(goal.textContent).not.toContain("Threads:");
+    });
+  }),
 );
 
 it.effect("labels a halted goal on the initiative page apart from its thread activity", () =>

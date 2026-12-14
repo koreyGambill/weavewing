@@ -2862,9 +2862,11 @@ effectIt.effect.each([
     (state) => ({ state, withBrief: true }),
   ),
   ...(["new", "compacted", "covered"] as const).map((state) => ({ state, withBrief: false })),
+  // A scheduled run carries no goals, so the checkpoint still waits for this prompt.
+  { state: "covered" as const, withBrief: false, scheduledPast: true },
 ])(
   "restores a brief and goal checkpoint independently of confirmed record delivery for $state context (brief: $withBrief)",
-  ({ state, withBrief }) =>
+  ({ state, withBrief, ...input }) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: "Continue with the revised plan.",
@@ -2879,6 +2881,7 @@ effectIt.effect.each([
       const attempt = projection.attempts[0]!;
       const providerThread = projection.providerThreads[0]!;
       const pastRunId = RunId.make("past-prompt");
+      const pastMessageId = MessageId.make("past-prompt-message");
       const pastAttemptId = RunAttemptId.make("past-prompt-attempt");
       const pastTurnId = ProviderTurnId.make("past-prompt-turn");
       const startedAt = DateTime.makeUnsafe("2026-12-01T12:00:00Z");
@@ -2892,7 +2895,13 @@ effectIt.effect.each([
         harness.setProjection({
           ...projection,
           runs: [
-            { ...run, id: pastRunId, ordinal: 1, status: "completed" },
+            {
+              ...run,
+              id: pastRunId,
+              ordinal: 1,
+              status: "completed",
+              ...("scheduledPast" in input ? { userMessageId: pastMessageId } : {}),
+            },
             ...(pending
               ? [
                   {
@@ -2912,7 +2921,16 @@ effectIt.effect.each([
                 ...projection.messages,
                 { ...projection.messages[0]!, id: switchMessageId, text: state },
               ]
-            : projection.messages,
+            : "scheduledPast" in input
+              ? [
+                  {
+                    ...projection.messages[0]!,
+                    id: pastMessageId,
+                    scheduledTaskId: ScheduledTaskId.make("task:nightly"),
+                  },
+                  ...projection.messages,
+                ]
+              : projection.messages,
           contextHandoffs: pending
             ? [
                 {
@@ -2972,7 +2990,11 @@ effectIt.effect.each([
       }
       yield* harness.start;
       const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
-      if (state === "covered") {
+      if (state === "covered" && "scheduledPast" in input) {
+        expect(prompt).toBe(
+          withInlineContext("GOAL_CHECKPOINT", "Continue with the revised plan."),
+        );
+      } else if (state === "covered") {
         expect(prompt).toBe(withInlineContext("GOAL_CHANGES", "Continue with the revised plan."));
       } else if (!withBrief) {
         expect(prompt).toBe(

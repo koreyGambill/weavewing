@@ -175,10 +175,22 @@ const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> =
   unknown: "bg-muted-foreground/40",
 };
 
-/** Thread activity in the dot's colour; a paused or blocked goal draws it hollow. */
+/**
+ * Thread activity in the dot's colour; a paused or blocked goal draws it hollow. A tagged question
+ * stays solid, since it waits on the user whatever the goal's own status.
+ */
 function activityDot(status: ReturnType<typeof goalStatus>, halted: boolean) {
   const fill = GOAL_DOT[status.kind] ?? "bg-muted-foreground/60";
-  return halted ? fill.replace("bg-", "border border-") : fill;
+  return halted && status.kind !== "on you" ? fill.replace("bg-", "border border-") : fill;
+}
+
+/**
+ * What the threads are doing, named apart from a recorded pause or block. Tagged questions can
+ * come from any thread, so they keep their own label.
+ */
+function activityLabel(status: ReturnType<typeof goalStatus>, halted: boolean) {
+  const label = derivedStatusLabel(status);
+  return halted && status.kind !== "on you" ? `Threads: ${label}` : label;
 }
 
 const STATUS_BADGE: Record<string, "warning" | "info" | "success"> = {
@@ -681,7 +693,9 @@ export function GoalRow({
                 />
               }
             />
-            <TooltipPopup>{`Status: ${derivedStatusLabel(status)}`}</TooltipPopup>
+            <TooltipPopup>
+              {halted ? activityLabel(status, true) : `Status: ${derivedStatusLabel(status)}`}
+            </TooltipPopup>
           </Tooltip>
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span
@@ -776,8 +790,7 @@ export function GoalRow({
               status.kind === "on you" ? "text-warning-foreground" : "text-muted-foreground"
             }
           >
-            {/* Beside a recorded pause or block, say this is only what the threads are doing. */}
-            {halted ? `Threads: ${derivedStatusLabel(status)}` : derivedStatusLabel(status)}
+            {activityLabel(status, halted !== null)}
           </span>
           {menu}
         </div>

@@ -1317,6 +1317,16 @@ export const layer: Layer.Layer<
           : [],
       );
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
+      // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
+      const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
+      const scheduledMessages = new Set(
+        projection.messages
+          .filter(
+            (message) =>
+              message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
+          )
+          .map(({ id }) => id),
+      );
       if (resetContext) {
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
@@ -1335,11 +1345,17 @@ export const layer: Layer.Layer<
           )
             continue;
           // A later ordinary prompt has already carried the brief past earlier compactions.
+          const startedAt = DateTime.toEpochMillis(turn.startedAt);
           const prior = acceptedPromptAt.get(turn.providerThreadId) ?? -Infinity;
-          acceptedPromptAt.set(
-            turn.providerThreadId,
-            Math.max(prior, DateTime.toEpochMillis(turn.startedAt)),
-          );
+          acceptedPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
+          if (
+            (previous.inputMessageIds ?? [previous.userMessageId]).some((id) =>
+              scheduledMessages.has(id),
+            )
+          )
+            continue;
+          const goalPrior = goalPromptAt.get(turn.providerThreadId) ?? -Infinity;
+          goalPromptAt.set(turn.providerThreadId, Math.max(goalPrior, startedAt));
         }
       }
       const recordDeliveryKey = (target: OrchestrationV2ProviderThread) => ({
@@ -1427,16 +1443,15 @@ export const layer: Layer.Layer<
             deliveryState.covered === null ||
             recordLatest > deliveryState.covered);
         const record = deferred || input.resume || !recordDue ? "" : recordContext;
-        const briefBoundary = acceptedPromptAt.get(input.target.id) ?? -Infinity;
         // The agent starts without its earlier context: a new conversation, a compaction or a
-        // handoff since its last accepted prompt.
-        const contextReset =
+        // handoff since the boundary prompt.
+        const resetSince = (boundary: number) =>
           !sameConversation ||
-          briefBoundary === -Infinity ||
+          boundary === -Infinity ||
           compactItems.some(
             (item) =>
               item.providerThreadId === input.target.id &&
-              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= briefBoundary,
+              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= boundary,
           ) ||
           (input.target.driver === "cursor" &&
             projection.runs.some(
@@ -1444,7 +1459,7 @@ export const layer: Layer.Layer<
                 earlier.providerThreadId === input.target.id &&
                 earlier.status === "completed" &&
                 earlier.completedAt !== null &&
-                DateTime.toEpochMillis(earlier.completedAt) >= briefBoundary &&
+                DateTime.toEpochMillis(earlier.completedAt) >= boundary &&
                 compactMessages.has(earlier.userMessageId),
             )) ||
           effectiveHandoffs.some(
@@ -1454,8 +1469,11 @@ export const layer: Layer.Layer<
               handoff.delivery.status === "pending",
           ) ||
           input.retryingHandoff === true;
+        const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
-        const goals = contextReset ? goalContext.checkpoint : goalContext.changes;
+        const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
+          ? goalContext.checkpoint
+          : goalContext.changes;
         const decisionsDue =
           decisionDelivery !== undefined &&
           (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");

@@ -1651,6 +1651,35 @@ it.effect("reads a helper waiting on a pending request and skips a merged queue 
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect.each(["secret_request", "link_request"] as const)(
+  "reads a helper waiting on a %s as waiting",
+  (type) =>
+    Effect.gen(function* () {
+      const groups = yield* seedCurationGoals();
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedRun(memberThread, 1, "running");
+      yield* TestClock.adjust("1 minute");
+      yield* groups.dispatch(
+        {
+          commandId: CommandId.make("curate-before-ask"),
+          commands: [{ type: "group.confirm", groupId: second }],
+        },
+        asLead,
+      );
+      yield* TestClock.adjust("1 minute");
+      assert.equal(yield* changes(groups, false), "");
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            parent_item_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${`${memberThread}:${type}`}, ${memberThread}, ${`${memberThread}:run:1`}, NULL,
+          NULL, NULL, NULL, 1, ${type}, 'waiting', ${at}, '{}')
+      `;
+      assert.include(yield* changes(groups, false), `changed: helper "${memberThread}" waiting`);
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "ignores reorders, counts the lead's reason rewording, and skips closed initiatives",
   () =>

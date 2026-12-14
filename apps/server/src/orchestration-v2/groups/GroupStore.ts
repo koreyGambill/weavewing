@@ -215,7 +215,7 @@ const substantiveGoalChange = (sql: SqlClient.SqlClient) =>
     ),
   )})`;
 
-/** A run's activity; waiting on someone comes from pending runtime requests instead. */
+/** A run's activity; waiting on someone comes from pending requests and secret or link asks. */
 function helperActivity(status: string | null): HelperActivity {
   switch (status) {
     case null:
@@ -304,8 +304,24 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           'requestedAt', run.requested_at,
           'completedAt', run.completed_at,
           'pendingSince', (
-            SELECT MAX(request.created_at) FROM orchestration_v2_projection_runtime_requests AS request
-            WHERE request.thread_id = thread.thread_id AND request.status = 'pending'
+            SELECT MAX(at) FROM (
+              SELECT request.created_at AS at
+              FROM orchestration_v2_projection_runtime_requests AS request
+              WHERE request.thread_id = thread.thread_id AND request.status = 'pending'
+              UNION ALL
+              SELECT item.updated_at
+              FROM orchestration_v2_projection_turn_items AS item
+              JOIN orchestration_v2_projection_runs AS live
+                ON live.run_id = item.run_id
+                AND live.status IN ('preparing', 'starting', 'running', 'waiting')
+              WHERE item.thread_id = thread.thread_id
+                AND item.type = 'secret_request' AND item.status = 'waiting'
+              UNION ALL
+              SELECT item.updated_at
+              FROM orchestration_v2_projection_turn_items AS item
+              WHERE item.thread_id = thread.thread_id
+                AND item.type = 'link_request' AND item.status = 'waiting'
+            )
           )
         ) ORDER BY json_extract(membership.payload_json, '$.order'), membership.membership_id)
         FROM orchestration_group_membership_projection AS membership
