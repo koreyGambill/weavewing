@@ -32,6 +32,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingWorkingStatus } from "./floating-working-status";
+import { PreviousPromptButton, type PreviousPromptControlProps } from "./previous-prompt-control";
 import { ShimmeringWorkContent } from "./thread-work-log";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
@@ -76,6 +77,8 @@ export function FloatingWorkingControl(props: {
   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
+  /** Steps back through the person's prompts, beside scroll to end while it shows. */
+  readonly previousPrompt?: PreviousPromptControlProps | null;
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
@@ -103,8 +106,14 @@ export function FloatingWorkingControl(props: {
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
   const hasAgents = agents !== null;
-  // Only reserve the scroll button's slot while it is visible.
-  const reservedWidth = props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16;
+  const previousPrompt = props.showScrollToEnd ? (props.previousPrompt ?? null) : null;
+  const [previousPromptWidth, setPreviousPromptWidth] = useState(CONTROL_HEIGHT);
+  // Only reserve the scroll buttons' slots while they are visible.
+  const reservedWidth = props.showScrollToEnd
+    ? CONTROL_HEIGHT + 32 + (previousPrompt !== null ? previousPromptWidth + 16 : 0)
+    : 16;
+  const measurePreviousPrompt = (event: LayoutChangeEvent) =>
+    setPreviousPromptWidth(settleWidth(event.nativeEvent.layout.width));
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -329,6 +338,18 @@ export function FloatingWorkingControl(props: {
             {capsuleContent}
           </AnimatedGlassView>
 
+          {previousPrompt !== null ? (
+            <AnimatedGlassView
+              colorScheme={props.colorScheme}
+              glassEffectStyle="regular"
+              isInteractive
+              onLayout={measurePreviousPrompt}
+              className="h-11 min-w-11 items-center justify-center overflow-hidden rounded-full"
+              style={arrowTransformStyle}
+            >
+              <PreviousPromptButton {...previousPrompt} onGlass />
+            </AnimatedGlassView>
+          ) : null}
           <AnimatedGlassView
             colorScheme={props.colorScheme}
             glassEffectStyle={{ style: props.showScrollToEnd ? "regular" : "none", animate: true }}
@@ -354,6 +375,14 @@ export function FloatingWorkingControl(props: {
             {capsuleContent}
           </Animated.View>
 
+          {previousPrompt !== null ? (
+            <Animated.View
+              onLayout={measurePreviousPrompt}
+              style={[arrowTransformStyle, arrowContentStyle]}
+            >
+              <PreviousPromptButton {...previousPrompt} />
+            </Animated.View>
+          ) : null}
           <Animated.View
             pointerEvents={props.showScrollToEnd ? "auto" : "none"}
             accessibilityElementsHidden={!props.showScrollToEnd}
@@ -371,22 +400,41 @@ export function FloatingWorkingControl(props: {
           </Animated.View>
         </View>
       ) : NATIVE_LIQUID_GLASS_SUPPORTED ? (
-        <UniwindGlassView
-          colorScheme={props.colorScheme}
-          glassEffectStyle="regular"
-          isInteractive
-          className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
+        <UniwindGlassContainer
+          spacing={GLASS_MERGE_SPACING}
+          pointerEvents="box-none"
+          className="flex-row items-center gap-4"
         >
-          <ScrollToEndButton onPress={props.onScrollToEnd} />
-        </UniwindGlassView>
+          {previousPrompt !== null ? (
+            <UniwindGlassView
+              colorScheme={props.colorScheme}
+              glassEffectStyle="regular"
+              isInteractive
+              className="h-11 min-w-11 items-center justify-center overflow-hidden rounded-full"
+            >
+              <PreviousPromptButton {...previousPrompt} onGlass />
+            </UniwindGlassView>
+          ) : null}
+          <UniwindGlassView
+            colorScheme={props.colorScheme}
+            glassEffectStyle="regular"
+            isInteractive
+            className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
+          >
+            <ScrollToEndButton onPress={props.onScrollToEnd} />
+          </UniwindGlassView>
+        </UniwindGlassContainer>
       ) : (
-        <ControlPill
-          accessibilityLabel="Scroll to end"
-          activateOnPressIn
-          className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
-          icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
-          onPress={props.onScrollToEnd}
-        />
+        <View pointerEvents="box-none" className="flex-row items-center gap-4">
+          {previousPrompt !== null ? <PreviousPromptButton {...previousPrompt} /> : null}
+          <ControlPill
+            accessibilityLabel="Scroll to end"
+            activateOnPressIn
+            className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+            icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
+            onPress={props.onScrollToEnd}
+          />
+        </View>
       )}
     </Animated.View>
   );

@@ -135,6 +135,7 @@ import {
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
+import type { ThreadHistoryLoadOutcome } from "./threadHistoryPrefetch";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
@@ -448,13 +449,17 @@ function ThreadRouteContent(
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
+      historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
-      onLoadEarlier: () => {
-        void loadEarlierHistory({
+      onLoadEarlier: async (): Promise<ThreadHistoryLoadOutcome> => {
+        const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },
         });
+        if (result._tag === "Failure" || result.value._tag === "error") return "failed";
+        if (result.value._tag === "noop") return "skipped";
+        return result.value._tag;
       },
       onLoadThrough: (throughEntryId: string) => {
         void loadEarlierHistory({

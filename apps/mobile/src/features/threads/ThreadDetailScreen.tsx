@@ -109,6 +109,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  AccessibilityInfo,
   AppState,
   Keyboard,
   Platform,
@@ -136,7 +137,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarInset, useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -172,8 +173,11 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
+  requestThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
+import { PreviousPromptSheet } from "./previous-prompt-control";
+import { usePreviousPromptNavigation } from "./usePreviousPromptNavigation";
 import {
   clearThreadComposerError,
   threadComposerErrorsAtom,
@@ -1053,6 +1057,24 @@ function ThreadDetailBody(
     sideChats,
     collectInlineSideChatSourceMessages(displayedThreadFeed),
   );
+  const barInset = useBarInset();
+  const contentTopInset = useContentTopInset();
+  const previousPrompt = usePreviousPromptNavigation({
+    threadKey: selectedThreadKey,
+    feed: displayedThreadFeed,
+    listRef,
+    history: props.historyControls,
+    pendingJumpId: jumpMessageId,
+    coveredTop:
+      props.usesAutomaticContentInsets === true && Platform.OS === "ios"
+        ? barInset
+        : contentTopInset,
+    requestJump: (messageId) => {
+      void Haptics.selectionAsync();
+      requestThreadMessageJump(selectedThreadKey, messageId);
+    },
+    announce: (message) => AccessibilityInfo.announceForAccessibility(message),
+  });
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1610,7 +1632,7 @@ function ThreadDetailBody(
             );
           }
         : undefined;
-    let dismissingKeyboard = false;
+    const keyboardDismissal = { started: false };
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
         scope.aborted ||
@@ -1620,7 +1642,7 @@ function ThreadDetailBody(
       )
         return;
       setSendingWithKeyboard(true);
-      dismissingKeyboard = true;
+      keyboardDismissal.started = true;
     });
     if (messageId === null || scope.aborted) {
       return messageId;
@@ -1637,11 +1659,11 @@ function ThreadDetailBody(
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
-    if (!dismissingKeyboard) composerEditorRef.current?.blur();
+    if (!keyboardDismissal.started) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
-      (dismissingKeyboard || nextAnchorMessageId === messageId);
-    if (dismissingKeyboard || followSubmission) {
+      (keyboardDismissal.started || nextAnchorMessageId === messageId);
+    if (keyboardDismissal.started || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
         if (scope.aborted) return;
@@ -1685,6 +1707,7 @@ function ThreadDetailBody(
   };
 
   const handleFeedScrollBeginDrag = () => {
+    previousPrompt.resetPosition();
     if (Platform.OS === "android" && ownedInputFocusedRef.current) {
       collapseComposer();
     }
@@ -1702,6 +1725,7 @@ function ThreadDetailBody(
   };
 
   const handleScrollToEnd = () => {
+    previousPrompt.resetPosition();
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
@@ -1858,6 +1882,7 @@ function ThreadDetailBody(
                   }
                   contentMaxWidth={contentMaxWidth}
                   historyControls={props.historyControls}
+                  suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}
@@ -1971,6 +1996,15 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    previousPrompt={
+                      previousPrompt.available
+                        ? {
+                            mode: previousPrompt.mode,
+                            onPress: previousPrompt.goToPrevious,
+                            onShowList: previousPrompt.openList,
+                          }
+                        : null
+                    }
                     agents={floatingAgents}
                     onOpenAgents={openAgents}
                     queuedCount={queuedCount}
@@ -2057,6 +2091,15 @@ function ThreadDetailBody(
                           : { startQuestionId: props.questionsSheetStartId })}
                         onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
+                      />
+                    )}
+                    {props.draftMode || !previousPrompt.listOpen ? null : (
+                      <PreviousPromptSheet
+                        prompts={previousPrompt.prompts}
+                        onSelect={previousPrompt.jumpTo}
+                        onLoadEarlier={previousPrompt.loadEarlierPrompts}
+                        loadStatus={previousPrompt.listStatus}
+                        onClose={previousPrompt.closeList}
                       />
                     )}
                     {props.draftMode ? null : (
