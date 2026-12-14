@@ -9,7 +9,7 @@ import {
   type ScopedThreadRef,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
-import { ScaleIcon, TriangleAlertIcon } from "lucide-react";
+import { ScaleIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -37,8 +37,6 @@ import {
   decisionExpiryLabel,
   decisionNarrowWarning,
   decisionScopeKey,
-  decisionScopeOptionLabel,
-  decisionWidenWarning,
   type DecisionExpiryChoice,
 } from "@weave/client-runtime/decisions";
 import {
@@ -49,6 +47,12 @@ import {
   decisionsWithdraw,
 } from "./decisionState";
 import { useDockedToolClearanceRef } from "../dockedToolClearance";
+import {
+  DecisionScopeSelect,
+  DecisionWarning,
+  DecisionWidenPrompt,
+  useDecisionScopeChoice,
+} from "./DecisionScopeChoice";
 
 const decisionElementId = (id: string) => `decision-${id}`;
 
@@ -200,8 +204,7 @@ export function AwaitingDecisionCard({
   )
     ? scopes
     : [{ scope: decision.scope, threadCount: 0 }, ...scopes];
-  const [scopeKey, setScopeKey] = useState(decisionScopeKey(decision.scope));
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const scopeChoice = useDecisionScopeChoice(options, decision.scope);
   const [expiry, setExpiry] = useState<DecisionExpiry>(decision.expiry);
   const [expiryChoice, setExpiryChoice] = useState<DecisionExpiryChoice>(
     decision.expiry.kind === "replaced" ? "replaced" : "date",
@@ -210,10 +213,7 @@ export function AwaitingDecisionCard({
   const [conditionDraft, setConditionDraft] = useState(decision.condition ?? "");
   const [busy, setBusy] = useState(false);
   const conditionFieldId = useId();
-  const optionFor = (key: string) => options.find(({ scope }) => decisionScopeKey(scope) === key);
-  const chosen = optionFor(scopeKey) ?? options[0]!;
-  const pending = pendingKey === null ? undefined : optionFor(pendingKey);
-  const warning = pending ? decisionWidenWarning(chosen, pending) : null;
+  const { chosen, pending } = scopeChoice;
   const narrowing = decisionNarrowWarning(chosen.scope, replaces);
   const choice = { scope: chosen.scope, expiry };
   // The contract refuses invisible characters; a paste often carries them, so the user's own
@@ -287,37 +287,7 @@ export function AwaitingDecisionCard({
       <DecisionFields>
         <dt>Applies to</dt>
         <dd>
-          <Select
-            value={pendingKey ?? scopeKey}
-            disabled={!canConfirm || busy}
-            onValueChange={(value) => {
-              if (value === null) return;
-              const next = optionFor(value);
-              if (next === undefined) return;
-              if (decisionWidenWarning(chosen, next) === null) {
-                setScopeKey(value);
-                setPendingKey(null);
-              } else setPendingKey(value);
-            }}
-            items={options.map((option) => ({
-              value: decisionScopeKey(option.scope),
-              label: decisionScopeOptionLabel(option),
-            }))}
-          >
-            <SelectTrigger size="xs" className="max-w-full" aria-label="Applies to">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              {options.map((option) => (
-                <SelectItem
-                  key={decisionScopeKey(option.scope)}
-                  value={decisionScopeKey(option.scope)}
-                >
-                  {decisionScopeOptionLabel(option)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+          <DecisionScopeSelect choice={scopeChoice} disabled={!canConfirm || busy} />
         </dd>
         <dt>Until</dt>
         <dd>
@@ -372,46 +342,11 @@ export function AwaitingDecisionCard({
         </dd>
       </DecisionFields>
       {narrowing === null ? null : (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs"
-        >
-          <TriangleAlertIcon
-            aria-hidden
-            className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
-          />
-          <p className="min-w-0 flex-1">{narrowing}</p>
-        </div>
+        <DecisionWarning>
+          <p>{narrowing}</p>
+        </DecisionWarning>
       )}
-      {warning && pending ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs"
-        >
-          <TriangleAlertIcon
-            aria-hidden
-            className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
-          />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p>{warning}</p>
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setScopeKey(pendingKey!);
-                  setPendingKey(null);
-                }}
-              >
-                Widen to {decisionScopeLabel(pending.scope)}
-              </Button>
-              <Button size="xs" variant="ghost-muted" onClick={() => setPendingKey(null)}>
-                Keep {decisionScopeLabel(chosen.scope)}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <DecisionWidenPrompt choice={scopeChoice} />
       {correction === null ? (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           <HelpButton

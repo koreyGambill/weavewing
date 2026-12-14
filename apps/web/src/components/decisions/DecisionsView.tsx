@@ -8,12 +8,19 @@ import {
   type DecisionHistoryPage,
   type DecisionList,
   type DecisionOverview,
+  decisionScopeLabel,
   type DecisionSourceThread,
   type ScopedThreadRef,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
-import { CheckCircle2Icon, ChevronDownIcon, ChevronRightIcon, Undo2Icon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  Undo2Icon,
+} from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -37,13 +44,16 @@ import { Button } from "../ui/button";
 import { MenuItem } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
 import { clearDecisionFocusRequest, useDecisionFocusRequest } from "./decisionReveal";
 import {
   decisionsHistory,
+  decisionsAuthor,
   decisionsHistoryPage,
   decisionsList,
   decisionsOverview,
+  decisionsRescope,
   decisionsRestore,
   decisionsWithdraw,
 } from "./decisionState";
@@ -93,6 +103,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
   const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
+  const canAuthor = useAtomValue(decisionsAuthor.permissionAtom(environmentId));
+  const canRescope = useAtomValue(decisionsRescope.permissionAtom(environmentId));
   const withdraw = useAtomCommand(decisionsWithdraw);
   const restore = useAtomCommand(decisionsRestore);
   const query = useEnvironmentQuery(
@@ -108,6 +120,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     ({ id, state }) => state === "awaiting" && awaitingIds.includes(id),
   );
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
+  const [adding, setAdding] = useState(false);
+  const [rescoping, setRescoping] = useState<string | null>(null);
   const focusRequest = useDecisionFocusRequest(threadRef);
   const focusId =
     focusRequest !== null && awaiting.some(({ id }) => id === focusRequest) ? focusRequest : null;
@@ -168,6 +182,14 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     ...Object.values(changes).flatMap(({ source }) => (source ? [source] : [])),
   ];
   const previewText = overview?.newThread.text ?? "";
+  const startAdding = () => {
+    setTab("in-force");
+    setAdding(true);
+  };
+  const settled = (title: string) => {
+    toastManager.add(stackedThreadToast({ type: "success", title }));
+    query.refresh();
+  };
   const copyPreview = () => {
     if (previewText !== "") void copy.copy(previewText, "preview");
   };
@@ -195,7 +217,19 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
         search={null}
         filter={null}
         actions={
-          tab === "new-thread" ? (
+          tab === "in-force" ? (
+            <HelpButton
+              help={
+                canAuthor ? "Write a decision of your own; it applies once added." : READ_ONLY_HELP
+              }
+              variant="ghost-muted"
+              disabled={!canAuthor || adding}
+              onClick={startAdding}
+            >
+              <PlusIcon />
+              Add decision
+            </HelpButton>
+          ) : tab === "new-thread" ? (
             <SideToolCopyButton
               label="Copy what a new thread receives"
               copied={copy.isCopied("preview")}
@@ -205,7 +239,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
           ) : null
         }
         overflowActions={
-          tab === "new-thread" ? (
+          tab === "in-force" ? (
+            <MenuItem disabled={!canAuthor || adding} onClick={startAdding}>
+              Add decision
+            </MenuItem>
+          ) : tab === "new-thread" ? (
             <MenuItem disabled={previewText === ""} onClick={copyPreview}>
               {copy.isCopied("preview") ? "Copied" : "Copy what a new thread receives"}
             </MenuItem>
@@ -242,20 +280,33 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             <InForce
               overview={overview}
               threadRef={threadRef}
-              awaiting={
-                awaiting.length === 0 || !list.data ? null : (
-                  <AwaitingSection
-                    decisions={awaiting}
-                    focusId={focusId}
-                    onFocused={() => clearDecisionFocusRequest(threadRef)}
-                    list={list.data}
-                    threadRef={threadRef}
-                    onChanged={() => {
-                      list.refresh();
-                      query.refresh();
-                    }}
-                  />
-                )
+              leading={
+                <>
+                  {adding ? (
+                    <AddDecisionForm
+                      threadRef={threadRef}
+                      scopes={overview.scopes}
+                      onAdded={(decision) => {
+                        setAdding(false);
+                        settled(`${decision.id} added`);
+                      }}
+                      onCancel={() => setAdding(false)}
+                    />
+                  ) : null}
+                  {awaiting.length === 0 || !list.data ? null : (
+                    <AwaitingSection
+                      decisions={awaiting}
+                      focusId={focusId}
+                      onFocused={() => clearDecisionFocusRequest(threadRef)}
+                      list={list.data}
+                      threadRef={threadRef}
+                      onChanged={() => {
+                        list.refresh();
+                        query.refresh();
+                      }}
+                    />
+                  )}
+                </>
               }
               groups={groups}
               applying={applying}
@@ -265,6 +316,13 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               busy={busy}
               canWithdraw={canWithdraw}
               canRestore={canRestore}
+              canRescope={canRescope}
+              rescoping={rescoping}
+              onRescope={setRescoping}
+              onRescoped={(from, to) => {
+                setRescoping(null);
+                settled(`${from.id} now applies to ${decisionScopeLabel(to.scope)}, as ${to.id}`);
+              }}
               onWithdraw={(decision) => void withdrawDecision(decision)}
               onUndo={(decision) => void undoWithdraw(decision)}
               onToggle={(id) =>
@@ -350,7 +408,7 @@ function AwaitingSection({
 function InForce({
   overview,
   threadRef,
-  awaiting,
+  leading,
   groups,
   applying,
   withdrawn,
@@ -359,13 +417,18 @@ function InForce({
   busy,
   canWithdraw,
   canRestore,
+  canRescope,
+  rescoping,
+  onRescope,
+  onRescoped,
   onWithdraw,
   onUndo,
   onToggle,
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
-  readonly awaiting: ReactNode;
+  /** Add decision and the decisions awaiting the user, above what applies. */
+  readonly leading: ReactNode;
   readonly groups: ReadonlyArray<DecisionReachGroup>;
   readonly applying: ReadonlyArray<Decision>;
   readonly withdrawn: ReadonlySet<string>;
@@ -374,6 +437,10 @@ function InForce({
   readonly busy: string | null;
   readonly canWithdraw: boolean;
   readonly canRestore: boolean;
+  readonly canRescope: boolean;
+  readonly rescoping: string | null;
+  readonly onRescope: (id: string | null) => void;
+  readonly onRescoped: (from: Decision, to: Decision) => void;
   readonly onWithdraw: (decision: Decision) => void;
   readonly onUndo: (decision: Decision) => void;
   readonly onToggle: (id: string) => void;
@@ -381,7 +448,7 @@ function InForce({
   if (groups.length === 0)
     return (
       <div className="text-xs">
-        {awaiting}
+        {leading}
         <SideToolEmpty>
           No decisions apply to this thread yet. A decision applies once you confirm it, here or for
           this thread’s project.
@@ -391,7 +458,7 @@ function InForce({
   const summary = inForceSummary(applying, overview, threadRef.threadId);
   return (
     <div className="text-xs">
-      {awaiting}
+      {leading}
       <p className="border-b px-2.5 py-1.5 text-muted-foreground">
         <span className="font-medium text-foreground">
           {summary.total} {summary.total === 1 ? "decision applies" : "decisions apply"}
@@ -437,16 +504,44 @@ function InForce({
                     threadRef={threadRef}
                     sources={sources}
                     trailing={
-                      <HelpButton
-                        help={canWithdraw ? withdrawHelp(group) : READ_ONLY_HELP}
-                        variant="ghost-muted"
-                        disabled={!canWithdraw || busy !== null}
-                        onClick={() => onWithdraw(decision)}
-                      >
-                        Withdraw
-                      </HelpButton>
+                      <span className="flex shrink-0 items-center gap-1">
+                        {decision.source.threadId === threadRef.threadId ? (
+                          <HelpButton
+                            help={
+                              canRescope
+                                ? "Choose another scope and see who it reaches before saving."
+                                : READ_ONLY_HELP
+                            }
+                            variant="ghost-muted"
+                            aria-pressed={rescoping === decision.id}
+                            disabled={!canRescope || busy !== null}
+                            onClick={() =>
+                              onRescope(rescoping === decision.id ? null : decision.id)
+                            }
+                          >
+                            Change scope
+                          </HelpButton>
+                        ) : null}
+                        <HelpButton
+                          help={canWithdraw ? withdrawHelp(group) : READ_ONLY_HELP}
+                          variant="ghost-muted"
+                          disabled={!canWithdraw || busy !== null}
+                          onClick={() => onWithdraw(decision)}
+                        >
+                          Withdraw
+                        </HelpButton>
+                      </span>
                     }
                   />
+                  {rescoping === decision.id ? (
+                    <RescopeDecisionForm
+                      decision={decision}
+                      scopes={overview.scopes}
+                      threadRef={threadRef}
+                      onChanged={(next) => onRescoped(decision, next)}
+                      onCancel={() => onRescope(null)}
+                    />
+                  ) : null}
                 </li>
               ),
             )}
@@ -909,7 +1004,7 @@ function HistoryRows({
               <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />
               <span aria-hidden>·</span>
               <DecisionUntil decision={decision} />
-              <HistoryOutcome decision={decision} />
+              <HistoryOutcome decision={decision} listed={page.decisions} />
             </p>
             <HistoryRowAction decision={decision} refusal={refusal} actions={actions} />
           </li>
@@ -967,8 +1062,29 @@ function HistoryRowAction({
   );
 }
 
+/** A replacement with the same wording and condition is a scope change, not a new decision. */
+const isScopeChange = (a: Decision, b: Decision) =>
+  a.text === b.text && a.condition === b.condition && a.scope.kind !== b.scope.kind;
+
 /** Why a decision stopped applying, or what it replaced. */
-function HistoryOutcome({ decision }: { readonly decision: Decision }) {
+function HistoryOutcome({
+  decision,
+  listed,
+}: {
+  readonly decision: Decision;
+  readonly listed: ReadonlyArray<Decision>;
+}) {
+  const other = listed.find(({ id }) => id === (decision.replacedBy ?? decision.replaces));
+  if (other !== undefined && isScopeChange(decision, other))
+    return decision.replacedBy === other.id ? (
+      <span className="shrink-0">
+        · moved to {reachLabel(other)} as {other.id}
+      </span>
+    ) : (
+      <span className="shrink-0">
+        · moved from {reachLabel(other)}, replaces {other.id}
+      </span>
+    );
   switch (decision.state) {
     case "withdrawn":
       return (
