@@ -15,6 +15,7 @@ import {
   consentNoLongerMatches,
   switchDraftChanged,
   switchSendPlan,
+  switchSummaryAvailable,
 } from "./providerSwitchConsent";
 
 const switching = {
@@ -172,5 +173,34 @@ describe("provider switch consent", () => {
       artifactAnswers: [],
     } as unknown as ComposerThreadDraftState;
     expect(switchDraftChanged(draft, { ...draft, artifactAnswers: [] })).toBe(true);
+  });
+
+  it("ignores the composer's draft for a resume, whose message is not the draft", () => {
+    const awaiting = consentFromPreview(
+      { type: "awaiting_consent", preview },
+      { ...held, kind: "resume" },
+    );
+    if (awaiting?.phase !== "awaiting") throw new Error("expected a held preview");
+    const draft = { prompt: "Unrelated" } as unknown as ComposerThreadDraftState;
+    expect(
+      consentNoLongerMatches(
+        awaiting,
+        {
+          switchPending: true,
+          modelSelection: command.modelSelection!,
+          runtimeMode: "full-access",
+          contextCarry: undefined,
+        },
+        draft,
+      ),
+    ).toBe(false);
+  });
+
+  it("offers Summary for a switch only when the server can send it unapproved", () => {
+    expect(switchSummaryAvailable({ contextCarrySummary: true })).toBe(true);
+    expect(switchSummaryAvailable({ contextCarrySummary: true, providerSwitchConsent: true })).toBe(
+      false,
+    );
+    expect(switchSummaryAvailable({})).toBe(false);
   });
 });

@@ -22,11 +22,20 @@ const mocks = vi.hoisted(() => ({
   sendCommand: null as unknown,
   released: [] as Array<readonly [unknown, unknown]>,
   detailRequests: [] as Array<unknown>,
+  queueReleases: [] as Array<unknown>,
   detail: { data: null, isPending: true, error: null } as {
     data: { item: unknown } | null;
     isPending: boolean;
     error: string | null;
   },
+}));
+
+vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrchestrationCommand: (() => async (value: unknown) => {
+    mocks.queueReleases.push(value);
+    return { _tag: "Success", value: undefined };
+  }) as never,
 }));
 
 vi.mock(import("../../state/queries"), async (importOriginal) => ({
@@ -120,6 +129,7 @@ function setup(
   };
   appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
     phase: "awaiting",
+    kind: "send",
     command,
     preview,
     sizing: {
@@ -149,6 +159,7 @@ function setup(
   mocks.sendCommand = threadEnvironment.sendApprovedProviderSwitch;
   mocks.released = [];
   mocks.detailRequests = [];
+  mocks.queueReleases = [];
   mocks.detail = { data: null, isPending: true, error: null };
   const prompt = () => useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt;
   const consent = () => appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey));
@@ -443,4 +454,48 @@ it("clears the opened item when a revision replaces the sample", async () => {
     .element(page.getByText("different history than you approved", { exact: false }))
     .toBeVisible();
   await expect.element(page.getByText("The first request")).not.toBeInTheDocument();
+});
+
+it("releases a held queue only once the approved resume is accepted, leaving the draft", async () => {
+  const { routeThreadKey, send, prompt } = setup("resume", {
+    kind: "resume",
+    sent: { resumeQueue: true },
+  });
+  useComposerDraftStore
+    .getState()
+    .setPrompt(scopeThreadRef(environmentId, ThreadId.make("thread-resume")), "Unrelated draft");
+  send.mockResolvedValueOnce({
+    _tag: "Failure",
+    cause: Cause.fail(new OrchestrationV2ProviderSwitchError({ reason: "stale" })),
+  } as never);
+  const onSent = vi.fn();
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} onSent={onSent} />);
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await expect.element(page.getByText("Send again to preview it", { exact: false })).toBeVisible();
+  expect(mocks.queueReleases).toEqual([]);
+  expect(onSent).not.toHaveBeenCalled();
+
+  const accepted = setup("resume-accepted", { kind: "resume", sent: { resumeQueue: true } });
+  useComposerDraftStore
+    .getState()
+    .setPrompt(
+      scopeThreadRef(environmentId, ThreadId.make("thread-resume-accepted")),
+      "Unrelated draft",
+    );
+  accepted.send.mockResolvedValue({
+    _tag: "Success",
+    value: { type: "sent", sequence: 3 },
+  } as never);
+  await using _second = await render(
+    <Panel routeThreadKey={accepted.routeThreadKey} onSent={onSent} />,
+  );
+  await page.getByRole("button", { name: "Send with this history" }).last().click();
+  await vi.waitFor(() => expect(mocks.queueReleases).toHaveLength(1));
+  expect(mocks.queueReleases[0]).toMatchObject({
+    environmentId,
+    input: { threadId: "thread-resume-accepted" },
+  });
+  expect(onSent).toHaveBeenCalledWith(expect.objectContaining({ kind: "resume" }));
+  expect(accepted.prompt()).toBe("Unrelated draft");
+  expect(prompt()).toBe("Unrelated draft");
 });

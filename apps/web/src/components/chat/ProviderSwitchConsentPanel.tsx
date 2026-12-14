@@ -21,6 +21,7 @@ import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
 import { ProviderSwitchSources } from "./ProviderSwitchSources";
@@ -89,7 +90,7 @@ export function ProviderSwitchConsentPanel(props: {
   /** Returns the composer to the model the thread is on, so the next send does not switch. */
   readonly onStay?: (() => void) | undefined;
   /** Runs once an approved send is accepted, as an ordinary send clears its error. */
-  readonly onSent?: (() => void) | undefined;
+  readonly onSent?: ((sent: AwaitingProviderSwitch) => void) | undefined;
 }) {
   const consentAtom = providerSwitchConsentAtom(props.routeThreadKey);
   const consent = useAtomValue(consentAtom);
@@ -102,6 +103,9 @@ export function ProviderSwitchConsentPanel(props: {
   const canCancel = useAtomValue(
     threadEnvironment.cancelProviderSwitch.permissionAtom(props.environmentId),
   );
+  const resumeQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
+    reportFailure: false,
+  });
   const sendApproved = useAtomCommand(threadEnvironment.sendApprovedProviderSwitch, {
     reportFailure: false,
   });
@@ -198,7 +202,26 @@ export function ProviderSwitchConsentPanel(props: {
         clearSentTrackedAnswer(consent.draftTarget, sent.answerDraft);
       if (sent.refreshArm !== undefined)
         consumeSideChatRefresh(props.routeThreadKey, sent.refreshArm);
-      props.onSent?.();
+      props.onSent?.(consent);
+      if (consent.kind !== "send") {
+        // A resume or command sent no draft text; it spends only the switch's history choice.
+        store.setContextCarry(consent.draftTarget, null);
+        if (sent.resumeQueue === true) {
+          const released = await resumeQueue({
+            environmentId: props.environmentId,
+            input: { threadId: consent.command.threadId },
+          });
+          if (released._tag === "Failure") {
+            appAtomRegistry.set(consentAtom, {
+              phase: "blocked",
+              message: "The run resumed, but its held messages stayed queued. Resume them again.",
+              sizing: undefined,
+              provisional: [],
+            });
+          }
+        }
+        return;
+      }
       // Anything typed while the switch was sending is a new message and stays.
       const now = store.getComposerDraft(consent.draftTarget);
       if (!switchDraftChanged(consent.draft, now)) {

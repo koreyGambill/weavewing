@@ -25,7 +25,15 @@ export interface ProviderSwitchSentState {
   readonly runtimeModeChange?: RuntimeMode;
   readonly answerDraft?: TrackedAnswerDraft;
   readonly refreshArm?: symbol;
+  /** A resumed run's held queue, released only once the resume is accepted. */
+  readonly resumeQueue?: boolean;
 }
+
+/**
+ * What the held switch sends: the composer's message, a manual resume of an interrupted run, or
+ * a standalone command such as `/compact`. Only `send` came from the draft.
+ */
+export type ProviderSwitchSendKind = "send" | "resume" | "command";
 
 /**
  * A provider switch held for the user's choice. It lives only in memory: after a reload the draft
@@ -34,6 +42,7 @@ export interface ProviderSwitchSentState {
 export type ProviderSwitchConsent =
   | {
       readonly phase: "awaiting";
+      readonly kind: ProviderSwitchSendKind;
       readonly command: OrchestrationV2MessageDispatchCommand;
       readonly preview: OrchestrationV2ProviderSwitchPreview;
       /** Absent on a revision, which re-plans coverage but not the window. */
@@ -105,7 +114,7 @@ export function consentNoLongerMatches(
     !modelSelectionsEqual(target, current.modelSelection) ||
     current.runtimeMode !== consent.runtimeMode ||
     JSON.stringify(current.contextCarry) !== JSON.stringify(consent.contextCarry) ||
-    switchDraftChanged(consent.draft, draft)
+    (consent.kind === "send" && switchDraftChanged(consent.draft, draft))
   );
 }
 
@@ -143,6 +152,7 @@ export function consentFromPreview(
   result: PreviewResult,
   held: {
     readonly command: OrchestrationV2MessageDispatchCommand;
+    readonly kind?: ProviderSwitchSendKind;
     readonly draftTarget: ComposerThreadTarget;
     readonly draft: ComposerThreadDraftState | null;
     readonly runtimeMode: RuntimeMode;
@@ -182,6 +192,7 @@ export function consentFromPreview(
     case "awaiting_consent":
       return {
         phase: "awaiting",
+        kind: held.kind ?? "send",
         command: held.command,
         preview: result.preview,
         sizing: result.preview.sizing,
@@ -195,4 +206,15 @@ export function consentFromPreview(
         sent: held.sent,
       };
   }
+}
+
+/**
+ * Whether a pending switch may offer the Summary carry. A summary is generated after the send, so
+ * a server that sends only the switch the user approved cannot send one.
+ */
+export function switchSummaryAvailable(capabilities: {
+  readonly contextCarrySummary?: boolean;
+  readonly providerSwitchConsent?: boolean;
+}): boolean {
+  return capabilities.contextCarrySummary === true && capabilities.providerSwitchConsent !== true;
 }
