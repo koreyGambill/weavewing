@@ -5896,6 +5896,20 @@ export const OrchestrationV2ProviderSwitchProvisional = Schema.Literals([
 export type OrchestrationV2ProviderSwitchProvisional =
   typeof OrchestrationV2ProviderSwitchProvisional.Type;
 
+/**
+ * One conversation item of the switching thread that the switch carries or leaves out, named so a
+ * client can open it with `getTurnItem`. Previews list a sample; `coverage` holds the totals.
+ */
+export const OrchestrationV2ProviderSwitchSource = Schema.Struct({
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  kind: Schema.Literals(["user_message", "assistant_message", "proposed_plan"]),
+  disposition: Schema.Literals(["carried", "omitted"]),
+});
+export type OrchestrationV2ProviderSwitchSource = typeof OrchestrationV2ProviderSwitchSource.Type;
+
+const PROVIDER_SWITCH_SOURCES_MAX = 12;
+
 /** A switch's history as the user approves it: route, carry and what it leaves out. */
 export const OrchestrationV2ProviderSwitchPreview = Schema.Struct({
   planId: TrimmedNonEmptyString,
@@ -5911,9 +5925,18 @@ export const OrchestrationV2ProviderSwitchPreview = Schema.Struct({
     omittedToolItems: NonNegativeInt,
     unavailableItems: NonNegativeInt,
   }),
-  /** Sizing and provisional parts are absent on a revision saved while sending. */
+  /** Sizing and provisional parts are absent from older servers' revisions. */
   sizing: Schema.optionalKey(OrchestrationV2ProviderSwitchSizing),
   provisional: Schema.optionalKey(Schema.Array(OrchestrationV2ProviderSwitchProvisional)),
+  /**
+   * A bounded sample of carried and omitted items, in conversation order, user messages first
+   * when sampled. Absent from older servers.
+   */
+  sources: Schema.optionalKey(
+    Schema.Array(OrchestrationV2ProviderSwitchSource).check(
+      Schema.isMaxLength(PROVIDER_SWITCH_SOURCES_MAX),
+    ),
+  ),
 });
 export type OrchestrationV2ProviderSwitchPreview = typeof OrchestrationV2ProviderSwitchPreview.Type;
 
