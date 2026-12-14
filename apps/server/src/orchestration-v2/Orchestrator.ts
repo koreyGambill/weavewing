@@ -52,6 +52,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DelegatedCompletionCohort,
   type OrchestrationV2DelegatedCompletionDelivery,
+  type OrchestrationV2ApprovedSwitch,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderSession,
@@ -515,7 +516,7 @@ export interface ApprovedProviderSwitch {
   readonly verify: (planned: {
     readonly runId: RunId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
-  }) => Effect.Effect<EffectOutbox.ApprovedSwitchBinding, OrchestratorDispatchError>;
+  }) => Effect.Effect<OrchestrationV2ApprovedSwitch, OrchestratorDispatchError>;
 }
 
 export interface OrchestratorV2Shape {
@@ -19041,12 +19042,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // Under this thread's lock and before any write, so nothing commits on a stale approval.
       const binding = yield* approvedSwitch.verify({ runId: run.payload.id, events: plan.events });
+      // The run carries the approval, so every later start of it checks the same thing.
       plan = {
         ...plan,
-        effects: plan.effects.map((effect) =>
-          effect.request.type === "provider-turn.start" && effect.request.runId === run.payload.id
-            ? { ...effect, request: { ...effect.request, approvedSwitch: binding } }
-            : effect,
+        events: plan.events.map((event) =>
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.payload.id === run.payload.id
+            ? { ...event, payload: { ...event.payload, approvedSwitch: binding } }
+            : event,
         ),
       };
     }

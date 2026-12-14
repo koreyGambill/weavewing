@@ -7,6 +7,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2ContextHandoff,
+  OrchestrationV2Run,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -362,6 +363,13 @@ export function projectProviderTurnsForWire(
   return changed ? { ...projection, providerTurns } : projection;
 }
 
+/** The approval a run carries is checked on the server only and never leaves it. */
+export function projectRunForWire(run: OrchestrationV2Run): OrchestrationV2Run {
+  if (run.approvedSwitch === undefined) return run;
+  const { approvedSwitch: _approvedSwitch, ...projected } = run;
+  return projected;
+}
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
@@ -376,6 +384,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projectProviderTurnsForWire(projectProviderThreadsForWire(projection)),
+    runs: projection.runs.map(projectRunForWire),
     checkpoints: projection.checkpoints.map(capCheckpointFiles),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     turnItems: projection.turnItems.map(project),
@@ -397,7 +406,9 @@ export function projectDomainEventForWire(
         ? { ...event, payload: capCheckpointFiles(event.payload) }
         : event.type === "provider-thread.updated"
           ? { ...event, payload: projectProviderThreadForWire(event.payload) }
-          : event;
+          : event.type === "run.created" || event.type === "run.updated"
+            ? { ...event, payload: projectRunForWire(event.payload) }
+            : event;
 }
 
 // Keyed on the stored event PubSub hands every subscriber, so all of them share one projection

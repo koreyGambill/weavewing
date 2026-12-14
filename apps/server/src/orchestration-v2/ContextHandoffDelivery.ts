@@ -68,25 +68,20 @@ export const fingerprintHandoffPayload = Effect.fn("orchestrationV2.fingerprintH
 );
 
 const encodeHandoffSources = Schema.encodeEffect(
-  Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({
-        handoff: Schema.String,
-        messages: Schema.Array(OrchestrationV2HistoricalMessage),
-      }),
-    ),
-  ),
+  Schema.fromJsonString(Schema.Array(OrchestrationV2HistoricalMessage)),
 );
 
-/** Digest of each pending handoff's ordered source items, as they read now. */
+/**
+ * Digest of the distinct source items pending handoffs cover, in first-seen order, as they read
+ * now. Records naming the same items deliver once, so a duplicate record changes nothing here.
+ */
 export const fingerprintHandoffSources = Effect.fn("orchestrationV2.fingerprintHandoffSources")(
-  function* (
-    handoffs: ReadonlyArray<{
-      readonly handoff: string;
-      readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
-    }>,
-  ) {
-    const encoded = yield* encodeHandoffSources(handoffs).pipe(
+  function* (sources: ReadonlyArray<ReadonlyArray<OrchestrationV2HistoricalMessage>>) {
+    const distinct = new Map<string, OrchestrationV2HistoricalMessage>();
+    for (const message of sources.flat()) {
+      if (!distinct.has(message.itemId)) distinct.set(message.itemId, message);
+    }
+    const encoded = yield* encodeHandoffSources([...distinct.values()]).pipe(
       Effect.mapError(() => new ContextHandoffFingerprintError()),
     );
     const digest = yield* Digest.Digest;

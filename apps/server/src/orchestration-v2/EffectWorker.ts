@@ -142,10 +142,6 @@ export const layerExecutor: Layer.Layer<
           threadId: effect.threadId,
           runId,
           willRetry,
-          ...(effect.request.type === "provider-turn.start" &&
-          effect.request.approvedSwitch !== undefined
-            ? { approvedSwitch: effect.request.approvedSwitch }
-            : {}),
         })
         .pipe(
           Effect.catchCauseIf(

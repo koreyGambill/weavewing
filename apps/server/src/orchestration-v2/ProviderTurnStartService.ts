@@ -21,6 +21,7 @@ import {
   compactionOverrideAtGeneration,
   latestProviderTurnForAttempt,
   type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ApprovedSwitch,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -71,7 +72,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -417,8 +417,6 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
-    /** Sends only the history the user approved; anything else fails before the provider sees it. */
-    readonly approvedSwitch?: EffectOutbox.ApprovedSwitchBinding;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1353,7 +1351,6 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
-        readonly approvedSwitch?: EffectOutbox.ApprovedSwitchBinding;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
@@ -2873,17 +2870,16 @@ export const layer: Layer.Layer<
       // Runs before delivery persists, injects or prompts, and compares digests only.
       const authorizeApprovedSwitch =
         (
-          approved: EffectOutbox.ApprovedSwitchBinding,
+          approved: OrchestrationV2ApprovedSwitch,
           allHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
         ) =>
         (proposal: ContextHandoffProposal, payload: ContextHandoffRenderedPayload) =>
           Effect.gen(function* () {
-            const sources = yield* Effect.forEach(allHandoffs, (handoff, index) =>
+            const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
               Effect.gen(function* () {
                 const messages =
                   handoff.history?.messages ?? (yield* readSources(handoff.history?.sources ?? []));
-                // A retry copy gets a new ID each time it is prepared, so position and kind frame it.
-                return { handoff: `${index}:${handoff.strategy}`, messages };
+                return messages;
               }),
             );
             const sourceDigest = yield* fingerprintHandoffSources(sources);
@@ -2927,6 +2923,25 @@ export const layer: Layer.Layer<
               ? undefined
               : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
           const deliver = Effect.gen(function* () {
+            // An approval belongs to the run it was given for: a run that continues one whose
+            // switch has not delivered needs fresh consent, never a copy of that approval.
+            const continued = projection.runs.find(
+              (candidate) =>
+                candidate.id ===
+                (run.restartContinuationOfRunId ??
+                  run.manualContinuationOfRunId ??
+                  run.usageLimitContinuationOfRunId),
+            );
+            if (
+              run.approvedSwitch === undefined &&
+              continued?.approvedSwitch !== undefined &&
+              allHandoffs.some(
+                (handoff) =>
+                  handoff.targetRunId === continued.id && handoff.history?.carry !== undefined,
+              )
+            ) {
+              return yield* new ContextHandoffApprovalMismatchError();
+            }
             let approvedDelivered = false;
             const delivery = yield* deliverContextHandoffs({
               handoffs: allHandoffs,
@@ -2953,21 +2968,21 @@ export const layer: Layer.Layer<
                       }),
                   }),
               persist: persistHandoff,
-              ...(input.approvedSwitch === undefined
+              ...(run.approvedSwitch === undefined
                 ? {}
                 : {
                     authorize: (
                       proposal: ContextHandoffProposal,
                       payload: ContextHandoffRenderedPayload,
                     ) =>
-                      authorizeApprovedSwitch(input.approvedSwitch!, allHandoffs)(
+                      authorizeApprovedSwitch(run.approvedSwitch!, allHandoffs)(
                         proposal,
                         payload,
                       ).pipe(Effect.tap(() => Effect.sync(() => (approvedDelivered = true)))),
                   }),
             });
             // A skipped or deferred delivery never reached the check, so the approval is unmet.
-            if (input.approvedSwitch !== undefined && (!approvedDelivered || delivery.deferred)) {
+            if (run.approvedSwitch !== undefined && (!approvedDelivered || delivery.deferred)) {
               return yield* new ContextHandoffApprovalMismatchError();
             }
             if (!(yield* isCurrentAttemptInStatus("running"))) {
@@ -3764,13 +3779,12 @@ export const layer: Layer.Layer<
           return [{ route, outcome: "ready" as const, proposal, payloadDigest }];
         }),
       ).pipe(Effect.mapError(failPlan));
-      const sources = yield* Effect.forEach(allHandoffs, (handoff, index) =>
+      const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
         Effect.gen(function* () {
           const messages =
             handoff.history?.messages ??
             (yield* planning.readSources(handoff.history?.sources ?? []));
-          // A retry copy gets a new ID each time it is prepared, so position and kind frame it.
-          return { handoff: `${index}:${handoff.strategy}`, messages };
+          return messages;
         }),
       ).pipe(Effect.mapError(failPlan));
       const sourceDigest = yield* fingerprintHandoffSources(sources).pipe(
