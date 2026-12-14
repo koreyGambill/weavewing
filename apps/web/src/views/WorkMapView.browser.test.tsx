@@ -208,20 +208,6 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   expect(pullRequestReads.lists).not.toHaveBeenCalled();
   expect(pullRequestReads.refreshes).not.toHaveBeenCalled();
   expect(side.element().getBoundingClientRect().width).toBe(300);
-  for (const width of [280, 360, 300]) {
-    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
-    expect(side.element().getBoundingClientRect().width).toBe(width);
-    expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
-    for (const tab of tabs.getByRole("tab").elements()) {
-      const label = document.createRange();
-      const visible = Array.from(tab.children).find((child) => child.clientWidth > 1);
-      label.selectNodeContents(visible ?? tab);
-      const padding = parseFloat(getComputedStyle(tab).paddingInlineStart);
-      expect(label.getBoundingClientRect().width + 2 * padding).toBeLessThanOrEqual(
-        tab.clientWidth + 1,
-      );
-    }
-  }
   await expect
     .element(tabs.getByRole("tab", { name: "Environments" }))
     .toHaveAttribute("aria-selected", "true");
@@ -276,7 +262,6 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     ["work map", "Work"],
     ["Activity", "Activity"],
     ["Pull requests", "Pull requests"],
-    ["Workmap page", "Open Workmap as a page"],
     ["Pull requests page", "Open Pull requests as a page"],
   ] as const) {
     await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
@@ -284,11 +269,6 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
     await userEvent.click(page.getByRole("option", { name: title, exact: true }));
     if (title === "Work") {
       await expect.element(side.getByRole("heading", { name: "Work", exact: true })).toBeVisible();
-    } else if (title === "Open Workmap as a page") {
-      await expect
-        .element(tabs.getByRole("tab", { name: "Workmap" }))
-        .toHaveAttribute("aria-selected", "true");
-      expect(router.state.location.pathname).toBe("/view/work-map");
     } else if (title === "Activity" || title === "Pull requests") {
       // Like Map and Activity, the Pull requests entry opens its tab in the side panel.
       await expect
@@ -436,6 +416,20 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
   await userEvent.click(side.getByRole("button", { name: "Refresh work map" }));
   await expect.element(side.getByText("Deterministic piece card")).toBeVisible();
   const tabs = side.getByRole("tablist", { name: "Work tabs" });
+  for (const width of [280, 360, 300]) {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
+    expect(side.element().getBoundingClientRect().width).toBe(width);
+    expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
+    for (const tab of tabs.getByRole("tab").elements()) {
+      const label = document.createRange();
+      const visible = Array.from(tab.children).find((child) => child.clientWidth > 1);
+      label.selectNodeContents(visible ?? tab);
+      const padding = parseFloat(getComputedStyle(tab).paddingInlineStart);
+      expect(label.getBoundingClientRect().width + 2 * padding).toBeLessThanOrEqual(
+        tab.clientWidth + 1,
+      );
+    }
+  }
   const strip = tabs.element();
   const tab = (name: string) => tabs.getByRole("tab", { name, exact: true });
 
@@ -467,4 +461,11 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
       workTab: "work-map:map",
     }),
   );
+
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
+  await page.getByRole("combobox").fill("Workmap page");
+  await userEvent.click(page.getByRole("option", { name: "Open Workmap as a page", exact: true }));
+  await expect.element(page.getByRole("heading", { name: "Work", level: 1 })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/view/work-map");
+  expect(router.state.location.search).toMatchObject({ tab: "work-map:workmap" });
 });
