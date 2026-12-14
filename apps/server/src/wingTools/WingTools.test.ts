@@ -38,6 +38,8 @@ const harness = Effect.fn("harness")(function* (input: {
   readonly go?: boolean;
   /** Reuses another harness's machine, to see what survives a server restart. */
   readonly root?: string;
+  /** Leaves out the synthetic ledger an older Bitwing would have made. */
+  readonly noLedger?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -48,6 +50,10 @@ const harness = Effect.fn("harness")(function* (input: {
   // A synthetic home and ledger, so no real Bitwing file is ever looked at.
   const home = path.join(root, "user");
   let ledger = path.join(home, ".bitwing", "bitwing.db");
+  if (!input.noLedger && !(yield* fs.exists(ledger))) {
+    yield* fs.makeDirectory(path.dirname(ledger), { recursive: true });
+    yield* fs.writeFileString(ledger, "ledger from an older Bitwing");
+  }
   const executable = path.join(bin, "bitwing");
   const install = Effect.fn("install")(function* (version: object) {
     yield* fs.writeFileString(executable, fixtureCli(version));
@@ -126,13 +132,18 @@ const harness = Effect.fn("harness")(function* (input: {
       ledger = next;
     },
     bitwingRuns: go?.bitwingRuns ?? Effect.succeed(""),
+    failCreate: go?.failCreate ?? Effect.void,
+    appHome: path.join(root, "home", "tools", "bitwing-home"),
     approve: (key: string) => withPath(service.approveBitwingLedger(key)),
     managedDirectory: path.join(root, "home", "tools", "bitwing"),
     executable,
     install,
     probes: () => probes,
     service,
-    bitwingExecutable: withPath(service.bitwingExecutable),
+    bitwingInvocation: withPath(service.bitwingInvocation),
+    bitwingExecutable: withPath(service.bitwingInvocation).pipe(
+      Effect.map((bitwing) => bitwing?.command ?? null),
+    ),
     refresh: withPath(service.refresh),
     installBitwing: withPath(service.installBitwing),
     removeBitwing: withPath(service.removeBitwing),
@@ -458,12 +469,17 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
       yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
       expect(yield* h.bitwingExecutable).not.toBeNull();
       const path = yield* Path.Path;
-      h.moveLedger(path.join(h.root, "elsewhere", "work.db"));
+      const fs = yield* FileSystem.FileSystem;
+      const elsewhere = path.join(h.root, "elsewhere", "work.db");
+      yield* fs.makeDirectory(path.dirname(elsewhere), { recursive: true });
+      yield* fs.writeFileString(elsewhere, "another ledger");
+      h.moveLedger(elsewhere);
       expect(yield* h.bitwingExecutable).toBeNull();
       yield* h.refresh;
       const bitwing = yield* h.bitwing;
-      expect(bitwing.ledger).toMatchObject({ state: "needs-approval", exists: false });
-      expect(bitwing.ledger?.location).toContain("elsewhere/work.db");
+      expect(bitwing.ledger).toMatchObject({ state: "needs-approval", exists: true });
+      // Outside home only the file name reaches status, which any reader may see.
+      expect(bitwing.ledger?.location).toBe("BITWING_DB (work.db)");
     }).pipe(Effect.scoped),
   );
 
@@ -471,6 +487,7 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
     Effect.gen(function* () {
       const h = yield* harness({ go: true });
       const fs = yield* FileSystem.FileSystem;
+      yield* fs.remove(h.ledger());
       yield* fs.makeDirectory(h.ledger(), { recursive: true });
       yield* h.installBitwing;
       const bitwing = yield* h.bitwing;
@@ -485,6 +502,129 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
       const h = yield* harness({ cli: { installed: "v1.4.0" }, go: true });
       expect(yield* h.bitwingExecutable).toBe(h.executable);
       expect((yield* h.bitwing).ledger).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs Weavewing's copy only against exactly the approved local ledger", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // A remote profile in the user's Bitwing config changes nothing for Weavewing's copy.
+      yield* fs.writeFileString(
+        path.join(path.dirname(h.ledger()), "config.yaml"),
+        "profile: away\nprofiles:\n  away:\n    transport: http\n    http:\n      url: http://127.0.0.1:9\n",
+      );
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      const invocation = yield* h.bitwingInvocation;
+      expect(invocation?.command).toContain("/home/tools/bitwing/");
+      expect(invocation?.env).toMatchObject({
+        BITWING_DB: h.ledger(),
+        BITWING_REMOTE: "off",
+        // Bitwing's start-up housekeeping runs in a home of Weavewing's own on every platform.
+        HOME: h.appHome,
+        USERPROFILE: h.appHome,
+        XDG_CONFIG_HOME: path.join(h.appHome, ".config"),
+        APPDATA: path.join(h.appHome, "AppData", "Roaming"),
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs the user's copy unpinned once it appears on PATH", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      yield* h.install({ installed: "v1.4.0" });
+      yield* h.refresh;
+      expect(yield* h.bitwingInvocation).toEqual({ command: h.executable, env: {} });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("creates a missing ledger only when a person asks, then uses only that file", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true, noLedger: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* h.installBitwing;
+      const { ledger } = yield* h.bitwing;
+      expect(ledger).toMatchObject({ state: "missing", exists: false });
+      expect(yield* h.bitwingInvocation).toBeNull();
+      expect(yield* fs.exists(h.ledger())).toBe(false);
+      expect(yield* h.reason(h.approve("something else"))).toBe("ledger-changed");
+      expect(yield* fs.exists(h.ledger())).toBe(false);
+      yield* h.approve(ledger?.key ?? "");
+      expect(yield* fs.exists(h.ledger())).toBe(true);
+      expect((yield* h.bitwing).ledger?.state).toBe("approved");
+      // The one run that created it used the isolated home and the exact file.
+      expect(yield* h.bitwingRuns).toBe(
+        `HOME=${h.appHome} BITWING_DB=${h.ledger()} BITWING_REMOTE=off ticket list -o json\n`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps nothing when it cannot create a ledger it was asked for", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true, noLedger: true });
+      yield* h.installBitwing;
+      yield* h.failCreate;
+      expect(yield* h.reason(h.approve((yield* h.bitwing).ledger?.key ?? ""))).toBe(
+        "ledger-create-failed",
+      );
+      expect((yield* h.bitwing).ledger?.state).toBe("missing");
+      expect(yield* h.bitwingInvocation).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("forgets an approval when Weavewing's copy is removed, so a reinstall asks again", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      yield* h.turn(false);
+      yield* h.removeBitwing;
+      yield* h.turn(true);
+      yield* h.installBitwing;
+      expect((yield* h.bitwing).ledger?.state).toBe("needs-approval");
+      expect(yield* h.bitwingInvocation).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses an approval while no copy of Weavewing's is in use", () =>
+    Effect.gen(function* () {
+      const plain = yield* harness({ go: true });
+      expect(yield* plain.reason(plain.approve("any"))).toBe("not-managed");
+      const users = yield* harness({ cli: { installed: "v1.4.0" }, go: true });
+      expect(yield* users.reason(users.approve("any"))).toBe("not-managed");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("approves and runs the real file behind a linked directory", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const real = path.join(h.root, "real-ledgers");
+      yield* fs.makeDirectory(real, { recursive: true });
+      yield* fs.writeFileString(path.join(real, "work.db"), "ledger");
+      const linked = path.join(h.root, "linked-ledgers");
+      yield* fs.symlink(real, linked);
+      h.moveLedger(path.join(linked, "work.db"));
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      expect((yield* h.bitwingInvocation)?.env.BITWING_DB).toBe(path.join(real, "work.db"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops using an approved copy the moment its ledger disappears", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      expect(yield* h.bitwingInvocation).not.toBeNull();
+      yield* fs.remove(h.ledger());
+      expect(yield* h.bitwingInvocation).toBeNull();
     }).pipe(Effect.scoped),
   );
 });

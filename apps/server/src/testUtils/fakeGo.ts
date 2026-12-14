@@ -16,12 +16,15 @@ case "$1" in
     [ "$mode" = badsum ] && { printf '{"Sum":"h1:tampered="}'; exit 0; }
     printf '{"Sum":"${PINNED_BITWING.sum}"}' ;;
   install)
-    env | grep '^GO\\|^CGO' | sort > "$here/env"
+    env | grep -i '^GO\\|^CGO' | sort > "$here/env"
     [ "$mode" = fail ] && { echo "compile error" >&2; exit 1; }
     mkdir -p "$GOBIN"
     # The built Bitwing records every run, so tests can prove it never ran.
-    printf '#!/bin/sh\\necho "$*" >> "%s/bitwing-runs"\\n' "$here" > "$GOBIN/bitwing"
+    printf '#!/bin/sh\\necho "HOME=$HOME BITWING_DB=$BITWING_DB BITWING_REMOTE=$BITWING_REMOTE $*" >> "%s/bitwing-runs"\\n' "$here" > "$GOBIN/bitwing"
+    # "ticket list" opens the ledger, which creates it, unless the test asks it to fail.
+    printf '[ "$1 $2" = "ticket list" ] && { [ -f "%s/fail-create" ] && exit 1; mkdir -p "$(dirname "$BITWING_DB")"; : > "$BITWING_DB"; }\\n' "$here" >> "$GOBIN/bitwing"
     printf '[ "$1" = version ] && printf %%s "{\\\\"installed\\\\":\\\\"${PINNED_BITWING.version}\\\\"}"\\n' >> "$GOBIN/bitwing"
+    printf 'exit 0\\n' >> "$GOBIN/bitwing"
     chmod 755 "$GOBIN/bitwing" ;;
 esac
 `;
@@ -47,6 +50,7 @@ export const writeFakeGo = Effect.fn("writeFakeGo")(function* (root: string, ver
     shims,
     mode: (mode: string) => fs.writeFileString(path.join(goRoot, "mode"), mode),
     env: fs.readFileString(path.join(goRoot, "env")),
+    failCreate: fs.writeFileString(path.join(goRoot, "fail-create"), ""),
     bitwingRuns: fs
       .readFileString(path.join(goRoot, "bitwing-runs"))
       .pipe(Effect.orElseSucceed(() => "")),

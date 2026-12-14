@@ -51,6 +51,8 @@ const MESSAGES: Readonly<Record<ManagedBitwingError["reason"], string>> = {
   "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
   "ledger-unknown":
     "Weavewing cannot tell which Bitwing ledger this copy would open, so it will not open one.",
+  "ledger-missing": "No Bitwing ledger exists there, and Weavewing's copy never creates one.",
+  "ledger-create-failed": "Weavewing's Bitwing could not create the ledger, so nothing changed.",
 };
 
 const STAGING_MARKER = ".weave-bitwing-staging";
@@ -118,7 +120,8 @@ export const makeManagedBitwing = Effect.fn("ManagedBitwing.make")(function* (op
     const inherited = yield* HostProcess.Environment;
     const cleared = Object.fromEntries(
       Object.keys(inherited)
-        .filter((key) => key.startsWith("GO") || key.startsWith("CGO_"))
+        // Windows treats variable names without case, so `goflags` counts there too.
+        .filter((key) => /^(GO|CGO_)/i.test(key))
         .map((key) => [key, ""]),
     );
     return { ...cleared, GOTOOLCHAIN: "local", GOENV: "off", GOTELEMETRY: "off", ...own };

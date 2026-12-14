@@ -57,12 +57,22 @@ interface Operation {
 const lifecycleError = (error: ManagedBitwingError) =>
   new WingToolLifecycleError({ reason: error.reason, message: error.message });
 
+/** How to run Bitwing: the executable, and settings its environment must carry. */
+export interface BitwingInvocation {
+  readonly command: string;
+  /** Empty for the user's own copy, which runs as it always has. */
+  readonly env: Readonly<Record<string, string>>;
+}
+
 /** Detects the wing tool CLIs on this server and applies the user's on and off settings. */
 export class WingTools extends Context.Service<
   WingTools,
   {
-    /** The Bitwing CLI last detected on this server's PATH, or null when it is turned off or missing. */
-    readonly bitwingExecutable: Effect.Effect<string | null>;
+    /**
+     * How to run Bitwing, or null when it is off, missing, or Weavewing's own copy may not open
+     * the ledger. Run it with `env` added to the server's environment.
+     */
+    readonly bitwingInvocation: Effect.Effect<BitwingInvocation | null>;
     /** The current status, then a new one after every detection and every on or off change. */
     readonly status: Stream.Stream<WingToolsStatus>;
     /** Looks for the CLIs again, for example after the user installs one. Concurrent calls share one probe. */
@@ -94,6 +104,7 @@ const make = Effect.gen(function* () {
   });
   const ledger = yield* makeBitwingLedger({
     approvalPath: (yield* Path.Path).join(config.stateDir, "wing-tools", "bitwing-ledger.json"),
+    home: (yield* Path.Path).join(config.baseDir, "tools", "bitwing-home"),
   });
   const activity = yield* SubscriptionRef.make<WingToolInstall | null>(null);
   const running = yield* Ref.make<Operation | null>(null);
@@ -128,12 +139,14 @@ const make = Effect.gen(function* () {
         ledger:
           gate.kind === "blocked"
             ? { state: "blocked" }
-            : {
-                state: gate.approved ? "approved" : "needs-approval",
-                location: gate.location,
-                exists: gate.exists,
-                key: gate.key,
-              },
+            : !gate.exists
+              ? { state: "missing", location: gate.location, exists: false, key: gate.key }
+              : {
+                  state: gate.approved ? "approved" : "needs-approval",
+                  location: gate.location,
+                  exists: true,
+                  key: gate.key,
+                },
       };
     }
     const result = yield* processes
@@ -187,15 +200,17 @@ const make = Effect.gen(function* () {
     return yield* current;
   });
 
-  // Checked live before every run, not from the last look: a ledger that moved or a build that
-  // changed since the approval keeps Weavewing's copy from running until a person allows it again.
-  const bitwingExecutable = Effect.gen(function* () {
+  // Checked live before every run, not from the last look: a ledger that moved, vanished or a
+  // build that changed since the approval keeps Weavewing's copy from running.
+  const bitwingInvocation = Effect.gen(function* () {
     if (!(yield* bitwingEnabled)) return null;
     const found = yield* current;
-    if (!found.managed) return found.executable;
+    if (found.executable === null) return null;
+    if (!found.managed) return { command: found.executable, env: {} };
     const gate = yield* ledger.inspect();
-    return gate.kind === "ready" && gate.approved ? found.executable : null;
-  }).pipe(Effect.withSpan("WingTools.bitwingExecutable"));
+    if (gate.kind !== "ready" || !gate.approved || !gate.exists) return null;
+    return { command: found.executable, env: ledger.environment(gate) };
+  }).pipe(Effect.withSpan("WingTools.bitwingInvocation"));
 
   const toStatus = ([enabled, found, doing]: readonly [
     boolean,
@@ -254,37 +269,53 @@ const make = Effect.gen(function* () {
     change: Effect.Effect<void, ManagedBitwingError>,
   ) {
     const fresh = Deferred.makeUnsafe<void, ManagedBitwingError>();
-    const role = yield* Ref.modify(running, (now): readonly [Role | null, Operation | null] =>
-      now === null
-        ? [
-            { lead: true, done: fresh },
-            { kind, done: fresh },
-          ]
-        : now.kind === kind
-          ? [{ lead: false, done: now.done }, now]
-          : [null, now],
+    // Claiming and starting happen together: a caller interrupted in between would otherwise
+    // leave a claim that no operation ever completes.
+    const role = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const claimed = yield* Ref.modify(
+          running,
+          (now): readonly [Role | null, Operation | null] =>
+            now === null
+              ? [
+                  { lead: true, done: fresh },
+                  { kind, done: fresh },
+                ]
+              : now.kind === kind
+                ? [{ lead: false, done: now.done }, now]
+                : [null, now],
+        );
+        if (claimed?.lead) {
+          yield* SubscriptionRef.set(activity, { state: kind });
+          yield* change.pipe(
+            // Detect the result before clearing progress, so status never shows it gone.
+            Effect.andThen(refresh),
+            Effect.andThen(SubscriptionRef.set(activity, null)),
+            Effect.tapError((error) =>
+              SubscriptionRef.set(activity, { state: "failed", reason: error.reason }),
+            ),
+            Effect.onInterrupt(() => SubscriptionRef.set(activity, null)),
+            Effect.onExit((exit) =>
+              Ref.set(running, null).pipe(Effect.andThen(Deferred.done(claimed.done, exit))),
+            ),
+            Effect.interruptible,
+            Effect.forkIn(scope),
+          );
+        }
+        return claimed;
+      }),
     );
     if (role === null) return yield* new ManagedBitwingError({ reason: "busy" });
-    if (role.lead) {
-      yield* SubscriptionRef.set(activity, { state: kind });
-      yield* change.pipe(
-        // Detect the result before clearing progress, so status never shows it gone.
-        Effect.andThen(refresh),
-        Effect.andThen(SubscriptionRef.set(activity, null)),
-        Effect.tapError((error) =>
-          SubscriptionRef.set(activity, { state: "failed", reason: error.reason }),
-        ),
-        Effect.onInterrupt(() => SubscriptionRef.set(activity, null)),
-        Effect.onExit((exit) =>
-          Ref.set(running, null).pipe(Effect.andThen(Deferred.done(role.done, exit))),
-        ),
-        Effect.forkIn(scope),
-      );
-    }
     return yield* Deferred.await(role.done);
   });
 
   const approveBitwingLedger = Effect.fn("WingTools.approveBitwingLedger")(function* (key: string) {
+    // An approval belongs to Weavewing's copy in use; with none there is nothing to allow.
+    yield* refresh;
+    const found = yield* current;
+    if (found.executable === null || !found.managed) {
+      return yield* new ManagedBitwingError({ reason: "not-managed" });
+    }
     const gate = yield* ledger.inspect();
     if (gate.kind === "blocked")
       return yield* new ManagedBitwingError({ reason: "ledger-unknown" });
@@ -298,6 +329,34 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.andThen(new ManagedBitwingError({ reason: "build-failed" }))),
       }),
     );
+    if (!gate.exists) {
+      // A new machine: the person asked for a ledger, so this one run creates it, then nothing
+      // more until it is used.
+      const created = yield* processes
+        .run({
+          command: found.executable,
+          args: ["ticket", "list", "-o", "json"],
+          env: ledger.environment(gate),
+          timeout: "30 seconds",
+          maxOutputBytes: 1024 * 1024,
+        })
+        .pipe(Effect.option);
+      const after = yield* ledger.inspect();
+      if (
+        Option.isNone(created) ||
+        created.value.code !== 0 ||
+        after.kind !== "ready" ||
+        !after.exists ||
+        after.key !== gate.key
+      ) {
+        yield* Effect.logWarning("Weavewing's Bitwing could not create the ledger", {
+          stderr: Option.match(created, { onNone: () => "", onSome: (r) => r.stderr.slice(-2000) }),
+        });
+        yield* ledger.revoke;
+        yield* refresh;
+        return yield* new ManagedBitwingError({ reason: "ledger-create-failed" });
+      }
+    }
     yield* refresh;
   }, Effect.mapError(lifecycleError));
 
@@ -322,12 +381,14 @@ const make = Effect.gen(function* () {
         // Checked again inside the change, so a switch turned on meanwhile still stops it.
         if ((yield* current).managed && (yield* bitwingEnabled)) return yield* refuse("still-on");
         yield* managed.remove;
+        // A copy installed later must ask again before it opens the ledger.
+        yield* ledger.revoke;
       }),
     );
   }).pipe(Effect.mapError(lifecycleError), Effect.withSpan("WingTools.removeBitwing"));
 
   return WingTools.of({
-    bitwingExecutable,
+    bitwingInvocation,
     status,
     refresh,
     installBitwing,

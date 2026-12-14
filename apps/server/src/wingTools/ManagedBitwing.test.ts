@@ -88,6 +88,8 @@ it.layer(NodeServices.layer)("ManagedBitwing", (it) => {
           GOPROXY: "https://proxy.example.com",
           GOROOT: "/opt/other-go",
           GODEBUG: "x=1",
+          // Windows reads variable names without case.
+          goflags: "-tags=lowercase",
         },
       });
       yield* h.install;
@@ -103,6 +105,7 @@ it.layer(NodeServices.layer)("ManagedBitwing", (it) => {
         "GOFLAGS=-modcacherw",
         "GOCACHEPROG=",
         "GODEBUG=",
+        "goflags=",
       ]) {
         expect(env).toContain(line);
       }

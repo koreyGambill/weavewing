@@ -617,9 +617,34 @@ describe("Wing tools", () => {
     expect(existing.approval?.prompt).toContain("existing Bitwing ledger at ~/.bitwing/bitwing.db");
     expect(existing.approval?.prompt).toContain("may upgrade");
     expect(existing.description).toContain("stays unused until you allow it");
-    expect(bitwingRow(view(false), "laptop", "write", allowed).approval?.prompt).toContain(
-      "a new Bitwing ledger it creates",
+    expect(existing.approval?.prompt).toContain("never a remote ledger");
+    expect(existing.approval?.prompt).toContain("a home folder of its own");
+    expect(existing.approval?.create).toBe(false);
+    const missing = bitwingRow(
+      {
+        kind: "ready",
+        installs: true,
+        status: {
+          bitwing: {
+            state: "on",
+            managed: "in-use",
+            ledger: {
+              state: "missing",
+              location: "~/.bitwing/bitwing.db",
+              exists: false,
+              key: "k2",
+            },
+          },
+        },
+      },
+      "laptop",
+      "write",
+      allowed,
     );
+    // A new machine can still get started, but only by a deliberate request.
+    expect(missing.approval).toMatchObject({ key: "k2", create: true });
+    expect(missing.approval?.prompt).toContain("create a new, empty Bitwing ledger");
+    expect(missing.description).toContain("creates one only when you ask");
     expect(bitwingRow(view(true), "laptop", "write", both).approval).toBeNull();
     expect(bitwingRow(view(true), "laptop", "project", allowed).approval).toBeNull();
     const blocked = bitwingRow(
