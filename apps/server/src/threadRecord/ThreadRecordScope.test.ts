@@ -638,3 +638,64 @@ it.effect("names an entry that ends after only its scope changed", () =>
     expect((yield* record.promptRecord(threadId, delivered)).expired).toContain('"Use Opus" ended');
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("follows each fork copy to its own parent across fork chains", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const chain = Effect.fn("chain")(function* (name: string) {
+      const a = yield* createThread(`${name}-a`, name);
+      const original = yield* record.add({ threadId: a, entry: draft }, "user");
+      const b = yield* createThread(`${name}-b`, name);
+      yield* record.snapshotFork({ sourceThreadId: a, targetThreadId: b });
+      const [copy] = (yield* record.read({ threadId: b })).entries;
+      return { a, b, original, copy: copy! };
+    });
+    const fork = Effect.fn("fork")(function* (from: ThreadId, name: string, project: string) {
+      const target = yield* createThread(name, project);
+      yield* record.snapshotFork({ sourceThreadId: from, targetThreadId: target });
+      return target;
+    });
+    const widen = (entry: ThreadRecordEntry, project: string, threadCount: number) =>
+      record.rescope(
+        {
+          threadId: entry.threadId,
+          id: entry.id,
+          expectedRevision: entry.revision,
+          scope: projectScope(project),
+          widening: { threadCount },
+        },
+        "user",
+      );
+    const texts = (threadId: ThreadId) =>
+      Effect.map(record.overview(threadId), ({ inForce }) => inForce.map(({ text }) => text));
+
+    // The middle fork widens its copy: the grandchild's copy gives way to it.
+    const widenedMiddle = yield* chain("chain-widened");
+    const grandchild = yield* fork(widenedMiddle.b, "chain-widened-c", "chain-widened");
+    yield* widen(widenedMiddle.copy, "chain-widened", 3);
+    expect(yield* texts(grandchild)).toEqual([draft.text]);
+
+    // The middle fork edits its copy: the grandchild keeps that wording when the root widens.
+    const editedMiddle = yield* chain("chain-edited");
+    const editedText = "Write every report in plain English, under 200 words.";
+    yield* record.revise(
+      {
+        threadId: editedMiddle.b,
+        id: editedMiddle.copy.id,
+        expectedRevision: editedMiddle.copy.revision,
+        entry: { ...draft, text: editedText },
+      },
+      "user",
+    );
+    const editedChild = yield* fork(editedMiddle.b, "chain-edited-c", "chain-edited");
+    yield* widen(editedMiddle.original, "chain-edited", 3);
+    expect(yield* texts(editedChild)).toContain(editedText);
+
+    // A copy that gives way is not copied again into a later fork.
+    const hidden = yield* chain("chain-hidden");
+    yield* widen(hidden.original, "chain-hidden", 2);
+    const later = yield* fork(hidden.b, "chain-hidden-c", "chain-hidden");
+    expect((yield* record.read({ threadId: later })).entries).toEqual([]);
+    expect(yield* texts(later)).toEqual([draft.text]);
+  }).pipe(Effect.provide(layer)),
+);

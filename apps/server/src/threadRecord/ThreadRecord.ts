@@ -365,6 +365,39 @@ const make = Effect.gen(function* () {
   const requireUser = (author: Author) =>
     author === "user" ? Effect.void : Effect.fail(new ThreadRecordError({ code: "permission" }));
 
+  /**
+   * Whether an unedited fork copy gives way: its parent, or an unedited copy it was taken from,
+   * is scoped now, so that rule reaches the thread itself or was withdrawn everywhere it reached.
+   * Builds before scopes copied scoped entries into forks, and named the root as the parent.
+   */
+  const givesWay = Effect.fn("ThreadRecord.givesWay")(function* (entry: ThreadRecordEntry) {
+    let link = entry;
+    for (let hop = 0; hop < 16; hop++) {
+      if (link.inheritedFrom === undefined || link.revision !== 1) return false;
+      const [row] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM thread_record_revisions
+        WHERE thread_id = ${link.inheritedFrom.threadId} AND entry_id = ${link.inheritedFrom.id}
+          AND is_current = 1
+      `;
+      if (row === undefined) return false;
+      const parent = yield* decode(row.payload_json);
+      if ((parent.scope ?? { kind: "thread" }).kind !== "thread") return true;
+      link = parent;
+    }
+    return false;
+  }, Effect.mapError(storage));
+
+  /** A thread's own confirmed entries in force, without the copies that give way. */
+  const ownInForce = Effect.fn("ThreadRecord.ownInForce")(function* (
+    threadId: ThreadId,
+    nowMs: number,
+  ) {
+    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const kept: Array<ThreadRecordEntry> = [];
+    for (const entry of own) if (!(yield* givesWay(entry))) kept.push(entry);
+    return kept;
+  });
+
   /** Entries other threads scoped to reach `threadId`, and its own entries in force. */
   const reaching = Effect.fn("ThreadRecord.reaching")(function* (
     threadId: ThreadId,
@@ -372,7 +405,7 @@ const make = Effect.gen(function* () {
   ) {
     const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
-    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const own = yield* ownInForce(threadId, nowMs);
     const others = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM thread_record_revisions
       WHERE is_current = 1 AND retired = 0 AND thread_id <> ${threadId}
@@ -390,30 +423,7 @@ const make = Effect.gen(function* () {
     const received = yield* Effect.forEach(others, ({ payload_json }) => decode(payload_json)).pipe(
       Effect.mapError(storage),
     );
-    // An unedited fork copy of an entry that is scoped now gives way to the original: the
-    // original reaches this thread itself, or was withdrawn for every thread it reached. Builds
-    // that predate scopes copied scoped entries into forks.
-    const copied = own.flatMap((entry) =>
-      entry.inheritedFrom !== undefined && entry.revision === 1 ? [entry.inheritedFrom.id] : [],
-    );
-    const scopedOriginals = new Set<string>();
-    if (copied.length > 0) {
-      const originals = yield* sql<{ entry_id: string }>`
-        SELECT entry_id FROM thread_record_revisions
-        WHERE is_current = 1 AND entry_id IN ${sql.in(copied)}
-          AND json_extract(payload_json, '$.scope.kind') IN ('project', 'everywhere')
-      `.pipe(Effect.mapError(storage));
-      for (const { entry_id } of originals) scopedOriginals.add(entry_id);
-    }
-    return [
-      ...own.filter(
-        (entry) =>
-          entry.inheritedFrom === undefined ||
-          entry.revision !== 1 ||
-          !scopedOriginals.has(entry.inheritedFrom.id),
-      ),
-      ...received,
-    ];
+    return [...own, ...received];
   });
 
   const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
@@ -570,10 +580,10 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
       if (inserted.length === 0) return;
       const forkAt = DateTime.toEpochMillis(yield* DateTime.now);
-      // A scoped entry reaches the fork by its scope, so a copy would deliver it twice.
-      const confirmed = (yield* open(sourceThreadId, forkAt)).filter(
-        (entry) =>
-          entry.state === "active" && (entry.scope ?? { kind: "thread" }).kind === "thread",
+      // A scoped entry, or a copy giving way to one, reaches the fork by scope; a copy would
+      // deliver it twice.
+      const confirmed = (yield* ownInForce(sourceThreadId, forkAt)).filter(
+        (entry) => (entry.scope ?? { kind: "thread" }).kind === "thread",
       );
       for (const [index, entry] of confirmed.entries()) {
         yield* insertRevision(
@@ -583,7 +593,8 @@ const make = Effect.gen(function* () {
             position: index + 1,
             revision: 1,
             threadId: targetThreadId,
-            inheritedFrom: entry.inheritedFrom ?? { threadId: entry.threadId, id: entry.id },
+            // The immediate parent, so a copy follows its own source's edits and scope.
+            inheritedFrom: { threadId: entry.threadId, id: entry.id },
           },
           forkAt,
         );
