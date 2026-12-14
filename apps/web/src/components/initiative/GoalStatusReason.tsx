@@ -91,7 +91,11 @@ export function GoalStatusReason({
   actions,
 }: {
   goal: Group;
-  actions: { pending: boolean; onEdit: (status: ReasonStatus) => void; onResume: () => void } | null;
+  actions: {
+    pending: boolean;
+    onEdit: (status: ReasonStatus) => void;
+    onResume: () => void;
+  } | null;
 }) {
   const recorded = goalReason(goal);
   if (!recorded) return null;
