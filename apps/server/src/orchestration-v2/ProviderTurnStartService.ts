@@ -3035,9 +3035,17 @@ export const layer: Layer.Layer<
             });
             // A skipped or deferred delivery never reached the check, so the approval is unmet.
             // A destination prepared and adopted at dispatch already holds the approved history.
+            // A destination prepared for this send holds only what was injected before it was
+            // recorded, including records riding along for earlier runs that never reached it.
+            const preparedForThisRun = !projection.runs.some(
+              (candidate) =>
+                candidate.id !== run.id &&
+                candidate.providerThreadId === run.providerThreadId &&
+                (candidate.status === "completed" || candidate.status === "interrupted"),
+            );
             const deliveredAtDispatch = projection.contextHandoffs.some(
               (handoff) =>
-                handoff.targetRunId === run.id &&
+                (handoff.targetRunId === run.id || preparedForThisRun) &&
                 handoff.history?.carry !== undefined &&
                 handoff.delivery?.status === "injected" &&
                 handoff.delivery.nativeThreadId === runningProviderThread.nativeThreadRef?.nativeId,

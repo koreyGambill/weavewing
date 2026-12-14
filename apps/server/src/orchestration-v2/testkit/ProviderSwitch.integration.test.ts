@@ -563,6 +563,8 @@ describe("context carry on a provider switch", () => {
       | "changed_runtime_mode"
       | "busy"
       | "replay_behind_queue";
+    /** Codex cannot open a session for the first switch, leaving its history undelivered. */
+    readonly codexFailsFirstOpen?: boolean;
     /** Which switch goes through consent, counting from 1; the first by default. */
     readonly consentOnSwitch?: number;
     /** Attach a pending upload to the consented switch. */
@@ -578,6 +580,7 @@ describe("context carry on a provider switch", () => {
     const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const layerDatabase = SqlitePersistence.layerMemory;
     const preparedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
+    const codexOpenFails = yield* Ref.make(input.codexFailsFirstOpen === true);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -612,6 +615,7 @@ describe("context carry on a provider switch", () => {
         ...(input.failFirstInjection === true ? { failInjectionOnce: yield* Ref.make(true) } : {}),
         ...(input.codexDeclinesInjection === true ? { declineInjection: true } : {}),
         ...(input.codexPrepares === true ? { preparedThreads } : {}),
+        failSessionOpen: codexOpenFails,
         ...(input.planKnowsWindow === false
           ? {}
           : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
@@ -953,6 +957,7 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(input.interruptWhileSummarizing.release, undefined);
       }
       yield* settle;
+      yield* Ref.set(codexOpenFails, false);
       for (const [index, carry] of laterSwitches.entries()) {
         const to = input.laterSendsToEach?.[index] ?? input.laterSendsTo ?? CODEX_MODEL_SELECTION;
         if (input.planLastSwitch === true && index === laterSwitches.length - 1) {
@@ -1466,6 +1471,35 @@ describe("context carry on a provider switch", () => {
       assert.equal(last.nativeThreadId, first.nativeThreadId);
       assert.include(last.text, "Switch 3");
       assert.equal(latestRunOf(result.projection).status, "completed");
+    }),
+  );
+
+  it.live("records every history record a prepared destination took with the send", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-riding",
+        codexWindow: 128_000,
+        // The first switch never reaches Codex, so its record rides along with the approved one.
+        sends: [{ mode: "whole" }, { mode: "whole" }],
+        codexFailsFirstOpen: true,
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentOnSwitch: 2,
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      assert.lengthOf(result.prepared, 1);
+      const switched = latestRunOf(result.projection);
+      assert.equal(switched.status, "completed");
+      assert.include(result.codexTurns.at(-1)!.text, "Switch 2");
+      // The earlier switch's record and the delta since it were both injected into the prepared
+      // destination and recorded with the send.
+      const records = result.projection.contextHandoffs;
+      assert.lengthOf(records, 2);
+      for (const record of records) {
+        assert.equal(record.delivery?.status, "injected");
+        assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }
     }),
   );
 

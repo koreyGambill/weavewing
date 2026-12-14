@@ -19087,73 +19087,97 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.payload.id,
         events: plan.events,
       });
-      // The destination was prepared from an earlier plan of this send, so its switch record is
-      // matched by the run it serves rather than by ID.
-      const adoptedSwitch = adoption?.handoffs.find(
-        (handoff) => handoff.history?.carry !== undefined && handoff.delivery !== undefined,
+      // Every record the prepared destination took is recorded with the send. The run's own
+      // switch record was prepared from an earlier plan of this send, so it is matched by the run
+      // it serves; records riding along keep their IDs.
+      const ownRecord = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.targetRunId === run.payload.id && handoff.history?.carry !== undefined;
+      const adopted = adoption?.handoffs.filter((handoff) => handoff.delivery !== undefined) ?? [];
+      const adoptedOwn = adopted.filter(ownRecord);
+      const plannedOwn = plan.events.filter(
+        (event) => event.type === "context-handoff.updated" && ownRecord(event.payload),
       );
-      const plannedSwitches = plan.events.filter(
-        (event) =>
-          event.type === "context-handoff.updated" &&
-          event.payload.targetRunId === run.payload.id &&
-          event.payload.history?.carry !== undefined,
-      );
-      if (adoption !== undefined && (adoptedSwitch === undefined || plannedSwitches.length !== 1)) {
+      if (
+        adoption !== undefined &&
+        (adopted.length === 0 || adoptedOwn.length > 1 || adoptedOwn.length !== plannedOwn.length)
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: new ApprovedSwitchRefused({ reason: "not_adoptable" }),
         });
       }
+      const adoptedFor = (handoff: OrchestrationV2ContextHandoff) =>
+        ownRecord(handoff)
+          ? adoptedOwn[0]
+          : adopted.find((candidate) => candidate.id === handoff.id);
+      const withAdoptedDelivery = (
+        handoff: OrchestrationV2ContextHandoff,
+        delivered: OrchestrationV2ContextHandoff,
+      ): OrchestrationV2ContextHandoff => ({
+        ...handoff,
+        summaryText: delivered.summaryText,
+        ...(handoff.history === undefined || delivered.history === undefined
+          ? {}
+          : { history: { ...handoff.history, carry: delivered.history.carry } }),
+        ...(delivered.delivery === undefined ? {} : { delivery: delivered.delivery }),
+      });
+      const plannedHandoffIds = new Set(
+        plan.events.flatMap((event) =>
+          event.type === "context-handoff.updated" ? [event.payload.id] : [],
+        ),
+      );
+      const ridingEvents = yield* Effect.forEach(
+        adopted.filter((handoff) => !ownRecord(handoff) && !plannedHandoffIds.has(handoff.id)),
+        Effect.fnUntraced(function* (handoff) {
+          return yield* makeEvent(command, {
+            type: "context-handoff.updated",
+            threadId: run.payload.threadId,
+            runId: run.payload.id,
+            providerInstanceId: run.payload.providerInstanceId,
+            occurredAt: yield* DateTime.now,
+            payload: handoff,
+          });
+        }),
+      );
       // The run carries the approval, so every later start of it checks the same thing; an
       // adopted destination and its delivered history are recorded with the send.
       plan = {
         ...plan,
-        events: plan.events.map((event) => {
-          if (
-            (event.type === "run.created" || event.type === "run.updated") &&
-            event.payload.id === run.payload.id
-          ) {
-            return { ...event, payload: { ...event.payload, approvedSwitch: binding } };
-          }
-          if (
-            adoption !== undefined &&
-            event.type === "provider-thread.updated" &&
-            event.payload.id === run.payload.providerThreadId
-          ) {
-            return {
-              ...event,
-              payload: {
-                ...event.payload,
-                nativeThreadRef: adoption.providerThread.nativeThreadRef,
-                ...(adoption.providerThread.nativeMetadata === undefined
-                  ? {}
-                  : { nativeMetadata: adoption.providerThread.nativeMetadata }),
-              },
-            };
-          }
-          if (
-            adoptedSwitch !== undefined &&
-            event.type === "context-handoff.updated" &&
-            event.payload.targetRunId === run.payload.id &&
-            event.payload.history?.carry !== undefined
-          ) {
-            return {
-              ...event,
-              payload: {
-                ...event.payload,
-                summaryText: adoptedSwitch.summaryText,
-                ...(adoptedSwitch.history === undefined
-                  ? {}
-                  : { history: { ...event.payload.history, carry: adoptedSwitch.history.carry } }),
-                ...(adoptedSwitch.delivery === undefined
-                  ? {}
-                  : { delivery: adoptedSwitch.delivery }),
-              },
-            };
-          }
-          return event;
-        }),
+        events: [
+          ...plan.events.map((event) => {
+            if (
+              (event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.id === run.payload.id
+            ) {
+              return { ...event, payload: { ...event.payload, approvedSwitch: binding } };
+            }
+            if (
+              adoption !== undefined &&
+              event.type === "provider-thread.updated" &&
+              event.payload.id === run.payload.providerThreadId
+            ) {
+              return {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  nativeThreadRef: adoption.providerThread.nativeThreadRef,
+                  ...(adoption.providerThread.nativeMetadata === undefined
+                    ? {}
+                    : { nativeMetadata: adoption.providerThread.nativeMetadata }),
+                },
+              };
+            }
+            if (event.type === "context-handoff.updated") {
+              const delivered = adoptedFor(event.payload);
+              return delivered === undefined
+                ? event
+                : { ...event, payload: withAdoptedDelivery(event.payload, delivered) };
+            }
+            return event;
+          }),
+          ...ridingEvents,
+        ],
       };
     }
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
