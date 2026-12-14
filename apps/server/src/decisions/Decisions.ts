@@ -1,7 +1,6 @@
 import {
   Decision,
   DecisionError,
-  decisionScopeWidens,
   type DecisionAuthorInput,
   type DecisionConfirmInput,
   type DecisionCorrectInput,
@@ -18,7 +17,6 @@ import {
   type DecisionRescopeInput,
   type DecisionRestoreInput,
   type DecisionScope,
-  type DecisionScopeOption,
   type DecisionWidening,
   type DecisionWithdrawInput,
   type ProjectId,
@@ -32,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
 import {
@@ -40,6 +39,14 @@ import {
   renderDecisions,
   renderDecisionsBlock,
 } from "./renderDecisions.ts";
+import {
+  chooseScope,
+  sameScope,
+  type ScopeThread,
+  readScopeThread,
+  scopeOptionsQuery,
+  scopeTarget,
+} from "./scopeOptions.ts";
 
 export class Decisions extends Context.Service<
   Decisions,
@@ -106,7 +113,7 @@ type PromptDeliveryKey = {
 };
 
 type Row = { readonly number: number; readonly payload_json: string };
-type ThreadRow = { readonly project_id: ProjectId; readonly title: string | null };
+type ThreadRow = ScopeThread;
 
 const DecisionJson = Schema.fromJsonString(Decision);
 const encode = Schema.encodeEffect(DecisionJson);
@@ -119,9 +126,6 @@ const HISTORY_PAGE_SIZE = 50;
 
 const expiresAt = (expiry: DecisionExpiry) =>
   expiry.kind === "date" ? Date.parse(expiry.at) : null;
-const scopeTarget = (scope: DecisionScope) => (scope.kind === "project" ? scope.projectId : null);
-const sameScope = (a: DecisionScope, b: DecisionScope) =>
-  a.kind === b.kind && scopeTarget(a) === scopeTarget(b);
 const numberOf = (id: DecisionId) => Number(id.slice(2));
 
 /** A confirmed decision past its date reads as expired; nothing rewrites it. */
@@ -134,6 +138,7 @@ const stateAt = (decision: Decision, nowMs: number): Decision => {
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const threadRecord = yield* ThreadRecord;
 
   const decodeRows = (rows: ReadonlyArray<Row>, nowMs: number) =>
     Effect.forEach(rows, (row) =>
@@ -141,11 +146,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storage));
 
   const requireThread = Effect.fn("Decisions.requireThread")(function* (threadId: ThreadId) {
-    const [thread] = yield* sql<ThreadRow>`
-      SELECT thread.project_id, project.title FROM orchestration_v2_projection_threads AS thread
-      LEFT JOIN projection_projects AS project ON project.project_id = thread.project_id
-      WHERE thread.thread_id = ${threadId} AND thread.deleted_at IS NULL
-    `.pipe(Effect.mapError(storage));
+    const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* failure("not_found");
     return thread;
   });
@@ -154,28 +155,8 @@ const make = Effect.gen(function* () {
     return yield* scopeOptionsFor(yield* requireThread(threadId));
   });
 
-  const scopeOptionsFor = Effect.fn("Decisions.scopeOptionsFor")(function* (thread: ThreadRow) {
-    const [counts] = yield* sql<{ project: number; everywhere: number }>`
-      SELECT
-        count(*) FILTER (WHERE project_id = ${thread.project_id}) AS project,
-        count(*) AS everywhere
-      FROM orchestration_v2_projection_threads
-      WHERE deleted_at IS NULL AND archived_at IS NULL
-    `.pipe(Effect.mapError(storage));
-    const options: Array<DecisionScopeOption> = [
-      { scope: { kind: "thread" }, threadCount: 1 },
-      {
-        scope: {
-          kind: "project",
-          projectId: thread.project_id,
-          label: thread.title ?? "this project",
-        },
-        threadCount: counts?.project ?? 0,
-      },
-      { scope: { kind: "everywhere" }, threadCount: counts?.everywhere ?? 0 },
-    ];
-    return options;
-  });
+  const scopeOptionsFor = (thread: ThreadRow) =>
+    scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
 
   /** A scope the source thread can give its decision, with the server's current label. */
   const allowedScope = Effect.fn("Decisions.allowedScope")(function* (
@@ -197,11 +178,9 @@ const make = Effect.gen(function* () {
     scope: DecisionScope,
     widening: DecisionWidening | undefined,
   ) {
-    const option = (yield* scopeOptions(threadId)).find((entry) => sameScope(entry.scope, scope));
-    if (option === undefined) return yield* failure("scope");
-    if (decisionScopeWidens(from, scope) && widening?.threadCount !== option.threadCount)
-      return yield* failure("widen");
-    return option.scope;
+    const chosen = chooseScope(yield* scopeOptions(threadId), from, scope, widening);
+    if (typeof chosen === "string") return yield* failure(chosen);
+    return chosen;
   });
 
   const requireFutureExpiry = Effect.fn("Decisions.requireFutureExpiry")(function* (
@@ -336,10 +315,13 @@ const make = Effect.gen(function* () {
   const sourcesOf = Effect.fn("Decisions.sourcesOf")(function* (
     threadId: ThreadId,
     decisions: ReadonlyArray<Decision>,
+    recordSources: ReadonlyArray<ThreadId> = [],
   ) {
     const others = [
       ...new Set(
-        decisions.map(({ source }) => source.threadId).filter((source) => source !== threadId),
+        [...decisions.map(({ source }) => source.threadId), ...recordSources].filter(
+          (source) => source !== threadId,
+        ),
       ),
     ];
     if (others.length === 0) return [];
@@ -491,11 +473,23 @@ const make = Effect.gen(function* () {
         inForceNow.filter(({ scope }) => scope.kind !== "thread"),
         { canList: true },
       );
+      const record = yield* threadRecord
+        .overview(threadId)
+        .pipe(
+          Effect.mapError((error) =>
+            error.code === "not_found" ? failure("not_found") : storage(error),
+          ),
+        );
       return {
         inForce: inForceNow,
         awaiting: awaiting.map(({ number }): DecisionId => `D-${number}`),
         scopes,
-        sources: yield* sourcesOf(threadId, inForceNow),
+        sources: yield* sourcesOf(
+          threadId,
+          inForceNow,
+          record.inForce.map((entry) => entry.threadId),
+        ),
+        record,
         newThread: {
           text: block.text,
           bytes: new TextEncoder().encode(block.text).byteLength,

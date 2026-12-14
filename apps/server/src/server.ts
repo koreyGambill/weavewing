@@ -724,8 +724,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     ProviderInstanceRegistryHydration.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
   ),
-  Layer.provideMerge(ThreadRecord.layer.pipe(Layer.provide(layerPersistence))),
+  // Decisions reads the thread record, so the record is provided below it.
   Layer.provideMerge(Decisions.layer.pipe(Layer.provide(layerPersistence))),
+  Layer.provideMerge(ThreadRecord.layer.pipe(Layer.provide(layerPersistence))),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
   // reference, so the runtime layer shares it.
   Layer.provideMerge(ProviderInstallationGate.layer),
