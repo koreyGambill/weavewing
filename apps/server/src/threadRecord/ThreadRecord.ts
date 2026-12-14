@@ -107,11 +107,12 @@ export class ThreadRecord extends Context.Service<
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
     /**
      * The text a provider's compaction hook delivers: the confirmed record and, with `check`, a
-     * request to propose standing instructions the summary kept but the record lacks.
+     * request to propose standing instructions the summary kept but the record lacks. With `key`,
+     * it records the entries delivered, so the conversation's next turn compares against them.
      */
     readonly compactionRestore: (
       threadId: ThreadId,
-      options: { readonly check: boolean },
+      options: { readonly check: boolean; readonly key?: PromptDeliveryKey },
     ) => Effect.Effect<string, ThreadRecordError>;
     /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
@@ -365,6 +366,39 @@ const make = Effect.gen(function* () {
   const requireUser = (author: Author) =>
     author === "user" ? Effect.void : Effect.fail(new ThreadRecordError({ code: "permission" }));
 
+  /**
+   * Whether an unedited fork copy gives way: its parent, or an unedited copy it was taken from,
+   * is scoped now, so that rule reaches the thread itself or was withdrawn everywhere it reached.
+   * Builds before scopes copied scoped entries into forks, and named the root as the parent.
+   */
+  const givesWay = Effect.fn("ThreadRecord.givesWay")(function* (entry: ThreadRecordEntry) {
+    let link = entry;
+    for (let hop = 0; hop < 16; hop++) {
+      if (link.inheritedFrom === undefined || link.revision !== 1) return false;
+      const [row] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM thread_record_revisions
+        WHERE thread_id = ${link.inheritedFrom.threadId} AND entry_id = ${link.inheritedFrom.id}
+          AND is_current = 1
+      `;
+      if (row === undefined) return false;
+      const parent = yield* decode(row.payload_json);
+      if ((parent.scope ?? { kind: "thread" }).kind !== "thread") return true;
+      link = parent;
+    }
+    return false;
+  }, Effect.mapError(storage));
+
+  /** A thread's own confirmed entries in force, without the copies that give way. */
+  const ownInForce = Effect.fn("ThreadRecord.ownInForce")(function* (
+    threadId: ThreadId,
+    nowMs: number,
+  ) {
+    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const kept: Array<ThreadRecordEntry> = [];
+    for (const entry of own) if (!(yield* givesWay(entry))) kept.push(entry);
+    return kept;
+  });
+
   /** Entries other threads scoped to reach `threadId`, and its own entries in force. */
   const reaching = Effect.fn("ThreadRecord.reaching")(function* (
     threadId: ThreadId,
@@ -372,7 +406,7 @@ const make = Effect.gen(function* () {
   ) {
     const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
-    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const own = yield* ownInForce(threadId, nowMs);
     const others = yield* sql<{ payload_json: string }>`
       SELECT payload_json FROM thread_record_revisions
       WHERE is_current = 1 AND retired = 0 AND thread_id <> ${threadId}
@@ -390,30 +424,7 @@ const make = Effect.gen(function* () {
     const received = yield* Effect.forEach(others, ({ payload_json }) => decode(payload_json)).pipe(
       Effect.mapError(storage),
     );
-    // An unedited fork copy of an entry that is scoped now gives way to the original: the
-    // original reaches this thread itself, or was withdrawn for every thread it reached. Builds
-    // that predate scopes copied scoped entries into forks.
-    const copied = own.flatMap((entry) =>
-      entry.inheritedFrom !== undefined && entry.revision === 1 ? [entry.inheritedFrom.id] : [],
-    );
-    const scopedOriginals = new Set<string>();
-    if (copied.length > 0) {
-      const originals = yield* sql<{ entry_id: string }>`
-        SELECT entry_id FROM thread_record_revisions
-        WHERE is_current = 1 AND entry_id IN ${sql.in(copied)}
-          AND json_extract(payload_json, '$.scope.kind') IN ('project', 'everywhere')
-      `.pipe(Effect.mapError(storage));
-      for (const { entry_id } of originals) scopedOriginals.add(entry_id);
-    }
-    return [
-      ...own.filter(
-        (entry) =>
-          entry.inheritedFrom === undefined ||
-          entry.revision !== 1 ||
-          !scopedOriginals.has(entry.inheritedFrom.id),
-      ),
-      ...received,
-    ];
+    return [...own, ...received];
   });
 
   const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
@@ -466,6 +477,21 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const notePromptDelivery = Effect.fn("ThreadRecord.notePromptDelivery")(function* (
+    { providerThreadId, nativeThreadId }: PromptDeliveryKey,
+    throughCompaction: number,
+    fingerprint: string,
+  ) {
+    yield* sql`
+      INSERT INTO thread_record_prompt_deliveries
+        (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
+      VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${fingerprint})
+      ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
+        compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
+        record_fingerprint = excluded.record_fingerprint
+    `;
+  }, Effect.mapError(storage));
+
   return ThreadRecord.of({
     promptRecord,
     changes: Stream.fromPubSub(written),
@@ -515,20 +541,7 @@ const make = Effect.gen(function* () {
         recordFingerprint: row!.record_fingerprint,
       };
     }, Effect.mapError(storage)),
-    notePromptDelivery: Effect.fn("ThreadRecord.notePromptDelivery")(function* (
-      { providerThreadId, nativeThreadId },
-      throughCompaction,
-      fingerprint,
-    ) {
-      yield* sql`
-          INSERT INTO thread_record_prompt_deliveries
-            (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
-          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${fingerprint})
-          ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
-            compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
-            record_fingerprint = excluded.record_fingerprint
-        `;
-    }, Effect.mapError(storage)),
+    notePromptDelivery,
     noteGuidanceDelivery: Effect.fn("ThreadRecord.noteGuidanceDelivery")(function* (
       { providerThreadId, nativeThreadId },
       throughCompaction,
@@ -570,10 +583,10 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
       if (inserted.length === 0) return;
       const forkAt = DateTime.toEpochMillis(yield* DateTime.now);
-      // A scoped entry reaches the fork by its scope, so a copy would deliver it twice.
-      const confirmed = (yield* open(sourceThreadId, forkAt)).filter(
-        (entry) =>
-          entry.state === "active" && (entry.scope ?? { kind: "thread" }).kind === "thread",
+      // A scoped entry, or a copy giving way to one, reaches the fork by scope; a copy would
+      // deliver it twice.
+      const confirmed = (yield* ownInForce(sourceThreadId, forkAt)).filter(
+        (entry) => (entry.scope ?? { kind: "thread" }).kind === "thread",
       );
       for (const [index, entry] of confirmed.entries()) {
         yield* insertRevision(
@@ -583,7 +596,8 @@ const make = Effect.gen(function* () {
             position: index + 1,
             revision: 1,
             threadId: targetThreadId,
-            inheritedFrom: entry.inheritedFrom ?? { threadId: entry.threadId, id: entry.id },
+            // The immediate parent, so a copy follows its own source's edits and scope.
+            inheritedFrom: { threadId: entry.threadId, id: entry.id },
           },
           forkAt,
         );
@@ -766,8 +780,13 @@ const make = Effect.gen(function* () {
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
     }),
-    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
+    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (
+      threadId,
+      { check, key },
+    ) {
       const { inForce, proposed } = yield* overview(threadId);
+      // Ordinal 0 leaves the compactions the conversation's turns acknowledged as they were.
+      if (key !== undefined) yield* notePromptDelivery(key, 0, recordFingerprint(inForce));
       return renderCompactionRestore([...inForce, ...proposed], check);
     }),
   });
