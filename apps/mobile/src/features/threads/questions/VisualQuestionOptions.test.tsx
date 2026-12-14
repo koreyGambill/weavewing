@@ -11,8 +11,9 @@ type Accessible = {
   readonly disabled?: boolean;
   readonly onPress?: () => void;
   readonly onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
-  readonly style?: { height?: number };
+  readonly style?: { height?: number; transform?: ReadonlyArray<{ scale?: number }> };
   readonly pointerEvents?: string;
+  readonly className?: string;
 };
 
 const harness = vi.hoisted(() => ({
@@ -25,7 +26,16 @@ const harness = vi.hoisted(() => ({
   parsed: [] as { xml: string; middleware: unknown }[],
   svgColors: [] as unknown[],
   edits: [] as unknown[],
-  workspace: { revision: 1, questions: [] as ThreadQuestion[], items: [] },
+  // Drafts the shared saver still holds, as after a write the server refused.
+  pending: new Map<string, { chosenOptionIds: ReadonlyArray<string>; notes: string }>(),
+  refuseEdits: false,
+  added: vi.fn(),
+  workspace: {
+    revision: 1,
+    questions: [] as ThreadQuestion[],
+    designGroups: [] as unknown[],
+    items: [],
+  },
   workspaceListeners: new Set<() => void>(),
 }));
 
@@ -37,6 +47,8 @@ function accessible(props: Accessible) {
     "aria-disabled": props.disabled || undefined,
     "data-pointer-events": props.pointerEvents,
     "data-height": props.style?.height,
+    "data-scale": props.style?.transform?.[0]?.scale,
+    className: props.className,
   };
 }
 
@@ -53,6 +65,8 @@ vi.mock("react-native", () => ({
       {props.children}
     </div>
   ),
+  ScrollView: (props: Accessible) => <div {...accessible(props)}>{props.children}</div>,
+  useWindowDimensions: () => ({ width: 320, height: 568 }),
   Modal: ({ children }: { children: ReactNode }) => <section role="dialog">{children}</section>,
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -66,6 +80,7 @@ vi.mock("react-native-webview", () => ({
   },
 }));
 vi.mock("react-native-svg", () => ({
+  inlineStyles: (node: unknown) => node,
   parse: (xml: string, middleware: unknown) => {
     harness.parsed.push({ xml, middleware });
     return { tag: "svg", props: {}, children: [] };
@@ -83,7 +98,17 @@ vi.mock("../../../components/ui/AppActivityIndicator", () => ({
 }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: () => null,
+  AppTextInput: (props: {
+    accessibilityLabel: string;
+    value: string;
+    onChangeText: (text: string) => void;
+  }) => (
+    <textarea
+      aria-label={props.accessibilityLabel}
+      value={props.value}
+      onChange={(event) => props.onChangeText(event.target.value)}
+    />
+  ),
 }));
 vi.mock("../../../components/ui/Button", () => ({
   Button: (props: {
@@ -123,9 +148,6 @@ vi.mock("../../../state/assets", () => ({
   useAssetUrlState: () => harness.asset,
   useRefreshAssetUrl: () => async () => null,
 }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({}),
-}));
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({}),
 }));
@@ -157,32 +179,39 @@ vi.mock("../../../state/thread-questions", async () => {
 });
 vi.mock("./questionDrafts", () => ({
   holdQuestionDraft: () => () => {},
-  questionDraft: () => ({
-    pending: () => null,
-    // Saves as the server would, so the card shows the saved pick once the write lands.
-    edit: async (_base: unknown, change: { chosenOptionIds?: ReadonlyArray<string> }) => {
+  questionDraft: (_threadRef: unknown, questionId: string) => ({
+    pending: () => harness.pending.get(questionId) ?? null,
+    // Saves as the server would, so the card shows the saved draft once the write lands; a
+    // refused write stays with the saver, as the real one keeps it for a retry.
+    edit: async (
+      base: { chosenOptionIds: ReadonlyArray<string>; notes: string },
+      change: { chosenOptionIds?: ReadonlyArray<string>; notes?: string },
+    ) => {
       harness.edits.push(change);
+      const draft = { ...base, ...harness.pending.get(questionId), ...change };
+      if (harness.refuseEdits) {
+        harness.pending.set(questionId, draft);
+        return false;
+      }
+      harness.pending.delete(questionId);
       harness.workspace = {
         ...harness.workspace,
-        questions: harness.workspace.questions.map((entry) => ({
-          ...entry,
-          answer: {
-            chosenOptionIds: change.chosenOptionIds ?? entry.answer?.chosenOptionIds ?? [],
-            notes: entry.answer?.notes ?? "",
-            submittedAt: null,
-          },
-        })),
+        revision: harness.workspace.revision + 1,
+        questions: harness.workspace.questions.map((entry) =>
+          entry.id === questionId ? { ...entry, answer: { ...draft, submittedAt: null } } : entry,
+        ),
       };
       harness.workspaceListeners.forEach((listener) => listener());
       return true;
     },
-    flush: vi.fn(),
+    flush: async () => ({ saved: null }),
   }),
   questionDraftRefusal: () => null,
 }));
 vi.mock("./questionComposer", () => ({
   useQuestionsInComposer: () => new Map(),
   addQuestionRecordToComposer: vi.fn(),
+  addQuestionRecordsToComposer: harness.added,
   removeQuestionRecordFromComposer: vi.fn(),
 }));
 vi.mock("../waiting/waitingItemDiscuss", () => ({
@@ -192,8 +221,11 @@ vi.mock("../waiting/waitingItemDiscuss", () => ({
 }));
 vi.mock("../../../state/use-composer-drafts", () => ({ composerDraftsLoadedAtom: {} }));
 
+import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
+import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
+const calmLabel = "Calm, recommended, current, Muted palette, Cost: An hour, Why: Quiet";
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
 
 function question(overrides: Partial<ThreadQuestion>): ThreadQuestion {
@@ -214,7 +246,13 @@ function question(overrides: Partial<ThreadQuestion>): ThreadQuestion {
     replacedBy: null,
     visual: {
       options: [
-        { optionId: "calm", mockAttachmentId: "chat/mock-calm.html", cost: "An hour" },
+        {
+          optionId: "calm",
+          mockAttachmentId: "chat/mock-calm.html",
+          cost: "An hour",
+          why: "Quiet",
+          marks: ["current"],
+        },
         { optionId: "bold", mockAttachmentId: "chat/mock-bold.html" },
       ],
     },
@@ -222,12 +260,37 @@ function question(overrides: Partial<ThreadQuestion>): ThreadQuestion {
   };
 }
 
-async function renderCard(shown: ThreadQuestion) {
-  harness.workspace = { revision: 1, questions: [shown], items: [] };
+const group = { id: "G1", title: "Header", summary: "", createdAt: "2026-01-01T00:00:00.000Z" };
+
+/** A design group's card as the Questions sheet shows it, reading the live workspace. */
+function LiveDesignGroup() {
+  const { workspace } = useThreadQuestionsWorkspace(threadRef);
+  if (workspace == null) return null;
+  return (
+    <DesignGroupCard
+      threadRef={threadRef}
+      workspace={workspace}
+      group={group}
+      questions={workspace.questions}
+      workspaceRoot={null}
+      composerActionsDisabled={false}
+    />
+  );
+}
+
+async function renderCard(shown: ThreadQuestion | ReadonlyArray<ThreadQuestion>) {
+  const questions = Array.isArray(shown) ? shown : [shown as ThreadQuestion];
+  harness.workspace = { revision: 1, questions, designGroups: [group], items: [] };
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () =>
-    root.render(<ThreadQuestionCard threadRef={threadRef} questionId={shown.id} />),
+    root.render(
+      Array.isArray(shown) ? (
+        <LiveDesignGroup />
+      ) : (
+        <ThreadQuestionCard threadRef={threadRef} questionId={questions[0]!.id} />
+      ),
+    ),
   );
   const byLabel = (label: string) =>
     container.querySelector<HTMLElement>(`[aria-label="${CSS.escape(label)}"]`);
@@ -247,11 +310,15 @@ afterEach(() => {
   harness.parsed.length = 0;
   harness.svgColors.length = 0;
   harness.edits.length = 0;
+  harness.pending.clear();
+  harness.refuseEdits = false;
+  harness.added.mockClear();
 });
 
 it("shows a picture question's mocks as tiles that read and pick as one control", async () => {
   await using card = await renderCard(question({}));
-  const calm = card.byLabel("Calm, recommended, Muted palette");
+  // A screen reader hears everything the tile shows, since it reads the tile as one control.
+  const calm = card.byLabel("Calm, recommended, current, Muted palette, Cost: An hour, Why: Quiet");
   expect(calm?.getAttribute("role")).toBe("radio");
   expect(calm?.getAttribute("aria-checked")).toBe("false");
   expect(calm?.textContent).toContain("Cost: An hour");
@@ -264,18 +331,22 @@ it("shows a picture question's mocks as tiles that read and pick as one control"
   ]);
   const page = card.byLabel("Mock: Calm")?.closest("[data-pointer-events]");
   expect(page?.getAttribute("data-pointer-events")).toBe("none");
+  expect(harness.webViews[0]).toMatchObject({ scrollEnabled: false, nestedScrollEnabled: false });
+  // Expand is its own control beside the tile, never inside the pick target.
+  expect(calm?.querySelector('[aria-label="Expand Calm"]')).toBeNull();
+  expect(card.byLabel("Expand Calm")).not.toBeNull();
 
   await card.press("Bold, Bright accent");
   expect(harness.edits).toEqual([{ chosenOptionIds: ["bold"] }]);
   expect(card.byLabel("Bold, Bright accent")?.getAttribute("aria-checked")).toBe("true");
-  expect(card.byLabel("Calm, recommended, Muted palette")?.getAttribute("aria-checked")).toBe(
-    "false",
-  );
+  expect(card.byLabel(calmLabel)?.getAttribute("aria-checked")).toBe("false");
 });
 
-it("sizes a tile by what its page reports and says when the tile cuts the mock off", async () => {
+it("sizes a tile by what its page reports, shrinking a wide mock and naming what it hides", async () => {
+  harness.layoutWidth = 340;
   await using card = await renderCard(question({}));
-  const frame = () => card.byLabel("Mock: Calm")?.closest("[data-height]");
+  const frame = () => card.byLabel("Mock: Calm")?.closest(".border-b");
+  const scaled = () => card.byLabel("Mock: Calm")?.closest("[data-scale]");
   expect(frame()?.getAttribute("data-height")).toBe("200");
   const report = (height: number, width: number) =>
     act(async () =>
@@ -304,10 +375,18 @@ it("sizes a tile by what its page reports and says when the tile cuts the mock o
   });
   await report(150, 340);
   expect(frame()?.getAttribute("data-height")).toBe("150");
-  expect(card.text()).not.toContain("Partly shown");
+  expect(scaled()?.getAttribute("data-scale")).toBe("1");
+  expect(card.byLabel(calmLabel)).not.toBeNull();
+  await report(200, 425);
+  expect(frame()?.getAttribute("data-height")).toBe("160");
+  expect(scaled()?.getAttribute("data-scale")).toBe("0.8");
+  expect(card.byLabel(`${calmLabel}, preview shown at 80%`)).not.toBeNull();
   await report(900, 340);
   expect(frame()?.getAttribute("data-height")).toBe("320");
-  expect(card.text()).toContain("Partly shown · Expand to see it all");
+  expect(card.byLabel(`${calmLabel}, preview partly shown`)?.textContent).not.toContain(
+    "Partly shown",
+  );
+  expect(card.text()).toContain("Partly shown");
 });
 
 it("opens a mock large, steps through the options and picks from there", async () => {
@@ -327,19 +406,45 @@ it("opens a mock large, steps through the options and picks from there", async (
   expect(harness.edits).toEqual([{ chosenOptionIds: ["bold"] }]);
   expect(card.byLabel("Unselect Bold")?.textContent).toBe("Selected");
 
+  // A pick the server refuses says so over the mock, not only on the card behind it.
+  harness.refuseEdits = true;
+  await card.press("Previous option");
+  await card.press("Select Calm");
+  expect(dialog?.textContent).toContain("Q1's draft did not save");
+  expect(card.byLabel("Unselect Calm")).not.toBeNull();
+
   await card.press("Close mock");
   expect(card.container.querySelector("[role=dialog]")).toBeNull();
 });
 
+it("toggles each tile of a choose-any question on its own", async () => {
+  await using card = await renderCard(question({ multiSelect: true }));
+  expect(card.byLabel(calmLabel)?.getAttribute("role")).toBe("checkbox");
+  expect(card.text()).toContain("Choose any that apply");
+  await card.press("Bold, Bright accent");
+  await card.press(calmLabel);
+  expect(harness.edits.at(-1)).toEqual({ chosenOptionIds: ["calm", "bold"] });
+  await card.press("Expand Bold");
+  await card.press("Unselect Bold");
+  expect(harness.edits.at(-1)).toEqual({ chosenOptionIds: ["calm"] });
+});
+
 it.each([
-  { state: "loading", asset: { _tag: "Initial" }, shows: "Loading" },
-  { state: "unavailable", asset: { _tag: "Failure" }, shows: "Reload Mock: Calm" },
-])("keeps a tile pickable while its mock is $state", async ({ asset, shows }) => {
+  { state: "loading", asset: { _tag: "Initial" }, label: calmLabel, reload: false },
+  {
+    state: "unavailable",
+    asset: { _tag: "Failure" },
+    label: `${calmLabel}, preview unavailable`,
+    reload: true,
+  },
+])("keeps a tile pickable while its mock is $state", async ({ asset, label, reload }) => {
   harness.asset = asset;
   await using card = await renderCard(question({}));
-  expect(card.byLabel(shows)).not.toBeNull();
   expect(harness.webViews).toHaveLength(0);
-  await card.press("Calm, recommended, Muted palette");
+  // Retrying is the tile's own button, so a tap on the picture still picks.
+  expect(card.byLabel("Reload Mock: Calm")).toBeNull();
+  expect(card.byLabel("Reload the preview of Calm") !== null).toBe(reload);
+  await card.press(label);
   expect(harness.edits).toEqual([{ chosenOptionIds: ["calm"] }]);
 });
 
@@ -390,6 +495,20 @@ it("pages a grid question's drawings to fit the phone and keeps picks across pag
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><style>:root{color:#eeeeee}</style><circle r="0" fill="#3366ff"/></svg>',
   );
   expect(harness.svgColors[0]).toBe("#eeeeee");
+  // The drawing is parsed as a picture: nothing that loads, and sized in pixels it still scales.
+  const drawing = {
+    tag: "svg",
+    props: { width: "48", height: "48" },
+    children: [
+      { tag: "image", props: {}, children: [] },
+      { tag: "circle", props: {}, children: [] },
+    ],
+  };
+  const parsed = (harness.parsed[0]!.middleware as (node: typeof drawing) => typeof drawing)(
+    drawing,
+  );
+  expect(parsed.children.map((child) => child.tag)).toEqual(["circle"]);
+  expect(parsed.props).toMatchObject({ viewBox: "0 0 48 48" });
 
   await card.press("Next page");
   expect(card.text()).toContain("Page 2 of 3");
@@ -406,4 +525,45 @@ it("opens a grid on the page that holds its pick", async () => {
   await using card = await renderCard(gridQuestion(["icon19"]));
   expect(card.text()).toContain("Page 3 of 3");
   expect(card.byLabel("Icon 19")?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("keeps each choice's pick and note while stepping through a design's picture and grid choices", async () => {
+  await using card = await renderCard([
+    question({ design: { groupId: "G1", options: [] } }),
+    { ...gridQuestion(), id: "Q2", design: { groupId: "G1", options: [] } },
+  ]);
+  expect(card.text()).toContain("Choice 1 of 2");
+  await card.press("Bold, Bright accent");
+  await act(async () => {
+    const note = card.byLabel("Note for Q1") as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      note,
+      "Warmer red",
+    );
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  await card.press("Next choice");
+  expect(card.text()).toContain("Choice 2 of 2");
+  await card.press("Next page");
+  await card.press("Icon 10");
+
+  await card.press("Previous choice");
+  expect(card.byLabel("Bold, Bright accent")?.getAttribute("aria-checked")).toBe("true");
+  expect((card.byLabel("Note for Q1") as HTMLTextAreaElement).value).toBe("Warmer red");
+  await card.press("Next choice");
+  // The grid opens again on the page that holds its pick.
+  expect(card.text()).toContain("Page 2 of 3");
+  expect(card.byLabel("Icon 10")?.getAttribute("aria-checked")).toBe("true");
+
+  await card.press("Answer G1");
+  expect(
+    harness.added.mock.calls[0]![1].map((record: { questionId: string; choice: string }) => [
+      record.questionId,
+      record.choice,
+    ]),
+  ).toEqual([
+    ["Q1", "Bold"],
+    ["Q2", "Icon 10"],
+  ]);
 });

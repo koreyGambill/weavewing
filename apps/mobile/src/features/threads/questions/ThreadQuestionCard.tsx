@@ -505,6 +505,8 @@ function QuestionCard(props: {
           chosenOptionIds={chosenOptionIds}
           disabled={!usable}
           onToggle={toggle}
+          error={error}
+          onDismissError={() => setError(null)}
         />
       ) : question.options.length > 0 ? (
         <View accessibilityRole={question.multiSelect ? undefined : "radiogroup"} className="gap-2">
