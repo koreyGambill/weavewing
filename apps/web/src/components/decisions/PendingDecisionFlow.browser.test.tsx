@@ -115,7 +115,9 @@ it("opens a decision from Waiting on its focused card, and drops it from both on
   expect(confirms).toEqual([
     { id: "D-3", scope: { kind: "thread" }, expiry: { kind: "replaced" } },
   ]);
-  await expect.element(screen.getByRole("button", { name: /Waiting/ })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: /^(Show|Hide) Waiting:/ }))
+    .not.toBeInTheDocument();
   await expect.element(card).not.toBeInTheDocument();
   await expect.element(panel.getByRole("listitem", { name: "D-3, in force" })).toBeVisible();
 
