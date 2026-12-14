@@ -1178,7 +1178,7 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
     expect(useToolSidebarStore.getState().toolGroups[1]!.tools.slice(0, 2)).toEqual([
-      "thread-record",
+      "initiative",
       "checklist",
     ]);
   });
@@ -1274,7 +1274,7 @@ it("keeps groups in order in the More menu, with each label and break", async ()
     return label ? [`# ${label.textContent}`] : [];
   });
   // The cut falls inside Plans, so the menu repeats its label over Work.
-  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Thread record"]);
+  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Initiative"]);
   expect(rows.filter((row) => row === "|")).toHaveLength(1);
 });
 
@@ -1408,7 +1408,6 @@ it("explains why the last visible thread view cannot be hidden", async () => {
     for (const view of [
       "checklist",
       "questions",
-      "thread-record",
       "initiative",
       "decisions",
       "artifacts",
@@ -1778,7 +1777,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
 
-it("counts a waiting draft in the open record and previews delivery after confirmation", async () => {
+it("counts a thread record draft on Decisions, confirms it there and previews its delivery", async () => {
   const thread = threadWithHistory("record-thread", 1);
   const proposing: FakeThread = { ...thread, shell: { recordDraftCount: 1 } };
   const draft: ThreadRecordEntry = {
@@ -1841,25 +1840,33 @@ it("counts a waiting draft in the open record and previews delivery after confir
       }),
     ),
   );
+  stack.use(
+    answerRpc(WS_METHODS.decisionsOverview, () =>
+      Effect.succeed({
+        inForce: [],
+        awaiting: [],
+        scopes: [{ scope: { kind: "thread" }, threadCount: 1 }],
+        sources: [],
+        newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
+      }),
+    ),
+  );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const rail = app.screen.getByRole("button", { name: "Thread record", exact: true });
+  const rail = app.screen.getByRole("button", { name: "Decisions", exact: true });
   await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
   await rail.click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
-  const recordViews = panel.getByRole("button", { name: /^Thread record views:/ });
-  await recordViews.click();
-  await page.getByRole("menuitemradio", { name: /^Preview/ }).click();
+  await expect.element(panel.getByText("1 thread record draft awaits you")).toBeVisible();
+  await panel.getByRole("button", { name: "Review", exact: true }).click();
+  const delivery = panel.getByRole("button", { name: /^What the agent receives/ });
+  await delivery.click();
   await expect.element(panel.getByText("The agent receives no thread record.")).toBeVisible();
-  await recordViews.click();
-  await page.getByRole("menuitemradio", { name: /^Entries/ }).click();
   await expect.element(panel.getByText("Awaiting you")).toBeVisible();
   await panel.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect.element(panel.getByText("Awaiting you")).not.toBeInTheDocument();
   await emitThreadShell(thread);
   await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
-  await recordViews.click();
-  await page.getByRole("menuitemradio", { name: /^Preview/ }).click();
   const table = panel.getByRole("table", { name: "Delivered thread record" });
   await expect.element(table.getByRole("cell", { name: "31", exact: true })).toBeVisible();
   await expect.element(table.getByRole("cell", { name: "39", exact: true })).toBeVisible();
@@ -1868,16 +1875,16 @@ it("counts a waiting draft in the open record and previews delivery after confir
   ).toBe(header + delivered);
 });
 
-it("opens the thread record from the command palette", async () => {
+it("opens Decisions from the command palette when searching for the thread record", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
-  await userEvent.fill(page.getByPlaceholder("Search commands..."), ">open thread record");
-  const command = page.getByRole("option", { name: /Open thread record/ });
+  await userEvent.fill(page.getByPlaceholder("Search commands..."), ">thread record");
+  const command = page.getByRole("option", { name: /Open decisions/ });
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("region", { name: "Thread record" })).toBeVisible();
+  await expect.element(panel.getByRole("region", { name: "Decisions" })).toBeVisible();
 });
 
 const channelTimestamp = "2026-01-01T08:00:00.000Z";

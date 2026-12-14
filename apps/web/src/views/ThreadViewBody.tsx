@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { DecisionsView } from "../components/decisions/DecisionsView";
 import { ThreadBriefEditor } from "../components/reviews/ThreadBriefEditor";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
-import { ThreadRecordView } from "../components/threadRecord/ThreadRecordView";
 import {
   ThreadArtifacts,
   ThreadDetailsSlot,
@@ -69,13 +68,6 @@ function ThreadViewContent({
   switch (view) {
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
-    case "thread-record":
-      return (
-        <ThreadRecordView
-          key={`${threadRef.environmentId}:${threadRef.threadId}`}
-          threadRef={threadRef}
-        />
-      );
     case "decisions":
       return (
         <DecisionsView

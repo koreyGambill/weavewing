@@ -166,6 +166,23 @@ describe("side area", () => {
     expect(restoreSideArea(stored)).toMatchObject({ ...basePanel, view: "questions" });
   });
 
+  it("opens a stored Thread record panel, tool place or tile as Decisions", () => {
+    // Earlier builds stored the record behind Checklist, with its own id in selectedView.
+    const stored = { ...basePanel, view: "checklist", selectedView: "thread-record" };
+    expect(restoreSideArea(stored)).toMatchObject({ view: "decisions" });
+    const groups = restoreToolGroups(
+      [{ id: "g1", label: "", mark: "", tools: ["thread-record", "checklist", "decisions"] }],
+      undefined,
+    );
+    expect(toolOrderOf(groups).slice(0, 2)).toEqual(["decisions", "checklist"]);
+    expect(toolOrderOf(groups).filter((id) => id === "decisions")).toHaveLength(1);
+  });
+
+  it("keeps Decisions shown when only the retired Thread record was hidden", () => {
+    expect(restoreSideArea({ ...basePanel, hidden: ["thread-record"] }).hidden).toEqual([]);
+    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["thread-record"] }).hidden).toEqual([]);
+  });
+
   it("opens a base panel with its pinned, locked, resized and hidden settings intact", () => {
     expect(restoreSideArea(decodeBasePanel(basePanel))).toMatchObject({
       ...basePanel,
@@ -219,21 +236,13 @@ describe("side area", () => {
   });
 
   it("keeps one thread view in the strip without counting Waiting as one", () => {
-    const others = [
-      "checklist",
-      "thread-record",
-      "initiative",
-      "decisions",
-      "artifacts",
-      "links",
-    ] as const;
+    const others = ["checklist", "initiative", "decisions", "artifacts", "links"] as const;
     expect(canHideView("details", others)).toBe(false);
     expect(canHideView("questions", [...others, "details"])).toBe(true);
   });
   it("lists the thread views, then the views that span threads", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
-      "thread-record",
       "initiative",
       "decisions",
       "artifacts",
@@ -508,6 +517,7 @@ describe("side area", () => {
     ["inspect", { view: "details", section: "details:inspect" }],
     ["automations", { view: "automations" }],
     ["waiting", { view: "questions" }],
+    ["thread-record", { view: "decisions" }],
     ["inbox", { view: "inbox" }],
     ["calendar", { view: "calendar" }],
     ["status", { view: "inbox" }],

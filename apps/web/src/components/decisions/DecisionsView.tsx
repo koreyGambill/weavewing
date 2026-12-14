@@ -25,6 +25,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 
 import { cn } from "~/lib/utils";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -46,10 +47,13 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
+import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
 import {
   clearDecisionFocusRequest,
+  clearRecordEntryFocusRequest,
   focusDecision,
   useDecisionFocusRequest,
+  useRecordEntryFocusRequest,
 } from "./decisionReveal";
 import {
   decisionsHistory,
@@ -132,6 +136,14 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
       ? focusRequest.id
       : null;
   if (focusId !== null && tab !== "in-force") setTab("in-force");
+  const entryFocusId = useRecordEntryFocusRequest(threadRef);
+  if (entryFocusId !== null && tab !== "record") setTab("record");
+  const record = useThreadRecordTab({
+    threadRef,
+    focusEntryId: entryFocusId,
+    onFocused: () => clearRecordEntryFocusRequest(threadRef),
+  });
+  const recordDrafts = useThreadShell(threadRef)?.recordDraftCount ?? 0;
   const overviewData = query.data;
   const overviewRead = { at: query.dataUpdatedAt, busy: query.isPending || query.error !== null };
   const listRead = { at: list.dataUpdatedAt, busy: list.isPending || list.error !== null };
@@ -162,7 +174,13 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     threadRef,
   ]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a request this panel leaves behind as it closes would otherwise focus a card the next time it opens
-  useEffect(() => () => clearDecisionFocusRequest(threadRef), [threadRef]);
+  useEffect(
+    () => () => {
+      clearDecisionFocusRequest(threadRef);
+      clearRecordEntryFocusRequest(threadRef);
+    },
+    [threadRef],
+  );
   const [changes, setChanges] = useState<Readonly<Record<string, ViewChange>>>({});
   const [expanded, setExpanded] = useState<ReadonlyArray<string>>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -222,6 +240,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const chooseTab = (value: DecisionsViewTab) => {
     setTab(value);
     clearDecisionFocusRequest(threadRef);
+    clearRecordEntryFocusRequest(threadRef);
   };
   const startAdding = () => {
     setTab("in-force");
@@ -247,12 +266,14 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             tabs={[
               { value: "in-force", label: "In force", count: applying.length },
               { value: "history", label: "History" },
+              { value: "record", label: "Thread record", count: record.count },
               { value: "new-thread", label: "New thread" },
             ]}
           />
         }
-        search={null}
-        filter={null}
+        summary={tab === "record" ? record.summary : null}
+        search={tab === "record" ? record.search : null}
+        filter={tab === "record" ? record.filter : null}
         actions={
           tab === "in-force" ? (
             <HelpButton
@@ -266,6 +287,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               <PlusIcon />
               Add decision
             </HelpButton>
+          ) : tab === "record" ? (
+            record.actions
           ) : tab === "new-thread" ? (
             <SideToolCopyButton
               label="Copy what a new thread receives"
@@ -280,6 +303,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             <MenuItem disabled={!canAuthor || adding} onClick={startAdding}>
               Add decision
             </MenuItem>
+          ) : tab === "record" ? (
+            record.overflowActions
           ) : tab === "new-thread" ? (
             <MenuItem disabled={previewText === ""} onClick={copyPreview}>
               {copy.isCopied("preview") ? "Copied" : "Copy what a new thread receives"}
@@ -287,7 +312,10 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
           ) : null
         }
       />
-      {!canRead ? (
+      {tab === "record" ? (
+        // The record has its own store, so it shows even when decisions can't be read.
+        <Tabs.Panel value="record">{record.body}</Tabs.Panel>
+      ) : !canRead ? (
         <SideToolEmpty>This connection can’t read decisions.</SideToolEmpty>
       ) : !overview ? (
         query.error ? (
@@ -331,6 +359,18 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                       onCancel={() => setAdding(false)}
                     />
                   ) : null}
+                  {recordDrafts === 0 ? null : (
+                    <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
+                      <span className="min-w-0 flex-1">
+                        {recordDrafts === 1
+                          ? "1 thread record draft awaits you"
+                          : `${recordDrafts} thread record drafts await you`}
+                      </span>
+                      <Button size="xs" variant="outline" onClick={() => chooseTab("record")}>
+                        Review
+                      </Button>
+                    </p>
+                  )}
                   {awaiting.length === 0 || !list.data ? null : (
                     <AwaitingSection
                       decisions={awaiting}

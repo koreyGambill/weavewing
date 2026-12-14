@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 /** The views that show one thread, in the picker's order. */
 const THREAD_VIEW_IDS = [
   "checklist",
-  "thread-record",
   "initiative",
   "decisions",
   "artifacts",
@@ -390,7 +389,6 @@ export function overflowSections(
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Waiting",
-  "thread-record": "Thread record",
   initiative: "Initiative",
   decisions: "Decisions",
   artifacts: "Artifacts",
@@ -652,6 +650,8 @@ const RETIRED_VIEWS: Partial<
   // Alerts merged into the Inbox as a tab; Waiting on you became the Waiting tool.
   alerts: { view: "inbox" },
   waiting: { view: "questions" },
+  // The thread record's standing instructions and decisions joined the Decisions view.
+  "thread-record": { view: "decisions" },
 };
 
 export const WORK_TABS = ["work-map:map", "work-map:activity", "work-map:pull-requests"] as const;
@@ -715,7 +715,7 @@ export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) 
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
   // is stored behind a thread view they recognize; this build reads the real id from selectedView.
-  if (view === "questions" || view === "thread-record" || view === "decisions")
+  if (view === "questions" || view === "decisions")
     return { view: storedViewId("checklist"), selectedView: view };
   return { view: storedViewId(view, section) };
 }
@@ -770,6 +770,7 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
     mapped.delete("details");
   }
   if (!wasWorkHidden(old)) mapped.delete("work-map");
+  if (!old.has("decisions")) mapped.delete("decisions");
   return restoreHiddenViews([...mapped]);
 }
 

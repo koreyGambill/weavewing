@@ -36,12 +36,6 @@ function refreshRecord(
   );
 }
 
-export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "Add record entry",
-  tag: WS_METHODS.threadRecordAdd,
-  onSuccess: refreshRecord,
-});
-
 export const threadRecordRevise = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Update record entry",
   tag: WS_METHODS.threadRecordRevise,

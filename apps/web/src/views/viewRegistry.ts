@@ -174,14 +174,10 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
     ChecklistCount,
   ),
-  "thread-record": threadView(
-    "thread-record",
-    "Standing instructions and decisions for this thread. Review agent drafts and preview what the agent will receive.",
-    ThreadRecordCount,
-  ),
   decisions: threadView(
     "decisions",
-    "Decisions you confirmed that apply to this thread, grouped by how far they reach, with Withdraw and Undo; their history, including decisions received from other threads; and what a new thread started now in this project receives.",
+    "Standing instructions and decisions for this thread: what applies from its next turn, grouped by how far each reaches, with agent proposals for you to confirm; their history; and what this thread and a new thread in its project receive.",
+    ThreadRecordCount,
   ),
   artifacts: threadView(
     "artifacts",

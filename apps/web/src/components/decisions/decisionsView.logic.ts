@@ -10,7 +10,7 @@ import {
   withoutInvisibleCharacters,
 } from "@weave/contracts";
 
-export type DecisionsViewTab = "in-force" | "history" | "new-thread";
+export type DecisionsViewTab = "in-force" | "history" | "record" | "new-thread";
 
 const decisionNumber = (id: DecisionId) => Number(id.slice(2));
 const newestFirst = (a: Decision, b: Decision) => decisionNumber(b.id) - decisionNumber(a.id);
