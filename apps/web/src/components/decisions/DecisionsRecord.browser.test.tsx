@@ -23,7 +23,9 @@ import "../../index.css";
 import "../ChatView";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { getRouter } from "../../router";
+import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { useWaitingToolStore } from "../questions/waitingToolState";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -131,6 +133,8 @@ async function mount(thread: ReturnType<typeof threadWithHistory>, width = 1280)
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
   await page.viewport(width, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
+  usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -142,7 +146,7 @@ async function mount(thread: ReturnType<typeof threadWithHistory>, width = 1280)
   );
   await router.load();
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  const rail = screen.getByRole("button", { name: "Waiting", exact: true });
+  const rail = screen.getByRole("button", { name: "Collaboration", exact: true });
   await expect.element(rail).toBeVisible();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   return { stack: stack.move(), rail, panel };

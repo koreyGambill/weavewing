@@ -51,7 +51,9 @@ import { openInbox } from "./inbox/openInbox";
 import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
+import { usePanelThreadScopes } from "~/panelThreadScope";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { useWaitingToolStore } from "./questions/waitingToolState";
 import { defaultToolGroups, toolOrderOf, type ToolGroup } from "./ToolSidebar.logic";
 import { SIDE_AREA_SETTLE_MS } from "./ToolSidebar";
 import { startMainAppLocationTracking } from "./sidebar/mainAppLocation";
@@ -139,6 +141,8 @@ async function mountApp(
   const resetTools = () => {
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useToolSidebarStore.persist.clearStorage();
+    useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
+    usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   };
   resetTools();
   stack.defer(resetTools);
@@ -991,24 +995,24 @@ it("lists bookmark to-dos in Checklist All and keeps plain bookmarks in the thre
     .toBeVisible();
 });
 
-it("files Waiting under Everywhere in the view picker, not This thread", async () => {
+it("files Collaboration under Everywhere in the view picker, not This thread", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("picker-groups", 1)], 390);
   await using _app = stack;
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" }));
-  await userEvent.click(screen.getByRole("button", { name: /^View: Waiting/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^View: Collaboration/ }));
   const thread = page.getByRole("group", { name: "This thread" });
   await expect.element(thread.getByRole("menuitemradio", { name: /^Checklist/ })).toBeVisible();
-  expect(thread.getByRole("menuitemradio", { name: /^Waiting/ }).query()).toBeNull();
+  expect(thread.getByRole("menuitemradio", { name: /^Collaboration/ }).query()).toBeNull();
   await expect
     .element(
       page
         .getByRole("group", { name: "Everywhere" })
-        .getByRole("menuitemradio", { name: /^Waiting/ }),
+        .getByRole("menuitemradio", { name: /^Collaboration/ }),
     )
     .toBeVisible();
 });
 
-it("counts thread views in the narrow picker for the locked thread under Waiting", async () => {
+it("counts thread views in the narrow picker for the locked thread under Collaboration", async () => {
   const [here, locked] = [
     threadWithHistory("picker-count-here", 1),
     threadWithHistory("picker-count-locked", 1),
@@ -1039,18 +1043,18 @@ it("counts thread views in the narrow picker for the locked thread under Waiting
   await act(() => panel.dispatch({ type: "show", view: "checklist" }));
   await act(() => panel.dispatch({ type: "show", view: "questions" }));
   const checklist = page.getByRole("menuitemradio", { name: /^Checklist/ });
-  await userEvent.click(screen.getByRole("button", { name: /^View: Waiting/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^View: Collaboration/ }));
   await expect.element(checklist.getByText("2")).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await act(() =>
     panel.dispatch({ type: "lock", thread: scopeThreadRef(ENVIRONMENT_ID, locked.id) }),
   );
-  await userEvent.click(screen.getByRole("button", { name: /^View: Waiting/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^View: Collaboration/ }));
   await expect.element(checklist).toBeVisible();
   await expect.element(checklist.getByText("2")).not.toBeInTheDocument();
 });
 
-it("aims Waiting at the thread on screen, with no lock control, under a lock", async () => {
+it("aims Collaboration at the thread on screen, with no lock control, under a lock", async () => {
   const here = threadWithHistory("waiting-here", 1);
   const other = threadWithHistory("waiting-locked", 1);
   const { stack, screen } = await mountApp([here, other], 1280);
@@ -1063,7 +1067,9 @@ it("aims Waiting at the thread on screen, with no lock control, under a lock", a
     panel.dispatch({ type: "show", view: "questions" });
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Waiting", exact: true })).toBeVisible();
+  await expect
+    .element(panel.getByRole("heading", { name: "Collaboration", exact: true }))
+    .toBeVisible();
   expect(panel.getByRole("button", { name: /^(Lock to|Unlock from) thread/ }).query()).toBeNull();
   await panel.getByRole("button", { name: "Refresh questions" }).click();
   const drafts = useComposerDraftStore.getState();
@@ -1855,7 +1861,7 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const rail = app.screen.getByRole("button", { name: "Waiting", exact: true });
+  const rail = app.screen.getByRole("button", { name: "Collaboration", exact: true });
   await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
   await rail.click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
@@ -1878,12 +1884,38 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   ).toBe(header + delivered);
 });
 
+it("names each kind the Collaboration badge counts, on hover and to screen readers, with names shown or not", async () => {
+  const thread = threadWithHistory("badge-breakdown", 1);
+  const deciding: FakeThread = {
+    ...thread,
+    shell: { pendingDecisionCount: 2, recordDraftCount: 1 },
+  };
+  const app = await mountApp([deciding], 1280);
+  await using _app = app.stack;
+  const toolbar = app.screen.getByRole("toolbar", { name: "Side panel views" });
+  const rail = toolbar.getByRole("button", { name: "Collaboration", exact: true });
+  const breakdown = "2 decisions to confirm, 1 record proposal to review";
+  const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
+  await expect.element(rail.getByText("3", { exact: true })).toBeVisible();
+  await expect.element(rail).toHaveAccessibleDescription(breakdown);
+  await userEvent.hover(rail);
+  await vi.waitFor(() => expect(tooltip()).toContain(breakdown));
+
+  await userEvent.unhover(rail);
+  await vi.waitFor(() => expect(tooltip()).toBe(""));
+  await toolbar.getByRole("button", { name: "Show view names" }).click();
+  await expect.element(toolbar.getByRole("button", { name: "Hide view names" })).toBeVisible();
+  await expect.element(rail).toHaveAccessibleDescription(breakdown);
+  await userEvent.hover(rail);
+  await vi.waitFor(() => expect(tooltip()).toContain(breakdown));
+});
+
 it("opens Decisions from the command palette when searching for the thread record", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
   await userEvent.fill(page.getByPlaceholder("Search commands..."), ">thread record");
-  const command = page.getByRole("option", { name: /Open decisions/ });
+  const command = page.getByRole("option", { name: /Open Collaboration on decisions/ });
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -2474,12 +2506,14 @@ it("opens the exact Alerts post by desktop notification ID", async () => {
   expect(read).toHaveBeenCalledWith({ channelId: alertChannel.id, notificationId: id, limit: 1 });
 });
 
-it("opens the Waiting tool from the waiting command, keeping its stored view id", async () => {
+it("opens the Collaboration tool from the waiting command, keeping its stored view id", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting-title", 1)], 1280);
   await using _app = stack;
   await act(() => openWaitingView());
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Waiting", exact: true })).toBeVisible();
+  await expect
+    .element(panel.getByRole("heading", { name: "Collaboration", exact: true }))
+    .toBeVisible();
   expect(useToolSidebarStore.getState().view).toBe("questions");
   await screen.getByRole("button", { name: "Feed", exact: true }).click();
   await expect.element(panel.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
@@ -3140,7 +3174,7 @@ it("retries an older channel page, keeps 250 posts contiguous, and marks read af
   expect(screen.getByRole("button", { name: "New posts, back to latest" }).query()).toBeNull();
 });
 
-it("keeps the Feed overflow count inline and opens Feed from the Waiting tool", async () => {
+it("keeps the Feed overflow count inline and opens Feed from the Collaboration tool", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),

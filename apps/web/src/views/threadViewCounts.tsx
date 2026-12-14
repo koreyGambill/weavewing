@@ -25,19 +25,15 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
  * to read are left out, since they hold up no agent. Amber while a question stops a thread.
  */
 export function WaitingCount({ mark }: ViewCountProps) {
-  const { count, blocking, label } = waitingBadge(useAtomValue(waitingToolListsAtom));
-  if (count === 0) return null;
-  return (
-    <>
-      {mark ? <span className="sr-only">{label}</span> : null}
-      <ViewCount mark={mark} warning={blocking}>
-        {count}
-      </ViewCount>
-    </>
+  const { count, blocking } = waitingBadge(useAtomValue(waitingToolListsAtom));
+  return count === 0 ? null : (
+    <ViewCount mark={mark} warning={blocking}>
+      {count}
+    </ViewCount>
   );
 }
 
-/** What the Waiting badge counts, by kind, for the rail's tooltip. */
+/** What the Collaboration badge counts, by kind, for the rail's tooltip and description. */
 export function WaitingCountHint() {
   const { label } = waitingBadge(useAtomValue(waitingToolListsAtom));
   return label ? <span className="block text-muted-foreground">{label}</span> : null;

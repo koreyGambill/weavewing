@@ -77,12 +77,12 @@ A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
 Questions also show in the **Waiting on you** strip above the composer, where
-**Answer all drafted** queues every draft. **Open panel** opens **Waiting** beside
-the chat; it is also the hourglass view on the right. It lists what waits on you
-in the thread you are in under three tabs: **Questions**, **Answers** to read, and **Tasks** only
-you can do. Each row names its thread and project. Questions whose thread has
+**Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
+beside the chat; it is also the hourglass view on the right. It lists what waits
+on you in the thread you are in under four tabs: **Questions**, **Answers** to
+read, **Tasks** only you can do, and **Decisions** to confirm. Each row names its thread and project. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
-under **Set aside**. The thread filter shows **This thread** when Waiting opens,
+under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
 and switches to **All threads** or to another thread. Click a row
 to open its card under it: answering there puts the answer in the composer of
 that question's thread, and opens that thread when it is not the one on screen.
@@ -90,7 +90,7 @@ J and K move between rows, 1 to 9 choose an option, and N snoozes until you reop
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
-only when you send your message. The Waiting badge counts questions, tasks,
+only when you send your message. The Collaboration badge counts questions, tasks,
 decisions to confirm and record proposals in every thread, not answers; hover it
 to see each kind. It turns amber while a question blocks its thread.
 

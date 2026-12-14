@@ -745,7 +745,7 @@ describe("a post's own link", () => {
   });
 });
 
-it("leaves waiting threads to the Waiting tool instead of a Feed rail button", async () => {
+it("leaves waiting threads to the Collaboration tool instead of a Feed rail button", async () => {
   const mounted = await mountFeed([feed], [post(1)]);
   await using _app = mounted.stack;
   const writable = waitingThreadsAtom as unknown as Atom.Writable<WaitingThreads>;
@@ -772,8 +772,10 @@ it("leaves waiting threads to the Waiting tool instead of a Feed rail button", a
   );
   await expect.element(mounted.feed.getByText("Backup report 1")).toBeVisible();
   const rail = page.getByRole("toolbar", { name: "Side panel views" });
-  // Only the Waiting tool's own rail entry remains.
-  expect(rail.getByRole("button", { name: "Waiting", exact: true }).elements()).toHaveLength(1);
+  // Only the Collaboration tool's own rail entry remains.
+  expect(rail.getByRole("button", { name: "Collaboration", exact: true }).elements()).toHaveLength(
+    1,
+  );
 });
 
 it("names an event post's kind and thread, and narrows the channel to the thread beside it", async () => {

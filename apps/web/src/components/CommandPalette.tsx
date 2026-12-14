@@ -2360,8 +2360,15 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:questions",
-      title: "Open Waiting on this thread's questions",
-      searchTerms: ["waiting", "questions", "decisions", "answers", "agent questions"],
+      title: "Open Collaboration on this thread's questions",
+      searchTerms: [
+        "collaboration",
+        "waiting",
+        "questions",
+        "decisions",
+        "answers",
+        "agent questions",
+      ],
       icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openWaitingTile(scopeThreadRef(activeThread.environmentId, activeThread.id));
@@ -2396,8 +2403,9 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:decisions",
-      title: "Open decisions",
+      title: "Open Collaboration on decisions",
       searchTerms: [
+        "collaboration",
         "decisions",
         "standing instructions",
         "thread record",
@@ -2438,8 +2446,17 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:waiting-on-you",
-      title: "Open Waiting",
-      searchTerms: ["waiting on you", "questions", "tasks", "notifications", "alerts"],
+      title: "Open Collaboration",
+      searchTerms: [
+        "collaboration",
+        "waiting",
+        "waiting on you",
+        "decisions",
+        "questions",
+        "tasks",
+        "notifications",
+        "alerts",
+      ],
       icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "waiting.show",
       run: async () => {

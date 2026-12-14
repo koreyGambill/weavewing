@@ -146,7 +146,7 @@ export function surfaceTitle(
     case "notes":
       return "Notes";
     case "questions":
-      return "Waiting";
+      return "Collaboration";
     case "view":
       return viewTabTitle(
         viewTileTitle(surface.viewId, workTileTab(surface)),
