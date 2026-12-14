@@ -147,7 +147,7 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   const timeline = getTimeline();
   const editor = screen.getByTestId("composer-editor");
   await editor.fill("Draft for the release");
-  const scrollTop = timeline.scrollTop;
+  const scrollTop = await restingAtEnd(timeline);
   expect(scrollTop).toBeGreaterThan(0);
   await openWorkmap.click();
   await expect.element(panel.getByRole("region", { name: "Release workflow" })).toBeVisible();
@@ -272,7 +272,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   const timeline = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const editor = screen.getByTestId("composer-editor");
   await editor.fill("Draft beside the map");
-  const scrollTop = timeline.scrollTop;
+  const scrollTop = await restingAtEnd(timeline);
   expect(scrollTop).toBeGreaterThan(0);
 
   await screen.getByRole("button", { name: `Thread actions for ${loose.title}` }).click();
@@ -335,6 +335,14 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
     .element(panel.getByRole("status"))
     .toHaveTextContent("This thread is not on the Workmap. It is not available on this client.");
 });
+
+/** The chat opens at its end and keeps settling there a few frames after its rows show. */
+async function restingAtEnd(timeline: HTMLElement) {
+  await vi.waitFor(() =>
+    expect(timeline.scrollTop).toBeCloseTo(timeline.scrollHeight - timeline.clientHeight, 0),
+  );
+  return timeline.scrollTop;
+}
 
 /** Opens a narrow app on a long loose thread with a draft, beside the threads each case targets. */
 async function mountTargets(stack: AsyncDisposableStack) {
@@ -414,7 +422,7 @@ async function mountTargets(stack: AsyncDisposableStack) {
   const timeline = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const editor = screen.getByTestId("composer-editor");
   await editor.fill("Draft beside the map");
-  const scrollTop = timeline.scrollTop;
+  const scrollTop = await restingAtEnd(timeline);
   const open = (thread: { id: ThreadId }) =>
     act(() => openThreadInWorkmap({ environmentId: ENVIRONMENT_ID, threadId: thread.id }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
