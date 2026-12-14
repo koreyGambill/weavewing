@@ -563,6 +563,12 @@ describe("context carry on a provider switch", () => {
       | "changed_runtime_mode"
       | "busy"
       | "replay_behind_queue";
+    /** Codex takes the first switch's history, then fails that turn before it starts. */
+    readonly codexFailsFirstStart?: boolean;
+    /** Codex declines injected history after the first switch. */
+    readonly codexDeclinesLater?: boolean;
+    /** The text of each later switch, overriding `Switch n`. */
+    readonly laterSwitchTexts?: ReadonlyArray<string>;
     /** A newer draft is proposed while the approved destination is being prepared. */
     readonly reproposeWhilePreparing?: boolean;
     /** The consented switch's upload is gone by the time it is approved. */
@@ -587,6 +593,7 @@ describe("context carry on a provider switch", () => {
     const codexOpenFails = yield* Ref.make(input.codexFailsFirstOpen === true);
     const codexClosedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
     const whilePreparing = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const codexDeclining = yield* Ref.make(false);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -624,6 +631,8 @@ describe("context carry on a provider switch", () => {
         failSessionOpen: codexOpenFails,
         closedSessions: codexClosedSessions,
         whilePreparing,
+        ...(input.codexDeclinesLater === true ? { declineInjectionWhile: codexDeclining } : {}),
+        ...(input.codexFailsFirstStart === true ? { failStartOnce: yield* Ref.make(true) } : {}),
         ...(input.planKnowsWindow === false
           ? {}
           : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
@@ -993,12 +1002,13 @@ describe("context carry on a provider switch", () => {
       }
       yield* settle;
       yield* Ref.set(codexOpenFails, false);
+      if (input.codexDeclinesLater === true) yield* Ref.set(codexDeclining, true);
       for (const [index, carry] of laterSwitches.entries()) {
         const to = input.laterSendsToEach?.[index] ?? input.laterSendsTo ?? CODEX_MODEL_SELECTION;
         if (input.planLastSwitch === true && index === laterSwitches.length - 1) {
           planned = yield* planSwitch(sendCommand(`Switch ${index + 2}`, to, carry));
         }
-        const text = `Switch ${index + 2}`;
+        const text = input.laterSwitchTexts?.[index] ?? `Switch ${index + 2}`;
         if (input.consent !== undefined && input.consentOnSwitch === index + 2) {
           yield* approveSwitch(text, to, carry);
         } else {
@@ -1470,6 +1480,32 @@ describe("context carry on a provider switch", () => {
         assert.equal(record.delivery?.status, "injected");
         assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
       }),
+  );
+
+  it.live("does not count an earlier failed turn's history as an approved send's delivery", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-earlier-failed",
+        codexWindow: 128_000,
+        // Codex takes the first switch's history, then that turn fails. After a turn on Claude,
+        // an approved goal switch returns to the same conversation, which now declines history.
+        sends: [{ mode: "whole" }, { mode: "whole" }, { mode: "whole" }],
+        laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+        laterSwitchTexts: ["Switch 2", "/goal finish the request"],
+        codexInjects: true,
+        codexPrepares: true,
+        codexFailsFirstStart: true,
+        codexDeclinesLater: true,
+        consent: "approve",
+        consentOnSwitch: 3,
+      });
+      // The approved history never reached Codex, so its turn does not run.
+      assert.isFalse(
+        result.codexTurns.some((turn) => turn.text.includes("/goal finish the request")),
+      );
+      const returned = latestRunOf(result.projection);
+      assert.notEqual(returned.status, "completed");
+    }),
   );
 
   it.live("lets a follow-up deliver history that an approved switch elsewhere never carried", () =>

@@ -75,6 +75,8 @@ export function makeTestAdapter(input: {
   readonly refusalCause?: unknown;
   readonly failInjectionOnce?: Ref.Ref<boolean>;
   readonly declineInjection?: boolean;
+  /** Declines injected history while set. */
+  readonly declineInjectionWhile?: Ref.Ref<boolean>;
   readonly nativeThreadGeneration?: Ref.Ref<number>;
   readonly failResume?: boolean;
   readonly failResumeOnce?: Ref.Ref<boolean>;
@@ -279,7 +281,9 @@ export function makeTestAdapter(input: {
                 return yield* unimplemented(input.driver, "simulated native resume failure");
               return providerThread;
             }),
-          ...(input.injectedHistory === undefined && input.declineInjection !== true
+          ...(input.injectedHistory === undefined &&
+          input.declineInjection !== true &&
+          input.declineInjectionWhile === undefined
             ? {}
             : {
                 injectHistory: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
@@ -293,6 +297,11 @@ export function makeTestAdapter(input: {
                     Effect.andThen(
                       Effect.gen(function* () {
                         if (input.declineInjection === true) return false;
+                        if (
+                          input.declineInjectionWhile !== undefined &&
+                          (yield* Ref.get(input.declineInjectionWhile))
+                        )
+                          return false;
                         if (
                           input.failInjectionOnce !== undefined &&
                           (yield* Ref.getAndSet(input.failInjectionOnce, false))
