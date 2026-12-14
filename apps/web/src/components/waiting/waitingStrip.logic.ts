@@ -35,46 +35,97 @@ export interface WaitingStripSummary {
   readonly hasQuestions: boolean;
 }
 
-/** The summary of a thread whose only waiting items are outside the mirror, such as decisions. */
-export const NOTHING_WAITING: WaitingStripSummary = {
-  counts: [],
-  discussing: 0,
-  total: 0,
-  unlisted: 0,
-  hasQuestions: false,
-};
-
 export function decisionCountLabel(count: number): string {
   return `${count} ${count === 1 ? "decision" : "decisions"} to confirm`;
 }
 
-/**
- * The strip's numbers. An older server mirrors no decision count, so the decisions this client
- * listed for the thread stand in for it, in both counts and in the number of threads waiting.
- */
-export function waitingStripCounts(input: {
-  readonly attention: {
-    readonly thisThread: number;
-    readonly allThreads: number;
-    readonly threads: number;
-  };
-  readonly pendingDecisionCount: number | undefined;
-  readonly listedDecisions: number;
-}) {
-  const mirrored = input.pendingDecisionCount ?? 0;
-  const decisions = Math.max(mirrored, input.listedDecisions);
-  const unmirrored = decisions - mirrored;
-  return {
-    decisions,
-    thisThread: input.attention.thisThread + unmirrored,
-    allThreads: input.attention.allThreads + unmirrored,
-    threads: input.attention.threads + (unmirrored > 0 && input.attention.thisThread === 0 ? 1 : 0),
-  };
+/** What the composer's row can open for the current thread. */
+export type LocalControlKind = "questions" | "tasks" | "decisions" | "goals";
+
+export interface LocalControlTab {
+  readonly kind: LocalControlKind;
+  readonly label: string;
+  /** What waits on the user, shown on the button; zero shows none. */
+  readonly count: number;
+  /** What the button's content is made of, for screen readers. */
+  readonly spoken: string;
 }
 
-/** Nothing in the thread to list: no count, discussion or owed answer. */
-export const nothingToListHere = (thisThread: number, summary: WaitingStripSummary) =>
-  thisThread === 0 && summary.total === 0 && summary.discussing === 0 && !summary.owedAnswers;
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * The buttons above the composer, in a fixed order, for what this thread alone has to show. A
+ * kind with nothing to show has no button, so a thread with nothing gets no row at all.
+ */
+export function localControlTabs(input: {
+  readonly summary: WaitingStripSummary | null;
+  readonly groups: ReturnType<typeof groupWaitingItems>;
+  readonly answerRows: number;
+  readonly decisions: number;
+  readonly proposals: number;
+  readonly goals: boolean;
+}): ReadonlyArray<LocalControlTab> {
+  const { summary, groups } = input;
+  const listed = (kind: WaitingItemKind) =>
+    groups.find((group) => group.kind === kind)?.items ?? [];
+  const discussing = (kind: WaitingItemKind) =>
+    listed(kind).filter((item) => item.state === "discussing").length;
+  const countOf = (kind: WaitingItemKind) =>
+    summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
+  const tabs: LocalControlTab[] = [];
+  if (summary !== null) {
+    const asked = countOf("question");
+    const toRead = summary.answersToRead ?? 0;
+    const owed = summary.owedAnswers ?? 0;
+    const talking = discussing("question");
+    if (
+      asked + toRead + owed + talking + input.answerRows > 0 ||
+      listed("question").length > 0 ||
+      summary.hasQuestions
+    ) {
+      tabs.push({
+        kind: "questions",
+        label: "Questions",
+        count: asked + toRead,
+        spoken: spokenParts([
+          asked > 0 ? plural(asked, "question", "questions") : null,
+          toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
+          owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
+          talking > 0 ? `${talking} discussing` : null,
+        ]),
+      });
+    }
+    const todo = countOf("task");
+    if (todo > 0 || listed("task").length > 0) {
+      const talkingTasks = discussing("task");
+      tabs.push({
+        kind: "tasks",
+        label: "Tasks",
+        count: todo,
+        spoken: spokenParts([
+          todo > 0 ? plural(todo, "task", "tasks") : null,
+          talkingTasks > 0 ? `${talkingTasks} discussing` : null,
+        ]),
+      });
+    }
+  }
+  if (input.decisions + input.proposals > 0) {
+    tabs.push({
+      kind: "decisions",
+      label: "Decisions",
+      count: input.decisions + input.proposals,
+      spoken: spokenParts([
+        input.decisions > 0 ? decisionCountLabel(input.decisions) : null,
+        input.proposals > 0 ? proposalCountLabel(input.proposals) : null,
+      ]),
+    });
+  }
+  if (input.goals) tabs.push({ kind: "goals", label: "Goals", count: 0, spoken: "" });
+  return tabs;
+}
+
+const spokenParts = (parts: ReadonlyArray<string | null>) =>
+  parts.filter((part) => part !== null).join(", ") || "nothing waiting on you";
 
 export function proposalCountLabel(count: number): string {
   return `${count} ${count === 1 ? "record proposal" : "record proposals"} to review`;

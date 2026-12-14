@@ -72,6 +72,8 @@ export function WaitingItemsList({
   decisions = [],
   decisionCount,
   proposals = 0,
+  label = "Waiting",
+  headings = true,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly groups: ReadonlyArray<{
@@ -89,21 +91,26 @@ export function WaitingItemsList({
   readonly decisionCount?: number;
   /** Thread-record proposals awaiting review. */
   readonly proposals?: number;
+  readonly label?: string;
+  /** Off where a surrounding title already names the only kind listed. */
+  readonly headings?: boolean;
 }) {
   const sidebar = useThreadContextSidebarStore.getState;
   return (
     <div
       role="group"
-      aria-label="Waiting"
+      aria-label={label}
       tabIndex={-1}
       ref={focusOnOpen}
       className="@container max-h-[min(18rem,40vh)] space-y-1.5 overflow-y-auto rounded-md outline-none"
     >
       {groups.map((group) => (
         <section key={group.kind} aria-label={WAITING_KIND_HEADING[group.kind]}>
-          <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">
-            {WAITING_KIND_HEADING[group.kind]}
-          </h4>
+          {headings ? (
+            <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">
+              {WAITING_KIND_HEADING[group.kind]}
+            </h4>
+          ) : null}
           <ul className="space-y-0.5">
             {group.items.map((item) => (
               <WaitingItemRow
@@ -120,6 +127,7 @@ export function WaitingItemsList({
         threadRef={threadRef}
         decisions={decisions}
         count={decisionCount ?? decisions.length}
+        heading={headings}
       />
       <WaitingProposalRow threadRef={threadRef} count={proposals} />
       {answerRows?.length ? <WaitingAnswerRows threadRef={threadRef} rows={answerRows} /> : null}

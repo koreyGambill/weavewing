@@ -76,7 +76,7 @@ card again.
 A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
-Questions also show in the **Waiting on you** strip above the composer, where
+Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. **Open panel** opens **Waiting** beside
 the chat; it is also the hourglass view on the right. It lists what waits on you
 in the thread you are in under three tabs: **Questions**, **Answers** to read, and **Tasks** only
@@ -119,13 +119,17 @@ Two kinds of item wait on you: an agent's questions and Checklist tasks you
 own. An agent's request for work only you can do is a
 task question, so it is listed and answered with the questions.
 
-The **Waiting on you** strip above the composer counts each kind that has items
-waiting, and how many you are discussing with the agent. Click it to list them
-by kind. Each row's title shows its card in the chat, or Checklist for a task, and
+A row of buttons above the composer covers the thread you are in: **Questions**,
+**Tasks**, **Decisions** (including record proposals to review) and, in a thread
+that leads an initiative, **Goals**. Each button counts what waits on you in this
+thread only, and shows only when its kind has something to list. Click one to open
+its list above the row; click another to switch the list in place, without
+touching your draft. Questions also lists answers to read and owed, and each list
+names how many you are discussing with the agent. Each row's title shows its card in the chat, or Checklist for a task, and
 its button is the one-click answer: **Add to message** puts a question's draft
-in your message box, as an answer or a discussion as on its card, and **Done** finishes a Checklist task. Done starts no turn. Escape closes the list. On a narrow
-window each row keeps only its title and button. The strip hides when nothing
-waits on you.
+in your message box, as an answer or a discussion as on its card, and **Done** finishes a Checklist task. Done starts no turn. Escape or the selected button closes the list. On a narrow
+window each row keeps only its title and button. Other threads' items are in
+**Waiting** beside the chat.
 
 Snoozed questions and items you are discussing leave the count. A Checklist
 task card has **Discuss**, which puts a reference to the task in your message

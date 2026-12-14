@@ -6,8 +6,9 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { ComposerLocalControls } from "../chat/ComposerLocalControls";
 import { useDecisionFocusRequest } from "../decisions/decisionReveal";
-import { useWaitingOnYouStrip } from "./useWaitingOnYouStrip";
+import { useThreadWaiting } from "./useThreadWaiting";
 
 const server = vi.hoisted(() => ({ list: null as DecisionList | null }));
 vi.mock(import("../../state/query"), async (original) => ({
@@ -26,6 +27,8 @@ vi.mock(import("../decisions/decisionState"), async (original) => ({
   ...(await original()),
   decisionsList: (() => "decisions:list") as never,
 }));
+// The thread leads no initiative.
+vi.mock(import("../initiative/GoalsStrip"), () => ({ useThreadGoals: () => null }));
 vi.mock(import("../../state/threadQuestions"), async (original) => ({
   ...(await original()),
   useThreadQuestionsWorkspace: () => ({
@@ -53,9 +56,9 @@ const listWith = (decisions: ReadonlyArray<Decision>): DecisionList => ({
   replaced: [],
 });
 
-// The strip as the composer shows it: its toggle, and its list once open.
+// The row above the composer: its buttons, and the area one opens.
 function Strip() {
-  const strip = useWaitingOnYouStrip({
+  const waiting = useThreadWaiting({
     threadRef,
     environmentId: threadRef.environmentId,
     // No question, task or answer has ever waited here, so the thread has no mirrored counts.
@@ -67,8 +70,7 @@ function Strip() {
   const focus = useDecisionFocusRequest(threadRef);
   return (
     <div>
-      {strip?.title}
-      {strip?.children}
+      {waiting === null ? null : <ComposerLocalControls waiting={waiting} />}
       <output aria-label="Focus request">{focus?.id ?? ""}</output>
     </div>
   );
@@ -83,10 +85,10 @@ it("lists a decision awaiting confirmation and opens it in the Decisions panel",
   useThreadContextSidebarStore.setState({ show });
   await using screen = await render(<Strip />, { router: false });
 
-  await screen
-    .getByRole("button", { name: "Show Waiting in this thread: 1 decision to confirm" })
-    .click();
-  await expect.element(screen.getByRole("region", { name: "Decisions" })).toBeVisible();
+  await screen.getByRole("button", { name: "Decisions: 1 decision to confirm" }).click();
+  await expect
+    .element(screen.getByRole("region", { name: "Decisions", exact: true }))
+    .toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /^Confirm D-2/ }))
     .not.toBeInTheDocument();
@@ -100,10 +102,10 @@ it("lists a decision awaiting confirmation and opens it in the Decisions panel",
     .element(screen.getByRole("status", { name: "Focus request" }))
     .toHaveTextContent("D-3");
 
-  // Confirmed elsewhere: the list stops reporting it as awaiting, so the strip leaves.
+  // Confirmed elsewhere: the list stops reporting it as awaiting, so the row leaves.
   server.list = listWith([
     decision({ id: "D-3", text: "Benchmarks run on the shared runner.", state: "confirmed" }),
   ]);
   await screen.rerender(<Strip />);
-  await expect.element(screen.getByRole("button", { name: /Waiting/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /^Decisions/ })).not.toBeInTheDocument();
 });

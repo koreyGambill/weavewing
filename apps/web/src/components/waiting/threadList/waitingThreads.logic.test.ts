@@ -5,7 +5,6 @@ import {
   machineLabels,
   selectWaitingThreads,
   waitingShortcutAction,
-  withArchivedCurrent,
   type WaitingThreadSource,
 } from "./waitingThreads.logic";
 
@@ -162,20 +161,6 @@ describe("selectWaitingThreads", () => {
     expect(result.waiting[0]).toMatchObject({ decisions: 2, proposals: 0, counts: [] });
     // Waiting cards are off on the other machine, so its tasks stay out of the row.
     expect(result.waiting[1]).toMatchObject({ decisions: 0, proposals: 1, counts: [], items: [] });
-  });
-});
-
-describe("withArchivedCurrent", () => {
-  it("lists an archived current thread first, as the strip counts it", () => {
-    const others = selectWaitingThreads([thread("other", 2, counts({ task: 1 }))], [ENV]);
-    const archived = thread("here", 1, undefined, {
-      archivedAt: "2026-01-01T00:00:00.000Z",
-      pendingDecisionCount: 1,
-    });
-    expect(ids(withArchivedCurrent(others, archived, [ENV]).waiting)).toEqual(["here", "other"]);
-    // An unarchived current thread is already in the list; nothing is added twice.
-    const listed = selectWaitingThreads([archived, thread("other", 2, counts({ task: 1 }))], [ENV]);
-    expect(withArchivedCurrent(listed, { ...archived, archivedAt: null }, [ENV])).toBe(listed);
   });
 });
 

@@ -14,16 +14,20 @@ export function WaitingDecisionRows({
   threadRef,
   decisions,
   count,
+  heading = true,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly decisions: ReadonlyArray<Decision>;
   readonly count: number;
+  readonly heading?: boolean;
 }) {
   const unlisted = count - decisions.length;
   if (count === 0) return null;
   return (
     <section aria-label="Decisions" className="min-w-0">
-      <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Decisions</h4>
+      {heading ? (
+        <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Decisions</h4>
+      ) : null}
       <ul className="min-w-0 space-y-0.5">
         {decisions.map((decision) => {
           const text = withoutInvisibleCharacters(decision.text);

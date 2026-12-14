@@ -341,7 +341,6 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
-import { GoalsStrip } from "./initiative/GoalsStrip";
 import { useDockedToolClearanceRef } from "./dockedToolClearance";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -408,7 +407,8 @@ import {
   pendingRuntimeModeBannerItem,
   useApplyThreadRuntimeMode,
 } from "./chat/ComposerRuntimeModeChange";
-import { useWaitingOnYouStrip } from "./waiting/useWaitingOnYouStrip";
+import { useThreadWaiting } from "./waiting/useThreadWaiting";
+import { ComposerLocalControls } from "./chat/ComposerLocalControls";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
 import { questionDismissalEntries } from "./questions/questionDismissals.logic";
 import { questionSurfaceIdsToClose } from "@weave/client-runtime/state/question-surfaces";
@@ -1459,7 +1459,7 @@ export default function ChatView(props: ChatViewProps) {
         return environment ? [environment] : [];
       })
     : EMPTY_AUTO_UPDATE_ENVIRONMENTS;
-  const waitingStrip = useWaitingOnYouStrip({
+  const threadWaiting = useThreadWaiting({
     threadRef: isServerThread ? activeThreadRef : null,
     environmentId,
     // Absent until the thread's first waiting item, so other threads never fetch their workspace.
@@ -2878,7 +2878,6 @@ export default function ChatView(props: ChatViewProps) {
         ...expiredLinkItems,
         ...freshSessionItems,
         ...pendingRuntimeModeItems,
-        ...(waitingStrip === null ? [] : [waitingStrip]),
         ...systemComposerBannerItems,
       ];
     }
@@ -2892,7 +2891,6 @@ export default function ChatView(props: ChatViewProps) {
       ...expiredLinkItems,
       ...freshSessionItems,
       ...pendingRuntimeModeItems,
-      ...(waitingStrip === null ? [] : [waitingStrip]),
       ...systemComposerBannerItems,
       branchMismatchBannerItem({
         mismatchKey: activeBranchMismatchKey,
@@ -4239,6 +4237,9 @@ export default function ChatView(props: ChatViewProps) {
                   }
                 >
                   <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
+                  {composerMounted && threadWaiting !== null ? (
+                    <ComposerLocalControls waiting={threadWaiting} />
+                  ) : null}
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                       <ComposerSurface.Host
@@ -4270,9 +4271,6 @@ export default function ChatView(props: ChatViewProps) {
                               }
                             />
                           ) : null}
-                          {composerMounted && isServerThread && (
-                            <GoalsStrip environmentId={environmentId} threadId={threadId} />
-                          )}
                           {!composerMounted ? null : (
                             <ChatComposer
                               footerLeadingControls={

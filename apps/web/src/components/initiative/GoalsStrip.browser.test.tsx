@@ -473,6 +473,11 @@ it.effect("explains missing read access without opening the projection stream", 
   }),
 );
 
+/** The Goals button in the row above the composer, which opens the goals area. */
+function goalsButton() {
+  return page.getByRole("button", { name: "Goals", exact: true });
+}
+
 function goalLine(name: string) {
   return page
     .getByRole("region", { name: "Initiative goals" })
@@ -503,9 +508,7 @@ it.effect(
         const actions = page.getByRole("group", { name: "First goal" });
         await actions.getByRole("menuitem", { name: "Mark done", exact: true }).click();
         await expect.element(goalLine("First goal")).not.toBeInTheDocument();
-        await expect
-          .element(strip.getByRole("button", { name: "Goals 1 open", exact: true }))
-          .toBeVisible();
+        await expect.element(strip.getByText("1 open", { exact: true })).toBeVisible();
         const finished = strip.getByRole("button", { name: "1 finished goal" });
         await expect.element(finished).toHaveAttribute("aria-pressed", "false");
         await finished.click();
@@ -516,9 +519,7 @@ it.effect(
           ).toBe("done"),
         );
         await goalAction("First goal", "Reopen");
-        await expect
-          .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
-          .toBeVisible();
+        await expect.element(strip.getByText("2 open", { exact: true })).toBeVisible();
         await expect.element(finished).not.toBeInTheDocument();
         await strip.getByRole("button", { name: "Add goal to Improve navigation" }).click();
         let dialog = page.getByRole("dialog", { name: "Add goal" });
@@ -569,9 +570,12 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
     yield* Effect.promise(async () => {
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       const strip = page.getByRole("region", { name: "Initiative goals" });
-      const summary = strip.getByRole("button", { name: "Goals 1 active 2 open", exact: true });
+      const summary = goalsButton();
       await expect.element(summary).toHaveAttribute("aria-expanded", "false");
       await summary.click();
+      await expect.element(strip.getByText("1 active", { exact: true })).toBeVisible();
+      await expect.element(strip.getByText("2 open", { exact: true })).toBeVisible();
+      await expect.element(strip.getByRole("button", { name: "Open in Workmap" })).toBeVisible();
       const navigation = strip.getByRole("region", { name: "Improve navigation" });
       const related = strip.getByRole("region", { name: "Related work" });
       await expect.element(navigation.getByRole("button", { name: /^First goal/ })).toBeVisible();
@@ -604,7 +608,7 @@ it.effect("selects a goal's name without toggling its line and copies the name f
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
       const strip = page.getByRole("region", { name: "Initiative goals" });
-      await strip.getByRole("button", { name: /^Goals/ }).click();
+      await goalsButton().click();
       const line = goalLine("First goal");
       await expect.element(line).toHaveAttribute("aria-expanded", "false");
       const name = [...line.element().parentElement!.querySelectorAll("span")].find(
@@ -644,7 +648,7 @@ it.effect(
         const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
         act(() => useComposerDraftStore.getState().setPrompt(thread, "Please check "));
         const strip = page.getByRole("region", { name: "Initiative goals" });
-        await strip.getByRole("button", { name: /^Goals/ }).click();
+        await goalsButton().click();
         await goalLine("First goal").click();
         const cite = async () => {
           await strip.getByRole("button", { name: "Actions for First goal" }).click();
@@ -727,7 +731,7 @@ it.effect("opens initiatives beside the mounted timeline and returns from the pa
       const threadUrl = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
       await using app = await openApp(threadUrl);
       const goals = page.getByRole("region", { name: "Initiative goals" });
-      await goals.getByRole("button", { name: /^Goals/ }).click();
+      await goalsButton().click();
       const timeline = document.querySelector("[data-timeline-root]");
       expect(timeline).not.toBeNull();
       await goals.getByRole("button", { name: "Improve navigation", exact: true }).click();
@@ -746,7 +750,7 @@ it.effect("opens initiatives beside the mounted timeline and returns from the pa
         .element(page.getByRole("heading", { name: "Related work", level: 1 }))
         .toBeVisible();
       await page.getByRole("link", { name: "Back", exact: true }).click();
-      await expect.element(page.getByRole("region", { name: "Initiative goals" })).toBeVisible();
+      await expect.element(goalsButton()).toBeVisible();
       expect(app.appRouter.state.location.pathname).toBe(threadUrl);
     });
   }),
@@ -762,7 +766,7 @@ it.effect("shows no goals strip for a lead whose initiatives have no goals", () 
           page.getByRole("button", { name: "Show only initiative Improve navigation" }).first(),
         )
         .toBeVisible();
-      expect(page.getByRole("region", { name: "Initiative goals" }).query()).toBeNull();
+      expect(goalsButton().query()).toBeNull();
     });
   }),
 );
@@ -1127,8 +1131,7 @@ it.effect("keeps a tagged goal's name selectable apart from its summary on a nar
     yield* Effect.promise(async () => {
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       await page.viewport(420, 800);
-      const strip = page.getByRole("region", { name: "Initiative goals" });
-      await strip.getByRole("button", { name: /^Goals/ }).click();
+      await goalsButton().click();
       const line = goalLine("First goal");
       await expect.element(line).toHaveAccessibleName(/^First goal, 1 question on you$/);
       const row = await goalRow("First goal");
@@ -1164,10 +1167,9 @@ it.effect("names each goal's tagged questions and opens that exact Waiting row",
     yield* Effect.promise(async () => {
       await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       const strip = page.getByRole("region", { name: "Initiative goals" });
-      const summary = strip.getByRole("button", { name: /^Goals/ });
-      await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
-      await expect.element(summary.getByText("1 marked", { exact: true })).toBeVisible();
-      await summary.click();
+      await goalsButton().click();
+      await expect.element(strip.getByText("1 on you", { exact: true })).toBeVisible();
+      await expect.element(strip.getByText("1 marked", { exact: true })).toBeVisible();
 
       const first = await goalRow("First goal");
       await expect
@@ -1211,6 +1213,42 @@ it.effect("names each goal's tagged questions and opens that exact Waiting row",
   }),
 );
 
+it.effect("switches the area above the composer between goals and this thread's questions", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+      act(() => useComposerDraftStore.getState().setPrompt(thread, "Draft in progress"));
+      const goals = page.getByRole("region", { name: "Initiative goals" });
+      const questions = page.getByRole("button", { name: "Questions: 1 question" });
+      await expect.element(questions).toBeVisible();
+      expect(goalsButton().element().parentElement).toBe(questions.element().parentElement);
+
+      await goalsButton().click();
+      await expect.element(goalLine("First goal")).toBeVisible();
+      await questions.click();
+      await expect.element(goals).not.toBeInTheDocument();
+      await expect.element(goalsButton()).toHaveAttribute("aria-expanded", "false");
+      await expect
+        .element(
+          page
+            .getByRole("region", { name: "Questions in this thread" })
+            .getByRole("button", { name: /^Q7: Which release train\?/ }),
+        )
+        .toBeVisible();
+      await goalsButton().click();
+      await expect.element(goalLine("First goal")).toBeVisible();
+      await expect
+        .element(page.getByRole("region", { name: "Questions in this thread" }))
+        .not.toBeInTheDocument();
+      expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toBe(
+        "Draft in progress",
+      );
+    });
+  }),
+);
+
 async function stripGoalAction(name: string, action: string) {
   const line = goalLine(name);
   if (line.element().getAttribute("aria-expanded") !== "true") await line.click();
@@ -1237,9 +1275,7 @@ it.effect(
           );
         await expect.element(goalLine("Sub B")).toBeVisible();
         await expect.element(strip.getByText("1/2 done")).toBeVisible();
-        await expect
-          .element(strip.getByRole("button", { name: "Goals 3 open", exact: true }))
-          .toBeVisible();
+        await expect.element(strip.getByText("3 open", { exact: true })).toBeVisible();
         await expect.element(offer).not.toBeInTheDocument();
 
         await stripGoalAction("Sub B", "Mark done");
@@ -1320,9 +1356,7 @@ it.effect(
         await expect.element(deepest).toBeVisible();
         for (const name of ["First goal", "Level 1", "Level 4"])
           await expect.element(goalLine(name)).toHaveAccessibleName(/shown for its open subgoals/);
-        await expect
-          .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
-          .toBeVisible();
+        await expect.element(strip.getByText("2 open", { exact: true })).toBeVisible();
         // Progress counts every level beneath a goal, so the open deepest subgoal still shows.
         await expect.element((await goalRow("First goal")).getByText("4/5 done")).toBeVisible();
         await expect.element((await goalRow("Level 1")).getByText("3/4 done")).toBeVisible();
@@ -1418,8 +1452,7 @@ it.effect(
         await expect
           .element(first.getByText("Q1 Which callback host?", { exact: true }))
           .toBeVisible();
-        const summary = strip.getByRole("button", { name: /^Goals/ });
-        await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
+        await expect.element(strip.getByText("1 on you", { exact: true })).toBeVisible();
         // The question waits on the user, so its dot stays solid on a blocked goal.
         const dot = goalLine("First goal").element().closest("li")?.querySelector(".rounded-full");
         expect(dot?.classList.contains("bg-warning")).toBe(true);

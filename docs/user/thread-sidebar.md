@@ -589,7 +589,7 @@ For a message you already sent, choose **Track the answer** from its actions.
 
 When the agent answers, read the card in chat. Choose **Discuss** to write a
 follow-up or **Got it** to close the answer. You can also close it from
-**Waiting on you** above the composer. An unanswered question stays tracked
+**Questions** above the composer. An unanswered question stays tracked
 until you withdraw it.
 
 Open **Checklist** and expand **Answers** to find earlier answers. **Show
