@@ -5,7 +5,7 @@ import {
   threadWaitingAttention,
   waitingAttentionTotals,
   type WaitingAttentionSource,
-} from "./waitingAttention";
+} from "./waitingAttention.ts";
 
 const local = EnvironmentId.make("env-local");
 const remote = EnvironmentId.make("env-remote");
