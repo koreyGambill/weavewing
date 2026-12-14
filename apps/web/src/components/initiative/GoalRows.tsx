@@ -33,9 +33,7 @@ import {
   type goalStatus,
   type InitiativeGoalRow,
 } from "./goals";
-import { useEnvironment } from "~/state/environments";
-import { useSelectedThreadRef } from "../threadToolsHost";
-import { citeGoalInComposer } from "./goalCitation";
+import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { useGoalMutation } from "./state";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
@@ -219,11 +217,7 @@ export function GoalRow({
         description: error.message,
       }),
   });
-  const selectedThread = useSelectedThreadRef();
-  const machine = useEnvironment(environmentId)?.label.trim() || "this goal's machine";
-  const [rowElement, setRowElement] = useState<HTMLElement | null>(null);
-  // A goal is cited only into a thread on its own machine, whose agent can look it up.
-  const citeTarget = selectedThread?.environmentId === environmentId ? selectedThread : null;
+  const citeTarget = useGoalCiteTarget(environmentId);
   const groupId = goal.id;
   const closed = status.kind === "done" || status.kind === "dropped";
   const stale = goalStale(goal, activityAt, now);
@@ -256,30 +250,28 @@ export function GoalRow({
           <MenuGroupLabel className="max-w-64 break-words">{goal.name}</MenuGroupLabel>
           <MenuItem onClick={() => copyToClipboard(goal.name)}>Copy name</MenuItem>
           <MenuItem
-            disabled={citeTarget === null}
+            disabled={"unavailable" in citeTarget}
             onClick={() => {
-              if (citeTarget === null) return;
+              if ("unavailable" in citeTarget) return;
               citeGoalInComposer(
-                citeTarget,
+                citeTarget.threadRef,
+                citeTarget.draft,
                 goalContextRecord({
                   environmentId,
                   groupId,
                   name: goal.name,
                   initiative: { groupId: initiative.id, name: initiative.name },
                 }),
-                rowElement,
               );
             }}
           >
             <span className="flex flex-col">
               Cite in chat
-              {citeTarget === null && " "}
-              {citeTarget === null && (
-                <span className="text-xs text-muted-foreground">
-                  {selectedThread === null
-                    ? "Open a thread to cite this goal"
-                    : `Open a thread on ${machine} to cite this goal`}
-                </span>
+              {"unavailable" in citeTarget && (
+                <>
+                  {" "}
+                  <span className="text-xs text-muted-foreground">{citeTarget.unavailable}</span>
+                </>
               )}
             </span>
           </MenuItem>
@@ -476,7 +468,7 @@ export function GoalRow({
   if (line) {
     const touchedAt = goalTouchedAt(goal);
     return (
-      <li ref={setRowElement} className="list-none text-sm">
+      <li className="list-none text-sm">
         {/* Not a button, so the name can be selected; a click ending a selection leaves the row. */}
         <div
           onClick={(event) => {
@@ -552,7 +544,7 @@ export function GoalRow({
     );
   }
   return (
-    <article ref={setRowElement} className="space-y-1 border-b border-border px-3 py-2 text-sm">
+    <article className="space-y-1 border-b border-border px-3 py-2 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="break-words font-medium">{goal.name}</h3>
         <div className="flex items-center gap-1">

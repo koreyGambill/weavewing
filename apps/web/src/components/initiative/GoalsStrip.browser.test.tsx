@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  EnvironmentId,
   GroupId,
   GroupMembershipId,
   ThreadId,
@@ -50,6 +51,7 @@ import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { goalContextRecord } from "@weave/shared/composerContextReferences";
 import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
@@ -567,6 +569,9 @@ it.effect(
         };
         await cite();
         await expect.element(page.getByRole("button", { name: "Goal, First goal" })).toBeVisible();
+        await vi.waitFor(() =>
+          expect(document.activeElement?.closest('[data-testid="composer-editor"]')).not.toBeNull(),
+        );
         const draft = () => useComposerDraftStore.getState().getComposerDraft(thread);
         expect(draft()?.prompt).toMatch(/^Please check .*weave-context:\/\/v1\/goal\//);
         expect(draft()?.goals.map((goal) => [goal.groupId, goal.initiative?.name])).toEqual([
@@ -575,8 +580,43 @@ it.effect(
         await cite();
         expect(draft()?.goals).toHaveLength(1);
         expect(fixture.commands).toEqual([]);
+
+        await goalAction("First goal", "Edit");
+        const dialog = page.getByRole("dialog", { name: "Edit goal" });
+        await dialog.getByLabelText("Name").fill("Renamed goal");
+        await dialog.getByRole("button", { name: "Save" }).click();
+        await expect
+          .element(page.getByRole("button", { name: "Goal, Renamed goal" }))
+          .toBeVisible();
+        expect(draft()?.goals[0]?.title).toBe("First goal");
       });
     }),
+);
+
+it.effect("refuses to send a goal cited from another machine and keeps the draft", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true, active: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+      const foreign = goalContextRecord({
+        environmentId: EnvironmentId.make("environment-elsewhere"),
+        groupId: GroupId.make(randomUUID()),
+        name: "Elsewhere goal",
+      });
+      act(() => {
+        useComposerDraftStore.getState().setPrompt(thread, "Is this done? ");
+        useComposerDraftStore.getState().setGoals(thread, [foreign]);
+      });
+      await expect.element(page.getByLabelText("Goal, Elsewhere goal")).toBeVisible();
+      page.getByTestId("composer-editor").element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByText("Cited goal is on another machine")).toBeVisible();
+      const draft = useComposerDraftStore.getState().getComposerDraft(thread);
+      expect(draft?.prompt).toMatch(/^Is this done\? /);
+      expect(draft?.goals).toEqual([foreign]);
+    });
+  }),
 );
 
 it.effect("offers Cite in chat only once a thread is open", () =>

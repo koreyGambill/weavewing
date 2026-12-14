@@ -20,8 +20,11 @@ export function GoalContextChip(props: { record: GoalContextRecord; copyMarkdown
   const missing = projection !== null && goal === undefined;
   const name = goal?.name ?? record.title;
   const initiative = record.initiative;
+  const initiativeName =
+    initiative &&
+    (projection?.groups.find((group) => group.id === initiative.groupId)?.name ?? initiative.name);
   const machine = environment?.label.trim() || "a machine not in this app";
-  const where = `${initiative ? `in ${initiative.name} ` : ""}on ${machine}`;
+  const where = `${initiativeName ? `in ${initiativeName} ` : ""}on ${machine}`;
   return (
     <Tooltip>
       <TooltipTrigger

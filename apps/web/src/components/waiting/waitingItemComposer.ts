@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { discussesStillWaiting } from "@weave/client-runtime/state/waiting-item-references";
 import type { ScopedThreadRef, ThreadWorkspace, WaitingItemContextRecord } from "@weave/contracts";
 
@@ -18,22 +19,33 @@ export function useWaitingItemsInComposer(
   return new Set(records.flatMap((record) => (record.itemKind === itemKind ? [record.key] : [])));
 }
 
+function focusAtEnd(editor: HTMLElement) {
+  editor.focus();
+  // After the reference the store just appended, so the user's words follow it.
+  const caret = document.createRange();
+  caret.selectNodeContents(editor);
+  caret.collapse(false);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(caret);
+}
+
 /** Focuses the composer in the same pane as `from`, so the user writes where the chip went. */
 export function focusNearestComposer(from: HTMLElement | null) {
   requestAnimationFrame(() => {
     for (let node = from?.parentElement ?? null; node !== null; node = node.parentElement) {
       const editor = node.querySelector<HTMLElement>('[data-testid="composer-editor"]');
-      if (editor) {
-        editor.focus();
-        // After the reference the store just appended, so the user's words follow it.
-        const caret = document.createRange();
-        caret.selectNodeContents(editor);
-        caret.collapse(false);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(caret);
-        return;
-      }
+      if (editor) return focusAtEnd(editor);
     }
+  });
+}
+
+/** Focuses `threadRef`'s own composer, whichever pane or tile shows it. */
+export function focusThreadComposer(threadRef: ScopedThreadRef) {
+  requestAnimationFrame(() => {
+    const editor = document.querySelector<HTMLElement>(
+      `[data-chat-composer-thread="${CSS.escape(scopedThreadKey(threadRef))}"] [data-testid="composer-editor"]`,
+    );
+    if (editor) focusAtEnd(editor);
   });
 }
 
