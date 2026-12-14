@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProjectId, GroupId, GroupMembershipId, type Group } from "@weave/contracts";
+import { ProjectId, GroupId, GroupMembershipId, type Group, type ThreadId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -8,13 +8,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useToolSidebarStore } from "~/toolSidebarStore";
+import { openThreadInWorkmap } from "~/views/workmap/openInWorkmap";
 
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
+  setFakeServerSettings,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
@@ -223,4 +227,269 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       scroller.getBoundingClientRect().bottom,
     );
   });
+});
+
+it("opens a thread in the Workmap panel from the thread menu, sidebar and palette", async () => {
+  await page.viewport(1280, 900);
+  const lead = { ...threadWithHistory("lead", 1), title: "Release coordinator" };
+  const loose = { ...threadWithHistory("loose", 8), title: "Loose thread" };
+  const settled = {
+    ...threadWithHistory("settled", 1),
+    title: "Settled thread",
+    olderSettled: true as const,
+  };
+  const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
+  const at = "2026-01-01T00:00:00.000Z";
+  const initiative: Group = {
+    id: GroupId.make("00000000-0000-4000-8000-000000000001"),
+    name: "Release workflow",
+    parentId: null,
+    kind: "initiative",
+    order: 1,
+    homeProject: project,
+    notes: "",
+    notesEditedAt: null,
+    status: "active",
+    statusChangedAt: null,
+    leadThread: { environmentId: ENVIRONMENT_ID, threadId: lead.id },
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+  };
+  const snapshot = { sequence: 1, groups: [initiative], memberships: [] };
+  using _environment = installFakeEnvironment([lead, loose, settled], {
+    groups: { snapshot, dispatch: () => snapshot, importGroups: () => snapshot },
+  });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, onboardingCompletedAt: at });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${loose.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(screen.getByText("Answer 7 for loose.", { exact: false })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open in Workmap" }).elements()).toHaveLength(0);
+  const timeline = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const editor = screen.getByTestId("composer-editor");
+  await editor.fill("Draft beside the map");
+  const scrollTop = timeline.scrollTop;
+  expect(scrollTop).toBeGreaterThan(0);
+
+  await screen.getByRole("button", { name: `Thread actions for ${loose.title}` }).click();
+  await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const canvas = panel.getByRole("group", { name: "Workmap canvas" });
+  const target = (title: string) => canvas.getByRole("link", { name: title, exact: true });
+  await expect.element(target(loose.title)).toHaveAttribute("data-selected");
+  await expect.element(target(lead.title)).not.toHaveAttribute("data-selected");
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
+  expect(timeline.scrollTop).toBe(scrollTop);
+  await expect.element(editor).toHaveTextContent("Draft beside the map");
+  const panelNode = panel.element();
+
+  const leadRow = page.getByRole("button", { name: new RegExp(`^${lead.title}`) });
+  // The sidebar's shift guard drops pointer presses on rows that just moved.
+  await act(() => {
+    leadRow
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+  });
+  await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
+  await expect.element(target(lead.title)).toHaveAttribute("data-selected");
+  await expect.element(target(loose.title)).not.toHaveAttribute("data-selected");
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
+  await expect.element(editor).toHaveTextContent("Draft beside the map");
+  expect(timeline.scrollTop).toBe(scrollTop);
+  expect(panel.element()).toBe(panelNode);
+
+  await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill("Open in Workmap");
+  await palette.getByRole("option", { name: "Open in Workmap", exact: true }).click();
+  await expect.element(palette).not.toBeInTheDocument();
+  await expect.element(target(lead.title)).not.toHaveAttribute("data-selected");
+  await expect.element(target(loose.title)).toHaveAttribute("data-selected");
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
+  await expect.element(editor).toHaveTextContent("Draft beside the map");
+  expect(timeline.scrollTop).toBe(scrollTop);
+  expect(panel.element()).toBe(panelNode);
+
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: settled.id },
+    }),
+  );
+  await screen.getByRole("button", { name: `Thread actions for ${settled.title}` }).click();
+  await page.getByRole("menuitem", { name: "Open in Workmap" }).click();
+  await expect.element(target(settled.title)).toHaveAttribute("data-selected");
+
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({
+      type: "show",
+      view: "thread-map",
+      section: `thread-map:thread:${ENVIRONMENT_ID}:missing`,
+    }),
+  );
+  await expect
+    .element(panel.getByRole("status"))
+    .toHaveTextContent("This thread is not on the Workmap. It is not available on this client.");
+});
+
+/** Opens a narrow app on a long loose thread with a draft, beside the threads each case targets. */
+async function mountTargets(stack: AsyncDisposableStack) {
+  await page.viewport(690, 600);
+  const lead = { ...threadWithHistory("lead", 1), title: "Release coordinator" };
+  const finisher = { ...threadWithHistory("finisher", 1), title: "Finished helper" };
+  const settled = {
+    ...threadWithHistory("settled", 1),
+    title: "Settled thread",
+    shell: { settledOverride: "settled" as const },
+  };
+  const secret = {
+    ...threadWithHistory("secret", 1),
+    title: "Secret launch plan",
+    shell: { tags: ["private"] },
+  };
+  const loose = {
+    ...threadWithHistory("loose", 8),
+    title: "Investigate flaky reconnect test on the desktop shell after sleep and resume",
+  };
+  const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
+  const at = "2026-01-01T00:00:00.000Z";
+  const group = (id: number, fields: Partial<Group>): Group => ({
+    id: GroupId.make(`00000000-0000-4000-8000-${String(id).padStart(12, "0")}`),
+    name: `Group ${id}`,
+    parentId: null,
+    kind: "initiative",
+    order: id,
+    homeProject: project,
+    notes: "",
+    notesEditedAt: null,
+    status: "active",
+    statusChangedAt: null,
+    leadThread: { environmentId: ENVIRONMENT_ID, threadId: lead.id },
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+    ...fields,
+  });
+  const initiative = group(1, { name: "Release workflow" });
+  const done = group(2, {
+    kind: "goal",
+    name: "Publish checklist",
+    parentId: initiative.id,
+    leadThread: null,
+    status: "done",
+  });
+  const snapshot = {
+    sequence: 1,
+    groups: [initiative, done],
+    memberships: [
+      {
+        id: GroupMembershipId.make("00000000-0000-4000-8000-000000000101"),
+        groupId: done.id,
+        thread: { environmentId: ENVIRONMENT_ID, threadId: finisher.id },
+        relation: "member" as const,
+        order: 0,
+        addedBy: { kind: "user" as const },
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+  };
+  stack.use(
+    installFakeEnvironment([lead, finisher, settled, secret, loose], {
+      groups: { snapshot, dispatch: () => snapshot, importGroups: () => snapshot },
+    }),
+  );
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, onboardingCompletedAt: at });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${loose.id}`] }),
+  );
+  await router.load();
+  const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(screen.getByText("Answer 7 for loose.", { exact: false })).toBeVisible();
+  const timeline = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const editor = screen.getByTestId("composer-editor");
+  await editor.fill("Draft beside the map");
+  const scrollTop = timeline.scrollTop;
+  const open = (thread: { id: ThreadId }) =>
+    act(() => openThreadInWorkmap({ environmentId: ENVIRONMENT_ID, threadId: thread.id }));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const canvas = panel.getByRole("group", { name: "Workmap canvas" });
+  const target = (title: string) => canvas.getByRole("link", { name: title, exact: true });
+
+  return {
+    router,
+    timeline,
+    editor,
+    scrollTop,
+    open,
+    panel,
+    canvas,
+    target,
+    threads: { loose, finisher, settled, secret },
+    done,
+  };
+}
+
+it("reveals settled and finished-goal targets and keeps a narrow target in view beside the chat", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router, timeline, editor, scrollTop, open, panel, canvas, target, threads, done } =
+    await mountTargets(stack);
+  const { loose, finisher, settled } = threads;
+  await open(loose);
+  const selected = target(loose.title);
+  await expect.element(selected).toHaveAttribute("data-selected");
+  await vi.waitFor(() => {
+    const node = selected.element().getBoundingClientRect();
+    const scroller = selected.element().closest(".overflow-auto")!.getBoundingClientRect();
+    expect(node.left).toBeGreaterThanOrEqual(scroller.left);
+    expect(node.right).toBeLessThanOrEqual(scroller.right);
+    expect(node.top).toBeGreaterThanOrEqual(scroller.top);
+    expect(node.bottom).toBeLessThanOrEqual(scroller.bottom);
+  });
+
+  await open(finisher);
+  await expect.element(target(finisher.title)).toHaveAttribute("data-selected");
+  await expect.element(canvas.getByRole("region", { name: done.name })).toBeVisible();
+
+  await open(settled);
+  await expect.element(target(settled.title)).toHaveAttribute("data-selected");
+  // The toolbar folds its Settled toggle into an actions menu when the panel is narrow.
+  const hideSettled = panel.getByRole("button", { name: "Hide settled threads" });
+  if (hideSettled.query()?.checkVisibility()) {
+    await hideSettled.click();
+  } else {
+    await panel.getByRole("button", { name: "Workmap actions" }).click();
+    await page.getByRole("menuitem", { name: "Hide settled threads" }).click();
+  }
+  await expect.element(target(settled.title)).not.toBeInTheDocument();
+  expect(panel.getByRole("status").elements()).toHaveLength(0);
+
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
+  expect(timeline.scrollTop).toBe(scrollTop);
+  await expect.element(editor).toHaveTextContent("Draft beside the map");
+});
+
+it("never shows the title of a target the tag filter hides", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router, timeline, editor, scrollTop, open, panel, target, threads } =
+    await mountTargets(stack);
+  const { loose, secret } = threads;
+  await open(secret);
+  await expect.element(target(secret.title)).toHaveAttribute("data-selected");
+  await act(() =>
+    setFakeServerSettings({ hideTaggedThreads: true, hiddenThreadTags: ["private"] }),
+  );
+  await expect
+    .element(panel.getByRole("status"))
+    .toHaveTextContent("This thread is not on the Workmap. A thread tag filter hides it.");
+  expect(panel.element().textContent).not.toContain(secret.title);
+
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
+  expect(timeline.scrollTop).toBe(scrollTop);
+  await expect.element(editor).toHaveTextContent("Draft beside the map");
 });

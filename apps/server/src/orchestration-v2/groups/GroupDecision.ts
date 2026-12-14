@@ -1,5 +1,6 @@
 import {
   GoalStatus,
+  goalStatusNeedsReason,
   GroupError,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
@@ -80,12 +81,44 @@ export class GroupDecision {
     };
   }
 
+  /** Replaces a group with the patch applied, dropping a status reason the new status cannot carry. */
+  private put(current: Group, patch: Partial<Group>) {
+    const { statusReason, ...next } = { ...current, ...patch, updatedAt: this.now };
+    this.groups.set(
+      current.id,
+      statusReason !== undefined && goalStatusNeedsReason(next.status) && next.kind === "goal"
+        ? { ...next, statusReason }
+        : next,
+    );
+  }
+
   private childrenOf(groupId: GroupId) {
     return groupsInOrder([...this.groups.values()].filter((group) => group.parentId === groupId));
   }
 
-  private goalParent(parentId: GroupId | null) {
-    return parentId !== null && this.groups.get(parentId)?.kind === "initiative";
+  private initiativeOf(groupId: GroupId | null) {
+    for (let group = groupId === null ? undefined : this.groups.get(groupId); group;) {
+      if (group.kind === "initiative") return group.id;
+      group = group.parentId === null ? undefined : this.groups.get(group.parentId);
+    }
+    return null;
+  }
+
+  /** A goal sits under an initiative, or under a goal of the same initiative when moved. */
+  private goalParent(parentId: GroupId | null, goalId?: GroupId) {
+    const parent = parentId === null ? undefined : this.groups.get(parentId);
+    if (parent?.kind === "initiative") return true;
+    if (parent?.kind !== "goal") return false;
+    return goalId === undefined || this.initiativeOf(goalId) === this.initiativeOf(parent.id);
+  }
+
+  private goalSubtree(group: Group): Group[] {
+    return [
+      group,
+      ...this.childrenOf(group.id)
+        .filter((child) => child.kind === "goal")
+        .flatMap((child) => this.goalSubtree(child)),
+    ];
   }
 
   private members(groupId: GroupId) {
@@ -216,9 +249,7 @@ export class GroupDecision {
       return new GroupError({ reason: "goal-required" });
     }
 
-    const update = (patch: Partial<Group>) => {
-      this.groups.set(current.id, { ...current, ...patch, updatedAt: this.now });
-    };
+    const update = (patch: Partial<Group>) => this.put(current, patch);
     const memberFor = (groupId: GroupId, thread: ScopedThreadRef) =>
       this.members(groupId).find((member) => sameThread(member.thread, thread));
 
@@ -245,8 +276,7 @@ export class GroupDecision {
           return new GroupError({ reason: "goal-requires-initiative" });
         }
         if (
-          current.kind === "initiative" &&
-          command.kind !== "initiative" &&
+          command.kind === "group" &&
           this.childrenOf(current.id).some((child) => child.kind === "goal")
         ) {
           return new GroupError({ reason: "goal-requires-initiative" });
@@ -271,7 +301,21 @@ export class GroupDecision {
             ? status === "active" || status === "paused" || status === "done"
             : current.kind === "goal" && isGoalStatus(status);
         if (!valid) return new GroupError({ reason: "invalid-status" });
-        if (current.status !== status) update({ status, statusChangedAt: this.now });
+        const reason = command.reason;
+        if (
+          current.kind === "goal"
+            ? goalStatusNeedsReason(status) !== (reason !== undefined)
+            : reason !== undefined
+        )
+          return new GroupError({ reason: "invalid-status-reason" });
+        if (current.status !== status)
+          update({
+            status,
+            statusChangedAt: this.now,
+            ...(reason === undefined ? {} : { statusReason: reason }),
+          });
+        else if (reason !== undefined && current.statusReason !== reason)
+          update({ statusReason: reason });
         break;
       }
       case "group.set-lead": {
@@ -321,7 +365,7 @@ export class GroupDecision {
         if (command.parentId !== null && !this.groups.has(command.parentId)) {
           return new GroupError({ reason: "group-not-found" });
         }
-        if (current.kind === "goal" && !this.goalParent(command.parentId)) {
+        if (current.kind === "goal" && !this.goalParent(command.parentId, current.id)) {
           return new GroupError({ reason: "goal-requires-initiative" });
         }
         for (
@@ -347,14 +391,18 @@ export class GroupDecision {
         for (const member of this.members(current.id)) this.memberships.delete(member.id);
         this.placeGroups(this.siblings(current));
         let nextOrder = current.order;
-        for (const child of children) {
-          const promoted = {
-            ...child,
-            parentId: current.parentId,
-            ...(child.kind === "goal" && !this.goalParent(current.parentId)
-              ? this.kindPatch("group")
-              : {}),
-          };
+        // Goals left without an initiative become plain groups, subgoals flattened beside them.
+        const demote = (child: Group) =>
+          child.kind === "goal" && !this.goalParent(current.parentId);
+        for (const child of children.flatMap((child) =>
+          demote(child) ? this.goalSubtree(child) : [child],
+        )) {
+          const { statusReason: _reason, ...plain } = child;
+          const promoted =
+            child.kind === "goal" && !this.goalParent(current.parentId)
+              ? { ...plain, parentId: current.parentId, ...this.kindPatch("group") }
+              : { ...child, parentId: current.parentId };
+          if (child.parentId !== current.id) this.placeGroups(this.siblings(child));
           const siblings = this.siblings(promoted);
           const sameContainer =
             current.parentId !== null ||

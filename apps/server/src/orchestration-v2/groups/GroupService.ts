@@ -130,8 +130,15 @@ function finishedEvents(
   for (const group of after.groups) {
     if (group.status !== "done" || prior.get(group.id)?.status === "done") continue;
     if (group.kind !== "goal" && group.kind !== "initiative") continue;
-    const parent = group.parentId === null ? undefined : current.get(group.parentId);
-    const threadId = localThread(group) ?? (group.kind === "goal" ? localThread(parent) : null);
+    const ancestors: Group[] = [];
+    for (
+      let parent = group.parentId === null ? undefined : current.get(group.parentId);
+      parent !== undefined;
+      parent = parent.parentId === null ? undefined : current.get(parent.parentId)
+    )
+      ancestors.push(parent);
+    const initiative = ancestors.find((ancestor) => ancestor.kind === "initiative");
+    const threadId = localThread(group) ?? (group.kind === "goal" ? localThread(initiative) : null);
     const children = after.groups.filter(
       (child) => child.parentId === group.id && child.kind === "goal",
     );
@@ -155,7 +162,7 @@ function finishedEvents(
       groupId: group.id,
       projectId:
         group.homeProject.environmentId === environmentId ? group.homeProject.projectId : null,
-      groupIds: group.parentId === null ? [group.id] : [group.id, group.parentId],
+      groupIds: [group.id, ...ancestors.map((ancestor) => ancestor.id)],
     });
   }
   return events;
@@ -329,11 +336,14 @@ const make = Effect.gen(function* () {
     ),
     ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
       const { groups } = yield* list();
+      const subtree = (parentId: GroupId): Group[] =>
+        groups
+          .filter((group) => group.kind === "goal" && group.parentId === parentId)
+          .toSorted((a, b) => a.order - b.order)
+          .flatMap((goal) => [goal, ...subtree(goal.id)]);
       const links = [
         ...groups.filter((group) => group.id === initiativeId),
-        ...groups
-          .filter((group) => group.kind === "goal" && group.parentId === initiativeId)
-          .toSorted((a, b) => a.order - b.order),
+        ...subtree(initiativeId),
       ].flatMap((group) => group.trackerLinks.filter((link) => link.target === "ticket"));
       return yield* Effect.forEach(
         links,

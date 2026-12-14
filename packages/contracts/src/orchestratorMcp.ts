@@ -1,5 +1,6 @@
 import {
   GoalStatus,
+  GoalStatusReason,
   Group,
   GroupHistoryInput,
   GroupHistoryPage,
@@ -649,6 +650,7 @@ const GroupSummary = Schema.Struct({
   kind: Group.fields.kind,
   order: Group.fields.order,
   status: Group.fields.status,
+  statusReason: Group.fields.statusReason,
 });
 export const OrchestratorMcpGroupListInput = Schema.Struct({
   history: Schema.optionalKey(GroupHistoryInput),
@@ -710,6 +712,9 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("create_goal"),
     initiativeId: GroupId,
+    parentGoalId: Schema.optionalKey(
+      GroupId.annotate({ description: "A goal in this initiative to nest the new goal under." }),
+    ),
     name: GoalName,
     notes: Schema.optionalKey(GoalNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
@@ -732,6 +737,12 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("set_status"),
     status: GoalStatus,
+    reason: Schema.optionalKey(
+      GoalStatusReason.annotate({
+        description:
+          "Required for paused or blocked: what it waits on or why it stopped. Omit for other statuses.",
+      }),
+    ),
   }),
 ]);
 export type OrchestratorMcpThreadGroupUpdateInput =

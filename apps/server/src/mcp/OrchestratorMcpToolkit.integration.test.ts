@@ -516,12 +516,47 @@ describe("orchestrator MCP toolkit", () => {
             relation: "watches",
           });
           expect(watched.isError).not.toBe(true);
+          const subgoalId = GroupId.make("6b3c3f0e-8f1e-4a55-9d4b-2f3f4a5b6c7d");
+          const subgoal = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: subgoalId,
+            initiativeId: groupId,
+            parentGoalId: goalId,
+            name: "Index the slow query",
+          });
+          expect(subgoal.isError).not.toBe(true);
+          const misplaced = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: GroupId.make("7c4d4f1f-9f2f-4b66-8e5c-3f4f5a6b7c8d"),
+            initiativeId: goalId,
+            parentGoalId: subgoalId,
+            name: "Wrong initiative",
+          });
+          expect(misplaced.isError).toBe(true);
+          const goalAsInitiative = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: GroupId.make("8d5e5f2a-af3a-4c77-9f6d-4a5b6c7d8e9f"),
+            initiativeId: goalId,
+            name: "Goal passed as initiative",
+          });
+          expect(goalAsInitiative.isError).toBe(true);
           const list = yield* invoke("weave_group_list", { leadThreadId: parentThreadId });
           expect(list.structuredContent).toMatchObject({
+            groups: [
+              { id: goalId, parentId: groupId },
+              { id: subgoalId, parentId: goalId, kind: "goal" },
+            ],
             openGoals: [
               { goal: { id: goalId, status: null }, memberships: [{ relation: "watches" }] },
+              { goal: { id: subgoalId, parentId: goalId }, memberships: [] },
             ],
           });
+          const droppedSubgoal = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: subgoalId,
+            status: "dropped",
+          });
+          expect(droppedSubgoal.isError).not.toBe(true);
           const done = yield* invoke("weave_thread_group_update", {
             action: "set_status",
             groupId: goalId,

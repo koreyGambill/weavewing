@@ -47,6 +47,12 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { threadKey } from "@weave/client-runtime/state/entities";
+import {
+  useAllEnvironmentShellsBootstrapped,
+  useHiddenThreadKeys,
+  useThreadShells,
+} from "../../state/entities";
 import { groupProjectionsAtom } from "../../state/groups";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
@@ -64,6 +70,7 @@ import {
   type WorkmapThreadState,
   type WorkmapWait,
 } from "./workmap.logic";
+import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
 import { layoutWorkmapCanvas, WORKMAP_CANVAS } from "./workmapCanvas.logic";
 
 const WorkmapMode = Schema.Literals(["canvas", "list"]);
@@ -114,25 +121,35 @@ function projectOptionLabel(
 /** Initiatives as swimlanes of their threads, work items and waits, as a canvas or a list. */
 export function WorkmapView({ host }: { host: ViewHost }) {
   const pageInitiative = useSearch({ strict: false, select: (search) => search.initiative });
-  const panelSection = useToolSidebarStore((state) =>
-    host === "panel" && state.view === "thread-map" ? state.revealSection : null,
+  const panelTarget = workmapTarget(
+    useToolSidebarStore((state) =>
+      host === "panel" && state.view === "thread-map" ? state.revealSection : null,
+    ),
   );
   const focusRequest = useToolSidebarStore((state) =>
     host === "panel" && state.open && state.view === "thread-map" ? sideAreaOpenRequests() : 0,
   );
-  const panelInitiative = panelSection?.startsWith("thread-map:")
-    ? panelSection.slice("thread-map:".length)
-    : undefined;
-  const initiative = host === "page" ? pageInitiative : panelInitiative;
+  const target =
+    host === "page"
+      ? pageInitiative === undefined
+        ? undefined
+        : ({ kind: "initiative", key: pageInitiative } as const)
+      : panelTarget;
   return (
     <WorkmapContent
-      key={panelInitiative ? `${panelInitiative}:${focusRequest}` : (initiative ?? "")}
-      initiative={initiative}
+      key={
+        panelTarget
+          ? `${panelTarget.kind}:${panelTarget.key}:${focusRequest}`
+          : (pageInitiative ?? "")
+      }
+      target={target}
     />
   );
 }
 
-function WorkmapContent({ initiative }: { initiative: string | undefined }) {
+function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
+  const initiative = target?.kind === "initiative" ? target.key : undefined;
+  const targetThreadKey = target?.kind === "thread" ? target.key : undefined;
   const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const groups = useAtomValue(groupProjectionsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -149,7 +166,7 @@ function WorkmapContent({ initiative }: { initiative: string | undefined }) {
     ALL_PROJECTS,
     Schema.String,
   );
-  const [showTarget, setShowTarget] = useState(initiative !== undefined);
+  const [showTarget, setShowTarget] = useState(target !== undefined);
   const mode = showTarget ? "canvas" : preferredMode;
   const scopeKey = showTarget ? ALL_PROJECTS : preferredScope;
   const setMode = (value: WorkmapMode) => {
@@ -160,7 +177,21 @@ function WorkmapContent({ initiative }: { initiative: string | undefined }) {
     setShowTarget(false);
     setPreferredScope(value);
   };
-  const [showSettled, setShowSettled] = useState(false);
+  const [preferShowSettled, setPreferShowSettled] = useState(false);
+  const selectedThreadKey = showTarget ? targetThreadKey : undefined;
+  // A settled target stays visible, even when it loads after the panel opened.
+  const showSettled =
+    preferShowSettled ||
+    (selectedThreadKey !== undefined &&
+      threads.some(
+        (thread) =>
+          thread.settledOverride === "settled" &&
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === selectedThreadKey,
+      ));
+  const setShowSettled = (value: boolean) => {
+    if (!value) setShowTarget(false);
+    setPreferShowSettled(value);
+  };
 
   const listedProjects = projects
     .filter((project) => project.isScratch !== true)
@@ -181,6 +212,15 @@ function WorkmapContent({ initiative }: { initiative: string | undefined }) {
         lane.threads.filter((thread) => !canvas.groupedThreadKeys.has(thread.key)),
       )
     : [];
+  const selectedThreadMissing =
+    selectedThreadKey !== undefined &&
+    !(canvas?.rows ?? []).some((row) =>
+      [...row.goals.flatMap((goal) => goal.threads), ...row.unassigned].some(
+        (thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === selectedThreadKey,
+      ),
+    ) &&
+    !looseThreads.some((thread) => thread.key === selectedThreadKey);
   const scopeLabel = scopedProject
     ? projectOptionLabel(scopedProject, listedProjects)
     : (machine?.label ?? "All projects");
@@ -278,6 +318,7 @@ function WorkmapContent({ initiative }: { initiative: string | undefined }) {
           <MenuItem onClick={() => setShowSettled(!showSettled)}>{settledLabel}</MenuItem>
         }
       />
+      {selectedThreadMissing ? <MissingThreadNotice targetKey={selectedThreadKey} /> : null}
       {(
         canvas ? canvas.rows.length === 0 && looseThreads.length === 0 : model.lanes.length === 0
       ) ? (
@@ -303,6 +344,7 @@ function WorkmapContent({ initiative }: { initiative: string | undefined }) {
               key={row.key}
               row={row}
               targeted={showTarget && row.key === initiative}
+              selectedThreadKey={selectedThreadKey}
             />
           ))}
           {looseThreads.length > 0 ? (
@@ -312,11 +354,46 @@ function WorkmapContent({ initiative }: { initiative: string | undefined }) {
                 lanes: [{ key: NO_INITIATIVE_LANE_KEY, initiative: null, threads: looseThreads }],
               }}
               now={now}
+              selectedThreadKey={selectedThreadKey}
             />
           ) : null}
         </div>
       )}
     </Tabs.Root>
+  );
+}
+
+function MissingThreadNotice({ targetKey }: { targetKey: string }) {
+  const thread =
+    useThreadShells().find(
+      (shell) => scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)) === targetKey,
+    ) ?? null;
+  const hidden = useHiddenThreadKeys();
+  const loaded = useAllEnvironmentShellsBootstrapped();
+  // A thread the tag filter hides keeps its title off screen here too.
+  const shown =
+    thread !== null &&
+    !hidden.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))
+      ? thread
+      : null;
+  const reason =
+    thread === null
+      ? loaded
+        ? "It is not available on this client."
+        : "It is still loading."
+      : shown === null
+        ? "A thread tag filter hides it."
+        : shown.deletedAt !== null
+          ? "Deleted threads are not mapped."
+          : shown.archivedAt !== null
+            ? "Archived threads are not mapped."
+            : shown.lineage.sideChat === true
+              ? "Side chats are not mapped."
+              : "It is not available on this client.";
+  return (
+    <p role="status" className="shrink-0 border-b bg-muted/40 px-3 py-1.5 text-muted-foreground">
+      {shown ? `“${shown.title}”` : "This thread"} is not on the Workmap. {reason}
+    </p>
   );
 }
 
@@ -424,17 +501,25 @@ function describeThread(thread: WorkmapThread, now: number): string {
     .join(". ");
 }
 
+function scrollSelectedIntoView(node: HTMLElement | null) {
+  node?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
+const SELECTED_THREAD_CLASS = "ring-2 ring-primary";
+
 function ThreadLink({
   thread,
   now,
   className,
   style,
+  selected = false,
   children,
 }: {
   thread: WorkmapThread;
   now: number;
   className: string;
   style?: CSSProperties;
+  selected?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -442,9 +527,11 @@ function ThreadLink({
       <TooltipTrigger
         render={
           <Link
+            ref={selected ? scrollSelectedIntoView : undefined}
             to="/$environmentId/$threadId"
             params={thread.ref}
-            className={className}
+            data-selected={selected ? "" : undefined}
+            className={cn(className, selected && SELECTED_THREAD_CLASS)}
             style={style}
           />
         }
@@ -533,6 +620,9 @@ type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number]
 const GOAL_DOTS: Partial<Record<string, string>> = {
   active: "bg-info",
   needs_you: "bg-warning",
+  // Hollow: the goal is open but not moving.
+  paused: "border border-muted-foreground",
+  blocked: "border border-muted-foreground",
   done: "bg-success",
   dropped: "bg-muted-foreground/50",
 };
@@ -540,13 +630,17 @@ const GOAL_DOTS: Partial<Record<string, string>> = {
 function GoalBox({
   title,
   status,
+  reason,
   leadKey,
   threads,
+  selectedThreadKey,
 }: {
   title: string;
   status?: string | null;
+  reason?: string | undefined;
   leadKey?: string | null;
   threads: InitiativeRowModel["unassigned"];
+  selectedThreadKey: string | undefined;
 }) {
   const dot = status ? GOAL_DOTS[status] : undefined;
   return (
@@ -561,30 +655,63 @@ function GoalBox({
         ) : null}
         <span className="min-w-0">{title}</span>
       </h4>
+      {status && reason ? (
+        <p className="mt-1 text-xs break-words text-muted-foreground">
+          {`${status === "blocked" ? "Blocked" : "Paused"}: ${reason}`}
+        </p>
+      ) : null}
       {threads.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-1.5">
-          {threads.map((thread) => (
-            <li key={`${thread.environmentId}:${thread.id}`} className="min-w-0 max-w-full">
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId: thread.environmentId, threadId: thread.id }}
-                className="flex items-baseline gap-1 rounded-md border bg-muted/50 px-1.5 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <span className="min-w-0">{thread.title}</span>
-                {leadKey === scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ? (
-                  <span className="shrink-0 text-2xs text-muted-foreground">lead</span>
-                ) : null}
-              </Link>
-            </li>
-          ))}
+          {threads.map((thread) => {
+            const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+            const selected = key === selectedThreadKey;
+            return (
+              <li key={key} className="min-w-0 max-w-full">
+                <Link
+                  ref={selected ? scrollSelectedIntoView : undefined}
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId: thread.environmentId, threadId: thread.id }}
+                  data-selected={selected ? "" : undefined}
+                  className={cn(
+                    "flex items-baseline gap-1 rounded-md border bg-muted/50 px-1.5 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                    selected && SELECTED_THREAD_CLASS,
+                  )}
+                >
+                  <span className="min-w-0">{thread.title}</span>
+                  {leadKey === key ? (
+                    <span className="shrink-0 text-2xs text-muted-foreground">lead</span>
+                  ) : null}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </section>
   );
 }
 
-function InitiativeRow({ row, targeted }: { row: InitiativeRowModel; targeted: boolean }) {
-  const [showFinished, setShowFinished] = useState(false);
+function InitiativeRow({
+  row,
+  targeted,
+  selectedThreadKey,
+}: {
+  row: InitiativeRowModel;
+  targeted: boolean;
+  selectedThreadKey: string | undefined;
+}) {
+  const [showFinished, setShowFinished] = useState(() => {
+    const holdsSelection = ({ threads }: { threads: InitiativeRowModel["unassigned"] }) =>
+      threads.some(
+        (thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === selectedThreadKey,
+      );
+    return (
+      row.goals.some((goal) => isFinishedGoal(goal.goal.status) && holdsSelection(goal)) &&
+      !row.goals.some((goal) => !isFinishedGoal(goal.goal.status) && holdsSelection(goal)) &&
+      !holdsSelection({ threads: row.unassigned })
+    );
+  });
   const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
   return (
     <section
@@ -617,11 +744,15 @@ function InitiativeRow({ row, targeted }: { row: InitiativeRowModel; targeted: b
               key={goal.id}
               title={goal.name}
               status={goal.status}
+              reason={goal.statusReason}
               leadKey={leadKey}
               threads={threads}
+              selectedThreadKey={selectedThreadKey}
             />
           ))}
-        {row.unassigned.length > 0 ? <GoalBox title="No goal" threads={row.unassigned} /> : null}
+        {row.unassigned.length > 0 ? (
+          <GoalBox title="No goal" threads={row.unassigned} selectedThreadKey={selectedThreadKey} />
+        ) : null}
       </div>
     </section>
   );
@@ -634,7 +765,15 @@ const EDGE_CLASSES = {
   stalled: "stroke-destructive",
 } as const;
 
-function LooseThreadCanvas({ model, now }: { model: WorkmapModel; now: number }) {
+function LooseThreadCanvas({
+  model,
+  now,
+  selectedThreadKey,
+}: {
+  model: WorkmapModel;
+  now: number;
+  selectedThreadKey: string | undefined;
+}) {
   const layout = layoutWorkmapCanvas(model);
   const markerId = useId();
   const c = WORKMAP_CANVAS;
@@ -712,6 +851,7 @@ function LooseThreadCanvas({ model, now }: { model: WorkmapModel; now: number })
                 key={node.thread.key}
                 thread={node.thread}
                 now={now}
+                selected={node.thread.key === selectedThreadKey}
                 className={cn(
                   "absolute flex items-center gap-1.5 rounded-md border bg-card px-2 shadow-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
                   node.thread.stalled && "border-destructive/60",

@@ -116,6 +116,10 @@ const setup = Effect.fnUntraced(function* (
     secondLead?: boolean;
     /** Leaves the initiative without goals. */
     bare?: boolean;
+    /** Gives First goal a done subgoal, Sub A, and an open one, Sub B. */
+    nested?: boolean;
+    /** Finishes First goal and nests five subgoals under it, finished except the deepest. */
+    deep?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -218,6 +222,28 @@ const setup = Effect.fnUntraced(function* (
       { ...group(GroupId.make(randomUUID()), "Third goal"), parentId: secondId },
     );
   }
+  const subgoalIds: GroupId[] = [];
+  const subgoal = (name: string, parentId: GroupId, order: number, status: Group["status"]) => {
+    const id = GroupId.make(randomUUID());
+    subgoalIds.push(id);
+    initial.groups.push({ ...group(id, name), parentId, order, status });
+    return id;
+  };
+  if (options.nested) {
+    subgoal("Sub A", firstId, 0, "done");
+    subgoal("Sub B", firstId, 1, null);
+  }
+  if (options.deep) {
+    initial.groups[1] = { ...initial.groups[1]!, status: "done" };
+    let parent = firstId;
+    for (let level = 1; level <= 5; level++)
+      parent = subgoal(
+        level === 5 ? "Deepest open subgoal with a long name that must truncate" : `Level ${level}`,
+        parent,
+        0,
+        level === 5 ? null : "done",
+      );
+  }
   if (options.bare) initial.groups = initial.groups.filter((record) => record.kind !== "goal");
   if (options.tickets) {
     const ticket = (key: string): GroupTrackerLink => ({
@@ -236,6 +262,8 @@ const setup = Effect.fnUntraced(function* (
     Stream.filter(SubscriptionRef.changes(live), (value) => value !== null),
   );
   const commands: GroupCommand[] = [];
+  let statusChanges = 0;
+  const sequenceBump = () => ++statusChanges * 1000;
   const environment = installFakeEnvironment(
     [lead, helper],
     options.scopes ? { scopes: options.scopes } : {},
@@ -248,7 +276,11 @@ const setup = Effect.fnUntraced(function* (
       let memberships = [...previous.memberships];
       commands.push(...batch);
       for (const command of batch) {
-        if (command.type === "group.create") groups.push(group(command.groupId, command.name));
+        if (command.type === "group.create")
+          groups.push({
+            ...group(command.groupId, command.name),
+            parentId: command.parentId ?? initiativeId,
+          });
         if (command.type === "membership.add")
           memberships.push({
             ...initial.memberships[0]!,
@@ -268,8 +300,15 @@ const setup = Effect.fnUntraced(function* (
               return { ...record, name: command.name };
             case "group.set-notes":
               return { ...record, notes: command.notes, notesEditedAt: timestamp };
-            case "group.set-status":
-              return { ...record, status: command.status };
+            case "group.set-status": {
+              const { statusReason: _previous, ...rest } = record;
+              return {
+                ...rest,
+                status: command.status,
+                statusChangedAt: new Date(Date.parse(timestamp) + sequenceBump()).toISOString(),
+                ...(command.reason === undefined ? {} : { statusReason: command.reason }),
+              };
+            }
             case "group.confirm":
               return {
                 ...record,
@@ -337,6 +376,7 @@ const setup = Effect.fnUntraced(function* (
   return {
     initiativeId,
     firstId,
+    subgoalIds,
     doneTickets,
     ticketStates,
     bump: SubscriptionRef.update(live, (value) =>
@@ -351,6 +391,7 @@ const setup = Effect.fnUntraced(function* (
     [Symbol.dispose]() {
       tickets[Symbol.dispose]();
       localStorage.removeItem(`weave:initiative-close-dismissed:${ENVIRONMENT_ID}:${initiativeId}`);
+      localStorage.removeItem(`weave:subgoal-offer-dismissed:${ENVIRONMENT_ID}:${firstId}`);
       history[Symbol.dispose]();
       dispatch[Symbol.dispose]();
       subscription[Symbol.dispose]();
@@ -925,4 +966,180 @@ it.effect(
         });
       });
     }),
+);
+
+async function stripGoalAction(name: string, action: string) {
+  const line = goalLine(name);
+  if (line.element().getAttribute("aria-expanded") !== "true") await line.click();
+  await goalAction(name, action);
+}
+
+it.effect(
+  "asks before finishing a goal whose last subgoal finished, and keeps it open until confirmed",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ nested: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(
+          `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+        );
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        const offer = strip.getByRole("status").filter({ hasText: "Finish First goal too?" });
+        const finishCommands = () =>
+          fixture.commands.filter(
+            (command) =>
+              command.type === "group.set-status" &&
+              command.groupId === fixture.firstId &&
+              command.status === "done",
+          );
+        await expect.element(goalLine("Sub B")).toBeVisible();
+        await expect.element(strip.getByText("1/2 done")).toBeVisible();
+        await expect
+          .element(strip.getByRole("button", { name: "Goals 3 open", exact: true }))
+          .toBeVisible();
+        await expect.element(offer).not.toBeInTheDocument();
+
+        await stripGoalAction("Sub B", "Mark done");
+        await expect
+          .element(offer.getByText("Both subgoals are done. Finish First goal too?"))
+          .toBeVisible();
+        expect(finishCommands()).toEqual([]);
+        await expect.element(goalLine("First goal")).toBeVisible();
+
+        // Keyboard: Not yet dismisses the offer for this settlement of the subgoals.
+        (offer.getByRole("button", { name: "Not yet" }).element() as HTMLElement).focus();
+        await userEvent.keyboard("{Enter}");
+        await expect.element(offer).not.toBeInTheDocument();
+        expect(finishCommands()).toEqual([]);
+
+        // Reopening a subgoal withdraws the offer; settling it again asks again, naming the drop.
+        await strip.getByRole("button", { name: "2 finished goals" }).click();
+        await stripGoalAction("Sub B", "Reopen");
+        await expect.element(strip.getByText("1/2 done")).toBeVisible();
+        await expect.element(offer).not.toBeInTheDocument();
+        await stripGoalAction("Sub B", "Drop");
+        await expect
+          .element(
+            offer.getByText("Its subgoals are settled: 1 done, 1 dropped. Finish First goal too?"),
+          )
+          .toBeVisible();
+        expect(finishCommands()).toEqual([]);
+
+        const addSubgoal = async (parent: string, name: string) => {
+          await stripGoalAction(parent, "Add subgoal");
+          const dialog = page.getByRole("dialog");
+          await expect.element(dialog.getByText(`Under ${parent}`)).toBeVisible();
+          await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+          await dialog.getByRole("button", { name: "Add subgoal" }).click();
+          await expect.element(goalLine(name)).toBeVisible();
+        };
+        await addSubgoal("First goal", "Sub C");
+        await addSubgoal("Sub C", "Sub D");
+        expect(fixture.commands).toContainEqual(
+          expect.objectContaining({
+            type: "group.create",
+            kind: "goal",
+            parentId: fixture.firstId,
+          }),
+        );
+        // A finished child does not settle the parent while its own subgoal is still open.
+        await stripGoalAction("Sub C", "Mark done");
+        await expect.element(strip.getByText("2/4 done · 1 dropped")).toBeVisible();
+        await expect.element(offer).not.toBeInTheDocument();
+        await stripGoalAction("Sub D", "Mark done");
+        await expect
+          .element(
+            offer.getByText("Its subgoals are settled: 3 done, 1 dropped. Finish First goal too?"),
+          )
+          .toBeVisible();
+        expect(finishCommands()).toEqual([]);
+
+        (offer.getByRole("button", { name: "Finish goal" }).element() as HTMLElement).focus();
+        await userEvent.keyboard("{Enter}");
+        await expect.poll(finishCommands).toHaveLength(1);
+        await expect.element(offer).not.toBeInTheDocument();
+      });
+    }),
+);
+
+it.effect(
+  "keeps a deep open subgoal visible under dimmed finished ancestors in a narrow strip",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ deep: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(
+          `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.subgoalIds.at(-1)}`,
+        );
+        await page.viewport(420, 800);
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        const deepest = goalLine("Deepest open subgoal");
+        await expect.element(deepest).toBeVisible();
+        for (const name of ["First goal", "Level 1", "Level 4"])
+          await expect.element(goalLine(name)).toHaveAccessibleName(/shown for its open subgoals/);
+        await expect
+          .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
+          .toBeVisible();
+        // Progress counts every level beneath a goal, so the open deepest subgoal still shows.
+        await expect.element(goalLine("First goal").getByText("4/5 done")).toBeVisible();
+        await expect.element(goalLine("Level 1").getByText("3/4 done")).toBeVisible();
+        await expect.element(strip.getByRole("status")).not.toBeInTheDocument();
+        const stripBox = strip.element().getBoundingClientRect();
+        const rowBox = deepest.element().getBoundingClientRect();
+        const level4 = goalLine("Level 4").element().getBoundingClientRect();
+        expect(rowBox.right).toBeLessThanOrEqual(stripBox.right);
+        // Indent stops growing past four levels, so the deepest row keeps its name readable.
+        expect(rowBox.left).toBe(level4.left);
+        expect(rowBox.width).toBeGreaterThan(stripBox.width * 0.6);
+      });
+    }),
+);
+
+it.effect("pauses and blocks a goal with a reason it shows, edits and clears on resume", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+      );
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+      await goalAction("First goal", "Pause…");
+      let dialog = page.getByRole("dialog", { name: "Pause goal" });
+      await expect.element(dialog.getByRole("button", { name: "Pause" })).toBeDisabled();
+      await dialog.getByLabelText("Why is it paused?").fill("  Release freeze  ");
+      await dialog.getByRole("button", { name: "Pause" }).click();
+      await expect.element(strip.getByText("Paused: Release freeze")).toBeVisible();
+      await expect.element(goalLine("First goal")).toHaveAccessibleName(/paused\W+Release freeze/);
+      await strip.getByRole("button", { name: "Edit reason" }).click();
+      dialog = page.getByRole("dialog", { name: "Edit reason" });
+      // The label's accessible name includes the field's current text, so find the field by role.
+      await expect.element(dialog.getByRole("textbox")).toHaveValue("Release freeze");
+      await dialog.getByRole("textbox").fill("Freeze until Monday");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect.element(strip.getByText("Paused: Freeze until Monday")).toBeVisible();
+      await strip.getByRole("button", { name: "Resume" }).click();
+      await expect.element(strip.getByText("Paused: Freeze until Monday")).not.toBeInTheDocument();
+      await goalAction("First goal", "Mark blocked…");
+      dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
+      await goalAction("First goal", "Resume");
+      await expect
+        .element(strip.getByText("Blocked: Staging access from ops"))
+        .not.toBeInTheDocument();
+      expect(
+        fixture.commands.map((command) =>
+          command.type === "group.set-status" ? [command.status, command.reason] : [command.type],
+        ),
+      ).toEqual([
+        ["paused", "Release freeze"],
+        ["paused", "Freeze until Monday"],
+        ["active", undefined],
+        ["blocked", "Staging access from ops"],
+        ["active", undefined],
+      ]);
+    });
+  }),
 );

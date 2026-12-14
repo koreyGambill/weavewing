@@ -1,4 +1,5 @@
 import { openInitiative } from "./initiative/openInitiative";
+import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import { useCanEditGoals, useGroupProjection } from "./initiative/state";
 import { sameThread } from "./initiative/goals";
 import {
@@ -2151,6 +2152,19 @@ function OpenCommandPaletteDialog(props: {
       useToolSidebarStore.getState().dispatch({ type: "show", view: "thread-map" });
     },
   });
+  if (activeThread && canOpenThreadInWorkmap(activeThread)) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:workmap-thread",
+      title: "Open in Workmap",
+      searchTerms: ["workmap", "map", "locate", "current thread", "initiative"],
+      icon: <workmap.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openThreadInWorkmap(threadRef);
+      },
+    });
+  }
   if (canReadWorkActivity) {
     actionItems.push({
       kind: "action",
