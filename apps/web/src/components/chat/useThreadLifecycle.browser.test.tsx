@@ -202,6 +202,7 @@ function RestoreBranchHarness(props: {
   readonly switching?: boolean;
   readonly busy?: boolean;
   readonly onPersist?: () => void;
+  readonly onDispatchUi?: (action: string) => void;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -250,9 +251,9 @@ function RestoreBranchHarness(props: {
     setOptimisticUserMessages: () => undefined,
     setThreadError: () => undefined,
     clearUsageLimitsFor: () => undefined,
-    beginLocalDispatch: () => undefined,
-    resetLocalDispatch: () => undefined,
-    scrollToEnd: () => undefined,
+    beginLocalDispatch: () => props.onDispatchUi?.("begin"),
+    resetLocalDispatch: () => props.onDispatchUi?.("reset"),
+    scrollToEnd: () => props.onDispatchUi?.("scroll"),
     persistThreadSettingsForNextTurn: async () => {
       props.onPersist?.();
       return { _tag: "Success", value: undefined } as never;
@@ -404,6 +405,7 @@ it.each(["Success", "Failure"] as const)(
 it.each([
   { switching: true, outcome: "hold", expected: [] },
   { switching: true, outcome: "no_switch", expected: ["prepare", "preview", "start"] },
+  { switching: true, outcome: "navigate", expected: ["prepare", "preview", "start"] },
   { switching: true, outcome: "awaiting", expected: ["prepare", "preview"] },
   { switching: false, outcome: "ordinary", expected: ["start"] },
 ])(
@@ -412,6 +414,8 @@ it.each([
     setup();
     const onPersist = vi.fn();
     const thread = threadInput("thread:command", "main");
+    const route = { current: thread.routeThreadKey };
+    const onDispatchUi = vi.fn();
     appAtomRegistry.set(providerSwitchConsentAtom(thread.routeThreadKey), null);
     const calls: string[] = [];
     state.switchRef = async (input, command) => {
@@ -422,7 +426,10 @@ it.each([
       }
       if (command === threadEnvironment.previewProviderSwitch) {
         calls.push("preview");
-        if (outcome === "no_switch") return { _tag: "Success", value: { type: "no_switch" } };
+        if (outcome === "navigate")
+          route.current = threadInput("thread:other", "main").routeThreadKey;
+        if (outcome === "no_switch" || outcome === "navigate")
+          return { _tag: "Success", value: { type: "no_switch" } };
         return {
           _tag: "Success",
           value: {
@@ -446,6 +453,8 @@ it.each([
       }
       if (command === threadEnvironment.startTurn) {
         calls.push("start");
+        if (outcome === "navigate")
+          return { _tag: "Failure", cause: Cause.fail(new Error("Command failed")) };
         return { _tag: "Success", value: { sequence: 1 } };
       }
       return { _tag: "Success", value: undefined };
@@ -453,16 +462,18 @@ it.each([
     await using _screen = await render(
       <RestoreBranchHarness
         thread={thread}
-        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        currentRouteThreadKeyRef={route}
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
         switching={switching}
+        onDispatchUi={onDispatchUi}
         busy={outcome === "hold"}
         onPersist={onPersist}
       />,
     );
     await page.getByRole("button", { name: "Compact" }).click();
     await vi.waitFor(() => expect(calls).toEqual(expected));
+    if (outcome === "navigate") expect(onDispatchUi).not.toHaveBeenCalled();
     expect(onPersist).toHaveBeenCalledTimes(outcome === "hold" ? 0 : 1);
     if (outcome === "hold") {
       expect(appAtomRegistry.get(providerSwitchConsentAtom(thread.routeThreadKey))).toMatchObject({

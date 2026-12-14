@@ -673,7 +673,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         }
         return;
       }
-      showCommand();
+      if (currentRouteThreadKeyRef.current === routeThreadKey) showCommand();
     }
     const result =
       settingsResult._tag === "Failure"
@@ -690,7 +690,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       setOptimisticUserMessages((messages) =>
         messages.filter((message) => message.id !== messageId),
       );
-      resetLocalDispatch();
+      if (currentRouteThreadKeyRef.current === routeThreadKey) resetLocalDispatch();
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(threadId, error instanceof Error ? error.message : failureMessage);
