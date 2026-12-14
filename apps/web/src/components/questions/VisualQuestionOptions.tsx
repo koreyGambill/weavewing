@@ -47,7 +47,7 @@ interface MockSize {
 function tileMockLayout(tileWidth: number, size: MockSize | undefined) {
   // The frame reports whole CSS pixels, while ResizeObserver gives the tile's fractional width.
   const width =
-    size?.width !== undefined && size.width > Math.round(tileWidth) ? size.width : tileWidth;
+    size?.width !== undefined && size.width > Math.ceil(tileWidth) ? size.width : tileWidth;
   const widthScale = tileWidth > 0 ? tileWidth / width : 1;
   const measured = size?.width !== undefined && size.height !== undefined;
   const naturalHeight = size?.height ?? 0;
