@@ -89,16 +89,15 @@ vi.mock(import("../../state/use-atom-command"), () => ({
         return { _tag: "Failure", cause: fail(new Error("Disk full.")) };
       }
       const workspace = workspaces.get(input.threadId) as ThreadWorkspace;
-      return {
-        _tag: "Success",
-        value: {
-          ...workspace,
-          questions: workspace.questions.map((entry) => {
-            const draft = input.answers?.[entry.id];
-            return draft ? { ...entry, answer: { ...draft, submittedAt: null } } : entry;
-          }),
-        },
+      const value = {
+        ...workspace,
+        questions: workspace.questions.map((entry) => {
+          const draft = input.answers?.[entry.id];
+          return draft ? { ...entry, answer: { ...draft, submittedAt: null } } : entry;
+        }),
       };
+      workspaces.set(input.threadId, value);
+      return { _tag: "Success", value };
     }) as never,
 }));
 vi.mock(import("../../state/query"), async (original) => ({
@@ -394,6 +393,16 @@ it("switches between tagged choices in the same open design group", async () => 
   await expect.element(choice(1)).toHaveAttribute("aria-current", "step");
   await act(() => focusChoice("Q7"));
   await expect.element(choice(2)).toHaveAttribute("aria-current", "step");
+  await choice(1).click();
+  await expect.element(choice(1)).toHaveAttribute("aria-current", "step");
+  await act(() => focusChoice("Q7"));
+  await expect.element(choice(2)).toHaveAttribute("aria-current", "step");
+  const note = screen.getByRole("textbox");
+  await userEvent.type(note, "Keep this draft");
+  await screen.getByRole("button", { name: "All choices" }).click();
+  await act(() => focusChoice("Q7"));
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Keep this draft");
+  await vi.waitFor(() => expect(commands).toHaveBeenCalled());
   await screen.getByRole("button", { name: /^G1 Settings page layout/ }).click();
   expect(useWaitingToolStore.getState().openChoice).toBeNull();
 });

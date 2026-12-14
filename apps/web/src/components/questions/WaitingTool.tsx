@@ -213,7 +213,9 @@ export function WaitingTool({
       ) : (
         <Tabs.Root
           value={tab}
-          onValueChange={(value: WaitingTab) => useWaitingToolStore.setState({ tab: value })}
+          onValueChange={(value: WaitingTab) =>
+            useWaitingToolStore.setState({ tab: value, openChoice: null })
+          }
           className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <SideToolStrip
@@ -223,7 +225,9 @@ export function WaitingTool({
                 label="Waiting tabs"
                 tabs={tabs}
                 value={tab}
-                onChange={(value) => useWaitingToolStore.setState({ tab: value as WaitingTab })}
+                onChange={(value) =>
+                  useWaitingToolStore.setState({ tab: value as WaitingTab, openChoice: null })
+                }
               />
             }
             search={null}
@@ -512,7 +516,7 @@ function WaitingRowDetail({
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
   const openChoice = useWaitingToolStore((state) =>
-    state.openChoice?.rowKey === row.key ? state.openChoice.questionId : null,
+    state.openChoice?.rowKey === row.key ? state.openChoice : null,
   );
   const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
@@ -551,12 +555,12 @@ function WaitingRowDetail({
       if (design !== undefined && design.questions.length > 0)
         return frame(
           <DesignGroupCard
-            key={JSON.stringify([row.key, openChoice])}
+            key={row.key}
             threadRef={row.thread}
             workspace={workspace}
             group={design.group}
             questions={design.questions}
-            startQuestionId={openChoice}
+            focusRequest={openChoice}
             sentNotes={sentNotes}
             elsewhereTitle={onScreen ? null : row.threadTitle}
             onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}
