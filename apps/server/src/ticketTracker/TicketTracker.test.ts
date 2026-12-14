@@ -14,8 +14,12 @@ const harness = Effect.gen(function* () {
   let reads = 0;
   let output = JSON.stringify(ticket);
   let missing = false;
-  let executable: string | null = "/opt/bitwing/bin/bitwing";
+  let invocation: { command: string; env: Record<string, string> } | null = {
+    command: "/opt/bitwing/bin/bitwing",
+    env: {},
+  };
   let spawned: string | null = null;
+  let spawnedEnv: NodeJS.ProcessEnv | undefined;
   const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
     run: (input) => {
       if (missing)
@@ -27,6 +31,7 @@ const harness = Effect.gen(function* () {
           }),
         );
       spawned = input.command;
+      spawnedEnv = input.env;
       if (input.args[0] === "ticket" && input.args[1] === "show") reads++;
       return Effect.succeed({
         stdout:
@@ -45,7 +50,7 @@ const harness = Effect.gen(function* () {
       });
     },
   });
-  const wingTools = Layer.mock(WingTools)({ bitwingExecutable: Effect.sync(() => executable) });
+  const wingTools = Layer.mock(WingTools)({ bitwingInvocation: Effect.sync(() => invocation) });
   const context = yield* Layer.build(
     TicketTracker.layer.pipe(Layer.provide(runner), Layer.provide(wingTools)),
   );
@@ -59,8 +64,12 @@ const harness = Effect.gen(function* () {
       missing = true;
     },
     spawned: () => spawned,
+    spawnedEnv: () => spawnedEnv,
+    use: (next: typeof invocation) => {
+      invocation = next;
+    },
     turn: (on: boolean) => {
-      executable = on ? "/opt/bitwing/bin/bitwing" : null;
+      invocation = on ? { command: "/opt/bitwing/bin/bitwing", env: {} } : null;
     },
   };
 });
@@ -147,4 +156,24 @@ it.effect("runs the Bitwing that Weavewing resolved and follows the switch past 
     expect((yield* h.tracker.get("BW-43"))?.key).toBe("BW-43");
     expect(h.reads()).toBe(2);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "runs Weavewing's own copy pinned to its approved ledger, and the user's copy as it is",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      yield* h.tracker.get("BW-42");
+      expect(h.spawnedEnv()).toBeUndefined();
+      h.use({
+        command: "/weave/tools/bitwing/bin/bitwing",
+        env: { BITWING_DB: "/home/a/.bitwing/bitwing.db", BITWING_REMOTE: "off" },
+      });
+      yield* h.tracker.get("BW-42", true);
+      expect(h.spawned()).toBe("/weave/tools/bitwing/bin/bitwing");
+      expect(h.spawnedEnv()).toEqual({
+        BITWING_DB: "/home/a/.bitwing/bitwing.db",
+        BITWING_REMOTE: "off",
+      });
+    }).pipe(Effect.scoped),
 );

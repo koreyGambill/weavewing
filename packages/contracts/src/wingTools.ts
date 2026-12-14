@@ -41,6 +41,10 @@ export const WingToolLifecycleReason = Schema.Literals([
   "ledger-changed",
   /** Weavewing cannot tell which ledger the copy would open, so it will not open one. */
   "ledger-unknown",
+  /** No ledger exists there, and Weavewing's copy never creates one on its own. */
+  "ledger-missing",
+  /** A person asked Weavewing's copy to create the ledger, and it could not. */
+  "ledger-create-failed",
 ]);
 export type WingToolLifecycleReason = typeof WingToolLifecycleReason.Type;
 
@@ -57,14 +61,16 @@ export const WingToolInstall = Schema.Struct({
 export type WingToolInstall = typeof WingToolInstall.Type;
 
 /**
- * Whether Weavewing's own copy may open the machine's Bitwing ledger. A new build can create or
- * upgrade a ledger an older Bitwing also uses, so the first use waits for a person to allow it.
- * `needs-approval`: not yet allowed for this ledger and build. `blocked`: the ledger cannot be
- * identified, so the copy stays unused.
+ * Whether Weavewing's own copy may open the machine's Bitwing ledger, which a new build can upgrade.
+ * Until `approved` it stays unused; `missing` means it creates one only when a person asks. Once
+ * approved it runs against exactly that local file, never a remote, with a home of its own.
  */
 export const WingToolLedger = Schema.Struct({
-  state: Schema.Literals(["needs-approval", "approved", "blocked"]),
-  /** Where the ledger is, with the home directory shown as `~`. */
+  state: Schema.Literals(["needs-approval", "approved", "blocked", "missing"]),
+  /**
+   * Where the ledger is: under the home directory as `~/…`; elsewhere only its file name, since
+   * any reader of status sees this.
+   */
   location: Schema.optional(Schema.String),
   /** Whether a ledger is already there, which the copy may upgrade, or one would be created. */
   exists: Schema.optional(Schema.Boolean),

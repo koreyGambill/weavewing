@@ -669,8 +669,15 @@ export interface BitwingRow {
   readonly recheckable: boolean;
   /** `install`: offer to build Weavewing's own copy. `remove`: offer to delete that copy. */
   readonly lifecycle: "install" | "installing" | "remove" | "removing" | null;
-  /** Asks before Weavewing's own copy first opens the ledger; `key` names what is shown. */
-  readonly approval: { readonly key: string; readonly prompt: string } | null;
+  /**
+   * Asks before Weavewing's own copy first opens the ledger, or creates one where there is none;
+   * `key` names what is shown.
+   */
+  readonly approval: {
+    readonly key: string;
+    readonly create: boolean;
+    readonly prompt: string;
+  } | null;
 }
 
 /** `project`: a project or checkout is selected, and this switch covers the whole machine. */
@@ -690,6 +697,8 @@ const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
   "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
   "ledger-unknown":
     "Weavewing cannot tell which Bitwing ledger its copy would open, so it will not open one.",
+  "ledger-missing": "No Bitwing ledger exists there, and Weavewing's copy never creates one.",
+  "ledger-create-failed": "Weavewing's Bitwing could not create the ledger, so nothing changed.",
 };
 
 /** What this connection may do to Weavewing's own copy on that machine. */
@@ -776,22 +785,27 @@ export function bitwingRow(
   const ledgerNote =
     ledger?.state === "blocked"
       ? " Weavewing cannot tell which Bitwing ledger it would open, so it stays unused."
-      : ledger?.state === "needs-approval"
-        ? ` It stays unused until you allow it to open the Bitwing ledger at ${ledger.location}.`
-        : "";
+      : ledger?.state === "missing"
+        ? ` No Bitwing ledger exists at ${ledger.location} yet. Weavewing's copy creates one only when you ask, so it stays unused until then.`
+        : ledger?.state === "needs-approval"
+          ? ` It stays unused until you allow it to open the Bitwing ledger at ${ledger.location}.`
+          : "";
+  // What a person allows: one named file, nothing else of theirs, and no remote.
+  const isolation =
+    "Weavewing runs its copy against only that file, never a remote ledger your Bitwing may be set to use, and with a home folder of its own, so your Bitwing settings and other Bitwing files are not read or changed. Any Bitwing you installed yourself is not changed.";
   const approval =
-    ledger?.state === "needs-approval" &&
+    (ledger?.state === "needs-approval" || ledger?.state === "missing") &&
     ledger.key &&
     ledger.location &&
     manage.approve &&
     machineWide
       ? {
           key: ledger.key,
-          prompt: `Weavewing's Bitwing${version ? ` ${version}` : ""} will open ${
-            ledger.exists
-              ? `the existing Bitwing ledger at ${ledger.location}. This build may upgrade that ledger to its own format, and an older Bitwing may not read it afterwards.`
-              : `a new Bitwing ledger it creates at ${ledger.location}.`
-          } It may also convert an older Bitwing configuration in ~/.bitwing. Any Bitwing you installed yourself is not changed.`,
+          create: ledger.state === "missing",
+          prompt:
+            ledger.state === "missing"
+              ? `Weavewing's Bitwing${version ? ` ${version}` : ""} will create a new, empty Bitwing ledger at ${ledger.location} and use it from then on. ${isolation}`
+              : `Weavewing's Bitwing${version ? ` ${version}` : ""} will open the existing Bitwing ledger at ${ledger.location}. This build may upgrade that ledger to its own format, and an older Bitwing may not read it afterwards. ${isolation}`,
         }
       : null;
   return {

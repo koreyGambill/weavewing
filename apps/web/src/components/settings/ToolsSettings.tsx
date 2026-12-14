@@ -1130,7 +1130,7 @@ function BitwingSettingsRow({
                 if (key) void approve({ environmentId, input: { tool: "bitwing", key } });
               }}
             >
-              Allow
+              {row.approval.create ? "Create ledger" : "Allow"}
             </Button>
           </div>
         </div>

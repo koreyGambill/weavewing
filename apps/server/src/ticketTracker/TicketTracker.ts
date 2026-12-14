@@ -62,10 +62,16 @@ const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner.ProcessRunner;
   const wingTools = yield* WingTools;
   const run = Effect.fn("TicketTracker.bitwing")(function* (args: ReadonlyArray<string>) {
-    const command = yield* wingTools.bitwingExecutable;
-    if (command === null) return null;
+    const bitwing = yield* wingTools.bitwingInvocation;
+    if (bitwing === null) return null;
     return yield* processes
-      .run({ command, args, timeout: "5 seconds", maxOutputBytes: 1024 * 1024 })
+      .run({
+        command: bitwing.command,
+        args,
+        ...(Object.keys(bitwing.env).length === 0 ? {} : { env: bitwing.env }),
+        timeout: "5 seconds",
+        maxOutputBytes: 1024 * 1024,
+      })
       .pipe(Effect.orElseSucceed(() => null));
   });
   const lookup = Effect.fn("TicketTracker.lookup")(function* (
@@ -123,7 +129,7 @@ const make = Effect.gen(function* () {
     get: Effect.fn("TicketTracker.get")(function* (key, fresh = false) {
       if (!bitwingKey.test(key)) return null;
       // Checked before the cache, so turning Bitwing off takes effect at once and caches nothing.
-      if ((yield* wingTools.bitwingExecutable) === null) return null;
+      if ((yield* wingTools.bitwingInvocation) === null) return null;
       if (fresh) yield* Cache.invalidate(cache, key);
       return yield* Cache.get(cache, key);
     }),
