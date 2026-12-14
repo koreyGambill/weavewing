@@ -687,15 +687,18 @@ const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
   "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
 };
 
-/**
- * What the Wing tools tab shows for Bitwing on one machine. `manage` means this connection may
- * install and remove Weavewing's own copy there and the server supports it.
- */
+/** What this connection may do to Weavewing's own copy on that machine. */
+export interface BitwingManage {
+  readonly install: boolean;
+  readonly remove: boolean;
+}
+
+/** What the Wing tools tab shows for Bitwing on one machine. */
 export function bitwingRow(
   view: WingToolsView,
   machine: string,
   access: BitwingAccess,
-  manage = false,
+  manage: BitwingManage = { install: false, remove: false },
 ): BitwingRow {
   const row = {
     badge: null,
@@ -722,21 +725,28 @@ export function bitwingRow(
       };
   }
   const { state, version, managed, install } = view.status.bitwing;
-  const canManage = manage && view.installs;
+  // Installing and removing change the whole machine, like the switch, so a project scope cannot.
+  const machineWide = view.installs && access !== "project";
+  const canInstall = machineWide && manage.install;
+  const canRemove = machineWide && manage.remove;
+  const scopeNote =
+    access === "project" ? ` This covers all of ${machine}; choose All projects to change it.` : "";
   const failure =
     install?.state === "failed" && install.reason ? ` ${LIFECYCLE_FAILURES[install.reason]}` : "";
   if (state === "missing") {
     const installing = install?.state === "installing";
+    // A directory Weavewing cannot prove it made blocks the install until someone clears it.
+    const blocked = install?.state === "failed" && install.reason === "not-owned";
     return {
       ...row,
       badge: "Not found",
       recheckable: !installing,
-      lifecycle: installing ? "installing" : canManage ? "install" : null,
+      lifecycle: installing ? "installing" : canInstall && !blocked ? "install" : null,
       description: installing
         ? `Weavewing is building its own copy of Bitwing on ${machine} with that machine's Go.`
-        : canManage
-          ? `Bitwing is not on ${machine}'s PATH. Weavewing can build its own copy there with that machine's Go, separate from any Bitwing you install yourself.${failure}`
-          : `Bitwing is not on ${machine}'s PATH. Install it there with Bitwing's own installer, then check again.${failure}`,
+        : canInstall && !blocked
+          ? `Bitwing is not on ${machine}'s PATH. Weavewing can build its own copy there with that machine's Go, separate from any Bitwing you install yourself. That copy uses the same Bitwing ledger as any other Bitwing there.${failure}`
+          : `Bitwing is not on ${machine}'s PATH. Install it there with Bitwing's own installer, then check again.${scopeNote}${failure}`,
     };
   }
   const readOnly =
@@ -746,15 +756,19 @@ export function bitwingRow(
         ? ` This switch covers all of ${machine}; choose All projects to change it.`
         : ` This connection lacks permission to change it.`;
   const removing = install?.state === "removing";
-  const origin = managed
-    ? "Weavewing installed this copy and can remove it while Bitwing is off."
-    : "It was installed outside Weavewing, so Weavewing never updates or removes it.";
+  const origin =
+    managed === "in-use"
+      ? "Weavewing installed this copy and can remove it while Bitwing is off."
+      : managed === "unused"
+        ? "It was installed outside Weavewing. Weavewing's own copy is also there but unused, and can be removed."
+        : "It was installed outside Weavewing, so Weavewing never updates or removes it.";
+  const removable = managed === "unused" || (managed === "in-use" && state === "off");
   return {
     badge: version ?? null,
     checked: state === "on",
     switchable: access === "write" && !removing,
     recheckable: !removing,
-    lifecycle: removing ? "removing" : managed && canManage && state === "off" ? "remove" : null,
+    lifecycle: removing ? "removing" : removable && canRemove ? "remove" : null,
     description:
       state === "on"
         ? `Weavewing asks the Bitwing CLI on ${machine} for the status of tickets linked to threads and groups. ${origin}${readOnly}${failure}`

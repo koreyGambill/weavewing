@@ -11,6 +11,7 @@ import "~/index.css";
 const state = vi.hoisted(() => ({
   recheck: vi.fn(),
   writers: new Set(["env-a"]),
+  scope: "all" as "all" | "project",
   views: {} as Record<string, Atom.Writable<WingToolsView>>,
   allowed: null as unknown as Atom.Atom<boolean>,
   denied: null as unknown as Atom.Atom<boolean>,
@@ -86,18 +87,26 @@ vi.mock(import("./SettingsScopeContext"), async (original) => {
     ...environment,
     serverConfig: { environment: { capabilities: { agentTools: true, wingTools: true } } },
   }));
-  const scope = {
-    scope: { kind: "all", environmentIds: ["env-a", "env-b"] },
+  const scope = () => ({
+    scope: {
+      kind: state.scope,
+      environmentIds: ["env-a", "env-b"],
+      members: environments.map(({ environmentId }) => ({
+        environmentId,
+        id: "project",
+        workspaceRoot: "/work/project",
+      })),
+    },
     search: {},
     environments,
     connectedEnvironments: environments,
     targets: [],
     target: null,
-  };
+  });
   return {
     ...(await original()),
-    useSettingsScope: (() => scope) as never,
-    useOptionalSettingsScope: (() => scope) as never,
+    useSettingsScope: scope as never,
+    useOptionalSettingsScope: scope as never,
   };
 });
 
@@ -200,7 +209,7 @@ it("offers to install Bitwing only where the connection may manage providers", a
 it("asks before removing Weavewing's copy, and Escape keeps it", async () => {
   const registry = AtomRegistry.make();
   await using screen = await render(tools(registry));
-  await show(registry, { state: "off", version: "v0.0.0", managed: true });
+  await show(registry, { state: "off", version: "v0.0.0", managed: "in-use" });
   const removeButton = screen.getByRole("button", { name: "Remove Weavewing's Bitwing on laptop" });
   const confirm = screen.getByRole("group", { name: "Remove Weavewing's Bitwing on laptop" });
   state.recheck.mockClear();
@@ -219,4 +228,24 @@ it("asks before removing Weavewing's copy, and Escape keeps it", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Remove Weavewing's Bitwing on desk" }))
     .not.toBeInTheDocument();
+});
+
+it("closes an open removal confirmation when a project is selected", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, { state: "off", version: "v0.0.0", managed: "in-use" });
+  const removeButton = screen.getByRole("button", { name: "Remove Weavewing's Bitwing on laptop" });
+  const confirm = screen.getByRole("group", { name: "Remove Weavewing's Bitwing on laptop" });
+  await userEvent.click(removeButton);
+  await expect.element(confirm).toBeVisible();
+  state.scope = "project";
+  try {
+    await screen.rerender(tools(registry));
+    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(removeButton).not.toBeInTheDocument();
+  } finally {
+    state.scope = "all";
+  }
+  await screen.rerender(tools(registry));
+  await expect.element(confirm).not.toBeInTheDocument();
 });

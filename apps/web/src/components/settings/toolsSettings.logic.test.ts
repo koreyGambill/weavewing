@@ -526,48 +526,68 @@ describe("Wing tools", () => {
     expect(project.description).toContain("choose All projects");
   });
 
-  it("offers Weavewing's own install only to a connection that may manage it", () => {
+  const both = { install: true, remove: true };
+  const neither = { install: false, remove: false };
+
+  it("offers Weavewing's own install only to a connection that may manage the whole machine", () => {
     const missing = {
       kind: "ready",
       installs: true,
       status: { bitwing: { state: "missing", install: { state: "available" } } },
     } as const;
-    expect(bitwingRow(missing, "laptop", "write", true).lifecycle).toBe("install");
-    expect(bitwingRow(missing, "laptop", "write", false).lifecycle).toBeNull();
+    expect(bitwingRow(missing, "laptop", "write", both).lifecycle).toBe("install");
+    expect(bitwingRow(missing, "laptop", "write", neither).lifecycle).toBeNull();
     expect(
-      bitwingRow({ ...missing, installs: false }, "laptop", "write", true).lifecycle,
+      bitwingRow({ ...missing, installs: false }, "laptop", "write", both).lifecycle,
     ).toBeNull();
-    const failed = bitwingRow(
-      {
-        ...missing,
-        status: {
-          bitwing: { state: "missing", install: { state: "failed", reason: "go-missing" } },
+    const project = bitwingRow(missing, "laptop", "project", both);
+    expect(project.lifecycle).toBeNull();
+    expect(project.description).toContain("choose All projects");
+    const failed = (reason: "go-missing" | "not-owned") =>
+      bitwingRow(
+        {
+          ...missing,
+          status: { bitwing: { state: "missing", install: { state: "failed", reason } } },
         },
-      },
-      "laptop",
-      "write",
-      true,
+        "laptop",
+        "write",
+        both,
+      );
+    expect(failed("go-missing")).toMatchObject({ lifecycle: "install" });
+    expect(failed("go-missing").description).toContain("Go is not installed");
+    // A directory Weavewing cannot prove it made blocks the install rather than inviting a retry.
+    expect(failed("not-owned")).toMatchObject({ lifecycle: null });
+    expect(failed("not-owned").description).toContain("cannot prove it installed");
+    expect(bitwingRow(missing, "laptop", "write", both).description).toContain(
+      "same Bitwing ledger",
     );
-    expect(failed).toMatchObject({ lifecycle: "install" });
-    expect(failed.description).toContain("Go is not installed");
     expect(
       bitwingRow(
         { ...missing, status: { bitwing: { state: "missing", install: { state: "installing" } } } },
         "laptop",
         "write",
-        true,
+        both,
       ),
     ).toMatchObject({ lifecycle: "installing", recheckable: false });
   });
 
-  it("offers removal only for Weavewing's own copy, only while it is off", () => {
-    const view = (state: "on" | "off", managed: boolean) =>
-      ({ kind: "ready", installs: true, status: { bitwing: { state, managed } } }) as const;
-    expect(bitwingRow(view("off", true), "laptop", "write", true).lifecycle).toBe("remove");
-    expect(bitwingRow(view("on", true), "laptop", "write", true).lifecycle).toBeNull();
-    expect(bitwingRow(view("off", false), "laptop", "write", true).lifecycle).toBeNull();
-    expect(bitwingRow(view("off", true), "laptop", "write", false).lifecycle).toBeNull();
-    expect(bitwingRow(view("on", false), "laptop", "write", true).description).toContain(
+  it("offers removal of Weavewing's copy while unused, or in use and off", () => {
+    const view = (state: "on" | "off", managed?: "in-use" | "unused") =>
+      ({
+        kind: "ready",
+        installs: true,
+        status: { bitwing: { state, ...(managed ? { managed } : {}) } },
+      }) as const;
+    expect(bitwingRow(view("off", "in-use"), "laptop", "write", both).lifecycle).toBe("remove");
+    expect(bitwingRow(view("on", "in-use"), "laptop", "write", both).lifecycle).toBeNull();
+    expect(bitwingRow(view("on", "unused"), "laptop", "write", both).lifecycle).toBe("remove");
+    expect(bitwingRow(view("off"), "laptop", "write", both).lifecycle).toBeNull();
+    expect(
+      bitwingRow(view("off", "in-use"), "laptop", "write", { install: true, remove: false })
+        .lifecycle,
+    ).toBeNull();
+    expect(bitwingRow(view("off", "in-use"), "laptop", "project", both).lifecycle).toBeNull();
+    expect(bitwingRow(view("on"), "laptop", "write", both).description).toContain(
       "never updates or removes it",
     );
   });

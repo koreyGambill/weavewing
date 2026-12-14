@@ -939,18 +939,23 @@ function BitwingSettingsRow({
   readonly showMachine: boolean;
   readonly onEnabledChange: (enabled: boolean) => Promise<boolean>;
 }) {
-  const canManage = useAtomValue(serverEnvironment.installWingTool.permissionAtom(environmentId));
+  const manage = {
+    install: useAtomValue(serverEnvironment.installWingTool.permissionAtom(environmentId)),
+    remove: useAtomValue(serverEnvironment.removeWingTool.permissionAtom(environmentId)),
+  };
   const row = bitwingRow(
     useAtomValue(serverEnvironment.wingTools(environmentId)),
     machine,
     access,
-    canManage,
+    manage,
   );
   const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
   const install = useAtomCommand(serverEnvironment.installWingTool, { label: "install Bitwing" });
   const remove = useAtomCommand(serverEnvironment.removeWingTool, { label: "remove Bitwing" });
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  // Losing the right to remove, or a change of scope, closes an open removal confirmation.
   if (confirmingRemove && row.lifecycle !== "remove") setConfirmingRemove(false);
+  const confirmingRemoveOpen = confirmingRemove && row.lifecycle === "remove";
   const removeButtonRef = useRef<HTMLButtonElement>(null);
   const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
     label: "check for wing tools",
@@ -983,7 +988,7 @@ function BitwingSettingsRow({
       description={row.description}
       className={row.checked ? undefined : "[&_h3]:text-muted-foreground"}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !(confirming || confirmingRemove)) return;
+        if (event.key !== "Escape" || !(confirming || confirmingRemoveOpen)) return;
         event.preventDefault();
         event.stopPropagation();
         if (confirming) cancel();
@@ -1076,7 +1081,7 @@ function BitwingSettingsRow({
           </div>
         </div>
       ) : null}
-      {confirmingRemove ? (
+      {confirmingRemoveOpen ? (
         <div
           role="group"
           aria-label={`Remove Weavewing's Bitwing on ${machine}`}
