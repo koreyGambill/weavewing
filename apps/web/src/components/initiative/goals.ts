@@ -119,12 +119,112 @@ export function goalStale(
   return now - checked > GOAL_CONFIRMATION_LIMIT_MS && Date.parse(activityAt) > checked;
 }
 
+/** A group's parents, nearest first. Stops at a repeated id, so malformed data cannot loop. */
+function groupAncestors(groups: readonly Group[], group: Pick<Group, "parentId">) {
+  const ancestors: Group[] = [];
+  const seen = new Set<string>();
+  for (
+    let parent = groups.find((candidate) => candidate.id === group.parentId);
+    parent && !seen.has(parent.id);
+    parent = groups.find((candidate) => candidate.id === parent!.parentId)
+  ) {
+    seen.add(parent.id);
+    ancestors.push(parent);
+  }
+  return ancestors;
+}
+
+/** The initiative a goal belongs to, through any parent goals. */
+export function goalInitiative(groups: readonly Group[], goal: Group) {
+  const parent = groupAncestors(groups, goal).find((group) => group.kind !== "goal");
+  return parent?.kind === "initiative" ? parent : undefined;
+}
+
+/** An initiative's goals, each followed by its subgoals, with their nesting depth. */
+export function initiativeGoalTree(groups: readonly Group[], initiative: Group) {
+  const children = (parentId: Group["id"], depth: number): { goal: Group; depth: number }[] =>
+    groups
+      .filter((goal) => goal.kind === "goal" && goal.parentId === parentId)
+      .toSorted((a, b) => a.order - b.order)
+      .flatMap((goal) => [{ goal, depth }, ...children(goal.id, depth + 1)]);
+  return children(initiative.id, 0);
+}
+
+/** How a goal's subgoals at every depth stand. Dropped ones are counted apart, never as done. */
+export function subgoalProgress(subgoals: readonly Pick<Group, "status">[]) {
+  const done = subgoals.filter((goal) => goal.status === "done").length;
+  const dropped = subgoals.filter((goal) => goal.status === "dropped").length;
+  const total = subgoals.length;
+  const open = total - done - dropped;
+  return {
+    done,
+    dropped,
+    total,
+    label: `${done}/${total} done${dropped ? ` · ${dropped} dropped` : ""}`,
+    detail: `${done} of ${total} subgoals done${dropped ? `, ${dropped} dropped` : ""}${open ? `, ${open} open` : ""}`,
+  };
+}
+
+/** The finish offer's first sentence, naming dropped subgoals so none reads as a success. */
+export function subgoalSummary({ done, dropped }: { done: number; dropped: number }) {
+  if (dropped > 0) return `Its subgoals are settled: ${done || "none"} done, ${dropped} dropped.`;
+  if (done === 1) return "Its subgoal is done.";
+  return done === 2 ? "Both subgoals are done." : `All ${done} subgoals are done.`;
+}
+
+/**
+ * Whether to offer finishing an open goal whose subgoals, at every depth, are all done or dropped.
+ * A dismissal holds only for the subgoals and settlements it was made against, so reopening one and
+ * settling it again asks again.
+ */
+export function subgoalFinishOffer(
+  row: Pick<InitiativeGoalRow, "goal" | "subgoals">,
+  dismissed: string | null,
+) {
+  if (goalFinished(row.goal.status) || row.subgoals.length === 0) return null;
+  if (!row.subgoals.every((goal) => goalFinished(goal.status))) return null;
+  const signature = row.subgoals
+    .map((goal) => `${goal.id}:${goal.status}:${goal.statusChangedAt}`)
+    .toSorted()
+    .join(",");
+  if (signature === dismissed) return null;
+  const { done, dropped } = subgoalProgress(row.subgoals);
+  return { count: row.subgoals.length, done, dropped, signature };
+}
+
+/**
+ * The rows to show. With finished goals hidden, a finished goal still shows as context, dimmed and
+ * outside the counts, when an open goal sits somewhere beneath it.
+ */
+export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
+  rows: readonly R[],
+  showFinished: boolean,
+) {
+  if (showFinished) return rows.map((row) => ({ row, context: false }));
+  const byId = new Map(rows.map((row) => [row.goal.id, row]));
+  const ancestors = new Set<string>();
+  for (const row of rows) {
+    if (goalFinished(row.goal.status)) continue;
+    for (
+      let parent = byId.get(row.goal.parentId!);
+      parent;
+      parent = byId.get(parent.goal.parentId!)
+    )
+      ancestors.add(parent.goal.id);
+  }
+  return rows.flatMap((row) =>
+    !goalFinished(row.goal.status)
+      ? [{ row, context: false }]
+      : ancestors.has(row.goal.id)
+        ? [{ row, context: true }]
+        : [],
+  );
+}
+
 /** Every thread linked to one of the initiative's goals, for loading their data. */
 export function goalLinkedThreads(projection: GroupProjection, initiative: Group) {
   const goals = new Set(
-    projection.groups
-      .filter((goal) => goal.kind === "goal" && goal.parentId === initiative.id)
-      .map((goal) => goal.id),
+    initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal.id),
   );
   return projection.memberships
     .filter((link) => goals.has(link.groupId))
@@ -149,30 +249,44 @@ export function initiativeGoals<
   const current = (ref: ScopedThreadRef | null) =>
     ref && liveEnvironments.has(ref.environmentId) ? lookup(ref) : undefined;
   const lead = current(initiative.leadThread);
-  const goals = projection.groups.filter(
-    (goal) => goal.kind === "goal" && goal.parentId === initiative.id,
-  );
-  const scope = new Set([initiative.id, ...goals.map((goal) => goal.id)]);
+  const tree = initiativeGoalTree(projection.groups, initiative);
+  const scope = new Set([initiative.id, ...tree.map(({ goal }) => goal.id)]);
   const activityAt =
     projection.memberships
       .filter((link) => scope.has(link.groupId))
       .map((link) => lookup(link.thread)?.updatedAt)
       .filter((time) => time !== undefined)
       .toSorted((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  return goals
-    .toSorted((a, b) => a.order - b.order)
-    .map((goal) => {
-      const links = projection.memberships
-        .filter((link) => link.groupId === goal.id)
-        .toSorted((a, b) => a.order - b.order)
-        .map((link) => ({ link, relation: link.relation, shell: lookup(link.thread) }));
-      const status = goalStatus(
-        goal,
-        lead,
-        links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
-      );
-      return { goal, links, activityAt, status };
-    });
+  return tree.map(({ goal, depth }) => {
+    const links = projection.memberships
+      .filter((link) => link.groupId === goal.id)
+      .toSorted((a, b) => a.order - b.order)
+      .map((link) => ({ link, relation: link.relation, shell: lookup(link.thread) }));
+    const status = goalStatus(
+      goal,
+      lead,
+      links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
+    );
+    const subgoals = tree
+      .filter((entry) =>
+        groupAncestors(projection.groups, entry.goal).some((parent) => parent.id === goal.id),
+      )
+      .map((entry) => entry.goal);
+    return { goal, depth, subgoals, links, activityAt, status };
+  });
+}
+
+/** Orders of the shown goals beside this one under the same parent, for moving it up or down. */
+export function siblingOrders(
+  rows: readonly Pick<InitiativeGoalRow, "goal">[],
+  row: Pick<InitiativeGoalRow, "goal">,
+) {
+  const siblings = rows.filter((other) => other.goal.parentId === row.goal.parentId);
+  const index = siblings.findIndex((other) => other.goal.id === row.goal.id);
+  return {
+    previousOrder: siblings[index - 1]?.goal.order,
+    nextOrder: siblings[index + 1]?.goal.order,
+  };
 }
 
 export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];

@@ -6,6 +6,7 @@ export type ThreadActionMenuId =
   | "changes"
   | "todos"
   | "automations"
+  | "open-in-workmap"
   | "side-chat"
   | "new-thread-on-branch"
   | "filter-by-project"
@@ -88,6 +89,8 @@ export interface ThreadActionMenuState {
   readonly canFind?: boolean;
   readonly canOpenChanges?: boolean;
   readonly showThreadTools?: boolean;
+  /** Set when the thread can appear on the Workmap: not archived and not a side chat. */
+  readonly canOpenInWorkmap?: boolean;
   readonly canOpenSideChat?: boolean;
   readonly branch: string | null;
   readonly projectFilter: {
@@ -137,6 +140,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "changes",
     "todos",
     "automations",
+    "open-in-workmap",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -161,6 +165,9 @@ export function buildThreadActionMenuItems(
           { id: "todos" as const, label: "Checklist" },
           { id: "automations" as const, label: "Automations" },
         ]
+      : []),
+    ...(state.canOpenInWorkmap
+      ? [{ id: "open-in-workmap" as const, label: "Open in Workmap" }]
       : []),
     ...(state.canOperate && state.canOpenSideChat
       ? [{ id: "side-chat" as const, label: "New side chat" }]

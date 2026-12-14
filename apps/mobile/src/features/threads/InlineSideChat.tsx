@@ -39,6 +39,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ThreadHistoryStatusRow } from "./ThreadHistoryStatusRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
@@ -326,6 +327,16 @@ function InlineSideChatConversation(props: {
   });
 
   const [sending, setSending] = useState(false);
+  // A command failure can leave no error in history state; keyed so it never follows another chat.
+  const [historyLoadFailedFor, setHistoryLoadFailedFor] = useState<ThreadId | null>(null);
+  const historyFailed = threadState.history.error !== null || historyLoadFailedFor === child.id;
+  const loadEarlierSideChatHistory = async () => {
+    setHistoryLoadFailedFor(null);
+    const result = await loadEarlierHistory({ environmentId, input: { threadId: child.id } });
+    if (result._tag === "Failure" || result.value._tag === "error") {
+      setHistoryLoadFailedFor(child.id);
+    }
+  };
   const composerErrorEntry = useAtomValue(threadComposerErrorsAtom)[childThreadKey] ?? null;
   const composerError = composerErrorEntry?.message ?? null;
 
@@ -626,23 +637,13 @@ function InlineSideChatConversation(props: {
         )
       ) : (
         <View className="gap-2">
-          {threadState.history.hasMoreHistory ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Load earlier messages in ${child.title}`}
-              disabled={threadState.history.loading}
-              onPress={() =>
-                void loadEarlierHistory({
-                  environmentId,
-                  input: { threadId: child.id },
-                })
-              }
-              className="min-h-9 self-start rounded-full bg-subtle px-3 py-1.5 active:opacity-70 disabled:opacity-50"
-            >
-              <Text className="font-weave-medium text-xs text-foreground-secondary">
-                {threadState.history.loading ? "Loading earlier…" : "Load earlier"}
-              </Text>
-            </Pressable>
+          {threadState.history.hasMoreHistory || historyFailed ? (
+            <ThreadHistoryStatusRow
+              align="start"
+              subject={child.title}
+              status={threadState.history.loading ? "loading" : historyFailed ? "failed" : "paused"}
+              onLoad={() => void loadEarlierSideChatHistory()}
+            />
           ) : null}
 
           {feedEntries.length === 0 &&
