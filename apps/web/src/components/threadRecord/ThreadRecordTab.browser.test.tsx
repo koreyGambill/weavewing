@@ -188,12 +188,14 @@ it("counts the record's rows, including drafts, and updates the count when filte
     .toBeVisible();
 });
 
-it("edits an entry's UTC expiration and clears it, keeping its kind and source", async () => {
+it("keeps an entry's exact end date unless changed, sets one through a day, and clears it", async () => {
   const { thread, draft } = recordThread("record-editor");
+  const exact = "2030-06-13T15:09:00.000Z";
   let entry: ThreadRecordEntry = {
     ...draft,
     author: "user",
     state: "active",
+    until: exact,
     source: { kind: "question", questionId: "Q-3" },
   };
   const writes: ThreadRecordReviseInput[] = [];
@@ -205,23 +207,21 @@ it("edits an entry's UTC expiration and clears it, keeping its kind and source",
   using _revise = answerRpc(WS_METHODS.threadRecordRevise, (input: ThreadRecordReviseInput) =>
     Effect.sync(() => {
       writes.push(input);
-      entry = { ...entry, ...input.entry, revision: input.expectedRevision + 1 };
-      if (input.entry.until === undefined) delete (entry as { until?: string }).until;
+      const { until: _until, ...rest } = entry;
+      entry = { ...rest, ...input.entry, revision: input.expectedRevision + 1 };
       return entry;
     }),
   );
 
   const { stack, rail, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  const preferences = useSideToolPreferences.getState();
-  stack.defer(() => preferences.setUtc(preferences.utc));
-  await act(() => preferences.setUtc(true));
   await openRecordTab(rail, panel);
   const row = panel.getByRole("row", { name: /Release reports/ });
   const save = panel.getByRole("button", { name: "Save", exact: true });
+  const until = panel.getByRole("combobox", { name: "Until" });
+
   await row.getByRole("button", { name: "Edit", exact: true }).click();
-  const until = panel.getByLabelText("Until (UTC)", { exact: true });
-  await until.fill("2030-06-13T15:09");
+  await expect.element(until).toHaveTextContent("Keep its end date");
   await save.click();
   await expect.element(save).not.toBeInTheDocument();
   expect(writes[0]).toMatchObject({
@@ -230,16 +230,25 @@ it("edits an entry's UTC expiration and clears it, keeping its kind and source",
     entry: {
       kind: "instruction",
       text: draft.text,
-      until: "2030-06-13T15:09:00.000Z",
+      until: exact,
       source: { kind: "question", questionId: "Q-3" },
     },
   });
 
   await row.getByRole("button", { name: "Edit", exact: true }).click();
-  await until.fill("");
+  await until.click();
+  await page.getByRole("option", { name: "Through a date…" }).click();
+  await panel.getByLabelText("Last day").fill("2030-07-04");
+  await save.click();
+  await expect.element(save).not.toBeInTheDocument();
+  expect(writes[1]?.entry.until).toBe(new Date(2030, 6, 5).toISOString());
+
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  await until.click();
+  await page.getByRole("option", { name: "No end date" }).click();
   await save.click();
   await expect.element(row.getByRole("definition").filter({ hasText: /^Standing$/ })).toBeVisible();
-  expect(writes[1]?.entry).not.toHaveProperty("until");
+  expect(writes[2]?.entry).not.toHaveProperty("until");
 });
 
 it("leaves a proposed entry awaiting until the user confirms it, then sends its exact wording", async () => {
@@ -382,7 +391,7 @@ it("keeps the copy action at the right edge of a wide record strip", async () =>
   });
 });
 
-it("fits the record controls, confirmed token meter, and table in a 300 px panel", async () => {
+it("fits the record controls, token estimate, and table in a 300 px panel", async () => {
   const { thread, draft } = recordThread("record-compact");
   const entry = {
     ...draft,
@@ -410,21 +419,20 @@ it("fits the record controls, confirmed token meter, and table in a 300 px panel
     strip.getByRole("button", { name: "Filter record entries" }),
     strip.getByRole("button", { name: "Decisions actions" }),
   ];
-  const meter = panel.getByRole("meter", {
-    name: "Thread record token budget for confirmed entries",
-  });
+  const meter = panel.getByText("About 354 tokens", { exact: true });
   const table = panel.getByRole("table", { name: "Record entries" });
   await expect.element(meter).toBeVisible();
-  const budget = meter.element().parentElement!;
+  const budget = meter.element() as HTMLElement;
   await userEvent.keyboard("{Shift}");
   await act(() => budget.focus());
   expect(document.activeElement).toBe(budget);
   await vi.waitFor(() =>
     expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(
-      "Estimated tokens for confirmed entries",
+      "Estimated tokens the agent receives for confirmed entries",
     ),
   );
-  expect(budget.textContent).toContain("354 / 2,000 tokens");
+  // Confirmed entries reach the agent whole, so the estimate names no cap.
+  expect(budget.textContent).not.toContain("2,000");
   await expect.element(table).toBeVisible();
   await vi.waitFor(() => {
     const panelBounds = panel.element().getBoundingClientRect();

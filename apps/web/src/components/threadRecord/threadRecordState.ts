@@ -47,3 +47,21 @@ export const threadRecordRetire = createEnvironmentRpcCommand(connectionAtomRunt
   tag: WS_METHODS.threadRecordRetire,
   onSuccess: refreshRecord,
 });
+
+export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Add record entry",
+  tag: WS_METHODS.threadRecordAdd,
+  onSuccess: refreshRecord,
+});
+
+export const threadRecordRescope = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Change record entry scope",
+  tag: WS_METHODS.threadRecordRescope,
+  onSuccess: refreshRecord,
+});
+
+export const threadRecordRestore = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Restore record entry",
+  tag: WS_METHODS.threadRecordRestore,
+  onSuccess: refreshRecord,
+});

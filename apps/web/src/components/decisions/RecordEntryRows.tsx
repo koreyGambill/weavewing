@@ -11,10 +11,12 @@ import {
   withoutInvisibleCharacters,
 } from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
-import { NotebookPenIcon } from "lucide-react";
+import { NotebookPenIcon, Undo2Icon } from "lucide-react";
 import { useState } from "react";
 
-import { formatEnvironmentQueryError } from "../../state/query";
+import { cn } from "~/lib/utils";
+
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { HelpButton } from "../questions/ThreadCardShell";
@@ -24,17 +26,25 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { entryDraft, ThreadRecordEditor } from "../threadRecord/ThreadRecordEditor";
 import {
+  threadRecordAdd,
+  threadRecordRead,
   threadRecordRescope,
+  threadRecordRestore,
   threadRecordRetire,
   threadRecordRevise,
 } from "../threadRecord/threadRecordState";
 import { ScopeChangeForm } from "./DecisionEditors";
+import {
+  DecisionScopeSelect,
+  DecisionWidenPrompt,
+  useDecisionScopeChoice,
+} from "./DecisionScopeChoice";
 import { recordEntryScope, recordKindLabel } from "./decisionsView.logic";
 
 const READ_ONLY_HELP = "This connection can’t change the thread record.";
 
 /** The element id of a record entry in the Decisions panel, for links that open it. */
-export const recordEntryElementId = (id: string) => `decisions-record-${id}`;
+const recordEntryElementId = (id: string) => `decisions-record-${id}`;
 
 function toastResult(result: AtomCommandResult<unknown, unknown>, success: string) {
   toastManager.add(
@@ -127,10 +137,13 @@ function RecordEntryMeta({
   entry,
   threadRef,
   sources,
+  inset = true,
 }: {
   readonly entry: ThreadRecordEntry;
   readonly threadRef: ScopedThreadRef;
   readonly sources: ReadonlyArray<DecisionSourceThread>;
+  /** Indents it under the entry's icon; off where its row already does. */
+  readonly inset?: boolean;
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
   const source =
@@ -139,9 +152,14 @@ function RecordEntryMeta({
       : sources.find(({ threadId }) => threadId === entry.threadId);
   const sourceTitle = source ? withoutInvisibleCharacters(source.title) : "";
   return (
-    <p className="ml-5.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
+    <p
+      className={cn(
+        "flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground",
+        inset && "ml-5.5",
+      )}
+    >
       <span className="min-w-0 wrap-anywhere">
-        For {withoutInvisibleCharacters(entry.appliesTo)}
+        Covers {withoutInvisibleCharacters(entry.appliesTo)}
       </span>
       <span aria-hidden>·</span>
       {entry.until === undefined ? (
@@ -209,7 +227,6 @@ export function RecordInForceRow({
   const writes = useRecordWrites(threadRef, onChanged);
   const canRescope = useAtomValue(threadRecordRescope.permissionAtom(threadRef.environmentId));
   const rescope = useAtomCommand(threadRecordRescope);
-  const utc = useSideToolPreferences((state) => state.utc);
   const [mode, setMode] = useState<"edit" | "scope" | null>(null);
   const own = entry.threadId === threadRef.threadId;
   const scope = recordEntryScope(entry);
@@ -232,9 +249,9 @@ export function RecordInForceRow({
       }
     >
       <RecordEntryText entry={entry} />
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="ml-5.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <div className="min-w-0 flex-1 basis-48">
-          <RecordEntryMeta entry={entry} threadRef={threadRef} sources={sources} />
+          <RecordEntryMeta entry={entry} threadRef={threadRef} sources={sources} inset={false} />
         </div>
         <span className="flex shrink-0 items-center gap-1">
           {own ? (
@@ -280,7 +297,6 @@ export function RecordInForceRow({
       {mode === "edit" ? (
         <ThreadRecordEditor
           entry={entry}
-          utc={utc}
           busy={writes.busy}
           canSave={writes.canRevise}
           onSave={(draft) =>
@@ -312,9 +328,11 @@ export function RecordInForceRow({
           }
           onChanged={(changed) => {
             setMode(null);
-            toastResult(
-              { _tag: "Success", value: changed },
-              `${name} now applies to ${decisionScopeLabel(recordEntryScope(changed))}`,
+            toastManager.add(
+              stackedThreadToast({
+                type: "success",
+                title: `${name} now applies to ${decisionScopeLabel(recordEntryScope(changed))}`,
+              }),
             );
             onChanged();
           }}
@@ -344,7 +362,6 @@ export function RecordProposalCard({
   readonly onChanged: () => void;
 }) {
   const writes = useRecordWrites(threadRef, onChanged);
-  const utc = useSideToolPreferences((state) => state.utc);
   const [editing, setEditing] = useState(false);
   const name = withoutInvisibleCharacters(entry.label);
   return (
@@ -370,7 +387,6 @@ export function RecordProposalCard({
       {editing ? (
         <ThreadRecordEditor
           entry={entry}
-          utc={utc}
           busy={writes.busy}
           canSave={writes.canRevise}
           onSave={(draft) =>
@@ -409,5 +425,234 @@ export function RecordProposalCard({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A standing instruction the user writes, in force once added. The record adds it for this
+ * thread, then moves it to a wider scope the user chose and accepted the reach of.
+ */
+export function AddInstructionForm({
+  threadRef,
+  scopes,
+  onAdded,
+  onReachChanged,
+  onCancel,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly scopes: ReadonlyArray<DecisionScopeOption>;
+  readonly onAdded: (entry: ThreadRecordEntry) => void;
+  readonly onReachChanged: () => void;
+  readonly onCancel: () => void;
+}) {
+  const { environmentId, threadId } = threadRef;
+  const canAdd = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
+  const canRescope = useAtomValue(threadRecordRescope.permissionAtom(environmentId));
+  const add = useAtomCommand(threadRecordAdd);
+  const rescope = useAtomCommand(threadRecordRescope);
+  const scopeChoice = useDecisionScopeChoice(scopes, { kind: "thread" });
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const wider = scopeChoice.chosen.scope.kind !== "thread";
+
+  async function save(draft: ThreadRecordDraft) {
+    if (busy || !canAdd || scopeChoice.pending !== undefined) return;
+    setBusy(true);
+    const added = await add({ environmentId, input: { threadId, entry: draft } });
+    if (added._tag !== "Success") {
+      setBusy(false);
+      setRefusal(formatEnvironmentQueryError(added.cause));
+      return;
+    }
+    if (!wider) {
+      setBusy(false);
+      return onAdded(added.value);
+    }
+    const moved = await rescope({
+      environmentId,
+      input: {
+        threadId,
+        id: added.value.id,
+        expectedRevision: added.value.revision,
+        scope: scopeChoice.chosen.scope,
+        ...(scopeChoice.wideningCount === undefined
+          ? {}
+          : { widening: { threadCount: scopeChoice.wideningCount } }),
+      },
+    });
+    setBusy(false);
+    if (moved._tag === "Success") return onAdded(moved.value);
+    // The entry exists for this thread; say so, so the user can change its scope from In force.
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: `${withoutInvisibleCharacters(added.value.label)} added for this thread only`,
+        description: formatEnvironmentQueryError(moved.cause),
+      }),
+    );
+    onReachChanged();
+    onAdded(added.value);
+  }
+
+  return (
+    <section aria-label="Add standing instruction" className="border-b">
+      <ThreadRecordEditor
+        entry={null}
+        busy={busy}
+        canSave={canAdd && (!wider || canRescope) && scopeChoice.pending === undefined}
+        onSave={(draft) => void save(draft)}
+        onCancel={onCancel}
+      >
+        <div className="grid gap-1">
+          <span>Scope</span>
+          <DecisionScopeSelect choice={scopeChoice} disabled={busy || !canRescope} />
+          <DecisionWidenPrompt choice={scopeChoice} />
+        </div>
+        {refusal === null ? null : (
+          <p role="alert" className="text-destructive-foreground wrap-anywhere">
+            {refusal}
+          </p>
+        )}
+      </ThreadRecordEditor>
+    </section>
+  );
+}
+
+/** How a record entry left force, as History names it. */
+function recordHistoryState(entry: Pick<ThreadRecordEntry, "state" | "retiredAs">) {
+  if (entry.state === "expired") return "Expired";
+  if (entry.retiredAs === "withdrawn") return "Withdrawn";
+  if (entry.retiredAs === "discarded") return "Discarded";
+  return "Retired";
+}
+
+/**
+ * The thread record entries that left force, newest first: withdrawn ones offer Restore until
+ * their end date, and the server refuses any it cannot put back.
+ */
+export function RecordHistory({
+  threadRef,
+  onRestored,
+  onShowAll,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onRestored: () => void;
+  readonly onShowAll: () => void;
+}) {
+  const { environmentId, threadId } = threadRef;
+  const retired = useEnvironmentQuery(
+    threadRecordRead({ environmentId, input: { threadId, view: "retired" } }),
+  );
+  const expired = useEnvironmentQuery(
+    threadRecordRead({ environmentId, input: { threadId, view: "expired" } }),
+  );
+  const canRestore = useAtomValue(threadRecordRestore.permissionAtom(environmentId));
+  const restore = useAtomCommand(threadRecordRestore);
+  const [busy, setBusy] = useState(false);
+  const [refusals, setRefusals] = useState<Readonly<Record<string, string>>>({});
+  const [openedAt] = useState(() => Date.now());
+  const entries = [...(retired.data?.entries ?? []), ...(expired.data?.entries ?? [])].toSorted(
+    (a, b) => Date.parse(b.writtenAt) - Date.parse(a.writtenAt),
+  );
+  const more = retired.data?.next != null || expired.data?.next != null;
+  const error = retired.error ?? expired.error;
+
+  async function restoreEntry(entry: ThreadRecordEntry) {
+    if (busy || !canRestore) return;
+    setBusy(true);
+    const result = await restore({
+      environmentId,
+      input: { threadId: entry.threadId, id: entry.id, expectedRevision: entry.revision },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      toastResult(result, `${withoutInvisibleCharacters(entry.label)} back in force`);
+      retired.refresh();
+      onRestored();
+    } else {
+      setRefusals((current) => ({
+        ...current,
+        [entry.id]: formatEnvironmentQueryError(result.cause),
+      }));
+    }
+  }
+
+  if (error !== null && entries.length === 0)
+    return (
+      <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
+        <span className="min-w-0 flex-1">Couldn’t read the thread record: {error}</span>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            retired.refresh();
+            expired.refresh();
+          }}
+        >
+          Retry
+        </Button>
+      </p>
+    );
+  if (entries.length === 0) return null;
+  return (
+    <section aria-label="Thread record history" className="text-xs">
+      <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">Standing instructions and record entries</span>
+        {more ? (
+          <Button size="xs" variant="ghost" onClick={onShowAll}>
+            Show all
+          </Button>
+        ) : null}
+      </h3>
+      <ul>
+        {entries.map((entry) => {
+          const state = recordHistoryState(entry);
+          const ended = entry.until !== undefined && Date.parse(entry.until) <= openedAt;
+          const restorable = entry.state === "retired" && entry.retiredAs !== "discarded";
+          const name = withoutInvisibleCharacters(entry.label);
+          return (
+            <li
+              key={entry.id}
+              aria-label={`${recordKindLabel(entry)} ${name}, ${state}`}
+              className="border-b px-2.5 py-2 text-muted-foreground"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <RecordEntryText entry={entry} />
+                </div>
+                <Badge variant="outline" size="sm">
+                  {state}
+                </Badge>
+              </div>
+              <RecordEntryMeta entry={entry} threadRef={threadRef} sources={[]} />
+              {!restorable ? null : ended ? (
+                <p className="mt-1 ml-5.5">Can’t restore: its end date has passed.</p>
+              ) : (
+                <div className="mt-1 ml-5.5 flex min-w-0 flex-col items-start gap-1">
+                  <HelpButton
+                    help={
+                      canRestore
+                        ? "Put it back in force with the same wording, scope and end date."
+                        : READ_ONLY_HELP
+                    }
+                    variant="outline"
+                    disabled={!canRestore || busy}
+                    onClick={() => void restoreEntry(entry)}
+                  >
+                    <Undo2Icon />
+                    Restore
+                  </HelpButton>
+                  {refusals[entry.id] === undefined ? null : (
+                    <p role="alert" className="text-destructive-foreground wrap-anywhere">
+                      {refusals[entry.id]}
+                    </p>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

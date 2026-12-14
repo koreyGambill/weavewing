@@ -1,6 +1,7 @@
-import { ThreadRecordDraft, type ThreadRecordEntry } from "@weave/contracts";
+import { type DecisionExpiry, ThreadRecordDraft, type ThreadRecordEntry } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { ExpiryPicker } from "../decisions/ExpiryPicker";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -20,55 +21,45 @@ export function entryDraft(entry: ThreadRecordEntry): ThreadRecordDraft {
   };
 }
 
-function localDateTime(value: string) {
-  const date = new Date(value);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 23);
-}
-
+/**
+ * Writes a thread record entry. A new one is always a standing instruction; an existing one keeps
+ * its kind unless the user changes it.
+ */
 export function ThreadRecordEditor({
   entry,
-  utc,
   busy,
   canSave,
   onSave,
   onCancel,
+  children,
 }: {
   entry: ThreadRecordEntry | null;
-  utc: boolean;
+  /** Fields shown above the save button, such as a scope for a new entry. */
+  children?: ReactNode;
   busy: boolean;
   canSave: boolean;
   onSave: (draft: ThreadRecordDraft) => void;
   onCancel: () => void;
 }) {
   const id = useId();
-  // Other tools can change the shared preference while this form holds a wall-clock value.
-  const [editorUtc] = useState(utc);
   const [kind, setKind] = useState<ThreadRecordDraft["kind"]>(entry?.kind ?? "instruction");
-  const [untilChanged, setUntilChanged] = useState(false);
+  const original: DecisionExpiry | undefined =
+    entry?.until === undefined ? undefined : { kind: "date", at: entry.until };
+  // An entry's end date stays exactly as it was unless the user picks another.
+  const [expiry, setExpiry] = useState<DecisionExpiry | null>(original ?? { kind: "replaced" });
   const [error, setError] = useState<string | null>(null);
   const title =
-    entry === null ? "Add entry" : entry.state === "proposed" ? "Edit draft" : "Edit entry";
-  const originalUntil =
-    entry?.until === undefined
-      ? ""
-      : editorUtc
-        ? new Date(entry.until).toISOString().slice(0, 23)
-        : localDateTime(entry.until);
+    entry === null
+      ? "Add standing instruction"
+      : entry.state === "proposed"
+        ? "Edit draft"
+        : "Edit entry";
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSave || busy) return;
+    if (!canSave || busy || expiry === null) return;
     const data = new FormData(event.currentTarget);
-    const untilInput = String(data.get("until") ?? "");
-    const until =
-      untilChanged && untilInput !== ""
-        ? new Date(editorUtc ? untilInput + "Z" : untilInput)
-        : null;
-    if (until !== null && Number.isNaN(until.getTime())) {
-      setError("Enter a valid expiration date and time.");
-      return;
-    }
-    const expiration = untilChanged ? until?.toISOString() : entry?.until;
+    const expiration = expiry.kind === "date" ? expiry.at : undefined;
     const decoded = decodeDraft({
       kind,
       label: data.get("label"),
@@ -78,7 +69,7 @@ export function ThreadRecordEditor({
       ...(entry?.source === undefined ? {} : { source: entry.source }),
     });
     if (decoded._tag === "None") {
-      setError("Enter a label, entry text, and what the entry applies to.");
+      setError("Enter a label, entry text, and what the entry covers.");
       return;
     }
     setError(null);
@@ -100,20 +91,22 @@ export function ThreadRecordEditor({
       <h4 className="font-medium" id={id}>
         {title}
       </h4>
-      <div className="grid gap-1">
-        <label htmlFor={id + "-kind"}>Kind</label>
-        <Select value={kind} onValueChange={(value) => value !== null && setKind(value)}>
-          <SelectTrigger id={id + "-kind"} size="sm">
-            <SelectValue>
-              {kind === "instruction" ? "Standing instruction" : "Decision"}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="instruction">Standing instruction</SelectItem>
-            <SelectItem value="decision">Decision</SelectItem>
-          </SelectPopup>
-        </Select>
-      </div>
+      {entry === null ? null : (
+        <div className="grid gap-1">
+          <label htmlFor={id + "-kind"}>Kind</label>
+          <Select value={kind} onValueChange={(value) => value !== null && setKind(value)}>
+            <SelectTrigger id={id + "-kind"} size="sm">
+              <SelectValue>
+                {kind === "instruction" ? "Standing instruction" : "Decision"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="instruction">Standing instruction</SelectItem>
+              <SelectItem value="decision">Decision</SelectItem>
+            </SelectPopup>
+          </Select>
+        </div>
+      )}
       <label className="grid gap-1">
         Label
         <Input
@@ -130,7 +123,7 @@ export function ThreadRecordEditor({
         <Textarea name="text" defaultValue={entry?.text} maxLength={4_000} required size="sm" />
       </label>
       <label className="grid gap-1">
-        Applies to
+        Covers
         <Input
           name="appliesTo"
           defaultValue={entry?.appliesTo}
@@ -139,24 +132,23 @@ export function ThreadRecordEditor({
           size="compact"
         />
       </label>
-      <label className="grid gap-1">
-        Until ({editorUtc ? "UTC" : "local time"})
-        <Input
-          name="until"
-          type="datetime-local"
-          defaultValue={originalUntil}
-          onChange={() => setUntilChanged(true)}
-          step="0.001"
-          size="compact"
+      <div className="grid gap-1">
+        <span>Until</span>
+        <ExpiryPicker
+          original={original}
+          openLabel="No end date"
+          disabled={busy}
+          onChange={setExpiry}
         />
-      </label>
+      </div>
+      {children}
       {error ? (
         <p role="alert" className="text-destructive">
           {error}
         </p>
       ) : null}
       <div className="flex gap-1">
-        <Button type="submit" size="xs" disabled={!canSave || busy}>
+        <Button type="submit" size="xs" disabled={!canSave || busy || expiry === null}>
           {entry?.state === "proposed" ? "Save and confirm" : "Save"}
         </Button>
         <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={onCancel}>

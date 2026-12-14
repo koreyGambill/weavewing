@@ -3,19 +3,16 @@ import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
   type Decision,
   DecisionError,
+  type DecisionExpiry,
   type DecisionScope,
   decisionScopeLabel,
   decisionScopeWidens,
   type DecisionScopeOption,
   type ScopedThreadRef,
+  ThreadRecordError,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
-import {
-  DECISION_EXPIRY_CHOICES,
-  DECISION_EXPIRY_LABEL,
-  decisionExpiryFromChoice,
-  decisionScopeKey,
-} from "@weave/client-runtime/decisions";
+import { decisionScopeKey } from "@weave/client-runtime/decisions";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useId, useState } from "react";
@@ -25,7 +22,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { CardReasonForm } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import {
   type DecisionScopeChoice,
@@ -35,8 +31,7 @@ import {
   useDecisionScopeChoice,
 } from "./DecisionScopeChoice";
 import { decisionsAuthor, decisionsRescope } from "./decisionState";
-
-type PresetExpiry = (typeof DECISION_EXPIRY_CHOICES)[number];
+import { ExpiryPicker } from "./ExpiryPicker";
 
 const threads = (count: number) => `${count} ${count === 1 ? "thread" : "threads"}`;
 
@@ -50,11 +45,12 @@ const widening = (from: Decision["scope"], choice: DecisionScopeChoice) =>
     : {};
 
 const isDecisionError = Schema.is(DecisionError);
+const isThreadRecordError = Schema.is(ThreadRecordError);
 
 /** Whether the server refused a wider scope because its reach changed since the user accepted. */
 const reachChanged = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
-  return isDecisionError(error) && error.code === "widen";
+  return (isDecisionError(error) || isThreadRecordError(error)) && error.code === "widen";
 };
 
 function Refusal({ message }: { readonly message: string | null }) {
@@ -87,7 +83,7 @@ export function AddDecisionForm({
   const scopeChoice = useDecisionScopeChoice(scopes, { kind: "thread" });
   const [text, setText] = useState("");
   const [conditionDraft, setConditionDraft] = useState("");
-  const [expiryChoice, setExpiryChoice] = useState<PresetExpiry>("replaced");
+  const [expiry, setExpiry] = useState<DecisionExpiry | null>({ kind: "replaced" });
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const conditionId = useId();
@@ -96,7 +92,7 @@ export function AddDecisionForm({
   const condition = withoutInvisibleCharacters(conditionDraft).trim();
 
   async function add() {
-    if (busy || !canAuthor) return;
+    if (busy || !canAuthor || expiry === null) return;
     setBusy(true);
     const result = await author({
       environmentId,
@@ -105,7 +101,7 @@ export function AddDecisionForm({
         text: wording,
         ...(condition === "" ? {} : { condition }),
         scope: scopeChoice.chosen.scope,
-        expiry: decisionExpiryFromChoice(expiryChoice, Date.now()),
+        expiry,
         ...widening({ kind: "thread" }, scopeChoice),
       },
     });
@@ -125,7 +121,13 @@ export function AddDecisionForm({
         showLabel
         value={text}
         maxLength={1_000}
-        disabled={!canAuthor || busy || scopeChoice.pending !== undefined || wording === ""}
+        disabled={
+          !canAuthor ||
+          busy ||
+          scopeChoice.pending !== undefined ||
+          wording === "" ||
+          expiry === null
+        }
         placeholder="What agents should do, in your words"
         submitLabel="Add decision"
         onChange={setText}
@@ -150,28 +152,7 @@ export function AddDecisionForm({
           </dd>
           <dt>Until</dt>
           <dd>
-            <Select
-              value={expiryChoice}
-              disabled={!canAuthor || busy}
-              onValueChange={(value) => {
-                if (value !== null) setExpiryChoice(value);
-              }}
-              items={DECISION_EXPIRY_CHOICES.map((value) => ({
-                value,
-                label: DECISION_EXPIRY_LABEL[value],
-              }))}
-            >
-              <SelectTrigger size="xs" className="max-w-full" aria-label="Until">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {DECISION_EXPIRY_CHOICES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {DECISION_EXPIRY_LABEL[value]}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+            <ExpiryPicker original={undefined} disabled={!canAuthor || busy} onChange={setExpiry} />
           </dd>
         </dl>
         <DecisionWidenPrompt choice={scopeChoice} />

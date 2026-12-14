@@ -201,7 +201,11 @@ describe("inForceSummary", () => {
       {
         awaiting: [],
         record: {
-          inForce: [entry("instruction", here), entry("instruction", other), entry("decision", here)],
+          inForce: [
+            entry("instruction", here),
+            entry("instruction", other),
+            entry("decision", here),
+          ],
           proposed: [entry("instruction", here)],
         },
       },

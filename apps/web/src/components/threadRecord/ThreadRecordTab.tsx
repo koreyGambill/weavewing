@@ -51,7 +51,7 @@ const RECORD_KIND_LABELS = {
 } as const;
 const headings = {
   entry: "Entry",
-  appliesTo: "Applies to",
+  appliesTo: "Covers",
   until: "Until",
   tokens: <span className="block text-right">Tokens</span>,
   actions: <span className="sr-only">Actions</span>,
@@ -188,7 +188,6 @@ export function useThreadRecordTab({
         <ThreadRecordEditor
           key={editor.id}
           entry={editor}
-          utc={utc}
           busy={busy}
           canSave={canRevise}
           onSave={(draft) => void save(draft, editor)}
@@ -267,7 +266,7 @@ export function useThreadRecordTab({
                         <div className="whitespace-pre-wrap">{entry.text}</div>
                         <dl className="mt-0.5 text-muted-foreground @min-[520px]/side-tool:hidden">
                           <div className="flex flex-wrap gap-x-1.5">
-                            <dt>Applies to</dt>
+                            <dt>Covers</dt>
                             <dd className="min-w-0">{entry.appliesTo}</dd>
                           </div>
                           <div className="flex flex-wrap gap-x-1.5">
