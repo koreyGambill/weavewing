@@ -261,7 +261,11 @@ describe("mobile context clipboard imports", () => {
         fragment: encodeComposerContextFragment({
           version: 1,
           source: { environmentId: EnvironmentId.make("source") },
-          records: [foreign, local],
+          records: [
+            foreign,
+            local,
+            goal("source", "1679091c-5a88-4faf-9fb5-e6087eb1b2dd", "Unselected"),
+          ],
         })!,
         html: "",
       },

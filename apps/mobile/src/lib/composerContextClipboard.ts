@@ -99,10 +99,14 @@ export async function importComposerContextClipboard(
       )
       .map((record) => [record.contextId, record] as const),
   );
+  const droppedGoals = new Set<GoalContextRecord>();
   const pastedText = replaceComposerContextReferences(input.text, (occurrence) => {
     const answer = pageAnswers.get(occurrence.contextId);
     if (answer) return stripHtmlRenderAnswerText(answer.text);
-    return foreignGoals.has(occurrence.contextId) ? "" : occurrence.source;
+    const goal = foreignGoals.get(occurrence.contextId);
+    if (!goal) return occurrence.source;
+    droppedGoals.add(goal);
+    return "";
   });
   const copied = decoded && {
     ...decoded,
@@ -182,7 +186,7 @@ export async function importComposerContextClipboard(
       attachments,
       failures,
       skippedThreads: skippedThreads.map((record) => record.title),
-      droppedGoals: [...foreignGoals.values()].map((record) => record.title),
+      droppedGoals: [...droppedGoals].map((record) => record.title),
     };
   } catch (error) {
     await Promise.all(
