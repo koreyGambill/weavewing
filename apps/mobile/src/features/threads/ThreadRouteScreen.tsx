@@ -94,6 +94,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import {
+  getComposerDraftSnapshot,
   stageThreadContextInDraft,
   updateComposerDraftSettings,
 } from "../../state/use-composer-drafts";
@@ -123,10 +124,13 @@ import {
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
 import {
+  clearProviderSwitch,
   previewProviderSwitchSend,
   providerSwitchConsentAtom,
-  sendNeedsSwitchPreview,
+  switchDraftChanged,
+  switchSendStep,
 } from "./provider-switch-consent";
+import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -433,6 +437,9 @@ function ThreadRouteContent(
     reportFailure: false,
   });
   const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
+    reportFailure: false,
+  });
+  const cancelProviderSwitch = useAtomCommand(threadEnvironment.cancelProviderSwitch, {
     reportFailure: false,
   });
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
@@ -817,11 +824,12 @@ function ThreadRouteContent(
     if (!selectedThread) return;
     const contextCarry = composer.pendingContextCarry;
     const resumeRuntimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
+    const threadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
     // Continuing a stopped run on another provider waits for the user's choice of history too.
     if (
       composer.resumableRunId !== null &&
       composer.modelSelection !== null &&
-      sendNeedsSwitchPreview({
+      switchSendStep({
         serverPreviewsSwitches:
           routeEnvironmentRuntime?.serverConfig?.environment.capabilities.providerSwitchConsent ===
           true,
@@ -829,17 +837,20 @@ function ThreadRouteContent(
         pendingHandoff: composer.pendingHandoff !== null,
         threadProviderInstanceId: selectedThread.providerInstanceId,
         selectedProviderInstanceId: composer.modelSelection.instanceId,
-        queuesBehindActiveRun: false,
-      })
+        threadBusy: false,
+      }) === "preview"
     ) {
-      const threadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+      const draft = getComposerDraftSnapshot(threadKey);
       const outcome = await previewProviderSwitchSend({
         environmentId: selectedThread.environmentId,
         turn: {
           creationSource: "mobile",
           threadId: selectedThread.id,
           manualContinuationOfRunId: composer.resumableRunId,
-          modelSelection: composer.modelSelection,
+          modelSelection: withImplicitFastModeSelection(
+            composer.modelSelection,
+            routeEnvironmentRuntime?.serverConfig?.providers ?? [],
+          ),
           ...(contextCarry ? { contextCarry } : {}),
           message: {
             messageId: MessageId.make(uuidv4()),
@@ -859,15 +870,22 @@ function ThreadRouteContent(
           dispatchMode: "start",
         },
         planId: uuidv4(),
-        draft: null,
+        draft,
         afterSend: composer.queueHeld ? "resume_queue" : "continue",
         prepareTurnCommand,
         previewProviderSwitch,
       });
+      clearProviderSwitch(threadKey, cancelProviderSwitch);
       if (outcome.type === "hold") {
         appAtomRegistry.set(providerSwitchConsentAtom(threadKey), outcome.consent);
+        // Settings picked while previewing were not previewed; resuming again previews them.
+        if (switchDraftChanged(draft, getComposerDraftSnapshot(threadKey), "settings")) {
+          clearProviderSwitch(threadKey, cancelProviderSwitch);
+        }
         return;
       }
+    } else {
+      clearProviderSwitch(threadKey, cancelProviderSwitch);
     }
     const result = await resumeThread({
       thread: selectedThread,

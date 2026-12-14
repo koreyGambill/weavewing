@@ -41,7 +41,9 @@ import {
   retainAcknowledgedThreadMessage,
   forgetAcknowledgedThreadMessage,
 } from "./acknowledged-thread-messages";
+import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
 import {
+  forgetSendPreview,
   QUEUED_SWITCH_REVIEW_MESSAGE,
   queuedSendNeedsSwitchReview,
 } from "../features/threads/provider-switch-consent";
@@ -818,12 +820,15 @@ export function createThreadOutboxDelivery(): {
         serverPreviewsSwitches:
           serverConfig.environment.capabilities.providerSwitchConsent === true,
         messageId: queuedMessage.messageId,
-        dispatchMode: queuedMessage.dispatchMode,
-        threadHasRun: thread.latestRun != null,
-        threadProviderInstanceId: thread.providerInstanceId,
+        thread: {
+          latestRunId: thread.latestRun?.runId ?? null,
+          providerInstanceId: thread.providerInstanceId,
+          active: threadRuntimeIsActive(thread.runtime),
+        },
         selectedProviderInstanceId: settings.modelSelection.instanceId,
       })
     ) {
+      forgetSendPreview(queuedMessage.messageId);
       return restoreQueuedMessage(queuedMessage, QUEUED_SWITCH_REVIEW_MESSAGE);
     }
     // The server would refuse this mode in settings sync; stop before sending it.
@@ -998,6 +1003,7 @@ export function createThreadOutboxDelivery(): {
       return restoreQueuedMessage(persistedMessage, failure.message);
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
+    forgetSendPreview(persistedMessage.messageId);
     const sequence = deliveredSequence(deliveryResult);
     if (runtimeModeChange !== undefined) {
       recordCommittedThreadRuntimeMode(
