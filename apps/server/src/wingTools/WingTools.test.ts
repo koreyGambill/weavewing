@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -35,13 +36,18 @@ const harness = Effect.fn("harness")(function* (input: {
   readonly enabled?: boolean;
   /** Puts a fake Go toolchain on PATH so Weavewing can build its own copy. */
   readonly go?: boolean;
+  /** Reuses another harness's machine, to see what survives a server restart. */
+  readonly root?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "weave-wing-tools-" });
+  const root = input.root ?? (yield* fs.makeTempDirectoryScoped({ prefix: "weave-wing-tools-" }));
   const bin = path.join(root, "bin");
-  yield* fs.makeDirectory(bin);
+  yield* fs.makeDirectory(bin, { recursive: true });
   const go = input.go ? yield* writeFakeGo(root) : null;
+  // A synthetic home and ledger, so no real Bitwing file is ever looked at.
+  const home = path.join(root, "user");
+  let ledger = path.join(home, ".bitwing", "bitwing.db");
   const executable = path.join(bin, "bitwing");
   const install = Effect.fn("install")(function* (version: object) {
     yield* fs.writeFileString(executable, fixtureCli(version));
@@ -93,10 +99,14 @@ const harness = Effect.fn("harness")(function* (input: {
   );
   const service = Context.get(context, WingTools.WingTools);
   const withPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.provideService(HostProcess.Environment, {
-        PATH: go === null ? bin : `${bin}:${go.shims}`,
-      }),
+    Effect.suspend(() =>
+      effect.pipe(
+        Effect.provideService(HostProcess.Environment, {
+          PATH: go === null ? bin : `${bin}:${go.shims}`,
+          BITWING_DB: ledger,
+        }),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      ),
     );
   return {
     hold: Effect.gen(function* () {
@@ -110,6 +120,13 @@ const harness = Effect.fn("harness")(function* (input: {
       return { building: Deferred.await(building), release: Deferred.succeed(held, undefined) };
     }),
     builds: () => builds,
+    root,
+    ledger: () => ledger,
+    moveLedger: (next: string) => {
+      ledger = next;
+    },
+    bitwingRuns: go?.bitwingRuns ?? Effect.succeed(""),
+    approve: (key: string) => withPath(service.approveBitwingLedger(key)),
     managedDirectory: path.join(root, "home", "tools", "bitwing"),
     executable,
     install,
@@ -146,6 +163,9 @@ const harness = Effect.fn("harness")(function* (input: {
       return { next: Queue.take(seen) };
     }),
     first: withPath(Stream.runCollect(Stream.take(service.status, 1))),
+    bitwing: withPath(Stream.runHead(service.status)).pipe(
+      Effect.map((head) => Option.getOrThrow(head).bitwing),
+    ),
     turn: Effect.fn("turn")(function* (enabled: boolean) {
       yield* Ref.set(settings, withBitwing(enabled));
       yield* PubSub.publish(changes, withBitwing(enabled));
@@ -259,6 +279,8 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
       // The new copy is found before progress clears, so it is never shown missing.
       expect(yield* watcher.next).toBe(`on ${PINNED_BITWING.version} in-use installing`);
       expect(yield* watcher.next).toBe(`on ${PINNED_BITWING.version} in-use`);
+      const bitwing = yield* h.bitwing;
+      yield* h.approve(bitwing.ledger?.key ?? "");
       expect(yield* h.bitwingExecutable).toContain("/home/tools/bitwing/");
       yield* h.install({ installed: "v9.9.9" });
       yield* h.refresh;
@@ -384,6 +406,85 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
     Effect.gen(function* () {
       const h = yield* harness({});
       expect(yield* h.reason(h.installBitwing)).toBe("go-missing");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "installing does not let Weavewing's copy open an existing ledger, or run it at all",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ go: true });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(path.dirname(h.ledger()), { recursive: true });
+        yield* fs.writeFileString(h.ledger(), "ledger from an older Bitwing");
+        yield* h.installBitwing;
+        const bitwing = yield* h.bitwing;
+        expect(bitwing.ledger).toMatchObject({
+          state: "needs-approval",
+          location: "~/.bitwing/bitwing.db",
+          exists: true,
+        });
+        expect(yield* h.bitwingExecutable).toBeNull();
+        yield* h.refresh;
+        // Neither looking nor asking for the executable ran the copy or touched the ledger.
+        expect(yield* h.bitwingRuns).toBe("");
+        expect(yield* fs.readFileString(h.ledger())).toBe("ledger from an older Bitwing");
+        const written = yield* fs.readDirectory(path.join(h.root, "home"), { recursive: true });
+        expect(written.filter((entry) => entry.includes("bitwing-ledger"))).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps an approval only for the ledger and build a person saw, across restarts", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      const bitwing = yield* h.bitwing;
+      expect(yield* h.reason(h.approve("something else"))).toBe("ledger-changed");
+      expect(yield* h.bitwingExecutable).toBeNull();
+      yield* h.approve(bitwing.ledger?.key ?? "");
+      const managed = yield* h.bitwingExecutable;
+      expect(managed).toContain("/home/tools/bitwing/");
+      expect((yield* h.bitwing).ledger?.state).toBe("approved");
+      const restarted = yield* harness({ go: true, root: h.root });
+      expect(yield* restarted.bitwingExecutable).toBe(managed);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops using Weavewing's copy the moment its ledger moves, until allowed again", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      expect(yield* h.bitwingExecutable).not.toBeNull();
+      const path = yield* Path.Path;
+      h.moveLedger(path.join(h.root, "elsewhere", "work.db"));
+      expect(yield* h.bitwingExecutable).toBeNull();
+      yield* h.refresh;
+      const bitwing = yield* h.bitwing;
+      expect(bitwing.ledger).toMatchObject({ state: "needs-approval", exists: false });
+      expect(bitwing.ledger?.location).toContain("elsewhere/work.db");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to open a ledger it cannot identify", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(h.ledger(), { recursive: true });
+      yield* h.installBitwing;
+      const bitwing = yield* h.bitwing;
+      expect(bitwing.ledger).toEqual({ state: "blocked" });
+      expect(yield* h.reason(h.approve("any"))).toBe("ledger-unknown");
+      expect(yield* h.bitwingExecutable).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the user's own Bitwing working with no approval", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ cli: { installed: "v1.4.0" }, go: true });
+      expect(yield* h.bitwingExecutable).toBe(h.executable);
+      expect((yield* h.bitwing).ledger).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 });

@@ -669,6 +669,8 @@ export interface BitwingRow {
   readonly recheckable: boolean;
   /** `install`: offer to build Weavewing's own copy. `remove`: offer to delete that copy. */
   readonly lifecycle: "install" | "installing" | "remove" | "removing" | null;
+  /** Asks before Weavewing's own copy first opens the ledger; `key` names what is shown. */
+  readonly approval: { readonly key: string; readonly prompt: string } | null;
 }
 
 /** `project`: a project or checkout is selected, and this switch covers the whole machine. */
@@ -685,12 +687,17 @@ const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
   busy: "Weavewing was already installing or removing Bitwing.",
   "still-on": "Turn Bitwing off before removing the copy Weavewing installed.",
   "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
+  "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
+  "ledger-unknown":
+    "Weavewing cannot tell which Bitwing ledger its copy would open, so it will not open one.",
 };
 
 /** What this connection may do to Weavewing's own copy on that machine. */
 export interface BitwingManage {
   readonly install: boolean;
   readonly remove: boolean;
+  /** May allow Weavewing's own copy to open the machine's ledger. */
+  readonly approve?: boolean;
 }
 
 /** What the Wing tools tab shows for Bitwing on one machine. */
@@ -706,6 +713,7 @@ export function bitwingRow(
     switchable: false,
     recheckable: false,
     lifecycle: null,
+    approval: null,
   };
   switch (view.kind) {
     case "loading":
@@ -763,15 +771,39 @@ export function bitwingRow(
         ? "It was installed outside Weavewing. Weavewing's own copy is also there but unused, and can be removed."
         : "It was installed outside Weavewing, so Weavewing never updates or removes it.";
   const removable = managed === "unused" || (managed === "in-use" && state === "off");
+  const { ledger } = view.status.bitwing;
+  // Weavewing's own copy waits for a person before it first opens the ledger.
+  const ledgerNote =
+    ledger?.state === "blocked"
+      ? " Weavewing cannot tell which Bitwing ledger it would open, so it stays unused."
+      : ledger?.state === "needs-approval"
+        ? ` It stays unused until you allow it to open the Bitwing ledger at ${ledger.location}.`
+        : "";
+  const approval =
+    ledger?.state === "needs-approval" &&
+    ledger.key &&
+    ledger.location &&
+    manage.approve &&
+    machineWide
+      ? {
+          key: ledger.key,
+          prompt: `Weavewing's Bitwing${version ? ` ${version}` : ""} will open ${
+            ledger.exists
+              ? `the existing Bitwing ledger at ${ledger.location}. This build may upgrade that ledger to its own format, and an older Bitwing may not read it afterwards.`
+              : `a new Bitwing ledger it creates at ${ledger.location}.`
+          } It may also convert an older Bitwing configuration in ~/.bitwing. Any Bitwing you installed yourself is not changed.`,
+        }
+      : null;
   return {
     badge: version ?? null,
     checked: state === "on",
     switchable: access === "write" && !removing,
     recheckable: !removing,
     lifecycle: removing ? "removing" : removable && canRemove ? "remove" : null,
+    approval,
     description:
       state === "on"
-        ? `Weavewing asks the Bitwing CLI on ${machine} for the status of tickets linked to threads and groups. ${origin}${readOnly}${failure}`
-        : `Bitwing is installed on ${machine} and turned off, so Weavewing does not ask it about tickets. Your tickets and links are kept.${managed ? ` ${origin}` : ""}${readOnly}${failure}`,
+        ? `Weavewing asks the Bitwing CLI on ${machine} for the status of tickets linked to threads and groups. ${origin}${ledgerNote}${readOnly}${failure}`
+        : `Bitwing is installed on ${machine} and turned off, so Weavewing does not ask it about tickets. Your tickets and links are kept.${managed ? ` ${origin}` : ""}${ledgerNote}${readOnly}${failure}`,
   };
 }

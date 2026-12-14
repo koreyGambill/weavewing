@@ -618,7 +618,12 @@ import {
   DevelopmentEnvironmentStartAppInput,
   DevelopmentEnvironmentStopAppInput,
 } from "./developmentEnvironmentLifecycle.ts";
-import { WingToolLifecycleError, WingToolLifecycleInput, WingToolsStatus } from "./wingTools.ts";
+import {
+  WingToolLedgerApprovalInput,
+  WingToolLifecycleError,
+  WingToolLifecycleInput,
+  WingToolsStatus,
+} from "./wingTools.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -802,6 +807,7 @@ export const WS_METHODS = {
   serverRefreshWingTools: "server.refreshWingTools",
   serverInstallWingTool: "server.installWingTool",
   serverRemoveWingTool: "server.removeWingTool",
+  serverApproveWingToolLedger: "server.approveWingToolLedger",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksLink: "peerLinks.link",
@@ -1162,6 +1168,11 @@ const WsServerInstallWingToolRpc = Rpc.make(WS_METHODS.serverInstallWingTool, {
 
 const WsServerRemoveWingToolRpc = Rpc.make(WS_METHODS.serverRemoveWingTool, {
   payload: WingToolLifecycleInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
+});
+
+const WsServerApproveWingToolLedgerRpc = Rpc.make(WS_METHODS.serverApproveWingToolLedger, {
+  payload: WingToolLedgerApprovalInput,
   error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
 });
 
@@ -3037,6 +3048,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshWingToolsRpc,
   WsServerInstallWingToolRpc,
   WsServerRemoveWingToolRpc,
+  WsServerApproveWingToolLedgerRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,

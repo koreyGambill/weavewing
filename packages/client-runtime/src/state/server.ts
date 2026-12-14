@@ -117,6 +117,13 @@ export function restartIfFailed(
   if (registry.get(atom)._tag === "Failure") registry.refresh(atom);
 }
 
+/** Whether Bitwing is found and on there; Weavewing's own copy also needs its ledger allowed. */
+export function isBitwingOn(view: WingToolsView): boolean {
+  if (view.kind !== "ready") return false;
+  const { state, ledger } = view.status.bitwing;
+  return state === "on" && (ledger === undefined || ledger.state === "approved");
+}
+
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 /** Reads `status` only when the server serves wing tools and the session may read them. */
@@ -1445,10 +1452,9 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   /** Whether Bitwing is found and turned on there; false in every other state. */
   const bitwingOn = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const view = get(wingTools(environmentId));
-      return view.kind === "ready" && view.status.bitwing.state === "on";
-    }).pipe(Atom.withLabel(`environment-data:server:bitwing-on:${environmentId}`)),
+    Atom.make((get) => isBitwingOn(get(wingTools(environmentId)))).pipe(
+      Atom.withLabel(`environment-data:server:bitwing-on:${environmentId}`),
+    ),
   );
   // Keyed by a JSON array of environment ids so one notice can list every machine.
   const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
@@ -1521,6 +1527,11 @@ export function createServerEnvironmentAtoms<R, E>(
     removeWingTool: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:remove-wing-tool",
       tag: WS_METHODS.serverRemoveWingTool,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    approveWingToolLedger: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:approve-wing-tool-ledger",
+      tag: WS_METHODS.serverApproveWingToolLedger,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {

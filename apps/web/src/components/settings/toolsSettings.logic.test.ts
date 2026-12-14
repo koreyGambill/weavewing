@@ -591,4 +591,48 @@ describe("Wing tools", () => {
       "never updates or removes it",
     );
   });
+
+  it("asks before Weavewing's copy first opens a ledger, and says what could change", () => {
+    const view = (exists: boolean) =>
+      ({
+        kind: "ready",
+        installs: true,
+        status: {
+          bitwing: {
+            state: "on",
+            version: "v2",
+            managed: "in-use",
+            ledger: {
+              state: "needs-approval",
+              location: "~/.bitwing/bitwing.db",
+              exists,
+              key: "k1",
+            },
+          },
+        },
+      }) as const;
+    const allowed = { install: true, remove: true, approve: true };
+    const existing = bitwingRow(view(true), "laptop", "write", allowed);
+    expect(existing.approval?.key).toBe("k1");
+    expect(existing.approval?.prompt).toContain("existing Bitwing ledger at ~/.bitwing/bitwing.db");
+    expect(existing.approval?.prompt).toContain("may upgrade");
+    expect(existing.description).toContain("stays unused until you allow it");
+    expect(bitwingRow(view(false), "laptop", "write", allowed).approval?.prompt).toContain(
+      "a new Bitwing ledger it creates",
+    );
+    expect(bitwingRow(view(true), "laptop", "write", both).approval).toBeNull();
+    expect(bitwingRow(view(true), "laptop", "project", allowed).approval).toBeNull();
+    const blocked = bitwingRow(
+      {
+        kind: "ready",
+        installs: true,
+        status: { bitwing: { state: "on", managed: "in-use", ledger: { state: "blocked" } } },
+      },
+      "laptop",
+      "write",
+      allowed,
+    );
+    expect(blocked.approval).toBeNull();
+    expect(blocked.description).toContain("cannot tell which Bitwing ledger");
+  });
 });

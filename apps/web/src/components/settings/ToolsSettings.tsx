@@ -942,6 +942,7 @@ function BitwingSettingsRow({
   const manage = {
     install: useAtomValue(serverEnvironment.installWingTool.permissionAtom(environmentId)),
     remove: useAtomValue(serverEnvironment.removeWingTool.permissionAtom(environmentId)),
+    approve: useAtomValue(serverEnvironment.approveWingToolLedger.permissionAtom(environmentId)),
   };
   const row = bitwingRow(
     useAtomValue(serverEnvironment.wingTools(environmentId)),
@@ -952,6 +953,19 @@ function BitwingSettingsRow({
   const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
   const install = useAtomCommand(serverEnvironment.installWingTool, { label: "install Bitwing" });
   const remove = useAtomCommand(serverEnvironment.removeWingTool, { label: "remove Bitwing" });
+  const approve = useAtomCommand(serverEnvironment.approveWingToolLedger, {
+    label: "allow Bitwing to open its ledger",
+  });
+  const [reviewing, setReviewing] = useState(false);
+  // What was reviewed must still be what is offered; anything else closes the prompt unanswered.
+  const [reviewedKey, setReviewedKey] = useState<string | null>(null);
+  const reviewOpen = reviewing && row.approval !== null && row.approval.key === reviewedKey;
+  if (reviewing && !reviewOpen) setReviewing(false);
+  const reviewButtonRef = useRef<HTMLButtonElement>(null);
+  const closeReview = () => {
+    setReviewing(false);
+    reviewButtonRef.current?.focus();
+  };
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   // Losing the right to remove, or a change of scope, closes an open removal confirmation.
   if (confirmingRemove && row.lifecycle !== "remove") setConfirmingRemove(false);
@@ -988,10 +1002,11 @@ function BitwingSettingsRow({
       description={row.description}
       className={row.checked ? undefined : "[&_h3]:text-muted-foreground"}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !(confirming || confirmingRemoveOpen)) return;
+        if (event.key !== "Escape" || !(confirming || confirmingRemoveOpen || reviewOpen)) return;
         event.preventDefault();
         event.stopPropagation();
         if (confirming) cancel();
+        else if (reviewOpen) closeReview();
         else {
           setConfirmingRemove(false);
           removeButtonRef.current?.focus();
@@ -1008,6 +1023,20 @@ function BitwingSettingsRow({
               onClick={() => void install({ environmentId, input: { tool: "bitwing" } })}
             >
               {row.lifecycle === "installing" ? "Installing…" : "Install"}
+            </Button>
+          ) : null}
+          {row.approval ? (
+            <Button
+              ref={reviewButtonRef}
+              size="xs"
+              variant="outline"
+              aria-label={`Review Bitwing ledger use on ${machine}`}
+              onClick={() => {
+                setReviewedKey(row.approval?.key ?? null);
+                setReviewing((open) => !open);
+              }}
+            >
+              Review
             </Button>
           ) : null}
           {row.lifecycle === "remove" || row.lifecycle === "removing" ? (
@@ -1077,6 +1106,31 @@ function BitwingSettingsRow({
               }}
             >
               Turn off
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {reviewOpen && row.approval ? (
+        <div
+          role="group"
+          aria-label={`Allow Weavewing's Bitwing on ${machine} to open the ledger`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>{row.approval.prompt}</p>
+          <div className="flex justify-end gap-2">
+            <Button size="xs" variant="outline" onClick={closeReview}>
+              Cancel
+            </Button>
+            <Button
+              size="xs"
+              variant="default"
+              onClick={() => {
+                const key = row.approval?.key;
+                closeReview();
+                if (key) void approve({ environmentId, input: { tool: "bitwing", key } });
+              }}
+            >
+              Allow
             </Button>
           </div>
         </div>

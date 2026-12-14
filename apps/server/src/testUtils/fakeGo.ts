@@ -3,7 +3,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { PINNED_BITWING } from "../wingTools/ManagedBitwing.ts";
 
-// A stand-in Go toolchain: `mode` picks a failure, `calls` and `env` record what Weavewing ran.
+// A stand-in Go toolchain: `mode` picks a failure, `calls` and `env` record what Weavewing ran,
+// and `bitwing-runs` records every run of the Bitwing it builds.
 const fakeGo = `#!/bin/sh
 here="$(cd "$(dirname "$0")/.." && pwd)"
 mode="$(cat "$here/mode" 2>/dev/null)"
@@ -18,7 +19,9 @@ case "$1" in
     env | grep '^GO\\|^CGO' | sort > "$here/env"
     [ "$mode" = fail ] && { echo "compile error" >&2; exit 1; }
     mkdir -p "$GOBIN"
-    printf '#!/bin/sh\\n[ "$1" = version ] && printf %s "{\\\\"installed\\\\":\\\\"${PINNED_BITWING.version}\\\\"}"\\n' > "$GOBIN/bitwing"
+    # The built Bitwing records every run, so tests can prove it never ran.
+    printf '#!/bin/sh\\necho "$*" >> "%s/bitwing-runs"\\n' "$here" > "$GOBIN/bitwing"
+    printf '[ "$1" = version ] && printf %%s "{\\\\"installed\\\\":\\\\"${PINNED_BITWING.version}\\\\"}"\\n' >> "$GOBIN/bitwing"
     chmod 755 "$GOBIN/bitwing" ;;
 esac
 `;
@@ -44,5 +47,8 @@ export const writeFakeGo = Effect.fn("writeFakeGo")(function* (root: string, ver
     shims,
     mode: (mode: string) => fs.writeFileString(path.join(goRoot, "mode"), mode),
     env: fs.readFileString(path.join(goRoot, "env")),
+    bitwingRuns: fs
+      .readFileString(path.join(goRoot, "bitwing-runs"))
+      .pipe(Effect.orElseSucceed(() => "")),
   };
 });

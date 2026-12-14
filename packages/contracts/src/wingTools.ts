@@ -37,6 +37,10 @@ export const WingToolLifecycleReason = Schema.Literals([
   "still-on",
   /** The copy in use is the user's own, which Weavewing never installs over or removes. */
   "not-managed",
+  /** The ledger or Bitwing build changed after it was shown, so it must be shown again. */
+  "ledger-changed",
+  /** Weavewing cannot tell which ledger the copy would open, so it will not open one. */
+  "ledger-unknown",
 ]);
 export type WingToolLifecycleReason = typeof WingToolLifecycleReason.Type;
 
@@ -52,6 +56,23 @@ export const WingToolInstall = Schema.Struct({
 });
 export type WingToolInstall = typeof WingToolInstall.Type;
 
+/**
+ * Whether Weavewing's own copy may open the machine's Bitwing ledger. A new build can create or
+ * upgrade a ledger an older Bitwing also uses, so the first use waits for a person to allow it.
+ * `needs-approval`: not yet allowed for this ledger and build. `blocked`: the ledger cannot be
+ * identified, so the copy stays unused.
+ */
+export const WingToolLedger = Schema.Struct({
+  state: Schema.Literals(["needs-approval", "approved", "blocked"]),
+  /** Where the ledger is, with the home directory shown as `~`. */
+  location: Schema.optional(Schema.String),
+  /** Whether a ledger is already there, which the copy may upgrade, or one would be created. */
+  exists: Schema.optional(Schema.Boolean),
+  /** Names this ledger and build; an approval must quote it, so a change is never approved blind. */
+  key: Schema.optional(Schema.String),
+});
+export type WingToolLedger = typeof WingToolLedger.Type;
+
 export const WingToolStatus = Schema.Struct({
   state: WingToolState,
   /** The release or build revision the CLI reports, when it answers. */
@@ -62,6 +83,8 @@ export const WingToolStatus = Schema.Struct({
    */
   managed: Schema.optional(Schema.Literals(["in-use", "unused"])),
   install: Schema.optional(WingToolInstall),
+  /** Present while Weavewing's own copy is the one in use. */
+  ledger: Schema.optional(WingToolLedger),
 });
 export type WingToolStatus = typeof WingToolStatus.Type;
 
@@ -69,3 +92,8 @@ export const WingToolsStatus = Schema.Struct({ bitwing: WingToolStatus });
 export type WingToolsStatus = typeof WingToolsStatus.Type;
 
 export const WingToolLifecycleInput = Schema.Struct({ tool: Schema.Literal("bitwing") });
+
+export const WingToolLedgerApprovalInput = Schema.Struct({
+  tool: Schema.Literal("bitwing"),
+  key: Schema.String,
+});

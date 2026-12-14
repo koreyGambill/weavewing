@@ -48,6 +48,9 @@ const MESSAGES: Readonly<Record<ManagedBitwingError["reason"], string>> = {
   busy: "Weavewing is already installing or removing Bitwing. Try again when that finishes.",
   "still-on": "Turn Bitwing off before removing the copy Weavewing installed.",
   "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
+  "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
+  "ledger-unknown":
+    "Weavewing cannot tell which Bitwing ledger this copy would open, so it will not open one.",
 };
 
 const STAGING_MARKER = ".weave-bitwing-staging";

@@ -83,6 +83,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Installing builds and runs an executable on that machine, as provider installs do.
   [WS_METHODS.serverInstallWingTool]: AuthProvidersManageScope,
   [WS_METHODS.serverRemoveWingTool]: AuthProvidersManageScope,
+  // Letting Weavewing's copy open, and possibly upgrade, the machine's ledger is the same authority.
+  [WS_METHODS.serverApproveWingToolLedger]: AuthProvidersManageScope,
   [WS_METHODS.serverResetKeybindings]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,

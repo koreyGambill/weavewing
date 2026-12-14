@@ -73,6 +73,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverRefreshWingTools]: "server",
   [WS_METHODS.serverInstallWingTool]: "server",
   [WS_METHODS.serverRemoveWingTool]: "server",
+  [WS_METHODS.serverApproveWingToolLedger]: "server",
   [WS_METHODS.serverReclaimDatabaseSpace]: "server",
   [WS_METHODS.peerLinksList]: "peerLinks",
   [WS_METHODS.peerLinksLink]: "peerLinks",

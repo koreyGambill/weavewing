@@ -148,9 +148,13 @@ describe("RPC authorization scopes", () => {
   });
 
   it("keeps installing and removing Weavewing's own wing tools behind provider management", () => {
-    for (const method of [WS_METHODS.serverInstallWingTool, WS_METHODS.serverRemoveWingTool]) {
+    for (const method of [
+      WS_METHODS.serverInstallWingTool,
+      WS_METHODS.serverRemoveWingTool,
+      WS_METHODS.serverApproveWingToolLedger,
+    ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
-      expect(clientRpcRequiredScopes(method, { tool: "bitwing" })).toEqual([
+      expect(clientRpcRequiredScopes(method, { tool: "bitwing", key: "k" })).toEqual([
         AuthProvidersManageScope,
       ]);
       expect(requiredScopeForRpcMethod(method)).not.toBe(AuthSettingsWriteScope);

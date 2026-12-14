@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
-import { resolveWingToolsView, restartIfFailed } from "./server.ts";
+import { isBitwingOn, resolveWingToolsView, restartIfFailed } from "./server.ts";
 
 const session = (scopes: NonNullable<AuthSessionState["scopes"]>) =>
   AsyncResult.success<AuthSessionState>({
@@ -147,5 +147,23 @@ describe("restartIfFailed", () => {
     restartIfFailed(registry, subscription);
     expect(starts).toBe(2);
     unmount();
+  });
+});
+
+describe("isBitwingOn", () => {
+  it("counts Weavewing's own copy only once its ledger is allowed", () => {
+    const view = (ledger?: { readonly state: "needs-approval" | "approved" | "blocked" }) =>
+      ({
+        kind: "ready",
+        installs: true,
+        status: {
+          bitwing: { state: "on", ...(ledger ? { managed: "in-use" as const, ledger } : {}) },
+        },
+      }) as const;
+    expect(isBitwingOn(view())).toBe(true);
+    expect(isBitwingOn(view({ state: "needs-approval" }))).toBe(false);
+    expect(isBitwingOn(view({ state: "blocked" }))).toBe(false);
+    expect(isBitwingOn(view({ state: "approved" }))).toBe(true);
+    expect(isBitwingOn({ kind: "loading" })).toBe(false);
   });
 });

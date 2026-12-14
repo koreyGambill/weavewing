@@ -123,6 +123,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverRefreshWingTools]: AuthOrchestrationReadScope,
   [WS_METHODS.serverInstallWingTool]: AuthProvidersManageScope,
   [WS_METHODS.serverRemoveWingTool]: AuthProvidersManageScope,
+  [WS_METHODS.serverApproveWingToolLedger]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,

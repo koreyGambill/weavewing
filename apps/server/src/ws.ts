@@ -2854,6 +2854,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshWingTools]: () => wingTools.refresh,
         [WS_METHODS.serverInstallWingTool]: () => wingTools.installBitwing,
         [WS_METHODS.serverRemoveWingTool]: () => wingTools.removeBitwing,
+        [WS_METHODS.serverApproveWingToolLedger]: ({ key }) => wingTools.approveBitwingLedger(key),
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),

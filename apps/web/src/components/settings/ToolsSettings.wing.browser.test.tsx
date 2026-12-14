@@ -48,6 +48,10 @@ vi.mock(import("../../state/server"), async (original) => {
         ...actual.serverEnvironment.removeWingTool,
         permissionAtom: manage as never,
       },
+      approveWingToolLedger: {
+        ...actual.serverEnvironment.approveWingToolLedger,
+        permissionAtom: manage as never,
+      },
     },
   };
 });
@@ -248,4 +252,42 @@ it("closes an open removal confirmation when a project is selected", async () =>
   }
   await screen.rerender(tools(registry));
   await expect.element(confirm).not.toBeInTheDocument();
+});
+
+it("asks before Weavewing's copy opens the ledger, and Cancel leaves it untouched", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  const ledger = (key: string) => ({
+    state: "on",
+    version: "v0.0.0",
+    managed: "in-use",
+    ledger: { state: "needs-approval", location: "~/.bitwing/bitwing.db", exists: true, key },
+  });
+  await show(registry, ledger("k1"));
+  const review = screen.getByRole("button", { name: "Review Bitwing ledger use on laptop" });
+  const prompt = screen.getByRole("group", {
+    name: "Allow Weavewing's Bitwing on laptop to open the ledger",
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Review Bitwing ledger use on desk" }))
+    .not.toBeInTheDocument();
+  state.recheck.mockClear();
+  await userEvent.click(review);
+  await expect.element(prompt.getByText(/may upgrade/)).toBeVisible();
+  await userEvent.click(prompt.getByRole("button", { name: "Cancel" }));
+  await expect.element(prompt).not.toBeInTheDocument();
+  await expect.element(review).toHaveFocus();
+  expect(state.recheck).not.toHaveBeenCalled();
+  // A ledger that changes while the prompt is open closes it unanswered.
+  await userEvent.click(review);
+  await expect.element(prompt).toBeVisible();
+  await show(registry, ledger("k2"));
+  await expect.element(prompt).not.toBeInTheDocument();
+  expect(state.recheck).not.toHaveBeenCalled();
+  await userEvent.click(review);
+  await userEvent.click(prompt.getByRole("button", { name: "Allow" }));
+  expect(state.recheck).toHaveBeenCalledWith({
+    environmentId: "env-a",
+    input: { tool: "bitwing", key: "k2" },
+  });
 });
