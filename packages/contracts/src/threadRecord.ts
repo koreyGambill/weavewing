@@ -11,8 +11,8 @@ export const THREAD_RECORD_MAX_ENTRIES = 24;
  */
 export const THREAD_RECORD_MAX_TOKENS = 2_000;
 /**
- * Proposals waiting for the user. They never reach the model's context, so they have no shared
- * token budget; each must fit the confirmed budget on its own so the user can confirm it.
+ * Proposals waiting for the user. They never reach the model's context automatically, so they have
+ * no shared token budget; agents look them up by search instead of reading the queue.
  */
 export const THREAD_RECORD_MAX_PROPOSALS = 50;
 
@@ -172,7 +172,7 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       case "limit":
         switch (this.limit) {
           case "proposals":
-            return `The record already holds ${THREAD_RECORD_MAX_PROPOSALS} proposals waiting for the user. Ask the user to confirm or dismiss some, or retire your own, before proposing more.`;
+            return `The record already holds ${THREAD_RECORD_MAX_PROPOSALS} proposals waiting for the user. Name the instruction in your reply so the user can confirm it once they have reviewed waiting proposals; never retire, revise or shorten one to make room.`;
           case "confirmed-entries":
             return `The record already holds ${THREAD_RECORD_MAX_ENTRIES} confirmed entries. Retire one before confirming or adding another.`;
           case "confirmed-tokens":
