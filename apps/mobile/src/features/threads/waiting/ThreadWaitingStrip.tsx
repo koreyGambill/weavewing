@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   threadQuestionTitle,
   type ScopedThreadRef,
@@ -17,23 +20,27 @@ import { Button } from "../../../components/ui/Button";
 import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
+import { useWaitingCardsEnabled } from "../../../state/thread-questions";
+import { uncountedEnvironmentsAtom, waitingScopeTotalsAtom } from "../../../state/waiting-scopes";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { AnswerArtifact } from "./AnswerArtifact";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
+import { WaitingDecisions } from "./WaitingDecisions";
 import {
   ANSWER_STATE_LABEL,
   closedAnswers,
   waitingAnswerRows,
   withReturnedAsks,
 } from "./trackedAnswers.logic";
+import { WaitingThreadsSheet } from "./WaitingThreadsSheet";
 import {
   WAITING_KIND_HEADING,
-  WAITING_KIND_LABEL,
   groupWaitingRows,
-  trackedAnswerCountLabel,
   waitingRowNote,
+  waitingScopeStrip,
   waitingSummary,
   withQuestionRows,
+  type WaitingScopeLabel,
 } from "./waitingStrip.logic";
 
 export const WAITING_KIND_SYMBOL: Record<WaitingItemKind, AppSymbolName> = {
@@ -66,9 +73,9 @@ interface WaitingSheetProps {
 }
 
 /**
- * The compact "Waiting on you" row above the composer, shown only while something waits, with
- * per-kind counts from the thread's exact counts. It and the header's "Waiting and history"
- * entry open the same sheet, whose open state the thread screen owns.
+ * The Waiting strip above the composer. This thread opens the sheet the thread screen owns, which
+ * the header also opens; All threads opens every waiting thread. All threads includes this thread,
+ * so This thread reads 0 while only others wait.
  */
 export function ThreadWaitingStrip(
   props: WaitingSheetProps & {
@@ -79,70 +86,50 @@ export function ThreadWaitingStrip(
   const shell = useThreadShell(props.threadRef);
   const rows = withQuestionRows(shell?.waiting, props.questionRows);
   const summary = waitingSummary(rows, shell?.waitingCounts);
-  const spoken =
-    summary === null
-      ? ""
-      : [
-          ...summary.counts.map(
-            ({ kind, count }) =>
-              `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
-          ),
-          ...(summary.answersToRead
-            ? [trackedAnswerCountLabel(summary.answersToRead, "to read")]
-            : []),
-          ...(summary.owedAnswers ? [trackedAnswerCountLabel(summary.owedAnswers, "owed")] : []),
-          ...(summary.discussing > 0 ? [`${summary.discussing} discussing`] : []),
-        ].join(", ");
+  const cardsOn = useWaitingCardsEnabled(props.threadRef.environmentId) === true;
+  const totals = useAtomValue(waitingScopeTotalsAtom(scopedThreadKey(props.threadRef)));
+  const uncounted = useAtomValue(uncountedEnvironmentsAtom);
+  const [allOpen, setAllOpen] = useState(false);
+  const thisThread = threadWaitingAttention(shell ?? {}, cardsOn);
+  const strip = waitingScopeStrip({
+    thisThread,
+    allThreads: totals.allThreads,
+    threads: totals.threads,
+    incomplete: uncounted.length > 0,
+    summary,
+  });
   return (
     <>
-      {summary === null ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Waiting on you: ${spoken}`}
-          accessibilityHint="Lists what is waiting and what you answered"
-          onPress={() => props.onOpenChange(true)}
+      {strip === null ? null : (
+        <View
           className={cn(
-            "min-h-11 flex-row items-center gap-2 px-4 py-2 active:opacity-70",
+            "min-h-11 flex-row items-center gap-1 px-2",
             Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen",
           )}
         >
-          <SymbolView name="person.badge.clock" size={13} tintColorClassName="accent-foreground" />
-          <Text className="font-weave-medium text-xs text-foreground">Waiting on you</Text>
-          {summary.counts.map(({ kind, count }) => (
-            <View key={kind} className="flex-row items-center gap-0.5">
-              <SymbolView
-                name={WAITING_KIND_SYMBOL[kind]}
-                size={12}
-                tintColorClassName="accent-foreground-muted"
-              />
-              <Text className="text-xs tabular-nums text-foreground-muted">{count}</Text>
-            </View>
-          ))}
-          {summary.answersToRead ? (
-            <View className="flex-row items-center gap-0.5">
-              <SymbolView
-                name={ANSWER_SYMBOL}
-                size={12}
-                tintColorClassName="accent-foreground-muted"
-              />
-              <Text className="text-xs tabular-nums text-foreground-muted">
-                {summary.answersToRead}
-              </Text>
-            </View>
-          ) : null}
-          {summary.owedAnswers ? (
-            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
-              · {summary.owedAnswers} owed
+          <ScopeButton
+            title="This thread"
+            scope={strip.thisThread}
+            active={thisThread.total > 0}
+            hint="Lists what waits in this thread, with its decisions and instructions"
+            onPress={() => props.onOpenChange(true)}
+          />
+          <ScopeButton
+            title="All threads"
+            scope={strip.allThreads}
+            active={totals.allThreads > 0}
+            hint="Lists every thread with something waiting on you"
+            onPress={() => setAllOpen(true)}
+          />
+          {strip.notes.length === 0 ? null : (
+            <Text
+              className="min-w-0 flex-1 text-right text-xs text-foreground-muted"
+              numberOfLines={1}
+            >
+              {strip.notes.join(" · ")}
             </Text>
-          ) : null}
-          {summary.discussing > 0 ? (
-            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
-              · {summary.discussing} discussing
-            </Text>
-          ) : null}
-          <View className="flex-1" />
-          <SymbolView name="chevron.up" size={11} tintColorClassName="accent-foreground-muted" />
-        </Pressable>
+          )}
+        </View>
       )}
       {props.open ? (
         <WaitingSheet
@@ -150,10 +137,53 @@ export function ThreadWaitingStrip(
           rows={rows}
           counts={shell?.waitingCounts}
           answerRows={shell?.waitingAnswers}
+          recordDrafts={shell?.recordDraftCount ?? 0}
+          pendingDecisions={shell?.pendingDecisionCount ?? 0}
           onClose={() => props.onOpenChange(false)}
         />
       ) : null}
+      {allOpen ? (
+        <WaitingThreadsSheet
+          threadRef={props.threadRef}
+          onClose={() => setAllOpen(false)}
+          onShowThisThread={() => {
+            setAllOpen(false);
+            props.onOpenChange(true);
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+function ScopeButton(props: {
+  readonly title: string;
+  readonly scope: WaitingScopeLabel;
+  /** Something waits on the user in this scope, so its count takes the accent. */
+  readonly active: boolean;
+  readonly hint: string;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.scope.label}
+      accessibilityHint={props.hint}
+      onPress={props.onPress}
+      className="min-h-11 shrink-0 flex-row items-center gap-1.5 rounded-xl px-2 active:bg-subtle"
+    >
+      <Text className="font-weave-medium text-xs text-foreground" numberOfLines={1}>
+        {props.title}
+      </Text>
+      <Text
+        className={cn(
+          "font-weave-bold text-xs tabular-nums",
+          props.active ? "text-primary-text" : "text-foreground-muted",
+        )}
+      >
+        {props.scope.count}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -163,6 +193,8 @@ function WaitingSheet(
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+    readonly recordDrafts: number;
+    readonly pendingDecisions: number;
     readonly onClose: () => void;
   },
 ) {
@@ -255,7 +287,10 @@ function WaitingSheet(
         }}
       >
         <Text className="px-1 font-weave-bold text-base text-foreground">Waiting on you</Text>
-        {groups.length === 0 && answers.length === 0 ? (
+        {groups.length === 0 &&
+        answers.length === 0 &&
+        props.recordDrafts === 0 &&
+        props.pendingDecisions === 0 ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
             Nothing is waiting on you in this thread.
           </Text>
@@ -294,6 +329,7 @@ function WaitingSheet(
             })}
           </View>
         ))}
+        <WaitingDecisions threadRef={props.threadRef} recordDrafts={props.recordDrafts} />
         {answers.length === 0 && answersRead.error === null ? null : (
           <View className="gap-1">
             <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>
