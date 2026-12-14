@@ -1,4 +1,10 @@
-import type { CommandId, OrchestrationV2Command } from "@weave/contracts";
+import {
+  OrchestrationV2ProviderSwitchProvisional,
+  OrchestrationV2ProviderSwitchSizing,
+  OrchestrationV2ProviderSwitchSource,
+  type CommandId,
+  type OrchestrationV2Command,
+} from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -50,10 +56,18 @@ export class ProviderSwitchConsentStaleError extends Schema.TaggedError<Provider
   }
 }
 
-/** Delivery would now send something other than what was approved; the revised plan awaits consent. */
+/**
+ * Delivery would now send something other than what was approved; the revised plan awaits consent.
+ * It carries the revised plan's sizing and review sample, which the saved revision does not keep.
+ */
 export class ProviderSwitchConsentRevisedError extends Schema.TaggedError<ProviderSwitchConsentRevisedError>()(
   "ProviderSwitchConsentRevisedError",
-  { planId: Schema.String },
+  {
+    planId: Schema.String,
+    sizing: OrchestrationV2ProviderSwitchSizing,
+    provisional: Schema.Array(OrchestrationV2ProviderSwitchProvisional),
+    sources: Schema.Array(OrchestrationV2ProviderSwitchSource),
+  },
 ) {
   override get message() {
     return "The switch would carry different history than you approved. Review the revised coverage.";
@@ -254,7 +268,12 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
         return yield* new Orchestrator.OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: new ProviderSwitchConsentRevisedError({ planId: input.revisedPlanId }),
+          cause: new ProviderSwitchConsentRevisedError({
+            planId: input.revisedPlanId,
+            sizing: revised.sizing,
+            provisional: revised.provisional,
+            sources: revisedFirst.sources,
+          }),
         });
       },
       (effect) =>
@@ -392,7 +411,12 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           if (!savedRevision) {
             return yield* new ProviderSwitchConsentStaleError({ reason: "revision_not_saved" });
           }
-          return yield* new ProviderSwitchConsentRevisedError({ planId: input.revisedPlanId });
+          return yield* new ProviderSwitchConsentRevisedError({
+            planId: input.revisedPlanId,
+            sizing: revised.sizing,
+            provisional: revised.provisional,
+            sources: revisedFirst.sources,
+          });
         }
       }
     }

@@ -31,6 +31,7 @@ import {
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2ProviderSwitchSource,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -359,6 +360,8 @@ export type ProviderSwitchRoutePlan =
       readonly proposal: ContextHandoffProposal;
       /** Digest of the exact payload the route would send, bound to the plan and target. */
       readonly payloadDigest: string;
+      /** A sample of the switching thread's items for review; never saved or digested. */
+      readonly sources: ReadonlyArray<OrchestrationV2ProviderSwitchSource>;
     };
 
 export interface ProviderSwitchPlan {
@@ -3955,13 +3958,21 @@ export const layer: Layer.Layer<
           if (preview.type === "insufficient") {
             return [{ route, outcome: "insufficient" as const }];
           }
-          const { type: _type, payload, ...proposal } = preview;
+          const { type: _type, payload, sources, ...proposal } = preview;
           const payloadDigest = yield* fingerprintHandoffPayload(
             { planId: input.planId, threadId: projection.thread.id, target: run.modelSelection },
             proposal.carriedItemIds,
             payload(),
           ).pipe(Effect.provide(Digest.layerWebCrypto));
-          return [{ route, outcome: "ready" as const, proposal, payloadDigest }];
+          return [
+            {
+              route,
+              outcome: "ready" as const,
+              proposal,
+              payloadDigest,
+              sources: sources(projection.thread.id),
+            },
+          ];
         }),
       ).pipe(Effect.mapError(failPlan));
       const sources = yield* Effect.forEach(allHandoffs, (handoff) =>

@@ -34,6 +34,7 @@ import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2Pendin
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -524,6 +525,8 @@ interface RefusedAttempt {
   readonly codexClosedSessions: ReadonlyArray<string>;
 }
 
+const isRevisedError = Schema.is(ProviderSwitchConsent.ProviderSwitchConsentRevisedError);
+
 describe("context carry on a provider switch", () => {
   const carryThreadId = ThreadId.make("thread:context-carry");
   const answers = Object.fromEntries(
@@ -780,6 +783,7 @@ describe("context carry on a provider switch", () => {
             readonly approval: Exit.Exit<unknown, unknown>;
             readonly wroteEvents: boolean;
             readonly pending: Effect.Success<ReturnType<typeof readPendingProviderSwitch>>;
+            readonly storedProposal: unknown;
             readonly pendingUploads: number;
             readonly claimedUploads: number;
             readonly lastTurnStart: string;
@@ -1022,11 +1026,15 @@ describe("context carry on a provider switch", () => {
           SELECT payload_json FROM orchestration_v2_effect_outbox
           WHERE effect_type = 'provider-turn.start' ORDER BY created_at DESC LIMIT 1
         `;
+        const [storedRow] = yield* sql<{ readonly proposal_json: string }>`
+          SELECT proposal_json FROM pending_provider_switches WHERE thread_id = ${switchThreadId}
+        `;
         consent = {
           proposed,
           approval,
           wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
           pending: yield* readPendingProviderSwitch(switchThreadId),
+          storedProposal: storedRow === undefined ? undefined : JSON.parse(storedRow.proposal_json),
           pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
           claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
           lastTurnStart: outbox?.payload_json ?? "",
@@ -1300,6 +1308,31 @@ describe("context carry on a provider switch", () => {
           [...first.proposal.carriedItemIds].sort(),
           [...deliveredItemIds(record)].sort(),
         );
+        // The review sample names only items delivery then carried or omitted, all retrievable.
+        const deliveredIds = new Set<string>(deliveredItemIds(record));
+        const omittedIds = new Set<string>(record.delivery?.omittedItemIds ?? []);
+        assert.isAtMost(first.sources.length, 12);
+        assert.sameMembers(
+          [...new Set(first.sources.map((source) => source.disposition))],
+          ["carried", "omitted"],
+        );
+        for (const source of first.sources) {
+          assert.equal(source.threadId, carryThreadId);
+          assert.isTrue(
+            source.disposition === "carried"
+              ? deliveredIds.has(source.itemId)
+              : omittedIds.has(source.itemId) && !deliveredIds.has(source.itemId),
+          );
+          const item = result.projection.turnItems.find(
+            (candidate) => candidate.id === source.itemId,
+          );
+          assert.equal(item?.type, source.kind);
+        }
+        assert.include(
+          first.sources.map((source) => source.kind),
+          "user_message",
+        );
+        assert.deepEqual(first.sources, otherFirst.sources);
         const { coverage } = first.proposal;
         assert.isAbove(coverage.omittedMessages, 0);
         assert.equal(
@@ -1473,6 +1506,31 @@ describe("context carry on a provider switch", () => {
       assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
       assert.isFalse(consent.wroteEvents);
       assert.deepInclude(consent.pending, { planId: "consent-b", status: "awaiting_consent" });
+      const revised = Exit.isFailure(consent.approval)
+        ? Cause.squash(consent.approval.cause)
+        : undefined;
+      assert.isTrue(isRevisedError(revised));
+      if (!isRevisedError(revised)) return;
+      // Sizing and the sample describe the revised plan, not the one first approved.
+      const proposedPlan =
+        consent.proposed.type === "awaiting_consent" ? consent.proposed.plan : undefined;
+      assert.isBelow(revised.sizing.budgetTokens, proposedPlan!.sizing.budgetTokens);
+      assert.deepEqual(revised.provisional, proposedPlan!.provisional);
+      const revisedCarried = new Set<string>(consent.pending!.proposal.carriedItemIds);
+      assert.isNotEmpty(revised.sources);
+      for (const source of revised.sources) {
+        assert.equal(source.disposition === "carried", revisedCarried.has(source.itemId));
+      }
+      // The saved revision keeps the approval, never the review sample.
+      assert.deepEqual(Object.keys(consent.storedProposal as object).sort(), [
+        "carriedItemIds",
+        "carry",
+        "coverage",
+        "historyBudgetTokens",
+        "inlineLimitApplied",
+        "payloadDigest",
+        "route",
+      ]);
       assert.lengthOf(result.codexTurns, 0);
       // The draft's upload stays for the next attempt; the refused claim's copy does not.
       assert.deepEqual(

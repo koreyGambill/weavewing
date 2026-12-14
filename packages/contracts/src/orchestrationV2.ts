@@ -5908,7 +5908,7 @@ export const OrchestrationV2ProviderSwitchSource = Schema.Struct({
 });
 export type OrchestrationV2ProviderSwitchSource = typeof OrchestrationV2ProviderSwitchSource.Type;
 
-const PROVIDER_SWITCH_SOURCES_MAX = 12;
+export const PROVIDER_SWITCH_SOURCES_MAX = 12;
 
 /** A switch's history as the user approves it: route, carry and what it leaves out. */
 export const OrchestrationV2ProviderSwitchPreview = Schema.Struct({
