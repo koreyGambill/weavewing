@@ -291,3 +291,30 @@ export function newThreadLeftOut(overview: DecisionOverview): ReadonlyArray<stri
     ),
   ];
 }
+
+const reachPhrase = (scope: DecisionScope) =>
+  scope.kind === "thread"
+    ? "this thread"
+    : scope.kind === "project"
+      ? `project ${withoutInvisibleCharacters(scope.label)}`
+      : "every thread";
+
+/**
+ * Whether a History row offers Restore: only a withdrawn decision does, and one whose end date
+ * has passed says why instead, as the server would refuse it.
+ */
+export function restoreOffer(
+  decision: Pick<Decision, "state" | "expiry" | "scope">,
+  nowMs: number,
+):
+  | { readonly kind: "none" }
+  | { readonly kind: "blocked"; readonly reason: string }
+  | { readonly kind: "available"; readonly help: string } {
+  if (decision.state !== "withdrawn") return { kind: "none" };
+  if (decision.expiry.kind === "date" && Date.parse(decision.expiry.at) <= nowMs)
+    return { kind: "blocked", reason: "Can't restore: its end date has passed." };
+  return {
+    kind: "available",
+    help: `Put it back in force for ${reachPhrase(decision.scope)}, with the same wording, scope and end date. Threads it reaches receive it from their next turn.`,
+  };
+}

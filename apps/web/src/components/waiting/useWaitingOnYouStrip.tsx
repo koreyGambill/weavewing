@@ -27,18 +27,21 @@ import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { reconcileQuestionNoteImages } from "../questions/questionNoteImages";
 import { Button } from "../ui/button";
 import { WaitingItemsList } from "./WaitingItemsList";
-import { WaitingAnswerIcon, WAITING_KIND_ICON } from "./waitingKindIcon";
+import { WaitingAnswerIcon, WaitingDecisionIcon, WAITING_KIND_ICON } from "./waitingKindIcon";
 import {
+  NOTHING_WAITING,
   WAITING_KIND_LABEL,
+  decisionCountLabel,
   groupWaitingItems,
   trackedAnswerCountLabel,
   waitingStripSummary,
 } from "./waitingStrip.logic";
 import { openWaitingTile } from "../questions/openThreadQuestions";
+import { useAwaitingDecisions } from "../decisions/useAwaitingDecisions";
 
 /**
  * The one strip above the composer for what waits on the user: questions, landed changes to
- * check and tasks. Collapsed it counts each kind; expanded it lists them with each kind's
+ * check, tasks and decisions to confirm. Collapsed it counts each kind; expanded it lists them with each kind's
  * one-click answer. It owns the thread's question refresh, since the waiting items or the latest
  * run moving is when questions change, and keeps the composer's answers in step with them.
  */
@@ -46,6 +49,7 @@ export function useWaitingOnYouStrip(input: {
   readonly threadRef: ScopedThreadRef | null;
   /** The chat's environment, whose waiting-cards setting governs the composer's chips. */
   readonly environmentId: EnvironmentId;
+  /** Whether the thread's mirrored waiting items show; its decisions to confirm always do. */
   readonly enabled: boolean;
   readonly waiting: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingCounts: WaitingCounts | undefined;
@@ -63,6 +67,7 @@ export function useWaitingOnYouStrip(input: {
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
   const composerAnswers = useComposerArtifactAnswers(threadRef);
+  const decisions = useAwaitingDecisions(threadRef);
   useWorkspaceMutationRefresh({
     enabled: enabled && threadRef !== null,
     mutationId: input.refreshKey,
@@ -93,12 +98,11 @@ export function useWaitingOnYouStrip(input: {
     removeQuestionRecordsFromComposer(threadRef);
     removeWaitingItemDiscusses(threadRef);
   }, [threadRef, cardsEnabled]);
-  if (threadRef === null || !enabled) return null;
-  const summary = waitingStripSummary(
-    input.waiting,
-    input.waitingCounts,
-    input.waitingAnswers?.length,
-  );
+  if (threadRef === null) return null;
+  const summary =
+    (enabled
+      ? waitingStripSummary(input.waiting, input.waitingCounts, input.waitingAnswers?.length)
+      : null) ?? (decisions.length > 0 ? NOTHING_WAITING : null);
   if (summary === null) return null;
   const open = openForThread === threadKey;
   // Closing the list hands focus back to the strip, so the same key reopens it.
@@ -125,6 +129,7 @@ export function useWaitingOnYouStrip(input: {
       ({ kind, count }) =>
         `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
     ),
+    ...(decisions.length > 0 ? [decisionCountLabel(decisions.length)] : []),
     ...(summary.answersToRead ? [trackedAnswerCountLabel(summary.answersToRead, "to read")] : []),
     ...(summary.owedAnswers ? [trackedAnswerCountLabel(summary.owedAnswers, "owed")] : []),
     ...(summary.discussing > 0 ? [`${summary.discussing} discussing`] : []),
@@ -155,6 +160,12 @@ export function useWaitingOnYouStrip(input: {
             </span>
           );
         })}
+        {decisions.length > 0 ? (
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
+            <WaitingDecisionIcon aria-hidden="true" className="size-3.5" />
+            {decisions.length}
+          </span>
+        ) : null}
         {summary.answersToRead ? (
           <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
             <WaitingAnswerIcon aria-hidden="true" className="size-3.5" />
@@ -204,11 +215,12 @@ export function useWaitingOnYouStrip(input: {
           children: (
             <WaitingItemsList
               threadRef={threadRef}
-              groups={groupWaitingItems(input.waiting)}
+              groups={enabled ? groupWaitingItems(input.waiting) : []}
               workspace={workspace ?? null}
               unlisted={summary.unlisted}
               hasQuestions={summary.hasQuestions}
-              answerRows={input.waitingAnswers}
+              answerRows={enabled ? input.waitingAnswers : undefined}
+              decisions={decisions}
             />
           ),
           // Escape from a row or a header control closes the list and returns to the toggle.
