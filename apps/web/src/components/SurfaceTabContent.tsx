@@ -24,6 +24,7 @@ import {
   Globe2,
   GitForkIcon,
   HourglassIcon,
+  MessageSquareIcon,
   MessagesSquare,
   NotebookPen,
   Smartphone,
@@ -226,8 +227,10 @@ export function SurfaceIcon({
     case "related-thread":
       return surface.relation === "fork" ? (
         <GitForkIcon className="size-3 shrink-0" />
-      ) : (
+      ) : surface.relation === "subagent" ? (
         <BotIcon className="size-3 shrink-0" />
+      ) : (
+        <MessageSquareIcon className="size-3 shrink-0" />
       );
     case "notes":
       return <NotebookPen className="size-3 shrink-0" />;

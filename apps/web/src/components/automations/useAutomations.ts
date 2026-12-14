@@ -20,6 +20,7 @@ import {
 import { useState } from "react";
 
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { useOpenThread as useOpenThreadInTile } from "../ThreadOpenLink";
 import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
@@ -109,13 +110,17 @@ export function useAutomationActions(environmentId: EnvironmentId) {
   };
 }
 
+/** Opens a task's thread in a tile; messaging it navigates there so its composer takes focus. */
 export function useOpenThread() {
   const navigate = useNavigate();
+  const openThread = useOpenThreadInTile();
   return async (environmentId: EnvironmentId, threadId: string, focusComposer = false) => {
-    await navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, ThreadId.make(threadId))),
-    });
-    if (focusComposer) requestWorkspaceFocus({ area: "composer" });
+    const thread = scopeThreadRef(environmentId, ThreadId.make(threadId));
+    if (!focusComposer) {
+      openThread(thread);
+      return;
+    }
+    await navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
+    requestWorkspaceFocus({ area: "composer" });
   };
 }

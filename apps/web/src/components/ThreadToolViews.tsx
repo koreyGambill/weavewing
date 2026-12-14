@@ -1,7 +1,6 @@
 import { collectWorkspaceMarks } from "@weave/shared/workspaceMarks";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { DelegateRoleChip } from "./chat/DelegateRoleChip";
-import { Link } from "@tanstack/react-router";
 import {
   AuthOrchestrationReadScope,
   ThreadId,
@@ -73,7 +72,7 @@ import { sidebarWorkspaceGet } from "../state/threadWorkspace";
 import { useXwingEnvironmentsSupport } from "../state/xwingEnvironments";
 import { talkedWithThreads, withDelegates } from "../threadContextSidebar";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
-import { buildThreadRouteParams } from "../threadRoutes";
+import { ThreadOpenLink } from "./ThreadOpenLink";
 import {
   type DraftId,
   useComposerDraftModelState,
@@ -596,17 +595,13 @@ export function ThreadLinks({
         service: mark.service,
         label,
         link: mark.contextSource ? (
-          <Link
-            to="/$environmentId/$threadId"
-            params={buildThreadRouteParams({
-              environmentId: threadRef.environmentId,
-              threadId: mark.contextSource.threadId,
-            })}
+          <ThreadOpenLink
+            thread={scopeThreadRef(threadRef.environmentId, mark.contextSource.threadId)}
             className={linkClass}
             aria-label={label}
           >
             <MiddleTruncate value={label} />
-          </Link>
+          </ThreadOpenLink>
         ) : openEnvironment ? (
           <button
             type="button"
@@ -729,14 +724,9 @@ export function ThreadLinks({
         service: "Thread",
         label: entry.title,
         link: (
-          <Link
-            to="/$environmentId/$threadId"
-            params={buildThreadRouteParams(ref)}
-            className={linkClass}
-            aria-label={entry.title}
-          >
+          <ThreadOpenLink thread={ref} className={linkClass} aria-label={entry.title}>
             <MiddleTruncate value={entry.title} />
-          </Link>
+          </ThreadOpenLink>
         ),
         title: <DelegateRoleChip role={entry.role} />,
         state: (
@@ -1173,13 +1163,9 @@ function ThreadSummary({ threadRef }: { threadRef: ScopedThreadRef }) {
       <p>{thread?.title ?? "Thread unavailable"}</p>
       <p className="text-muted-foreground">{thread?.worktreePath}</p>
       <p>{thread?.branch}</p>
-      <Link
-        to="/$environmentId/$threadId"
-        params={buildThreadRouteParams(threadRef)}
-        className="text-primary hover:underline"
-      >
+      <ThreadOpenLink thread={threadRef} className="text-primary hover:underline">
         Open conversation details
-      </Link>
+      </ThreadOpenLink>
     </div>
   );
 }

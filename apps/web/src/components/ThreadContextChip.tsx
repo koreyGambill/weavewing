@@ -1,18 +1,16 @@
-import { scopeProjectRef } from "@weave/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import { messageThreadParent } from "@weave/client-runtime/user-message";
 import type { ThreadContextRecord, ProjectId, EnvironmentId, ThreadId } from "@weave/contracts";
-import { Link } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
-import { use } from "react";
 
 import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
-import { ThreadOpenerContext } from "~/lib/sideChatPane";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadGlyph } from "./ThreadGlyph";
+import { ThreadOpenLink } from "./ThreadOpenLink";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 type ThreadChipRecord = Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
@@ -62,8 +60,6 @@ export function ThreadContextChip(props: {
   const projectRef = projectId ? scopeProjectRef(environmentId, projectId) : null;
   const project = useProject(projectRef);
   const projectPresentation = useProjectPresentation(projectRef);
-  const chatOpener = use(ThreadOpenerContext);
-  const onOpenThread = props.onOpenThread ?? chatOpener;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -72,14 +68,13 @@ export function ThreadContextChip(props: {
             kind="thread"
             {...(props.unreadable ? { state: "invalid" as const } : {})}
             render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId, threadId }}
+              <ThreadOpenLink
+                thread={scopeThreadRef(environmentId, threadId)}
                 draggable={false}
                 onClick={(event) => {
+                  const onOpenThread = props.onOpenThread;
                   if (
                     onOpenThread &&
-                    !event.defaultPrevented &&
                     event.button === 0 &&
                     !event.metaKey &&
                     !event.ctrlKey &&

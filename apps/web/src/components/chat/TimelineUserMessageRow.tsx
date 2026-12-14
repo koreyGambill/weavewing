@@ -20,8 +20,7 @@ import {
   nonUserMessageOrigin,
   resolveUserMessagePresentation,
 } from "@weave/client-runtime/user-message";
-import { Link } from "@tanstack/react-router";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -777,7 +776,7 @@ function UserTimelineRow({
         <InlineButton
           render={
             sender.environmentId === ctx.activeThreadEnvironmentId ? undefined : (
-              <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(sender)} />
+              <ThreadOpenLink thread={sender} />
             )
           }
           onClick={
@@ -855,7 +854,7 @@ function UserTimelineRow({
             role="link"
             render={
               sender.environmentId === ctx.activeThreadEnvironmentId ? undefined : (
-                <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(sender)} />
+                <ThreadOpenLink thread={sender} />
               )
             }
             onClick={

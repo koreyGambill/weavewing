@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
-import { Link, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
+import { ThreadOpenLink } from "~/components/ThreadOpenLink";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
   scopedProjectKey,
@@ -533,10 +534,9 @@ function ThreadLink({
     <Tooltip>
       <TooltipTrigger
         render={
-          <Link
+          <ThreadOpenLink
             ref={selected ? scrollSelectedIntoView : undefined}
-            to="/$environmentId/$threadId"
-            params={thread.ref}
+            thread={thread.ref}
             data-selected={selected ? "" : undefined}
             className={cn(className, selected && SELECTED_THREAD_CLASS)}
             style={style}
@@ -708,10 +708,9 @@ function GoalBox({
             const selected = key === selectedThreadKey;
             return (
               <li key={key} className="min-w-0 max-w-full">
-                <Link
+                <ThreadOpenLink
                   ref={selected ? scrollSelectedIntoView : undefined}
-                  to="/$environmentId/$threadId"
-                  params={{ environmentId: thread.environmentId, threadId: thread.id }}
+                  thread={scopeThreadRef(thread.environmentId, thread.id)}
                   data-selected={selected ? "" : undefined}
                   className={cn(
                     "flex items-baseline gap-1 rounded-md border bg-muted/50 px-1.5 py-1 break-words hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
@@ -722,7 +721,7 @@ function GoalBox({
                   {leadKey === key ? (
                     <span className="shrink-0 text-2xs text-muted-foreground">lead</span>
                   ) : null}
-                </Link>
+                </ThreadOpenLink>
               </li>
             );
           })}

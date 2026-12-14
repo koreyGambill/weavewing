@@ -13,7 +13,8 @@ import {
   type ThreadListEntry,
   type ThreadListUpdateInput,
 } from "@weave/contracts";
-import { Link } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import {
   BookOpenTextIcon,
   BotIcon,
@@ -760,12 +761,8 @@ function TodoLinkChip({
         variant="outline"
         size="sm"
         render={
-          <Link
-            to="/$environmentId/$threadId"
-            params={{
-              environmentId: threadRef.environmentId,
-              threadId: ThreadId.make(link.target),
-            }}
+          <ThreadOpenLink
+            thread={scopeThreadRef(threadRef.environmentId, ThreadId.make(link.target))}
           />
         }
       >

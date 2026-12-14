@@ -17,7 +17,8 @@ import {
   type ChannelPostInput,
 } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
-import { useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { useOpenThread } from "../ThreadOpenLink";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { memo, useRef, useState } from "react";
 
@@ -880,15 +881,12 @@ const PostMessage = memo(function PostMessage({
     onError: (error) =>
       toastManager.add({ type: "error", title: "Could not copy", description: error.message }),
   });
-  const navigate = useNavigate();
+  const openThreadRef = useOpenThread();
   const utc = useSideToolPreferences((state) => state.utc);
   const thread = post.alert?.threadId ?? post.event?.threadId ?? null;
   const eventKind = post.event ? EVENT_KINDS[post.event.kind] : null;
   const openThread = (threadId: string) =>
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId, threadId: ThreadId.make(threadId) },
-    });
+    openThreadRef(scopeThreadRef(environmentId, ThreadId.make(threadId)));
   // The post's own link asks first like body links: its label is the poster's to write.
   const link = parseFeedDestination(post.link);
   const action = (value: PostAction) =>

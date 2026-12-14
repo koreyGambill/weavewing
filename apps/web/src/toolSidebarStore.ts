@@ -245,10 +245,10 @@ export function adoptRetiredRailSelection(rail: RetiredRailSelection) {
 }
 
 /**
- * Gives the drop-down terminal room when it opens or is used: a maximized side area returns to
- * its width beside the terminal, and a full-width sheet closes.
+ * Shows the content the side area covers, such as the drop-down terminal or a newly opened tile:
+ * a maximized side area returns to its width beside the content, and a full-width sheet closes.
  */
-export function makeRoomForDropdownTerminal() {
+export function makeRoomBesideSideArea() {
   const state = useToolSidebarStore.getState();
   if (!state.open) return;
   if (!window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) state.dispatch({ type: "close" });

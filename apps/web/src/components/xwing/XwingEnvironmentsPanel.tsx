@@ -11,7 +11,7 @@ import {
   type XwingRepositoryDetail,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ArrowLeftIcon, Boxes, PlusIcon, TerminalSquareIcon } from "lucide-react";
 import { useState } from "react";
@@ -29,6 +29,7 @@ import {
   xwingEnvironmentsList,
 } from "../../state/xwingEnvironments";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
@@ -256,7 +257,6 @@ function EnvironmentThreads({
   readonly environmentId: EnvironmentId;
   readonly xwingEnvironmentId: XwingEnvironmentId;
 }) {
-  const navigate = useNavigate();
   const usage = useEnvironmentQuery(
     developmentEnvironmentUsage({ environmentId, input: { xwingEnvironmentId } }),
   );
@@ -289,41 +289,52 @@ function EnvironmentThreads({
               </TooltipPopup>
             </Tooltip>
           ) : null}
-          {rows.map((row) => (
-            <button
-              key={`${row.threadId}:${row.repositorySource}`}
-              type="button"
-              className="flex w-full min-w-0 items-center gap-1.5 px-2 py-1 text-left hover:bg-accent"
-              onClick={() =>
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(scopeThreadRef(environmentId, row.threadId)),
-                })
-              }
-            >
-              <Tooltip>
-                <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
-                  {row.threadTitle}
-                </TooltipTrigger>
-                <TooltipPopup>{row.threadTitle}</TooltipPopup>
-              </Tooltip>
-              {row.current ? (
-                <Badge size="sm" variant="success">
-                  here now
-                </Badge>
-              ) : null}
-              {row.archivedAt !== null ? (
-                <Badge size="sm" variant="outline">
-                  archived
-                </Badge>
-              ) : row.settledAt !== null ? (
-                <Badge size="sm" variant="outline">
-                  settled
-                </Badge>
-              ) : null}
-              <RelativeTime timestamp={row.lastSelectedAt} />
-            </button>
-          ))}
+          {rows.map((row) => {
+            const thread = scopeThreadRef(environmentId, row.threadId);
+            const key = `${row.threadId}:${row.repositorySource}`;
+            const className =
+              "flex w-full min-w-0 items-center gap-1.5 px-2 py-1 text-left hover:bg-accent";
+            const content = (
+              <>
+                <Tooltip>
+                  <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+                    {row.threadTitle}
+                  </TooltipTrigger>
+                  <TooltipPopup>{row.threadTitle}</TooltipPopup>
+                </Tooltip>
+                {row.current ? (
+                  <Badge size="sm" variant="success">
+                    here now
+                  </Badge>
+                ) : null}
+                {row.archivedAt !== null ? (
+                  <Badge size="sm" variant="outline">
+                    archived
+                  </Badge>
+                ) : row.settledAt !== null ? (
+                  <Badge size="sm" variant="outline">
+                    settled
+                  </Badge>
+                ) : null}
+                <RelativeTime timestamp={row.lastSelectedAt} />
+              </>
+            );
+            // The live shell leaves archived threads out, which the tile opener reads as deleted.
+            return row.archivedAt === null ? (
+              <ThreadOpenLink key={key} thread={thread} className={className}>
+                {content}
+              </ThreadOpenLink>
+            ) : (
+              <Link
+                key={key}
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(thread)}
+                className={className}
+              >
+                {content}
+              </Link>
+            );
+          })}
         </>
       )}
     </Section>

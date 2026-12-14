@@ -64,7 +64,6 @@ import {
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   sideChatDescendantDepths,
   useProjects,
@@ -94,10 +93,10 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import {
   bringThreadToDraft,
   focusThreadDraft,
+  openThreadInWorkspace,
   RelatedThreadWorkspaceContext,
-  resolveThreadOpenRoute,
-  revealWorkspaceThread,
 } from "../../lib/sideChatPane";
+import { useOpenThread } from "../ThreadOpenLink";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -405,7 +404,7 @@ function DelegatedFromRow(props: {
   readonly fallbackLabel: string | undefined;
   readonly anyInstanceBadge: boolean;
 }) {
-  const navigate = useNavigate();
+  const openThread = useOpenThread();
   const router = useRouter();
   const { delegatedFrom } = props;
   const environment = useEnvironment(delegatedFrom.environmentId);
@@ -438,10 +437,7 @@ function DelegatedFromRow(props: {
       toastManager.add({ type: "info", title: "The parent thread was deleted" });
       return;
     }
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(parentRef),
-    });
+    openThread(parentRef);
   };
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
@@ -752,13 +748,7 @@ export function ThreadRelationshipsPanel(props: {
   // Idle children can be omitted from the shell; opening one loads its own detail.
   const openThread = (threadId: ThreadId) => {
     const target = scopeThreadRef(props.environmentId, threadId);
-    if (revealWorkspaceThread(workspaceThreadRef, target)) return;
-    const routeRef = resolveThreadOpenRoute(target, graph.nodes.get(threadId)?.thread ?? null);
-    if (routeRef.threadId === ref.threadId) return;
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(routeRef),
-    });
+    openThreadInWorkspace(workspaceThreadRef, target, graph.nodes.get(threadId)?.thread ?? null);
   };
 
   const merge = async () => {

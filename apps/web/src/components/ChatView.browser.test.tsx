@@ -49,7 +49,7 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
-import { getTileGroups } from "~/threadTileLayout";
+import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -228,13 +228,17 @@ it("renders a related thread with saved panels as a single workspace tab", async
 });
 
 it.each([
-  ["tile-2", 2, 1],
-  ["focused", 1, 0],
+  ["subagent", "tile-2", 2, 1],
+  ["subagent", "focused", 1, 0],
+  ["thread", "tile-2", 2, 1],
 ] as const)(
-  "a thread link in a message opens its subagent where the %s link setting says, keeping the chat",
-  async (linkTileDestination, groupCount, targetGroup) => {
+  "a thread link in a message opens a %s where the %s link setting says, keeping the chat",
+  async (relation, linkTileDestination, groupCount, targetGroup) => {
     const lead = threadWithHistory("link-lead", 1);
-    const child = { ...threadWithHistory("link-child", 1), subagentOf: lead.id };
+    const child = {
+      ...threadWithHistory("link-child", 1),
+      ...(relation === "subagent" ? { subagentOf: lead.id } : {}),
+    };
     const runId = RunId.make("link-lead-run-0");
     const linked = {
       ...lead,
@@ -272,12 +276,245 @@ it.each([
       expect(groups).toHaveLength(groupCount);
       expect(groups[targetGroup]?.tabs).toContain(tabId);
     });
+    expect(
+      useRightPanelStore
+        .getState()
+        .byThreadKey[scopedThreadKey(leadRef)]?.surfaces.find((surface) => surface.id === tabId),
+    ).toMatchObject({ relation });
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
     await expect
       .element(page.getByText("Answer 0 for link-child.", { exact: false }))
       .toBeVisible();
   },
 );
+
+it.each(["tile", "side area"] as const)(
+  "a delegate in the Links tool shown in a %s opens once in a tile, keeping the chat",
+  async (toolHost) => {
+    useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false });
+    const lead = threadWithHistory("links-lead", 1);
+    const child = { ...threadWithHistory("links-child", 1), subagentOf: lead.id };
+    using _environment = installFakeEnvironment([lead, child]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      linkTileDestination: "tile-2",
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const leadRef = scopeThreadRef(ENVIRONMENT_ID, lead.id);
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => useRightPanelStore.getState().removeThread(leadRef));
+    cleanup.defer(() =>
+      useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false }),
+    );
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect
+      .element(page.getByText("Answer 0 for links-lead.", { exact: false }))
+      .toBeVisible();
+
+    await act(() =>
+      toolHost === "tile"
+        ? useRightPanelStore.getState().openView(leadRef, "links", null, "tile-2")
+        : useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }),
+    );
+    const tool = toolHost === "tile" ? '[data-view-tile="links"]' : "[data-side-area]";
+    const link = page
+      .elementLocator(
+        await vi.waitFor(() => {
+          const element = document.querySelector(tool);
+          expect(element?.querySelector(`a[aria-label="${child.title}"]`)).toBeTruthy();
+          return element!;
+        }),
+      )
+      .getByRole("link", { name: child.title, exact: true });
+    await link.click();
+    // The delegate opens in the Links tool's tile group, or closes the side area's narrow sheet to
+    // show it, so show the tool again to click it twice.
+    await act(() =>
+      toolHost === "tile"
+        ? useRightPanelStore.getState().openView(leadRef, "links", null, "tile-2")
+        : useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }),
+    );
+    await link.click();
+
+    const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
+    await vi.waitFor(() => {
+      const panels = useRightPanelStore.getState().byThreadKey;
+      const tabs = getTileGroups(selectThreadTileLayout(panels, leadRef)).flatMap(
+        (group) => group.tabs,
+      );
+      expect(tabs.filter((tab) => tab === tabId)).toHaveLength(1);
+      expect(tabs).toContain(CONVERSATION_TAB_ID);
+      expect(
+        panels[scopedThreadKey(leadRef)]?.surfaces.find((surface) => surface.id === tabId),
+      ).toMatchObject({ relation: "subagent", title: child.title });
+    });
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+    await expect
+      .element(page.getByText("Answer 0 for links-child.", { exact: false }))
+      .toBeVisible();
+  },
+);
+
+/** Renders `lead` with the Links tool open in the side area, returning a locator for its links. */
+async function renderLinksInSideArea(lead: FakeThread, cleanup: DisposableStack) {
+  const leadRef = scopeThreadRef(ENVIRONMENT_ID, lead.id);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    linkTileDestination: "tile-2",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false });
+  cleanup.defer(() => useRightPanelStore.getState().removeThread(leadRef));
+  cleanup.defer(() =>
+    useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false }),
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  const app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${lead.id}.`, { exact: false })).toBeVisible();
+  const showLinks = () =>
+    act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await showLinks();
+  return { app, router, leadRef, showLinks };
+}
+
+function delegatedTask(lead: FakeThread, childThreadId: ThreadId, title: string) {
+  const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  return {
+    id: NodeId.make(`${childThreadId}-task`),
+    threadId: lead.id,
+    runId: null,
+    parentNodeId: NodeId.make(`${childThreadId}-parent`),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId,
+    nativeTaskRef: null,
+    prompt: title,
+    title,
+    model: null,
+    status: "idle",
+    result: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+  } satisfies OrchestrationV2Subagent;
+}
+
+it.each([
+  ["a maximized wide", 1280, true, true],
+  ["an ordinary wide", 1280, false, true],
+  ["a pinned narrow", 700, false, false],
+] as const)(
+  "a delegate opened from %s side area shows its tile on every click",
+  async (_label, width, maximized, staysOpen) => {
+    await using viewport = new AsyncDisposableStack();
+    const initialSize = { width: window.innerWidth, height: window.innerHeight };
+    viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+    await page.viewport(width, 800);
+    const lead = threadWithHistory("room-lead", 1);
+    const child = { ...threadWithHistory("room-child", 1), subagentOf: lead.id };
+    using _environment = installFakeEnvironment([lead, child]);
+    using cleanup = new DisposableStack();
+    const { app, router, leadRef, showLinks } = await renderLinksInSideArea(lead, cleanup);
+    await using _app = app;
+    const pinned = width < 981;
+    const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
+
+    for (let click = 0; click < 2; click++) {
+      if (click > 0 && !staysOpen) await showLinks();
+      await act(() =>
+        useToolSidebarStore.setState({
+          pinned,
+          maximized,
+        }),
+      );
+      await page
+        .elementLocator(document.querySelector("[data-side-area]")!)
+        .getByRole("link", { name: child.title, exact: true })
+        .click();
+      await vi.waitFor(() => {
+        const sideArea = useToolSidebarStore.getState();
+        expect(sideArea).toMatchObject({ open: staysOpen, maximized: false, pinned });
+        const tabs = getTileGroups(
+          selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, leadRef),
+        ).flatMap((group) => group.tabs);
+        expect(tabs.filter((tab) => tab === tabId)).toHaveLength(1);
+      });
+    }
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+  },
+);
+
+it("a deleted delegate in the side area's Links tool says it is gone instead of opening", async () => {
+  const lead = threadWithHistory("gone-lead", 1);
+  using _environment = installFakeEnvironment([lead]);
+  using cleanup = new DisposableStack();
+  const { app, leadRef } = await renderLinksInSideArea(lead, cleanup);
+  await using _app = app;
+  await act(() =>
+    emitThreadEvent(lead.id, {
+      type: "subagent.updated",
+      payload: delegatedTask(lead, ThreadId.make("gone-child"), "Deleted delegate"),
+    }),
+  );
+
+  await page
+    .elementLocator(document.querySelector("[data-side-area]")!)
+    .getByRole("link", { name: "Deleted delegate", exact: true })
+    .click();
+
+  await expect.element(page.getByText("This thread is no longer available")).toBeVisible();
+  expect(
+    useRightPanelStore
+      .getState()
+      .byThreadKey[scopedThreadKey(leadRef)]?.surfaces.some(
+        (surface) => surface.kind === "related-thread",
+      ) ?? false,
+  ).toBe(false);
+});
+
+it("an idle delegate the shell leaves out opens from the side area as its subagent task", async () => {
+  const lead = threadWithHistory("omitted-lead", 1);
+  // A settled thread makes the server serve thread families, so the shell may leave children out.
+  const settled = { ...threadWithHistory("omitted-settled", 1), olderSettled: true } as const;
+  using _environment = installFakeEnvironment([lead, settled]);
+  using cleanup = new DisposableStack();
+  const { app, leadRef } = await renderLinksInSideArea(lead, cleanup);
+  await using _app = app;
+  const childRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("omitted-child"));
+  await act(() =>
+    emitThreadEvent(lead.id, {
+      type: "subagent.updated",
+      payload: delegatedTask(lead, childRef.threadId, "Review the parser"),
+    }),
+  );
+
+  await page
+    .elementLocator(document.querySelector("[data-side-area]")!)
+    .getByRole("link", { name: "Review the parser", exact: true })
+    .click();
+
+  const tabId = `related-thread:${scopedThreadKey(childRef)}`;
+  await vi.waitFor(() =>
+    expect(
+      useRightPanelStore
+        .getState()
+        .byThreadKey[scopedThreadKey(leadRef)]?.surfaces.find((surface) => surface.id === tabId),
+    ).toMatchObject({ relation: "subagent", title: "Review the parser" }),
+  );
+  await expect
+    .element(page.getByText("This thread is no longer available"))
+    .not.toBeInTheDocument();
+});
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
   const other = threadWithHistory("thread-stash-restore", 1);

@@ -9,7 +9,9 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import {
   BookmarkIcon,
   CircleCheckIcon,
@@ -607,13 +609,12 @@ export function FollowUpSection({
       {[...groups].map(([groupThreadId, group]) => (
         <div key={groupThreadId} className="space-y-0.5">
           {scoped ? null : (
-            <Link
-              to="/$environmentId/$threadId"
-              params={{ environmentId, threadId: groupThreadId }}
+            <ThreadOpenLink
+              thread={scopeThreadRef(environmentId, groupThreadId)}
               className="block truncate px-0.5 text-xs text-primary hover:underline"
             >
               {group[0]!.threadTitle || "Untitled thread"}
-            </Link>
+            </ThreadOpenLink>
           )}
           <div role="list">
             {group.map((item) => (

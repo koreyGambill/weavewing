@@ -128,7 +128,8 @@ export type RightPanelSurface =
       id: `related-thread:${string}`;
       kind: "related-thread";
       threadRef: ScopedThreadRef;
-      relation: "fork" | "subagent";
+      /** `thread` is any other conversation opened from a link, such as a delegated task. */
+      relation: "fork" | "subagent" | "thread";
       title: string;
     }
   | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
@@ -221,7 +222,7 @@ interface RightPanelStoreState {
   openRelatedThread: (
     host: ScopedThreadRef,
     target: ScopedThreadRef,
-    relation: "fork" | "subagent",
+    relation: "fork" | "subagent" | "thread",
     title: string,
     destination?: LinkTileDestination,
   ) => void;

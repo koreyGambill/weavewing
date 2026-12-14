@@ -10,7 +10,6 @@ import {
   type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
-import { Link } from "@tanstack/react-router";
 import { NotebookPenIcon, Undo2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -18,7 +17,7 @@ import { cn } from "~/lib/utils";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { HelpButton } from "../questions/ThreadCardShell";
 import { SideToolTime, useSideToolPreferences } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
@@ -192,11 +191,8 @@ function RecordEntryMeta({
                 variant="link"
                 size="micro"
                 render={
-                  <Link
-                    to="/$environmentId/$threadId"
-                    params={buildThreadRouteParams(
-                      scopeThreadRef(threadRef.environmentId, entry.threadId),
-                    )}
+                  <ThreadOpenLink
+                    thread={scopeThreadRef(threadRef.environmentId, entry.threadId)}
                   />
                 }
               >
