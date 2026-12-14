@@ -2971,8 +2971,11 @@ export const layer: Layer.Layer<
             const nativeId = runningProviderThread.nativeThreadRef?.nativeId;
             const ordinalOf = (runId: RunId) =>
               projection.runs.find((candidate) => candidate.id === runId)?.ordinal ?? Infinity;
+            // Only a switch approved for this same destination carried these records.
             const approvedOrdinals = projection.runs.flatMap((candidate) =>
-              candidate.id !== run.id && candidate.approvedSwitch !== undefined
+              candidate.id !== run.id &&
+              candidate.approvedSwitch !== undefined &&
+              candidate.providerThreadId === run.providerThreadId
                 ? [candidate.ordinal]
                 : [],
             );

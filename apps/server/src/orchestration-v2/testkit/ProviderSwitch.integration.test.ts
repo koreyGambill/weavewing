@@ -563,6 +563,8 @@ describe("context carry on a provider switch", () => {
       | "changed_runtime_mode"
       | "busy"
       | "replay_behind_queue";
+    /** Which switch goes through consent, counting from 1; the first by default. */
+    readonly consentOnSwitch?: number;
     /** Attach a pending upload to the consented switch. */
     readonly consentUpload?: boolean;
     /** Codex's first injection fails without saying whether it landed. */
@@ -775,6 +777,141 @@ describe("context carry on a provider switch", () => {
         yield* settle;
       }
       yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
+      /** Sends one switch through consent, recording what the approval did. */
+      const approveSwitch = Effect.fn("ContextCarryTest.approveSwitch")(function* (
+        text: string,
+        to: ModelSelection,
+        carry: OrchestrationV2ContextCarry | undefined,
+      ) {
+        const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+          `context-carry-${input.name}-consent`,
+        ).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+        const fs = yield* Effect.service(FileSystem.FileSystem).pipe(
+          Effect.provide(NodeServices.layer),
+        );
+        const upload: ReadonlyArray<ChatAttachment> =
+          input.consentUpload === true
+            ? yield* Effect.gen(function* () {
+                const id = createPendingAttachmentId()!;
+                yield* fs.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
+                yield* fs.writeFile(
+                  `${serverConfig.attachmentsDir}/${id}.png`,
+                  new Uint8Array([1, 2, 3]),
+                );
+                return [
+                  {
+                    type: "image" as const,
+                    id: ChatAttachmentId.make(id),
+                    name: "upload.png",
+                    mimeType: "image/png",
+                    sizeBytes: 3,
+                  },
+                ];
+              })
+            : [];
+        const command = {
+          ...sendCommand(text, to, carry),
+          attachments: upload,
+        };
+        const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
+          command,
+          planId: "consent-a",
+        }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
+        const changesDraft =
+          input.consent === "changed_draft" || input.consent === "changed_draft_and_history";
+        const { contextCarry: _carry, ...withoutCarry } = command;
+        const sent =
+          input.consent === "changed_carry"
+            ? withoutCarry
+            : input.consent === "changed_runtime_mode"
+              ? { ...command, runtimeMode: "approval-required" as const }
+              : changesDraft
+                ? { ...command, text: `${text}, edited` }
+                : command;
+        if (input.consent === "busy") {
+          // Another send starts first, so the approved one would only queue.
+          yield* dispatch("Busy request", CLAUDE_MODEL_SELECTION);
+        }
+        if (
+          input.consent === "drift" ||
+          input.consent === "changed_draft_and_history" ||
+          input.consent === "revision_not_saved"
+        ) {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("context-carry-consent-drift"),
+            threadId: carryThreadId,
+            compactionOverride: {
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              value: { driver: "codex", limit: 20_000, scope: "total" },
+            },
+          });
+        }
+        const sequenceBefore = yield* eventSink.latestSequence();
+        const services = Effect.provideService(ServerConfig.ServerConfig, serverConfig);
+        // Stands in for history that changed after the commit, as a restart could find it.
+        const tampered = orchestrator.dispatchApprovedProviderSwitch(command, {
+          planId: "consent-a",
+          verify: () =>
+            Effect.gen(function* () {
+              const saved = (yield* readPendingProviderSwitch(carryThreadId))!;
+              return {
+                binding: {
+                  planId: "consent-a",
+                  carriedItemIds: saved.proposal.carriedItemIds,
+                  sourceDigest: saved.historyRevision,
+                  payloadDigest: "tampered",
+                },
+              };
+            }).pipe(Effect.provideService(SqlClient.SqlClient, sql), services, Effect.orDie),
+        });
+        const approved = ProviderSwitchConsent.dispatchApprovedProviderSwitch({
+          command: sent,
+          planId: "consent-a",
+          revisedPlanId: input.consent === "revision_not_saved" ? "consent-a" : "consent-b",
+        });
+        const approval = yield* Effect.exit(
+          (input.consent === "tamper"
+            ? tampered
+            : input.consent === "replay"
+              ? Effect.andThen(approved, approved)
+              : input.consent === "replay_behind_queue"
+                ? approved.pipe(
+                    Effect.andThen(
+                      dispatch("Queued request", CODEX_MODEL_SELECTION, undefined, true),
+                    ),
+                    Effect.andThen(approved),
+                  )
+                : approved
+          ).pipe(
+            Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+            Effect.provide(
+              Layer.mergeAll(
+                DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+                NodeServices.layer,
+                Layer.mock(ThreadWorkspace)({}),
+              ),
+            ),
+          ),
+        );
+        yield* settle;
+        const stored = yield* fs
+          .readDirectory(serverConfig.attachmentsDir)
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        const [outbox] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_effect_outbox
+          WHERE effect_type = 'provider-turn.start' ORDER BY created_at DESC LIMIT 1
+        `;
+        consent = {
+          proposed,
+          approval,
+          wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
+          pending: yield* readPendingProviderSwitch(carryThreadId),
+          pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
+          claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
+          lastTurnStart: outbox?.payload_json ?? "",
+        };
+      });
       const [firstSwitch, ...laterSwitches] = input.sends;
       if (input.queueFirstSwitch === true) {
         yield* Deferred.await(lastClaudeStarted);
@@ -789,137 +926,14 @@ describe("context carry on a provider switch", () => {
         if (input.planFirstSwitch === true) {
           planned = yield* planSwitch(sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch));
         }
-        if (input.consent === undefined) {
+        if (input.consent === undefined || (input.consentOnSwitch ?? 1) !== 1) {
           yield* dispatch(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
         } else {
-          const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
-            `context-carry-${input.name}-consent`,
-          ).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
-          const fs = yield* Effect.service(FileSystem.FileSystem).pipe(
-            Effect.provide(NodeServices.layer),
+          yield* approveSwitch(
+            input.firstSwitchText ?? "Switch 1",
+            CODEX_MODEL_SELECTION,
+            firstSwitch,
           );
-          const upload: ReadonlyArray<ChatAttachment> =
-            input.consentUpload === true
-              ? yield* Effect.gen(function* () {
-                  const id = createPendingAttachmentId()!;
-                  yield* fs.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
-                  yield* fs.writeFile(
-                    `${serverConfig.attachmentsDir}/${id}.png`,
-                    new Uint8Array([1, 2, 3]),
-                  );
-                  return [
-                    {
-                      type: "image" as const,
-                      id: ChatAttachmentId.make(id),
-                      name: "upload.png",
-                      mimeType: "image/png",
-                      sizeBytes: 3,
-                    },
-                  ];
-                })
-              : [];
-          const command = {
-            ...sendCommand(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch),
-            attachments: upload,
-          };
-          const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
-            command,
-            planId: "consent-a",
-          }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
-          const changesDraft =
-            input.consent === "changed_draft" || input.consent === "changed_draft_and_history";
-          const { contextCarry: _carry, ...withoutCarry } = command;
-          const sent =
-            input.consent === "changed_carry"
-              ? withoutCarry
-              : input.consent === "changed_runtime_mode"
-                ? { ...command, runtimeMode: "approval-required" as const }
-                : changesDraft
-                  ? { ...command, text: "Switch 1, edited" }
-                  : command;
-          if (input.consent === "busy") {
-            // Another send starts first, so the approved one would only queue.
-            yield* dispatch("Busy request", CLAUDE_MODEL_SELECTION);
-          }
-          if (
-            input.consent === "drift" ||
-            input.consent === "changed_draft_and_history" ||
-            input.consent === "revision_not_saved"
-          ) {
-            yield* orchestrator.dispatch({
-              type: "thread.metadata.update",
-              commandId: CommandId.make("context-carry-consent-drift"),
-              threadId: carryThreadId,
-              compactionOverride: {
-                instanceId: CODEX_MODEL_SELECTION.instanceId,
-                value: { driver: "codex", limit: 20_000, scope: "total" },
-              },
-            });
-          }
-          const sequenceBefore = yield* eventSink.latestSequence();
-          const services = Effect.provideService(ServerConfig.ServerConfig, serverConfig);
-          // Stands in for history that changed after the commit, as a restart could find it.
-          const tampered = orchestrator.dispatchApprovedProviderSwitch(command, {
-            planId: "consent-a",
-            verify: () =>
-              Effect.gen(function* () {
-                const saved = (yield* readPendingProviderSwitch(carryThreadId))!;
-                return {
-                  binding: {
-                    planId: "consent-a",
-                    carriedItemIds: saved.proposal.carriedItemIds,
-                    sourceDigest: saved.historyRevision,
-                    payloadDigest: "tampered",
-                  },
-                };
-              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), services, Effect.orDie),
-          });
-          const approved = ProviderSwitchConsent.dispatchApprovedProviderSwitch({
-            command: sent,
-            planId: "consent-a",
-            revisedPlanId: input.consent === "revision_not_saved" ? "consent-a" : "consent-b",
-          });
-          const approval = yield* Effect.exit(
-            (input.consent === "tamper"
-              ? tampered
-              : input.consent === "replay"
-                ? Effect.andThen(approved, approved)
-                : input.consent === "replay_behind_queue"
-                  ? approved.pipe(
-                      Effect.andThen(
-                        dispatch("Queued request", CODEX_MODEL_SELECTION, undefined, true),
-                      ),
-                      Effect.andThen(approved),
-                    )
-                  : approved
-            ).pipe(
-              Effect.provideService(ServerConfig.ServerConfig, serverConfig),
-              Effect.provide(
-                Layer.mergeAll(
-                  DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
-                  NodeServices.layer,
-                  Layer.mock(ThreadWorkspace)({}),
-                ),
-              ),
-            ),
-          );
-          yield* settle;
-          const stored = yield* fs
-            .readDirectory(serverConfig.attachmentsDir)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-          const [outbox] = yield* sql<{ readonly payload_json: string }>`
-            SELECT payload_json FROM orchestration_v2_effect_outbox
-            WHERE effect_type = 'provider-turn.start' ORDER BY created_at DESC LIMIT 1
-          `;
-          consent = {
-            proposed,
-            approval,
-            wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
-            pending: yield* readPendingProviderSwitch(carryThreadId),
-            pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
-            claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
-            lastTurnStart: outbox?.payload_json ?? "",
-          };
         }
       }
       if (input.interruptWhileSummarizing !== undefined) {
@@ -944,7 +958,11 @@ describe("context carry on a provider switch", () => {
         if (input.planLastSwitch === true && index === laterSwitches.length - 1) {
           planned = yield* planSwitch(sendCommand(`Switch ${index + 2}`, to, carry));
         }
-        yield* dispatch(`Switch ${index + 2}`, to, carry);
+        if (input.consent !== undefined && input.consentOnSwitch === index + 2) {
+          yield* approveSwitch(`Switch ${index + 2}`, to, carry);
+        } else {
+          yield* dispatch(`Switch ${index + 2}`, to, carry);
+        }
         yield* settle;
       }
       return {
@@ -1378,6 +1396,27 @@ describe("context carry on a provider switch", () => {
       assert.lengthOf(result.codexTurns, 0);
       const switched = latestRunOf(result.projection);
       assert.equal(switched.status, "failed");
+    }),
+  );
+
+  it.live("lets a follow-up deliver history that an approved switch elsewhere never carried", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-other-provider-follow-up",
+        codexWindow: 128_000,
+        // A goal switch to Codex defers its history; an approved switch to Claude follows.
+        sends: [{ mode: "whole" }, { mode: "whole" }, { mode: "whole" }],
+        firstSwitchText: "/goal finish the request",
+        laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+        consent: "approve",
+        consentOnSwitch: 2,
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      const [, approved, followUp] = result.projection.runs.slice(-3);
+      assert.isDefined(approved!.approvedSwitch);
+      // Back on Codex, the plain follow-up is not held to the Claude switch's approval.
+      assert.equal(followUp!.status, "completed");
+      assert.include(result.codexTurns.at(-1)!.text, "Switch 3");
     }),
   );
 
