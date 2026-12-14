@@ -329,6 +329,14 @@ function formatComposerContextProviderMarker(
   return `[${kindDisplayName(kind)}: ${escapeComposerContextPayloadText(cleanLabel)}; ref=${contextId}]`;
 }
 
+/**
+ * A goal's name is written by whoever named the goal, so the message line carries its id instead
+ * and the name reaches the agent only as a labelled field of its context entry.
+ */
+function goalMarkerLabel(record: ComposerContextRecord | undefined): string {
+  return record?.kind === "goal" && "groupId" in record ? `goalId ${record.groupId}` : "goal";
+}
+
 // Escape envelope tags so payload text cannot close the envelope and forge records.
 function escapeComposerContextPayloadText(text: string): string {
   return text.replace(
@@ -746,9 +754,10 @@ export function projectComposerContextForProvider(input: {
       if (!about.includes(line)) about.push(line);
       return "";
     }
+    const kind = record?.kind ?? occurrence.kind;
     return formatComposerContextProviderMarker(
-      record?.kind ?? occurrence.kind,
-      occurrence.label,
+      kind,
+      kind === "goal" ? goalMarkerLabel(record) : occurrence.label,
       occurrence.contextId,
     );
   });
