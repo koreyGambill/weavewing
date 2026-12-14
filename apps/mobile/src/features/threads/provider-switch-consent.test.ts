@@ -15,11 +15,16 @@ import type { ComposerDraft } from "../../state/use-composer-drafts";
 import {
   type AwaitingProviderSwitch,
   approveProviderSwitch,
+  clearProviderSwitch,
+  forgetSendPreview,
   markSendPreviewedWithoutSwitch,
   previewProviderSwitchSend,
+  providerSwitchConsentAtom,
   queuedSendNeedsSwitchReview,
-  sendNeedsSwitchPreview,
+  switchDraftChanged,
+  switchSendStep,
 } from "./provider-switch-consent";
+import { appAtomRegistry } from "../../state/atom-registry";
 
 const environmentId = EnvironmentId.make("env");
 const threadId = ThreadId.make("thread");
@@ -56,42 +61,83 @@ const awaiting = (): AwaitingProviderSwitch => ({
   afterSend: "clear_draft",
 });
 
-describe("sendNeedsSwitchPreview", () => {
+describe("switchSendStep", () => {
   const base = {
     serverPreviewsSwitches: true,
     threadHasRun: true,
     pendingHandoff: false,
     threadProviderInstanceId: "codex",
     selectedProviderInstanceId: "claude",
-    queuesBehindActiveRun: false,
+    threadBusy: false,
   };
   it.each([
-    [{}, true],
-    [{ selectedProviderInstanceId: "codex", pendingHandoff: true }, true],
-    [{ selectedProviderInstanceId: "codex" }, false],
-    [{ serverPreviewsSwitches: false }, false],
-    [{ threadHasRun: false }, false],
-    [{ queuesBehindActiveRun: true }, false],
-  ])("previews %o: %s", (overrides, expected) => {
-    expect(sendNeedsSwitchPreview({ ...base, ...overrides })).toBe(expected);
+    [{}, "preview"],
+    [{ selectedProviderInstanceId: "codex", pendingHandoff: true }, "preview"],
+    [{ threadBusy: true }, "after_active_turn"],
+    [{ selectedProviderInstanceId: "codex" }, "send"],
+    [{ selectedProviderInstanceId: "codex", threadBusy: true }, "send"],
+    [{ serverPreviewsSwitches: false, threadBusy: true }, "send"],
+    [{ threadHasRun: false }, "send"],
+  ])("%o: %s", (overrides, expected) => {
+    expect(switchSendStep({ ...base, ...overrides })).toBe(expected);
   });
 });
 
 describe("queuedSendNeedsSwitchReview", () => {
+  const idle = { latestRunId: "run", providerInstanceId: "codex", active: false };
   const base = {
     serverPreviewsSwitches: true,
     messageId: MessageId.make("queued"),
-    dispatchMode: undefined,
-    threadHasRun: true,
-    threadProviderInstanceId: "codex",
+    thread: idle,
     selectedProviderInstanceId: "claude",
   };
-  it("hands back an unpreviewed switch, and delivers one the server previewed as no switch", () => {
+  it("hands back an unpreviewed switch, including one queued behind a run that has ended", () => {
     expect(queuedSendNeedsSwitchReview(base)).toBe(true);
     expect(queuedSendNeedsSwitchReview({ ...base, serverPreviewsSwitches: false })).toBe(false);
-    expect(queuedSendNeedsSwitchReview({ ...base, dispatchMode: "queue" })).toBe(false);
-    markSendPreviewedWithoutSwitch(base.messageId);
-    expect(queuedSendNeedsSwitchReview(base)).toBe(false);
+    expect(queuedSendNeedsSwitchReview({ ...base, selectedProviderInstanceId: "codex" })).toBe(
+      false,
+    );
+  });
+
+  it("delivers a no-switch preview only while the thread is as previewed", () => {
+    const messageId = MessageId.make("previewed");
+    markSendPreviewedWithoutSwitch(messageId, idle);
+    expect(queuedSendNeedsSwitchReview({ ...base, messageId })).toBe(false);
+    expect(
+      queuedSendNeedsSwitchReview({ ...base, messageId, thread: { ...idle, active: true } }),
+    ).toBe(true);
+    expect(
+      queuedSendNeedsSwitchReview({ ...base, messageId, thread: { ...idle, latestRunId: "next" } }),
+    ).toBe(true);
+    forgetSendPreview(messageId);
+    expect(queuedSendNeedsSwitchReview({ ...base, messageId })).toBe(true);
+  });
+});
+
+describe("switchDraftChanged", () => {
+  it.each([
+    [{ text: "Carry on, please" }, { all: true, message: true, settings: false }],
+    [{ attachments: [{ id: "file" }] }, { all: true, message: true, settings: false }],
+    [{ contextCarry: { mode: "recent" } }, { all: true, message: false, settings: true }],
+    [{ freshContext: false }, { all: false, message: false, settings: false }],
+    [{ sideChatRefresh: true }, { all: true, message: false, settings: true }],
+  ] as const)("%o changes %o", (change, expected) => {
+    const after = { ...draft, ...change } as ComposerDraft;
+    expect({
+      all: switchDraftChanged(draft, after),
+      message: switchDraftChanged(draft, after, "message"),
+      settings: switchDraftChanged(draft, after, "settings"),
+    }).toEqual(expected);
+  });
+});
+
+describe("clearProviderSwitch", () => {
+  it("releases the plan of a switch left waiting when the user moves on", () => {
+    const cancel = vi.fn(async () => undefined);
+    appAtomRegistry.set(providerSwitchConsentAtom("env:thread"), awaiting());
+    clearProviderSwitch("env:thread", cancel);
+    expect(cancel).toHaveBeenCalledWith({ environmentId, input: { threadId, planId: "plan" } });
+    expect(appAtomRegistry.get(providerSwitchConsentAtom("env:thread"))).toBeNull();
   });
 });
 
@@ -166,7 +212,7 @@ describe("approveProviderSwitch", () => {
       sendApproved,
       cancel: vi.fn(),
     });
-    expect(outcome).toEqual({ sent: true });
+    expect(outcome).toEqual({ sent: true, sequence: 7 });
     expect(sendApproved).toHaveBeenCalledWith({
       environmentId,
       input: { command, planId: "plan", revisedPlanId: "revised" },
@@ -186,6 +232,42 @@ describe("approveProviderSwitch", () => {
     expect(sendApproved).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledWith({ environmentId, input: { threadId, planId: "plan" } });
     expect(outcome).toMatchObject({ sent: false, next: { phase: "blocked" } });
+  });
+
+  it.each([
+    ["history choice", { contextCarry: { mode: "messages" } }],
+    ["model", { modelSelection: { instanceId: "codex", model: "gpt-5.4" } }],
+    ["access level", { runtimeMode: "approval-required" }],
+    ["fresh session", { freshContext: true }],
+    ["newest side-chat context", { sideChatRefresh: true }],
+  ] as const)(
+    "refuses a continuation whose %s changed after the preview",
+    async (_label, change) => {
+      const sendApproved = vi.fn();
+      const outcome = await approveProviderSwitch({
+        consent: { ...awaiting(), afterSend: "continue" },
+        currentDraft: { ...draft, ...change } as ComposerDraft,
+        revisedPlanId: "revised",
+        sendApproved,
+        cancel: vi.fn(async () => undefined),
+      });
+      expect(sendApproved).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({ sent: false, next: { phase: "blocked" } });
+    },
+  );
+
+  it("continues a stopped run while unrelated text is typed", async () => {
+    const sendApproved = vi.fn(async () =>
+      AsyncResult.success({ type: "sent" as const, sequence: 3 }),
+    );
+    const outcome = await approveProviderSwitch({
+      consent: { ...awaiting(), afterSend: "continue" },
+      currentDraft: { ...draft, text: "A later message" },
+      revisedPlanId: "revised",
+      sendApproved,
+      cancel: vi.fn(),
+    });
+    expect(outcome).toEqual({ sent: true, sequence: 3 });
   });
 
   it("asks again when delivery would carry different history than approved", async () => {

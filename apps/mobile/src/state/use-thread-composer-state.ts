@@ -157,11 +157,14 @@ import { APP_BASE_NAME } from "../lib/mobileBranding";
 import { deriveThreadTitleSeed } from "@weave/client-runtime/operations";
 import {
   blockedProviderSwitch,
+  clearProviderSwitch,
   markSendPreviewedWithoutSwitch,
   previewProviderSwitchSend,
   providerSwitchConsentAtom,
-  sendNeedsSwitchPreview,
+  switchDraftChanged,
+  switchSendStep,
 } from "../features/threads/provider-switch-consent";
+import { withImplicitFastModeSelection } from "../lib/providerOptions";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -256,6 +259,9 @@ export function useThreadComposerState(input: {
     reportFailure: false,
   });
   const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
+    reportFailure: false,
+  });
+  const cancelProviderSwitch = useAtomCommand(threadEnvironment.cancelProviderSwitch, {
     reportFailure: false,
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
@@ -933,20 +939,27 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
     // A send that switches providers waits for the user's choice of history; the draft stays.
-    if (
-      beforeDispatch === undefined &&
-      sendNeedsSwitchPreview({
-        serverPreviewsSwitches:
-          serverConfig?.environment.capabilities.providerSwitchConsent === true,
-        threadHasRun: thread.latestRun != null,
-        pendingHandoff: pendingHandoff !== null,
-        threadProviderInstanceId: thread.providerInstanceId,
-        selectedProviderInstanceId: modelSelection.instanceId,
-        queuesBehindActiveRun: followUpDispatchMode === "queue",
-      })
-    ) {
-      const consentAtom = providerSwitchConsentAtom(threadKey);
+    const switchStep =
+      beforeDispatch === undefined
+        ? switchSendStep({
+            serverPreviewsSwitches:
+              serverConfig?.environment.capabilities.providerSwitchConsent === true,
+            threadHasRun: thread.latestRun != null,
+            pendingHandoff: pendingHandoff !== null,
+            threadProviderInstanceId: thread.providerInstanceId,
+            selectedProviderInstanceId: modelSelection.instanceId,
+            threadBusy: activeThreadBusy || setupRunning || followUpDispatchMode === "queue",
+          })
+        : "send";
+    const consentAtom = providerSwitchConsentAtom(threadKey);
+    if (switchStep === "after_active_turn") {
+      clearProviderSwitch(threadKey, cancelProviderSwitch);
+      appAtomRegistry.set(consentAtom, { phase: "after_active_turn" });
+      return null;
+    }
+    if (switchStep === "preview") {
       if (selectedEnvironmentRuntime?.connectionState !== "connected") {
+        clearProviderSwitch(threadKey, cancelProviderSwitch);
         appAtomRegistry.set(
           consentAtom,
           blockedProviderSwitch(
@@ -955,6 +968,11 @@ export function useThreadComposerState(input: {
         );
         return null;
       }
+      // Settled settings, such as an access level applied above, with the message as captured.
+      const previewDraft = getComposerDraftSnapshot(threadKey);
+      if (switchDraftChanged(draft, previewDraft, "message")) return null;
+      const changedDuringPreview = () =>
+        switchDraftChanged(previewDraft, getComposerDraftSnapshot(threadKey));
       const uploads = await settlePromise(() =>
         prepareTurnAttachments({
           environmentId: thread.environmentId,
@@ -964,6 +982,7 @@ export function useThreadComposerState(input: {
       );
       if (AsyncResult.isFailure(uploads)) {
         const error = squashAtomCommandFailure(uploads);
+        clearProviderSwitch(threadKey, cancelProviderSwitch);
         appAtomRegistry.set(
           consentAtom,
           blockedProviderSwitch(
@@ -991,7 +1010,10 @@ export function useThreadComposerState(input: {
             ),
             attachments: uploads.value.attachments,
           },
-          modelSelection,
+          modelSelection: withImplicitFastModeSelection(
+            modelSelection,
+            serverConfig?.providers ?? [],
+          ),
           titleSeed: deriveThreadTitleSeed({ text, attachments }),
           runtimeMode: pendingRuntimeMode ?? effectiveThreadRuntimeMode,
           ...(pendingRuntimeMode === undefined
@@ -1007,17 +1029,29 @@ export function useThreadComposerState(input: {
           ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
         },
         planId: uuidv4(),
-        draft,
+        draft: previewDraft,
         afterSend: "clear_draft",
         prepareTurnCommand,
         previewProviderSwitch,
       });
-      if (outcome.type === "hold") {
-        appAtomRegistry.set(consentAtom, outcome.consent);
+      clearProviderSwitch(threadKey, cancelProviderSwitch);
+      if (outcome.type === "hold") appAtomRegistry.set(consentAtom, outcome.consent);
+      if (changedDuringPreview()) {
+        clearProviderSwitch(threadKey, cancelProviderSwitch);
+        setThreadComposerError(
+          threadKey,
+          "The message changed while the switch was previewed. Review it and send again.",
+        );
         return null;
       }
-      appAtomRegistry.set(consentAtom, null);
-      markSendPreviewedWithoutSwitch(messageId);
+      if (outcome.type === "hold") return null;
+      markSendPreviewedWithoutSwitch(messageId, {
+        latestRunId: thread.latestRun?.runId ?? null,
+        providerInstanceId: thread.providerInstanceId,
+      });
+    } else {
+      // A send that stays on the thread's provider supersedes any switch waiting for review.
+      clearProviderSwitch(threadKey, cancelProviderSwitch);
     }
     onWillEnqueue?.();
     clearRenderedThreadComposerError(threadKey, renderedComposerError);

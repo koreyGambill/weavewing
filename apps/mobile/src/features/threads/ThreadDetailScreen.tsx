@@ -2154,6 +2154,8 @@ function ThreadDetailBody(
                     <ProviderSwitchConsentNotice
                       environmentId={props.environmentId}
                       threadKey={selectedThreadKey}
+                      threadBusy={props.activeThreadBusy}
+                      onReview={() => void composerSendRef.current?.send()}
                     />
                     {composerError !== null ? (
                       <Animated.View

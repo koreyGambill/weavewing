@@ -854,7 +854,7 @@ describe("side-chat newest context", () => {
     setOperateGrant("secondary", true);
     state.config.environment = { capabilities: { providerSwitchConsent: true } };
     appAtomRegistry.set(state.threadShells, [
-      { ...state.thread, latestRun: { id: "run" }, providerInstanceId: "claude" },
+      { ...state.thread, latestRun: { runId: "run" }, providerInstanceId: "claude" },
     ]);
     await state.manager.enqueue(
       message({
@@ -867,11 +867,41 @@ describe("side-chat newest context", () => {
     expect(state.draftText).toContain("Keep this queued");
   });
 
+  it("hands back a switch queued behind a run once that run has ended", async () => {
+    setOperateGrant("secondary", true);
+    state.config.environment = { capabilities: { providerSwitchConsent: true } };
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestRun: { runId: "run" }, providerInstanceId: "claude", runtime: null },
+    ]);
+    await state.manager.enqueue(
+      message({
+        dispatchMode: "queue",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
+  });
+
+  it("queues a same-provider send behind the active run as before", async () => {
+    setOperateGrant("secondary", true);
+    state.config.environment = { capabilities: { providerSwitchConsent: true } };
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestRun: { runId: "run" }, providerInstanceId: "codex" },
+    ]);
+    await state.manager.enqueue(message({ dispatchMode: "queue" }));
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.start.mock.calls[0]?.[0].input.dispatchMode).toBe("queue");
+  });
+
   it("delivers a queued send that keeps the thread's provider on a server that previews switches", async () => {
     setOperateGrant("secondary", true);
     state.config.environment = { capabilities: { providerSwitchConsent: true } };
     appAtomRegistry.set(state.threadShells, [
-      { ...state.thread, latestRun: { id: "run" }, providerInstanceId: "codex" },
+      { ...state.thread, latestRun: { runId: "run" }, providerInstanceId: "codex" },
     ]);
     await state.manager.enqueue(message());
     await runDrain();
