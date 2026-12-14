@@ -1,0 +1,408 @@
+import {
+  ProjectId,
+  ThreadId,
+  ThreadRecordEntry,
+  ThreadRecordPage,
+  type ThreadRecordDraft,
+} from "@weave/contracts";
+import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Decisions from "../decisions/Decisions.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ThreadRecord from "./ThreadRecord.ts";
+
+const layer = Decisions.layer.pipe(
+  Layer.provideMerge(ThreadRecord.layer),
+  Layer.provideMerge(Sqlite.layerMemory),
+);
+
+const draft: ThreadRecordDraft = {
+  kind: "instruction",
+  label: "Reports",
+  appliesTo: "Release work",
+  text: "Write every report in plain English.",
+};
+
+const createThread = Effect.fn("ThreadRecordScope.test.createThread")(function* (
+  threadId: string,
+  projectId = "project-a",
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const now = DateTime.formatIso(yield* DateTime.now);
+  yield* sql`
+    INSERT OR IGNORE INTO projection_projects
+      (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${projectId}, ${`Project ${projectId}`}, ${`/work/${projectId}`}, '[]', ${now}, ${now})
+  `;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_threads
+      (thread_id, project_id, title, default_provider, provider_instance_id,
+        runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+    VALUES (${threadId}, ${projectId}, 'Thread', 'codex', 'codex', 'auto', 'default', ${now}, ${now}, '{}')
+  `;
+  return ThreadId.make(threadId);
+});
+
+const projectScope = (projectId: string) => ({
+  kind: "project" as const,
+  projectId: ProjectId.make(projectId),
+  label: `Project ${projectId}`,
+});
+
+// The page as clients built before scopes and retirement labels decode it.
+const { scope: _scope, retiredAs: _retiredAs, ...olderEntryFields } = ThreadRecordEntry.fields;
+const OlderPage = Schema.Struct({
+  ...ThreadRecordPage.fields,
+  entries: Schema.Array(Schema.Struct(olderEntryFields)),
+});
+const encodePage = Schema.encodeEffect(Schema.fromJsonString(ThreadRecordPage));
+const decodeOlderPage = Schema.decodeEffect(Schema.fromJsonString(OlderPage));
+
+const ids = (entries: ReadonlyArray<ThreadRecordEntry>) => entries.map(({ id }) => id);
+
+it.effect("decodes scoped and withdrawn entries with the entry schema of older clients", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const threadId = yield* createThread("mixed-version");
+    yield* createThread("mixed-version-peer");
+    const scoped = yield* record.add({ threadId, entry: draft }, "user");
+    const widened = yield* record.rescope(
+      {
+        threadId,
+        id: scoped.id,
+        expectedRevision: scoped.revision,
+        scope: projectScope("project-a"),
+        widening: { threadCount: 2 },
+      },
+      "user",
+    );
+    const withdrawing = yield* record.add({ threadId, entry: { ...draft, label: "Old" } }, "user");
+    yield* record.retire(
+      { threadId, id: withdrawing.id, expectedRevision: withdrawing.revision },
+      "user",
+    );
+
+    const page = yield* record.read({ threadId, history: true });
+    const older = yield* decodeOlderPage(yield* encodePage(page));
+
+    expect(widened.scope).toEqual(projectScope("project-a"));
+    expect(page.entries.map(({ state, retiredAs }) => [state, retiredAs])).toEqual([
+      ["active", undefined],
+      ["active", undefined],
+      ["active", undefined],
+      ["retired", "withdrawn"],
+    ]);
+    expect(older.entries.map(({ state }) => state)).toEqual([
+      "active",
+      "active",
+      "active",
+      "retired",
+    ]);
+    expect(older.entries.every((entry) => !("scope" in entry) && !("retiredAs" in entry))).toBe(
+      true,
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reaches threads by scope without widening what agents write", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const source = yield* createThread("scope-source");
+    const sibling = yield* createThread("scope-sibling");
+    const elsewhere = yield* createThread("scope-elsewhere", "project-b");
+
+    const injected = { ...draft, scope: { kind: "everywhere" }, retiredAs: "withdrawn" };
+    const proposal = yield* record.add({ threadId: source, entry: injected }, "agent");
+    expect(proposal.scope).toBeUndefined();
+    expect(proposal.retiredAs).toBeUndefined();
+    const agentRescope = yield* record
+      .rescope(
+        {
+          threadId: source,
+          id: proposal.id,
+          expectedRevision: proposal.revision,
+          scope: { kind: "everywhere" },
+          widening: { threadCount: 3 },
+        },
+        "agent",
+      )
+      .pipe(Effect.flip);
+    expect(agentRescope.code).toBe("permission");
+
+    const confirmed = yield* record.revise(
+      { threadId: source, id: proposal.id, expectedRevision: proposal.revision, entry: draft },
+      "user",
+    );
+    const unconfirmedReach = yield* record
+      .rescope(
+        {
+          threadId: source,
+          id: confirmed.id,
+          expectedRevision: confirmed.revision,
+          scope: { kind: "everywhere" },
+          widening: { threadCount: 2 },
+        },
+        "user",
+      )
+      .pipe(Effect.flip);
+    expect(unconfirmedReach.code).toBe("widen");
+    const foreignProject = yield* record
+      .rescope(
+        {
+          threadId: source,
+          id: confirmed.id,
+          expectedRevision: confirmed.revision,
+          scope: projectScope("project-b"),
+          widening: { threadCount: 1 },
+        },
+        "user",
+      )
+      .pipe(Effect.flip);
+    expect(foreignProject.code).toBe("scope");
+
+    const project = yield* record.rescope(
+      {
+        threadId: source,
+        id: confirmed.id,
+        expectedRevision: confirmed.revision,
+        scope: projectScope("project-a"),
+        widening: { threadCount: 2 },
+      },
+      "user",
+    );
+    expect(ids((yield* record.overview(sibling)).inForce)).toEqual([project.id]);
+    expect((yield* record.overview(elsewhere)).inForce).toEqual([]);
+
+    const revised = yield* record.revise(
+      {
+        threadId: source,
+        id: project.id,
+        expectedRevision: project.revision,
+        entry: { ...draft, text: "Write every report in plain, short English." },
+      },
+      "user",
+    );
+    expect(revised.scope).toEqual(projectScope("project-a"));
+
+    const stale = yield* record
+      .rescope(
+        {
+          threadId: source,
+          id: project.id,
+          expectedRevision: project.revision,
+          scope: { kind: "thread" },
+        },
+        "user",
+      )
+      .pipe(Effect.flip);
+    expect(stale.code).toBe("conflict");
+    const narrowed = yield* record.rescope(
+      {
+        threadId: source,
+        id: revised.id,
+        expectedRevision: revised.revision,
+        scope: { kind: "thread" },
+      },
+      "user",
+    );
+    expect(narrowed.scope).toBeUndefined();
+    expect((yield* record.overview(sibling)).inForce).toEqual([]);
+
+    const pending = yield* record.add({ threadId: source, entry: draft }, "agent");
+    const pendingRescope = yield* record
+      .rescope(
+        {
+          threadId: source,
+          id: pending.id,
+          expectedRevision: pending.revision,
+          scope: projectScope("project-a"),
+          widening: { threadCount: 2 },
+        },
+        "user",
+      )
+      .pipe(Effect.flip);
+    expect(pendingRescope.code).toBe("scope");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("returns the waiting proposal for an identical agent proposal", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const threadId = yield* createThread("dedupe");
+    const first = yield* record.add({ threadId, entry: draft }, "agent");
+    const again = yield* record.add({ threadId, entry: { ...draft } }, "agent");
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+    const dated = yield* record.add({ threadId, entry: { ...draft, until } }, "agent");
+    const user = yield* record.add({ threadId, entry: draft }, "user");
+
+    expect(again).toEqual(first);
+    expect(dated.id).not.toBe(first.id);
+    expect(user.id).not.toBe(first.id);
+    expect((yield* record.read({ threadId, view: "pending-count" })).pendingCount).toBe(2);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("restores only an entry withdrawn in force, before its end date", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* createThread("restore");
+    const active = yield* record.add({ threadId, entry: draft }, "user");
+    const withdrawn = yield* record.retire(
+      { threadId, id: active.id, expectedRevision: active.revision },
+      "user",
+    );
+    const agentRestore = yield* record
+      .restore({ threadId, id: withdrawn.id, expectedRevision: withdrawn.revision }, "agent")
+      .pipe(Effect.flip);
+    const restored = yield* record.restore(
+      { threadId, id: withdrawn.id, expectedRevision: withdrawn.revision },
+      "user",
+    );
+
+    const proposal = yield* record.add({ threadId, entry: { ...draft, label: "Idea" } }, "agent");
+    const discarded = yield* record.retire(
+      { threadId, id: proposal.id, expectedRevision: proposal.revision },
+      "user",
+    );
+    const discardedRestore = yield* record
+      .restore({ threadId, id: discarded.id, expectedRevision: discarded.revision }, "user")
+      .pipe(Effect.flip);
+
+    // An entry retired before retirements were labelled, by an older build.
+    const legacy = yield* record.add({ threadId, entry: { ...draft, label: "Legacy" } }, "user");
+    const legacyRetired = yield* record.retire(
+      { threadId, id: legacy.id, expectedRevision: legacy.revision },
+      "user",
+    );
+    yield* sql`
+      UPDATE thread_record_revisions SET payload_json = json_remove(payload_json, '$.retiredAs')
+      WHERE entry_id = ${legacy.id} AND is_current = 1
+    `;
+    const legacyRestored = yield* record.restore(
+      { threadId, id: legacy.id, expectedRevision: legacyRetired.revision },
+      "user",
+    );
+
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+    const dated = yield* record.add(
+      { threadId, entry: { ...draft, label: "Dated", until } },
+      "user",
+    );
+    const datedWithdrawn = yield* record.retire(
+      { threadId, id: dated.id, expectedRevision: dated.revision },
+      "user",
+    );
+    yield* TestClock.adjust("1 second");
+    const lapsed = yield* record
+      .restore({ threadId, id: dated.id, expectedRevision: datedWithdrawn.revision }, "user")
+      .pipe(Effect.flip);
+
+    expect(withdrawn.retiredAs).toBe("withdrawn");
+    expect(agentRestore.code).toBe("permission");
+    expect(restored).toMatchObject({ state: "active", revision: 3, text: draft.text });
+    expect(restored.retiredAs).toBeUndefined();
+    expect(discarded.retiredAs).toBe("discarded");
+    expect(discardedRestore.code).toBe("restore");
+    expect(legacyRestored.state).toBe("active");
+    expect(lapsed.code).toBe("restore");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("delivers a scoped entry once in forks, including copies older builds made", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const sql = yield* SqlClient.SqlClient;
+    const source = yield* createThread("fork-source");
+    const entry = yield* record.add({ threadId: source, entry: draft }, "user");
+    const local = yield* record.add(
+      { threadId: source, entry: { ...draft, label: "Local" } },
+      "user",
+    );
+    const scoped = yield* record.rescope(
+      {
+        threadId: source,
+        id: entry.id,
+        expectedRevision: entry.revision,
+        scope: projectScope("project-a"),
+        widening: { threadCount: 1 },
+      },
+      "user",
+    );
+
+    const fork = yield* createThread("fork-new");
+    yield* record.snapshotFork({ sourceThreadId: source, targetThreadId: fork });
+    const forkView = (yield* record.overview(fork)).inForce;
+
+    // An older build copied every confirmed entry, without its scope, into the fork.
+    const olderFork = yield* createThread("fork-older");
+    const copy = {
+      ...draft,
+      id: "6f1c2c3a-1b2c-4d5e-8f90-123456789abc",
+      threadId: olderFork,
+      revision: 1,
+      position: 1,
+      author: "user",
+      writtenAt: DateTime.formatIso(yield* DateTime.now),
+      inheritedFrom: { threadId: source, id: scoped.id },
+      state: "active",
+    };
+    yield* sql`
+      INSERT INTO thread_record_revisions
+        (thread_id, entry_id, position, is_current, retired, expires_at_ms, recorded_at_ms, payload_json)
+      VALUES (${olderFork}, ${copy.id}, 1, 1, 0, NULL, 0, ${JSON.stringify(copy)})
+    `;
+    const olderView = (yield* record.overview(olderFork)).inForce;
+    const edited = yield* record.revise(
+      {
+        threadId: olderFork,
+        id: copy.id,
+        expectedRevision: 1,
+        entry: { ...draft, text: "Write fork reports in plain English." },
+      },
+      "user",
+    );
+
+    expect(forkView.map(({ label }) => label)).toEqual(["Local", "Reports"]);
+    expect(forkView.find(({ label }) => label === "Reports")?.id).toBe(scoped.id);
+    expect(forkView.find(({ label }) => label === "Local")?.inheritedFrom?.id).toBe(local.id);
+    expect(ids(olderView)).toEqual([scoped.id]);
+    expect(ids((yield* record.overview(olderFork)).inForce)).toEqual([edited.id, scoped.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("lists the record and its sources in the decisions overview", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const decisions = yield* Decisions.Decisions;
+    const source = yield* createThread("overview-source");
+    const reader = yield* createThread("overview-reader");
+    const everywhere = yield* record.add({ threadId: source, entry: draft }, "user");
+    yield* record.rescope(
+      {
+        threadId: source,
+        id: everywhere.id,
+        expectedRevision: everywhere.revision,
+        scope: { kind: "everywhere" },
+        widening: { threadCount: 2 },
+      },
+      "user",
+    );
+    const proposal = yield* record.add(
+      { threadId: reader, entry: { ...draft, kind: "decision", label: "Legacy decision" } },
+      "agent",
+    );
+
+    const overview = yield* decisions.overview({ threadId: reader });
+
+    expect(ids(overview.record?.inForce ?? [])).toEqual([everywhere.id]);
+    expect(overview.record?.proposed).toEqual([proposal]);
+    expect(overview.sources.map(({ threadId }) => threadId)).toEqual([source]);
+  }).pipe(Effect.provide(layer)),
+);

@@ -25,6 +25,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import RetireReplacedDecisions from "../persistence/Migrations/141_RetireReplacedDecisions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as Decisions from "./Decisions.ts";
 import {
   DECISIONS_NONE_IN_FORCE,
@@ -32,7 +33,10 @@ import {
   renderDecisions,
 } from "./renderDecisions.ts";
 
-const layer = Decisions.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
+const layer = Decisions.layer.pipe(
+  Layer.provideMerge(ThreadRecord.layer),
+  Layer.provideMerge(Sqlite.layerMemory),
+);
 const decodeConfirmInput = Schema.decodeUnknownExit(DecisionConfirmInput);
 const decodeCorrectInput = Schema.decodeUnknownExit(DecisionCorrectInput);
 

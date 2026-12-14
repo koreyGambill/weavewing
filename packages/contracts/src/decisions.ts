@@ -4,10 +4,13 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
-  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { DecisionScope, DecisionWidening } from "./decisionScope.ts";
+import { ThreadRecordEntry } from "./threadRecord.ts";
+
+export { DecisionScope, DecisionWidening };
 
 /** An environment's decision number, D-1, D-2, ...; never given out again. */
 export const DecisionId = Schema.String.check(Schema.isPattern(/^D-[1-9]\d{0,8}$/));
@@ -40,14 +43,6 @@ const decisionWording = storedWording.check(
 export const DecisionText = decisionWording;
 /** The user's condition, quoted exactly as they wrote it. */
 export const DecisionCondition = decisionWording;
-
-/** Where a decision applies. `label` is the project name when the scope was chosen. */
-export const DecisionScope = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("thread") }),
-  Schema.Struct({ kind: Schema.Literal("project"), projectId: ProjectId, label: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("everywhere") }),
-]);
-export type DecisionScope = typeof DecisionScope.Type;
 
 /** An ISO date and time with a UTC offset, on one line. */
 export const DecisionDate = Schema.String.check(
@@ -129,13 +124,6 @@ export const DecisionCreateInput = Schema.Struct({
 export type DecisionCreateInput = typeof DecisionCreateInput.Type;
 
 /**
- * The reach the user saw and accepted for a scope wider than the decision's current one. The
- * server refuses the change when the scope reaches a different number of threads by then.
- */
-export const DecisionWidening = Schema.Struct({ threadCount: NonNegativeInt });
-export type DecisionWidening = typeof DecisionWidening.Type;
-
-/**
  * A decision the user writes from the Decisions panel. It takes effect at once, from no question;
  * a scope beyond the thread needs `widening`.
  */
@@ -211,6 +199,17 @@ export const DecisionNewThreadPreview = Schema.Struct({
 export type DecisionNewThreadPreview = typeof DecisionNewThreadPreview.Type;
 
 /**
+ * Thread record entries for the Decisions panel. `inForce` holds the confirmed entries that reach
+ * the thread, its own and those other threads scoped to its project or everywhere, in the order
+ * the agent receives them. `proposed` holds the thread's own proposals awaiting the user.
+ */
+export const DecisionRecordOverview = Schema.Struct({
+  inForce: Schema.Array(ThreadRecordEntry),
+  proposed: Schema.Array(ThreadRecordEntry),
+});
+export type DecisionRecordOverview = typeof DecisionRecordOverview.Type;
+
+/**
  * What applies to a thread now: the decisions in force for it, the decisions it recorded that
  * await the user, the reach of each scope, the threads its received decisions came from, and
  * what a new thread in its project would start with.
@@ -219,8 +218,14 @@ export const DecisionOverview = Schema.Struct({
   inForce: Schema.Array(Decision),
   awaiting: Schema.Array(DecisionId),
   scopes: Schema.Array(DecisionScopeOption),
+  /** The other threads that in-force decisions and record entries came from. */
   sources: Schema.Array(DecisionSourceThread),
   newThread: DecisionNewThreadPreview,
+  /**
+   * The thread record beside the decisions: standing instructions, and decision entries recorded
+   * before decisions had their own store. Absent from servers that predate it.
+   */
+  record: Schema.optionalKey(DecisionRecordOverview),
 });
 export type DecisionOverview = typeof DecisionOverview.Type;
 
