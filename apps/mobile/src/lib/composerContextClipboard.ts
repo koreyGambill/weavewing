@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   COMPOSER_CONTEXT_MAX_RECORDS,
   type EnvironmentId,
+  type GoalContextRecord,
   type PageAnswerContextRecord,
 } from "@weave/contracts";
 import {
@@ -86,13 +87,28 @@ export async function importComposerContextClipboard(
       .filter((record): record is PageAnswerContextRecord => record.kind === "page-answer")
       .map((record) => [record.contextId, record] as const),
   );
+  // Only the agent on a goal's own machine can look it up, so a goal from elsewhere is left out.
+  const foreignGoals = new Map(
+    (decoded?.records ?? [])
+      .filter(
+        (record): record is GoalContextRecord =>
+          record.kind === "goal" &&
+          "groupId" in record &&
+          destinationEnvironmentId !== undefined &&
+          record.environmentId !== destinationEnvironmentId,
+      )
+      .map((record) => [record.contextId, record] as const),
+  );
   const pastedText = replaceComposerContextReferences(input.text, (occurrence) => {
     const answer = pageAnswers.get(occurrence.contextId);
-    return answer ? stripHtmlRenderAnswerText(answer.text) : occurrence.source;
+    if (answer) return stripHtmlRenderAnswerText(answer.text);
+    return foreignGoals.has(occurrence.contextId) ? "" : occurrence.source;
   });
   const copied = decoded && {
     ...decoded,
-    records: decoded.records.filter((record) => record.kind !== "page-answer"),
+    records: decoded.records.filter(
+      (record) => record.kind !== "page-answer" && !foreignGoals.has(record.contextId),
+    ),
   };
   // A thread link becomes a chip only where this agent can read its machine; others stay links.
   const threads = threadLinkContextReferences(
@@ -166,6 +182,7 @@ export async function importComposerContextClipboard(
       attachments,
       failures,
       skippedThreads: skippedThreads.map((record) => record.title),
+      droppedGoals: [...foreignGoals.values()].map((record) => record.title),
     };
   } catch (error) {
     await Promise.all(

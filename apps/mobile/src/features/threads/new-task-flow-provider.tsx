@@ -19,7 +19,10 @@ import {
   repositoryGroupingKeyOf,
   ThreadId,
 } from "@weave/contracts";
-import { threadContextsOutsideEnvironment } from "@weave/shared/composerContextReferences";
+import {
+  goalContextsOutsideEnvironment,
+  threadContextsOutsideEnvironment,
+} from "@weave/shared/composerContextReferences";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@weave/shared/triagePrompt";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -758,6 +761,11 @@ export function NewTaskFlowProvider(
         records: draft.context?.records ?? [],
         environmentId: selectedProject.environmentId,
         linkedEnvironments,
+      }).length > 0 ||
+      goalContextsOutsideEnvironment({
+        text: draft.text,
+        records: draft.context?.records ?? [],
+        environmentId: selectedProject.environmentId,
       }).length > 0
     ) {
       return null;
