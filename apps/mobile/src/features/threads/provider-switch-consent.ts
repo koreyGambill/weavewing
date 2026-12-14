@@ -198,6 +198,25 @@ export function clearProviderSwitch(
   appAtomRegistry.set(consentAtom, null);
 }
 
+/** A continuation can proceed directly only if the preview still matches the settings. */
+export function resumeAfterPreview(
+  threadKey: string,
+  outcome: Awaited<ReturnType<typeof previewProviderSwitchSend>>,
+  draft: ComposerDraft,
+  current: ComposerDraft,
+  cancel: Parameters<typeof clearProviderSwitch>[1],
+): boolean {
+  clearProviderSwitch(threadKey, cancel);
+  if (outcome.type === "hold") {
+    appAtomRegistry.set(providerSwitchConsentAtom(threadKey), outcome.consent);
+  }
+  if (switchDraftChanged(draft, current, "settings")) {
+    clearProviderSwitch(threadKey, cancel);
+    return false;
+  }
+  return outcome.type === "send";
+}
+
 const isSwitchError = Schema.is(OrchestrationV2ProviderSwitchError);
 
 function failureMessage(

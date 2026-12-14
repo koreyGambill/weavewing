@@ -21,6 +21,7 @@ import {
   previewProviderSwitchSend,
   providerSwitchConsentAtom,
   queuedSendNeedsSwitchReview,
+  resumeAfterPreview,
   switchDraftChanged,
   switchSendStep,
 } from "./provider-switch-consent";
@@ -138,6 +139,25 @@ describe("clearProviderSwitch", () => {
     clearProviderSwitch("env:thread", cancel);
     expect(cancel).toHaveBeenCalledWith({ environmentId, input: { threadId, planId: "plan" } });
     expect(appAtomRegistry.get(providerSwitchConsentAtom("env:thread"))).toBeNull();
+  });
+});
+
+describe("resumeAfterPreview", () => {
+  it("stops even a no-switch continuation if the history choice changed during preview", () => {
+    const current = { ...draft, contextCarry: { mode: "messages" as const } };
+    expect(resumeAfterPreview("resume", { type: "send" }, draft, current, vi.fn())).toBe(false);
+  });
+
+  it("allows unrelated typing and cancels a held plan after a settings change", () => {
+    const cancel = vi.fn();
+    const current = { ...draft, text: "Next question" };
+    expect(resumeAfterPreview("resume", { type: "send" }, draft, current, cancel)).toBe(true);
+    const held = { type: "hold" as const, consent: awaiting() };
+    expect(
+      resumeAfterPreview("resume", held, draft, { ...draft, freshContext: true }, cancel),
+    ).toBe(false);
+    expect(cancel).toHaveBeenCalledWith({ environmentId, input: { threadId, planId: "plan" } });
+    expect(appAtomRegistry.get(providerSwitchConsentAtom("resume"))).toBeNull();
   });
 });
 

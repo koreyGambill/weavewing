@@ -736,6 +736,7 @@ export function useThreadComposerState(input: {
       } else if (modelUnavailable) {
         alertModelUnavailable();
       } else if (!startingSideChatRef.current) {
+        clearProviderSwitch(threadKey, cancelProviderSwitch);
         startingSideChatRef.current = true;
         const started = await input
           .startSideChat(
@@ -771,6 +772,7 @@ export function useThreadComposerState(input: {
       draft.context === undefined &&
       isClearComposerCommand(text)
     ) {
+      clearProviderSwitch(threadKey, cancelProviderSwitch);
       setFreshSessionPending(threadKey, true);
       clearComposerDraftContent(threadKey);
       return null;

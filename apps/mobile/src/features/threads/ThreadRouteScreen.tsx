@@ -53,7 +53,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { appAtomRegistry } from "../../state/atom-registry";
+import { beginThreadSubmission } from "../../state/thread-submission";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -126,8 +126,7 @@ import { resumeThread } from "./resume-thread";
 import {
   clearProviderSwitch,
   previewProviderSwitchSend,
-  providerSwitchConsentAtom,
-  switchDraftChanged,
+  resumeAfterPreview,
   switchSendStep,
 } from "./provider-switch-consent";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
@@ -822,9 +821,20 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread) return;
+    const threadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+    const release = beginThreadSubmission(threadKey, { kind: "send" });
+    if (release === null) return;
+    try {
+      await resumeQueueOrRun(threadKey);
+    } finally {
+      release();
+    }
+  };
+
+  const resumeQueueOrRun = async (threadKey: ReturnType<typeof scopedThreadKey>) => {
+    if (!selectedThread) return;
     const contextCarry = composer.pendingContextCarry;
     const resumeRuntimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
-    const threadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
     // Continuing a stopped run on another provider waits for the user's choice of history too.
     if (
       composer.resumableRunId !== null &&
@@ -875,15 +885,16 @@ function ThreadRouteContent(
         prepareTurnCommand,
         previewProviderSwitch,
       });
-      clearProviderSwitch(threadKey, cancelProviderSwitch);
-      if (outcome.type === "hold") {
-        appAtomRegistry.set(providerSwitchConsentAtom(threadKey), outcome.consent);
-        // Settings picked while previewing were not previewed; resuming again previews them.
-        if (switchDraftChanged(draft, getComposerDraftSnapshot(threadKey), "settings")) {
-          clearProviderSwitch(threadKey, cancelProviderSwitch);
-        }
+      if (
+        !resumeAfterPreview(
+          threadKey,
+          outcome,
+          draft,
+          getComposerDraftSnapshot(threadKey),
+          cancelProviderSwitch,
+        )
+      )
         return;
-      }
     } else {
       clearProviderSwitch(threadKey, cancelProviderSwitch);
     }
