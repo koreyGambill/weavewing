@@ -184,9 +184,6 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await router.load();
   // AppRoot brings its own router.
   await using _screen = await render(<AppRoot router={router} />, { router: false });
-  // The app's focus requests, such as the Pull requests page's entry focus.
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
-
   await expect.element(page.getByText(`Answer 0 for ${unrelated.id}.`)).toBeVisible();
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
 
@@ -258,6 +255,32 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
       searchGroup.getBoundingClientRect().left - tabs.element().getBoundingClientRect().left,
     ),
   ).toBeLessThanOrEqual(2);
+});
+
+it("opens Work tabs from the palette and keeps focus when crossing pages", async () => {
+  const lead = threadWithHistory("palette-lead", 1);
+  await page.viewport(1280, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  using _environment = installFakeEnvironment([lead]);
+  using _workMap = answerRpc(WS_METHODS.workMapSnapshot, () =>
+    Effect.succeed(workMapWithOnePiece(lead)),
+  );
+  using _pullRequests = watchPullRequestReads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  // The app's focus requests, such as the Pull requests page's entry focus.
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+
+  await expect.element(page.getByText(`Answer 0 for ${lead.id}.`)).toBeVisible();
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  const tabs = side.getByRole("tablist", { name: "Work tabs" });
   for (const [query, title] of [
     ["work map", "Work"],
     ["Activity", "Activity"],
