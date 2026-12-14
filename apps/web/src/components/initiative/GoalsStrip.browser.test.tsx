@@ -512,8 +512,8 @@ it.effect("selects a goal's name without toggling its line and copies the name f
   Effect.gen(function* () {
     using fixture = yield* setup({ secondLead: true, active: true });
     yield* Effect.promise(async () => {
-      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
       const strip = page.getByRole("region", { name: "Initiative goals" });
       await strip.getByRole("button", { name: /^Goals/ }).click();
       const line = goalLine("First goal");
@@ -521,17 +521,23 @@ it.effect("selects a goal's name without toggling its line and copies the name f
       const name = [...line.element().parentElement!.querySelectorAll("span")].find(
         (span) => span.firstChild?.textContent === "First goal",
       )!;
-      const selection = window.getSelection()!;
-      selection.selectAllChildren(name);
-      // A drag ends with a click on the row while the selection is still there.
-      name.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      expect(selection.toString()).toContain("First goal");
+      expect(name.closest("button")).toBeNull();
+      expect(getComputedStyle(name).userSelect).toBe("text");
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const { width, height } = range.getBoundingClientRect();
+      await userEvent.dragAndDrop(name, name, {
+        sourcePosition: { x: 1, y: height / 2 },
+        targetPosition: { x: width - 1, y: height / 2 },
+      });
+      expect(window.getSelection()?.toString().trim()).toBe("First goal");
       await expect.element(line).toHaveAttribute("aria-expanded", "false");
-      selection.removeAllRanges();
+      window.getSelection()?.removeAllRanges();
       await userEvent.click(name);
       await expect.element(line).toHaveAttribute("aria-expanded", "true");
       await strip.getByRole("button", { name: "Actions for First goal" }).click();
       await page.getByRole("menuitem", { name: "Copy name", exact: true }).click();
+      await expect.element(page.getByText("Copied goal name")).toBeVisible();
       expect(writeText).toHaveBeenCalledWith("First goal");
       await line.click();
       await expect.element(line).toHaveAttribute("aria-expanded", "false");
@@ -700,6 +706,7 @@ it.effect("renders read-only initiative history with the shared UTC preference a
       await page.getByRole("button", { name: "Actions for First goal" }).click();
       await expect.element(page.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
       await page.getByRole("menuitem", { name: "Copy name", exact: true }).click();
+      await expect.element(page.getByText("Copied goal name")).toBeVisible();
       expect(writeText).toHaveBeenCalledWith("First goal");
       await expect
         .element(page.getByRole("combobox", { name: "Initiative status" }))

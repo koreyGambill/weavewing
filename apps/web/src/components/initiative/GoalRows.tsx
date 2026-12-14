@@ -205,6 +205,16 @@ export function GoalRow({
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const { copyToClipboard } = useCopyToClipboard({
+    target: "goal name",
+    onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Could not copy goal name",
+        description: error.message,
+      }),
+  });
   const groupId = goal.id;
   const closed = status.kind === "done" || status.kind === "dropped";
   const stale = goalStale(goal, activityAt, now);
@@ -218,16 +228,6 @@ export function GoalRow({
     goal.notesEditedAt !== null && goal.notesEditedAt !== confirmed?.at ? goal.notesEditedAt : null;
   const recordedStatus: string | null = goal.status;
   const statusLabel = goalStatusLabel(recordedStatus);
-  const { copyToClipboard } = useCopyToClipboard({
-    target: "goal name",
-    onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
-    onError: (error) =>
-      toastManager.add({
-        type: "error",
-        title: "Could not copy goal name",
-        description: error.message,
-      }),
-  });
   const menu = (
     <Menu>
       <MenuTrigger
