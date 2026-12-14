@@ -143,8 +143,8 @@ function ChannelName({ entry, qualified = false }: { entry: Entry; qualified?: b
 
 /** Shows eligible channel attention in the rail, picker and overflow menu. */
 export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
-  const { critical, warning, unreadPosts } = useAtomValue(channelBellAttentionAtom);
-  const total = critical + warning;
+  const { alerts, pendingPosts, unreadPosts } = useAtomValue(channelBellAttentionAtom);
+  const total = alerts + pendingPosts;
   if (!total && !unreadPosts) return null;
   const amount = total > 99 ? "99+" : total;
   const label =
@@ -155,7 +155,7 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
         : "Unread channel posts";
   if (!mark) return <MenuItemDetail>{total ? amount : label}</MenuItemDetail>;
   const dot = mark === "dot" || !total;
-  const color = critical ? "bg-destructive" : warning ? "bg-warning" : "bg-muted-foreground";
+  const color = alerts ? "bg-destructive" : "bg-muted-foreground";
   return (
     <>
       <span className="sr-only">{label}</span>
@@ -169,7 +169,7 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
         <span
           aria-hidden
           data-view-mark
-          className={`pointer-events-none absolute -right-2 -top-2 rounded-full px-1 text-3xs ring-2 ring-background ${critical ? "bg-destructive/20 text-destructive-foreground" : "bg-warning/20 text-warning-foreground"}`}
+          className={`pointer-events-none absolute -right-2 -top-2 rounded-full px-1 text-3xs ring-2 ring-background ${alerts ? "bg-destructive text-white" : "bg-muted-foreground/20 text-foreground"}`}
         >
           {amount}
         </span>
@@ -1193,41 +1193,54 @@ const PostMessage = memo(function PostMessage({
   );
 });
 
-/** Displays the expandable channel shortcuts. */
-export function ChannelRailEntries({ named }: { named: boolean }) {
+export function ChannelRailToggle() {
   const entries = useAtomValue(channelsAtom);
   const expanded = useChannelRail((state) => state.expanded);
   const toggle = useChannelRail((state) => state.toggle);
-  const { key } = useChannelSelection();
+  if (entries.length === 0) return null;
+  const label = expanded ? "Hide channels" : "Show channels";
   return (
-    <>
-      {named && entries.length > 0 ? (
-        <div className="flex min-h-0 flex-col overflow-auto">
-          <Button size="sm" variant="ghost" onClick={toggle} aria-expanded={expanded}>
-            <ChevronDownIcon className={expanded ? "rotate-180" : undefined} />
-            <span className="min-w-0 flex-1 text-left">
-              {expanded ? "Hide channels" : "Show channels"}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={toggle}
+            aria-label={label}
+            aria-expanded={expanded}
+          />
+        }
+      >
+        <ChevronDownIcon aria-hidden className={expanded ? "rotate-180" : undefined} />
+      </TooltipTrigger>
+      <TooltipPopup side="left">{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+export function ChannelRailEntries() {
+  const entries = useAtomValue(channelsAtom);
+  const expanded = useChannelRail((state) => state.expanded);
+  const { key } = useChannelSelection();
+  if (!expanded || entries.length === 0) return null;
+  return (
+    <div className="flex min-h-0 flex-col overflow-auto">
+      {entries.map((entry) => (
+        <div key={entry.key} className="grid grid-cols-[minmax(0,1fr)]">
+          <Button
+            size="sm-multiline"
+            variant="ghost-toggle"
+            aria-pressed={key === entry.key}
+            onClick={() => openChannels(entry.key)}
+          >
+            <ChevronDownIcon aria-hidden className="invisible" />
+            <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
+              <ChannelName entry={entry} qualified />
             </span>
           </Button>
-          {expanded
-            ? entries.map((entry) => (
-                <div key={entry.key} className="grid grid-cols-[minmax(0,1fr)]">
-                  <Button
-                    size="sm-multiline"
-                    variant="ghost-toggle"
-                    aria-pressed={key === entry.key}
-                    onClick={() => openChannels(entry.key)}
-                  >
-                    <ChevronDownIcon aria-hidden className="invisible" />
-                    <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                      <ChannelName entry={entry} qualified />
-                    </span>
-                  </Button>
-                </div>
-              ))
-            : null}
         </div>
-      ) : null}
-    </>
+      ))}
+    </div>
   );
 }

@@ -1634,8 +1634,8 @@ it("puts Feed first and opens it at full width and as a tile", async () => {
   await expect.element(panel).not.toBeInTheDocument();
 });
 
-it("keeps the view name toggle and settings under the same pointer when the strip expands", async () => {
-  const { stack, screen } = await mountApp([threadWithHistory("strip-controls", 1)], 1280);
+it("names the strip's views beside their icons and keeps the open panel beside the strip", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("named-strip", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const show = toolbar.getByRole("button", { name: "Show view names" });
@@ -1643,23 +1643,12 @@ it("keeps the view name toggle and settings under the same pointer when the stri
   const settings = toolbar.getByRole("button", { name: "Side panel settings" });
   const toggleBounds = show.element().getBoundingClientRect();
   const settingsBounds = settings.element().getBoundingClientRect();
-  await show.click();
-  await expect.element(hide).toBeVisible();
-  expect(hide.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
-  expect(settings.element().getBoundingClientRect().toJSON()).toEqual(settingsBounds.toJSON());
-  await hide.click();
-  await expect.element(show).toBeVisible();
-  expect(show.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
-});
-
-it("names the strip's views beside their icons and keeps the open panel beside the strip", async () => {
-  const { stack, screen } = await mountApp([threadWithHistory("named-strip", 1)], 1280);
-  await using _app = stack;
-  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const narrow = toolbar.element().getBoundingClientRect().width;
   await expect.element(toolbar.getByText("Calendar", { exact: true })).not.toBeInTheDocument();
-  await userEvent.click(toolbar.getByRole("button", { name: "Show view names" }));
+  await userEvent.click(show);
   await expect.element(toolbar.getByText("Calendar", { exact: true })).toBeVisible();
+  expect(hide.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
+  expect(settings.element().getBoundingClientRect().toJSON()).toEqual(settingsBounds.toJSON());
   const strip = toolbar.element().getBoundingClientRect();
   expect(strip.width).toBeGreaterThan(narrow * 3);
   await userEvent.click(toolbar.getByRole("button", { name: "Calendar", exact: true }));
@@ -1688,8 +1677,9 @@ it("names the strip's views beside their icons and keeps the open panel beside t
   );
   page.remove();
   expect(panel.element().contains(onPage)).toBe(true);
-  await userEvent.click(toolbar.getByRole("button", { name: "Hide view names" }));
+  await userEvent.click(hide);
   await expect.element(toolbar.getByText("Calendar", { exact: true })).not.toBeInTheDocument();
+  expect(show.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
 });
 
 it("opens a restored Throughput panel as Details on a connection without diagnostics", async () => {
@@ -2967,12 +2957,24 @@ it("keeps the expanded channel rail usable in a short window", async () => {
   await page.viewport(1280, 460);
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   await toolbar.getByRole("button", { name: "Show view names" }).click();
-  await toolbar.getByRole("button", { name: "Show channels" }).click();
-  const toggleLabel = toolbar.getByText("Hide channels", { exact: true }).element();
-  const channelLabel = toolbar.getByText("Rail feed 1", { exact: true }).element();
-  expect(
-    Math.abs(toggleLabel.getBoundingClientRect().left - channelLabel.getBoundingClientRect().left),
-  ).toBeLessThanOrEqual(1);
+  const feed = toolbar.getByRole("button", { name: "Feed", exact: true });
+  const show = toolbar.getByRole("button", { name: "Show channels" });
+  await expect.element(show).toHaveAttribute("aria-expanded", "false");
+  const button = show.element().getBoundingClientRect();
+  const row = feed.element().getBoundingClientRect();
+  expect(button.top).toBeCloseTo(row.top);
+  expect(button.left).toBeGreaterThanOrEqual(row.right);
+  expect(toolbar.element().getBoundingClientRect().right - button.right).toBeLessThan(10);
+  await show.click();
+  const hide = toolbar.getByRole("button", { name: "Hide channels" });
+  await expect.element(hide).toHaveAttribute("aria-expanded", "true");
+  await expect.element(toolbar.getByText("Rail feed 1", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("complementary", { name: "Side panel" }))
+    .not.toBeInTheDocument();
+  await hide.click();
+  await expect.element(toolbar.getByText("Rail feed 1", { exact: true })).not.toBeInTheDocument();
+  await show.click();
   const breakout = toolbar.element().querySelector("[data-channel-breakout]");
   const controls = toolbar.getByRole("button", { name: "Hide view names" });
   expect(breakout?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
@@ -2982,6 +2984,26 @@ it("keeps the expanded channel rail usable in a short window", async () => {
   await expect
     .element(screen.getByRole("button", { name: /^Switch channel:/ }).getByText("Rail feed 20"))
     .toBeVisible();
+});
+
+it("marks important Alerts red and returns to a quiet Feed badge when they clear", async () => {
+  using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
+  const { stack, screen } = await mountApp([threadWithHistory("feed-colors", 1)], 1280);
+  await using _app = stack;
+  const feed: Channel = {
+    ...alertChannel,
+    id: "00000000-0000-4000-8000-000000000002" as Channel["id"],
+    kind: "feed",
+    name: "Updates",
+    slug: "updates",
+    unacknowledgedAlerts: { urgent: 0, important: 0 },
+  };
+  const bell = screen.getByRole("button", { name: "Feed", exact: true });
+  const mark = () => bell.element().querySelector("[data-view-mark]");
+  await list.emit([{ ...alertChannel, unacknowledgedAlerts: { urgent: 0, important: 1 } }, feed]);
+  await vi.waitFor(() => expect(mark()?.className).toContain("bg-destructive"));
+  await list.emit([feed]);
+  await vi.waitFor(() => expect(mark()?.className).toContain("bg-muted-foreground"));
 });
 
 it("counts a suppressed unacknowledged post in its channel row without raising the bell", async () => {

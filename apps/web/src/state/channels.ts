@@ -62,12 +62,12 @@ export const channelBellAttentionAtom = Atom.make((get) =>
 
 /** Folds alert attention across connected environments for the collapsed side-panel control. */
 export const channelAlertSignalAtom = Atom.make((get) => {
-  const { critical, warning, unreadPosts } = get(channelBellAttentionAtom);
+  const { alerts, pendingPosts, unreadPosts } = get(channelBellAttentionAtom);
   return {
-    unread: critical + warning || unreadPosts,
-    severity: critical
+    unread: alerts + pendingPosts || unreadPosts,
+    severity: alerts
       ? ("critical" as const)
-      : warning
+      : pendingPosts
         ? ("warning" as const)
         : unreadPosts
           ? ("info" as const)
