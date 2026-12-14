@@ -158,7 +158,6 @@ export function waitingAttentionPhrase(attention: ThreadWaitingAttention): strin
 }
 
 export interface WaitingScopeLabel {
-  /** The visible number; a trailing "+" means some machines were not counted. */
   readonly count: string;
   readonly label: string;
 }
@@ -168,6 +167,8 @@ export interface WaitingScopeStrip {
   readonly allThreads: WaitingScopeLabel;
   /** What waits on the agent in this thread, which the counts leave out. */
   readonly notes: ReadonlyArray<string>;
+  /** Names the offline machines whose threads count from their last known numbers, else null. */
+  readonly stale: string | null;
 }
 
 /**
@@ -180,8 +181,8 @@ export function waitingScopeStrip(input: {
   readonly allThreads: number;
   /** Threads with anything needing the user. */
   readonly threads: number;
-  /** Some machine's threads are not counted, so the all-threads number is a floor. */
-  readonly incomplete: boolean;
+  /** Enabled machines that are offline; their threads count from their last known numbers. */
+  readonly offline: ReadonlyArray<string>;
   readonly summary: WaitingSummary | null;
 }): WaitingScopeStrip | null {
   const here = input.thisThread.total;
@@ -197,7 +198,10 @@ export function waitingScopeStrip(input: {
   ];
   if (all === 0 && notes.length === 0) return null;
   const phrase = waitingAttentionPhrase(input.thisThread);
-  const amount = input.incomplete ? `at least ${all}` : `${all}`;
+  const stale =
+    input.offline.length === 0
+      ? null
+      : `Last known counts from ${input.offline.join(", ")}, offline now`;
   return {
     thisThread: {
       count: `${here}`,
@@ -207,10 +211,11 @@ export function waitingScopeStrip(input: {
           : `This thread: ${here} waiting on you: ${phrase}`,
     },
     allThreads: {
-      count: input.incomplete ? `${all}+` : `${all}`,
-      label: `All threads: ${amount} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${here > 0 ? ", including this one" : ""}${input.incomplete ? "; some machines are not counted" : ""}`,
+      count: `${all}`,
+      label: `All threads: ${all} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${here > 0 ? ", including this one" : ""}${stale === null ? "" : `. ${stale}`}`,
     },
     notes,
+    stale,
   };
 }
 
@@ -257,15 +262,32 @@ export function waitingThreadRows(
     .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
 }
 
-/** Enabled machines whose threads are not counted because they are not connected. */
-export function uncountedEnvironmentLabels(
-  environments: ReadonlyArray<{
-    readonly environmentLabel: string;
-    readonly isEnabled: boolean;
-    readonly connectionState: string;
-  }>,
+interface WaitingEnvironment {
+  readonly environmentLabel: string;
+  readonly isEnabled: boolean;
+  readonly connectionState: string;
+}
+
+/**
+ * Enabled machines that are not connected. The client keeps their last shells, so their threads
+ * still count, from the numbers they last sent; disabled machines hold no shells and never count.
+ */
+export function offlineEnvironmentLabels(
+  environments: ReadonlyArray<WaitingEnvironment>,
 ): ReadonlyArray<string> {
   return environments
     .filter(({ isEnabled, connectionState }) => isEnabled && connectionState !== "connected")
     .map(({ environmentLabel }) => environmentLabel);
+}
+
+/** Each enabled machine's name for labelling thread rows, or null when only one is enabled. */
+export function waitingMachineLabels(
+  environments: ReadonlyArray<WaitingEnvironment & { readonly environmentId: EnvironmentId }>,
+): ReadonlyMap<EnvironmentId, string> | null {
+  const enabled = environments.filter(({ isEnabled }) => isEnabled);
+  return enabled.length > 1
+    ? new Map(
+        enabled.map(({ environmentId, environmentLabel }) => [environmentId, environmentLabel]),
+      )
+    : null;
 }

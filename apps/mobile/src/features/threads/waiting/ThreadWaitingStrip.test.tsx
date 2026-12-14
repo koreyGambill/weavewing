@@ -18,7 +18,7 @@ const harness = vi.hoisted(() => ({
   shell: {} as Record<string, unknown>,
   cardsOn: true as boolean | null,
   totals: { thisThread: 0, allThreads: 0, threads: 0 },
-  uncounted: [] as ReadonlyArray<string>,
+  offline: [] as ReadonlyArray<string>,
 }));
 
 vi.mock("react-native", () => ({
@@ -79,13 +79,13 @@ vi.mock("../../../state/entities", () => ({
   useThreadShell: () => ({ waitingAnswers: harness.rows, ...harness.shell }),
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: string) => (atom === "uncounted" ? harness.uncounted : harness.totals),
+  useAtomValue: (atom: string) => (atom === "offline" ? harness.offline : harness.totals),
 }));
 vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => harness.cardsOn,
 }));
 vi.mock("../../../state/waiting-scopes", () => ({
-  uncountedEnvironmentsAtom: "uncounted",
+  offlineEnvironmentsAtom: "offline",
   waitingScopeTotalsAtom: () => "totals",
 }));
 vi.mock("./WaitingThreadsSheet", () => ({
@@ -107,7 +107,13 @@ vi.mock("./TrackedAnswerCard", () => ({
     </button>
   ),
 }));
-vi.mock("./WaitingDecisions", () => ({ WaitingDecisions: () => null }));
+vi.mock("./WaitingDecisions", () => ({
+  WaitingDecisions: (props: { recordDrafts: number; pendingDecisions: number }) => (
+    <p>
+      Review {props.pendingDecisions} decisions and {props.recordDrafts} drafts
+    </p>
+  ),
+}));
 vi.mock("./AnswerArtifact", () => ({
   AnswerArtifact: (props: { artifactId: string }) => <p>Artifact {props.artifactId}</p>,
 }));
@@ -140,7 +146,7 @@ describe("the strip's two scopes", () => {
     harness.shell = {};
     harness.cardsOn = true;
     harness.totals = { thisThread: 0, allThreads: 0, threads: 0 };
-    harness.uncounted = [];
+    harness.offline = [];
   });
 
   it("shows This thread 2 and All threads 7, counting decisions and drafts", async () => {
@@ -186,13 +192,49 @@ describe("the strip's two scopes", () => {
     }
   });
 
-  it("marks All threads as a floor while a machine is disconnected", async () => {
+  it("marks All threads as last known while a machine is offline", async () => {
     harness.totals = { thisThread: 0, allThreads: 4, threads: 1 };
-    harness.uncounted = ["Desktop"];
+    harness.offline = ["Desktop"];
     const { container, unmount } = await renderOpenSheet(false);
     try {
-      expect(scopeButton(container, "All threads")?.textContent).toBe("All threads4+");
+      const all = scopeButton(container, "All threads");
+      expect(all?.textContent).toBe("All threads4");
+      expect(all?.getAttribute("aria-label")).toBe(
+        "All threads: 4 waiting on you in 1 thread. Last known counts from Desktop, offline now",
+      );
     } finally {
+      await unmount();
+    }
+  });
+
+  it("shows no question, task, answer or discussing content while waiting cards are off", async () => {
+    harness.cardsOn = false;
+    harness.rows = [{ ref: "A1", title: "Where is the cache?", state: "answered" }];
+    harness.shell = {
+      waiting: [
+        { kind: "task", ref: "T1", key: "T1", title: "Rotate the key", state: "open" },
+        { kind: "question", ref: "Q1", key: "Q1", title: "Which port?", state: "discussing" },
+      ],
+      waitingCounts: { question: 0, task: 1, discussing: 1, owed: 1, live: 2 },
+      recordDraftCount: 1,
+      pendingDecisionCount: 2,
+    };
+    harness.totals = { thisThread: 3, allThreads: 3, threads: 1 };
+    const { container, unmount } = await renderOpenSheet(true);
+    try {
+      expect(scopeButton(container, "This thread")?.getAttribute("aria-label")).toBe(
+        "This thread: 3 waiting on you: 2 decisions, 1 draft to review",
+      );
+      expect(container.textContent).not.toContain("discussing");
+      expect(container.textContent).not.toContain("owed");
+      expect(container.textContent).not.toContain("Rotate the key");
+      expect(container.textContent).not.toContain("Which port?");
+      expect(container.textContent).not.toContain("Where is the cache?");
+      expect(container.textContent).not.toContain("Nothing is waiting on you");
+      expect(container.textContent).not.toContain("History");
+      expect(container.textContent).toContain("Review 2 decisions and 1 drafts");
+    } finally {
+      harness.rows = undefined;
       await unmount();
     }
   });

@@ -21,7 +21,7 @@ import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
 import { useWaitingCardsEnabled } from "../../../state/thread-questions";
-import { uncountedEnvironmentsAtom, waitingScopeTotalsAtom } from "../../../state/waiting-scopes";
+import { offlineEnvironmentsAtom, waitingScopeTotalsAtom } from "../../../state/waiting-scopes";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { AnswerArtifact } from "./AnswerArtifact";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
@@ -84,18 +84,21 @@ export function ThreadWaitingStrip(
   },
 ) {
   const shell = useThreadShell(props.threadRef);
-  const rows = withQuestionRows(shell?.waiting, props.questionRows);
-  const summary = waitingSummary(rows, shell?.waitingCounts);
+  // Questions, tasks and answers are waiting cards; with cards off only decisions and drafts show.
   const cardsOn = useWaitingCardsEnabled(props.threadRef.environmentId) === true;
+  const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
+  const counts = cardsOn ? shell?.waitingCounts : undefined;
+  const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
+  const summary = waitingSummary(rows, counts);
   const totals = useAtomValue(waitingScopeTotalsAtom(scopedThreadKey(props.threadRef)));
-  const uncounted = useAtomValue(uncountedEnvironmentsAtom);
+  const offline = useAtomValue(offlineEnvironmentsAtom);
   const [allOpen, setAllOpen] = useState(false);
   const thisThread = threadWaitingAttention(shell ?? {}, cardsOn);
   const strip = waitingScopeStrip({
     thisThread,
     allThreads: totals.allThreads,
     threads: totals.threads,
-    incomplete: uncounted.length > 0,
+    offline,
     summary,
   });
   return (
@@ -117,6 +120,7 @@ export function ThreadWaitingStrip(
           <ScopeButton
             title="All threads"
             scope={strip.allThreads}
+            stale={strip.stale !== null}
             active={totals.allThreads > 0}
             hint="Lists every thread with something waiting on you"
             onPress={() => setAllOpen(true)}
@@ -135,8 +139,9 @@ export function ThreadWaitingStrip(
         <WaitingSheet
           {...props}
           rows={rows}
-          counts={shell?.waitingCounts}
-          answerRows={shell?.waitingAnswers}
+          counts={counts}
+          answerRows={answerRows}
+          cardsOn={cardsOn}
           recordDrafts={shell?.recordDraftCount ?? 0}
           pendingDecisions={shell?.pendingDecisionCount ?? 0}
           onClose={() => props.onOpenChange(false)}
@@ -161,6 +166,8 @@ function ScopeButton(props: {
   readonly scope: WaitingScopeLabel;
   /** Something waits on the user in this scope, so its count takes the accent. */
   readonly active: boolean;
+  /** Some counts are an offline machine's last known numbers. */
+  readonly stale?: boolean;
   readonly hint: string;
   readonly onPress: () => void;
 }) {
@@ -183,6 +190,9 @@ function ScopeButton(props: {
       >
         {props.scope.count}
       </Text>
+      {props.stale ? (
+        <SymbolView name="wifi.slash" size={11} tintColorClassName="accent-foreground-muted" />
+      ) : null}
     </Pressable>
   );
 }
@@ -193,6 +203,7 @@ function WaitingSheet(
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+    readonly cardsOn: boolean;
     readonly recordDrafts: number;
     readonly pendingDecisions: number;
     readonly onClose: () => void;
@@ -378,32 +389,36 @@ function WaitingSheet(
           </Text>
         ) : null}
 
-        <Text className="px-1 pt-2 font-weave-bold text-base text-foreground">History</Text>
-        {props.questionHistory}
-        {answered.length === 0 ? null : (
-          <View className="gap-1">
-            <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>
-            {answered.map((ask) => {
-              const id = `answer:${ask.id}`;
-              const isOpen = expanded === id;
-              return (
-                <View key={id} className="gap-2">
-                  <WaitingRow
-                    symbol={ANSWER_SYMBOL}
-                    refLabel={ask.id}
-                    title={threadQuestionTitle(ask.question)}
-                    note={ANSWER_STATE_LABEL[ask.state]}
-                    noteWarns={false}
-                    highlighted={false}
-                    expanded={isOpen}
-                    onPress={() => toggle(id)}
-                  />
-                  {isOpen ? renderAnswer(ask) : null}
-                </View>
-              );
-            })}
-          </View>
-        )}
+        {props.cardsOn ? (
+          <>
+            <Text className="px-1 pt-2 font-weave-bold text-base text-foreground">History</Text>
+            {props.questionHistory}
+            {answered.length === 0 ? null : (
+              <View className="gap-1">
+                <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>
+                {answered.map((ask) => {
+                  const id = `answer:${ask.id}`;
+                  const isOpen = expanded === id;
+                  return (
+                    <View key={id} className="gap-2">
+                      <WaitingRow
+                        symbol={ANSWER_SYMBOL}
+                        refLabel={ask.id}
+                        title={threadQuestionTitle(ask.question)}
+                        note={ANSWER_STATE_LABEL[ask.state]}
+                        noteWarns={false}
+                        highlighted={false}
+                        expanded={isOpen}
+                        onPress={() => toggle(id)}
+                      />
+                      {isOpen ? renderAnswer(ask) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        ) : null}
       </ScrollView>
       {artifactId === null ? null : (
         <ScrollView

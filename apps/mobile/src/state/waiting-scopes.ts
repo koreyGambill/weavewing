@@ -7,7 +7,8 @@ import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 import {
-  uncountedEnvironmentLabels,
+  offlineEnvironmentLabels,
+  waitingMachineLabels,
   waitingThreadRows,
 } from "../features/threads/waiting/waitingStrip.logic";
 import { serverEnvironment } from "./server";
@@ -29,12 +30,25 @@ const waitingCardsEnvironmentIdsAtom = Atom.make((get) => {
   return previous._tag === "Some" && sameStrings(previous.value, next) ? previous.value : next;
 }).pipe(Atom.withLabel("mobile:waiting-cards-environment-ids"));
 
-/** Enabled machines that are not connected, so their threads are missing from All threads. */
-export const uncountedEnvironmentsAtom = Atom.make((get) => {
-  const next = uncountedEnvironmentLabels(get(workspaceConnections.environmentsAtom));
+/** Enabled machines that are offline, whose threads count from their last known shells. */
+export const offlineEnvironmentsAtom = Atom.make((get) => {
+  const next = offlineEnvironmentLabels(get(workspaceConnections.environmentsAtom));
   const previous = get.self<ReadonlyArray<string>>();
   return previous._tag === "Some" && sameStrings(previous.value, next) ? previous.value : next;
-}).pipe(Atom.withLabel("mobile:waiting-uncounted-environments"));
+}).pipe(Atom.withLabel("mobile:waiting-offline-environments"));
+
+/** Machine names for All threads rows, or null while only one machine is enabled. */
+export const waitingMachineLabelsAtom = Atom.make((get) => {
+  const next = waitingMachineLabels(get(workspaceConnections.environmentsAtom));
+  const previous = get.self<ReadonlyMap<EnvironmentId, string> | null>();
+  return previous._tag === "Some" &&
+    previous.value !== null &&
+    next !== null &&
+    previous.value.size === next.size &&
+    [...next].every(([id, label]) => previous.value!.get(id) === label)
+    ? previous.value
+    : next;
+}).pipe(Atom.withLabel("mobile:waiting-machine-labels"));
 
 /**
  * The strip's This thread and All threads numbers for a thread key, from the quiet shells the
