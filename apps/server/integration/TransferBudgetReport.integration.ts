@@ -111,19 +111,20 @@ const TRANSFER_BUDGETS: Readonly<Record<string, ProviderTransferBudget>> = {
   claudeAgent: TRANSFER_BUDGET,
 };
 
-// Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 15% above the
-// observed 95 KB history page, so a page without the ID table (130 KB) or row budgets fails.
+// Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 7% above the
+// observed 387 KB history page of 300 rows, so a page an older client reads without the ID
+// table (533 KB) or a page over the row budget fails.
 // Kept apart from TRANSFER_BUDGET because the PR comment validates its keys.
 const LONG_TURN_PAGE_BUDGET = {
-  decodedBytes: 110_000,
-  rows: 75,
+  decodedBytes: 415_000,
+  rows: 300,
 };
 
-// About 7% above the observed 290 KB. The window holds 75 rows, but every message of a running
-// turn rides along with it: 196 KB here. Without body dedupe or the ID table it is 354 KB.
+// About 7% above the observed 533 KB. The window holds 300 rows, and every message of the
+// running turn rides along with it. Without body dedupe or the ID table it is 753 KB.
 const LONG_TURN_RUNNING_BUDGET = {
-  decodedBytes: 310_000,
-  rows: 75,
+  decodedBytes: 570_000,
+  rows: 300,
 };
 
 // About 7% above the observed 393 KB. A finished turn defers its 770 work rows and stays whole:
@@ -133,10 +134,10 @@ const LONG_TURN_FINISHED_BUDGET = {
   rows: 151,
 };
 
-// About 6% above the observed 193 KB: one older page of work, twice the cold-open row budget.
+// About 7% above the observed 81 KB: one page of an expanded work group, which loads 75 rows.
 const LONG_TURN_WORK_PAGE_BUDGET = {
-  decodedBytes: 205_000,
-  rows: 150,
+  decodedBytes: 87_000,
+  rows: 75,
 };
 
 const SOCKET_BUDGETS = {
@@ -162,13 +163,13 @@ const FLEET_SHELL_RESUME_BUDGET = {
   rows: 0,
 };
 
-// About 14% above the observed 75 KB. The window holds the working run only: 2 nodes, 2 subagents,
-// 1 plan, 1 provider turn and the last finished turn's checkpoint. When finished runs ride along
-// it holds 82 nodes, 82 subagents, 41 plans, 41 provider turns, 40 checkpoints and 740 KB.
-// The working run's ready handoff ships without its 256 KB history; with it the open is 339 KB.
+// About 7% above the observed 245 KB of 300 rows. The window holds the working run only: 2 nodes,
+// 2 subagents, 1 plan, 1 provider turn and the last finished turn's checkpoint. Finished runs
+// riding along make it 740 KB, and the working run's ready handoff ships without its 256 KB
+// history.
 const STALE_TODO_BUDGET = {
-  decodedBytes: 85_000,
-  rows: 75,
+  decodedBytes: 262_000,
+  rows: 300,
   records: {
     nodes: 4,
     subagents: 4,
