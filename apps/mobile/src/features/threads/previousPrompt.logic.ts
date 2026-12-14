@@ -11,11 +11,6 @@ export interface HumanPrompt {
   readonly createdAt: string;
 }
 
-/** Jumps land a prompt this far down the viewport; the reading line sits there too. */
-export const PROMPT_READING_LINE = 0.2;
-/** A prompt this close to the reading line counts as on it, whichever way positions round. */
-const READING_LINE_TOLERANCE = 6;
-
 /**
  * Whether a feed entry is a prompt the person typed. Steers count; messages from
  * automations, agents, other threads or Weave, and compaction commands do not.
@@ -41,13 +36,16 @@ export function humanPrompts(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlyArra
   return prompts;
 }
 
-/** The nearest prompt before an entry, or before the end of the feed when `beforeId` is null. */
+/**
+ * The nearest prompt before an entry, or before the end of the feed when `beforeId` is
+ * null. An entry the feed no longer holds, such as after a reconnect replaced it, has none.
+ */
 export function promptBefore(
   feed: ReadonlyArray<ThreadFeedEntry>,
   beforeId: string | null,
 ): HumanPrompt | null {
   const end = beforeId === null ? feed.length : feed.findIndex((entry) => entry.id === beforeId);
-  for (let index = (end < 0 ? feed.length : end) - 1; index >= 0; index -= 1) {
+  for (let index = end - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
     if (entry.type === "message" && isHumanPrompt(entry)) {
       return humanPrompts([entry])[0] ?? null;
@@ -57,19 +55,19 @@ export function promptBefore(
 }
 
 /**
- * The nearest prompt whose top is above the reading line. `positionOf` gives a
- * prompt's top in the same coordinates as `readingLine`, or undefined when the
- * list does not show it. A prompt sitting on the line is the one being read.
+ * The nearest prompt that starts above the visible top of the list, so a prompt cut off
+ * at the top counts and one fully in view does not. `positionOf` gives a prompt's top in
+ * the same coordinates as `visibleTop`, or undefined when the list does not show it.
  */
-export function promptAboveReadingLine(
+export function promptAboveVisibleTop(
   prompts: ReadonlyArray<HumanPrompt>,
   positionOf: (id: MessageId) => number | undefined,
-  readingLine: number,
+  visibleTop: number,
 ): HumanPrompt | null {
   for (let index = prompts.length - 1; index >= 0; index -= 1) {
     const prompt = prompts[index]!;
     const position = positionOf(prompt.id);
-    if (position !== undefined && position < readingLine - READING_LINE_TOLERANCE) return prompt;
+    if (position !== undefined && position < visibleTop - 1) return prompt;
   }
   return null;
 }

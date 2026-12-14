@@ -137,7 +137,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarInset, useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -1057,12 +1057,18 @@ function ThreadDetailBody(
     sideChats,
     collectInlineSideChatSourceMessages(displayedThreadFeed),
   );
+  const barInset = useBarInset();
+  const contentTopInset = useContentTopInset();
   const previousPrompt = usePreviousPromptNavigation({
     threadKey: selectedThreadKey,
     feed: displayedThreadFeed,
     listRef,
     history: props.historyControls,
     pendingJumpId: jumpMessageId,
+    coveredTop:
+      props.usesAutomaticContentInsets === true && Platform.OS === "ios"
+        ? barInset
+        : contentTopInset,
     requestJump: (messageId) => {
       void Haptics.selectionAsync();
       requestThreadMessageJump(selectedThreadKey, messageId);
@@ -1701,7 +1707,7 @@ function ThreadDetailBody(
   };
 
   const handleFeedScrollBeginDrag = () => {
-    previousPrompt.noteUserScroll();
+    previousPrompt.resetPosition();
     if (Platform.OS === "android" && ownedInputFocusedRef.current) {
       collapseComposer();
     }
@@ -1719,6 +1725,7 @@ function ThreadDetailBody(
   };
 
   const handleScrollToEnd = () => {
+    previousPrompt.resetPosition();
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
@@ -1875,7 +1882,7 @@ function ThreadDetailBody(
                   }
                   contentMaxWidth={contentMaxWidth}
                   historyControls={props.historyControls}
-                  suspendHistoryPrefetch={jumpMessageId !== null}
+                  suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}

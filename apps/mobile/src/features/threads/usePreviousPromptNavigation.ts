@@ -5,15 +5,16 @@ import { useEffect, useEffectEvent, useState, useSyncExternalStore, type RefObje
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import {
   humanPrompts,
-  promptAboveReadingLine,
+  promptAboveVisibleTop,
   promptBefore,
-  PROMPT_READING_LINE,
   type HumanPrompt,
 } from "./previousPrompt.logic";
 import type { ThreadHistoryControls } from "./useThreadHistoryPrefetch";
 
 /** Older pages one tap may load while looking for an earlier prompt. */
 export const PROMPT_SEARCH_PAGES = 3;
+/** "Busy" answers a search waits out before it counts them as pages. */
+const BUSY_RETRIES = 2;
 
 export type PreviousPromptMode = "idle" | "searching" | "failed" | "exhausted" | "start";
 
@@ -23,6 +24,7 @@ interface PromptWalk {
   /** Looks for a prompt before this entry, which stays put as older pages arrive. */
   readonly beforeId: string | null;
   readonly pagesLeft: number;
+  readonly busyRetries: number;
   readonly phase: "waiting" | "requesting" | "exhausted" | "failed";
   /** A list load stops once an earlier prompt is loaded; a tap also jumps to it. */
   readonly purpose: "jump" | "list";
@@ -32,19 +34,24 @@ interface PromptSearchState {
   readonly walk: PromptWalk | null;
   /** The thread whose first prompt the last tap reached. */
   readonly startFor: string | null;
+  /** The prompt the last jump went to, so the next tap steps from it wherever it landed. */
+  readonly lastJump: { readonly threadKey: string; readonly id: MessageId } | null;
 }
 
 interface PromptSearchContext {
   readonly threadKey: string;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   readonly history: ThreadHistoryControls | undefined;
-  readonly requestJump: (messageId: MessageId) => void;
+  readonly jump: (messageId: MessageId) => void;
   readonly announce: (message: string) => void;
 }
 
+const isActive = (walk: PromptWalk | null) =>
+  walk !== null && (walk.phase === "waiting" || walk.phase === "requesting");
+
 /** Holds one search for an earlier prompt outside React, read with `useSyncExternalStore`. */
 class PromptSearch {
-  private state: PromptSearchState = { walk: null, startFor: null };
+  private state: PromptSearchState = { walk: null, startFor: null, lastJump: null };
   private readonly listeners = new Set<() => void>();
   private nextToken = 0;
 
@@ -66,10 +73,15 @@ class PromptSearch {
         threadKey,
         beforeId,
         pagesLeft: PROMPT_SEARCH_PAGES,
+        busyRetries: BUSY_RETRIES,
         phase: "waiting",
         purpose,
       },
     });
+  }
+
+  noteJump(threadKey: string, id: MessageId) {
+    this.set({ walk: null, startFor: null, lastJump: { threadKey, id } });
   }
 
   reachedStart(context: Pick<PromptSearchContext, "threadKey" | "announce">) {
@@ -77,15 +89,29 @@ class PromptSearch {
     context.announce("No earlier prompts in this thread.");
   }
 
-  clearStart() {
-    if (this.state.startFor !== null) this.set({ startFor: null });
+  /** The reader moved on their own: forget the last jump and any jump search or notice. */
+  resetPosition() {
+    const walk = this.state.walk?.purpose === "jump" ? null : this.state.walk;
+    if (walk === this.state.walk && this.state.startFor === null && this.state.lastJump === null)
+      return;
+    this.set({ walk, startFor: null, lastJump: null });
+  }
+
+  cancelWalk(purpose?: PromptWalk["purpose"]) {
+    const { walk } = this.state;
+    if (walk !== null && (purpose === undefined || walk.purpose === purpose))
+      this.set({ walk: null });
   }
 
   /** Advances the search after a feed, history or thread change. */
   step(context: PromptSearchContext) {
     const { walk } = this.state;
     if (walk === null) return;
-    if (walk.threadKey !== context.threadKey) {
+    if (
+      walk.threadKey !== context.threadKey ||
+      (walk.beforeId !== null && !context.feed.some((entry) => entry.id === walk.beforeId))
+    ) {
+      // Another thread, or a reconnect replaced the window the search started from.
       this.set({ walk: null });
       return;
     }
@@ -93,7 +119,7 @@ class PromptSearch {
     const found = promptBefore(context.feed, walk.beforeId);
     if (found) {
       this.set({ walk: null });
-      if (walk.purpose === "jump") context.requestJump(found.id);
+      if (walk.purpose === "jump") context.jump(found.id);
       return;
     }
     const history = context.history;
@@ -105,17 +131,44 @@ class PromptSearch {
     }
     if (walk.pagesLeft <= 0) {
       this.set({ walk: { ...walk, phase: "exhausted" } });
-      if (walk.purpose === "jump")
-        context.announce("No prompt in the pages just loaded. Tap again to keep looking.");
+      context.announce(
+        walk.purpose === "jump"
+          ? "No prompt in the pages just loaded. Tap again to keep looking."
+          : "No prompts in the pages just loaded.",
+      );
       return;
     }
     this.set({ walk: { ...walk, phase: "requesting", pagesLeft: walk.pagesLeft - 1 } });
     void history.onLoadEarlier().then((outcome) => {
       const current = this.state.walk;
       if (current?.token !== walk.token) return;
-      if (outcome === "failed" && walk.purpose === "jump")
-        context.announce("Couldn't load earlier prompts. Tap to retry.");
-      this.set({ walk: { ...current, phase: outcome === "failed" ? "failed" : "waiting" } });
+      switch (outcome) {
+        case "loaded":
+          this.set({ walk: { ...current, phase: "waiting" } });
+          return;
+        case "busy":
+          // Another load held history; this attempt is not a page.
+          this.set({
+            walk:
+              current.busyRetries > 0
+                ? {
+                    ...current,
+                    phase: "waiting",
+                    pagesLeft: current.pagesLeft + 1,
+                    busyRetries: current.busyRetries - 1,
+                  }
+                : { ...current, phase: "waiting" },
+          });
+          return;
+        case "skipped":
+          // The runtime had nothing to load from here; asking again would repeat it.
+          this.set({ walk: { ...current, phase: "exhausted" } });
+          return;
+        case "failed":
+          this.set({ walk: { ...current, phase: "failed" } });
+          context.announce("Couldn't load earlier prompts. Tap to retry.");
+          return;
+      }
     });
   }
 
@@ -125,20 +178,18 @@ class PromptSearch {
   }
 }
 
-function readingLine(list: LegendListRef): number | undefined {
+/** The top of the list the reader can see, in LegendList's item coordinates. */
+function visibleTop(list: LegendListRef, coveredTop: number): number | undefined {
   const anchor = list.anchorVisibleContent({ hold: false });
   if (!anchor) return undefined;
-  const state = list.getState();
-  const top = state.positionByKey(anchor.key);
-  return top === undefined
-    ? undefined
-    : top + anchor.offset + state.scrollLength * PROMPT_READING_LINE;
+  const top = list.getState().positionByKey(anchor.key);
+  return top === undefined ? undefined : top + anchor.offset + coveredTop;
 }
 
 /**
- * Steps back through the person's prompts from the reading line, or from a jump still
- * landing so quick taps keep walking. With no earlier prompt loaded it loads at most
- * `PROMPT_SEARCH_PAGES` older pages, then reports what it found.
+ * Steps back through the person's prompts: from the prompt the last jump went to, or,
+ * after the reader scrolls, from the top of what they can see. With no earlier prompt
+ * loaded it loads at most `PROMPT_SEARCH_PAGES` older pages, then reports what it found.
  */
 export function usePreviousPromptNavigation(input: {
   readonly threadKey: string;
@@ -147,21 +198,31 @@ export function usePreviousPromptNavigation(input: {
   readonly history: ThreadHistoryControls | undefined;
   /** The message a jump in this thread is still landing on. */
   readonly pendingJumpId: MessageId | null;
+  /** Height at the top of the list that a bar covers. */
+  readonly coveredTop: number;
   readonly requestJump: (messageId: MessageId) => void;
   readonly announce: (message: string) => void;
 }) {
-  const { threadKey, feed, listRef, history, pendingJumpId, requestJump, announce } = input;
+  const { threadKey, feed, listRef, history, pendingJumpId, coveredTop, announce } = input;
   const [search] = useState(() => new PromptSearch());
   const searchState = useSyncExternalStore(search.subscribe, search.getState, search.getState);
-  const [listOpen, setListOpen] = useState(false);
+  const [listOpenFor, setListOpenFor] = useState<string | null>(null);
   const prompts = humanPrompts(feed);
   const hasMoreHistory = history?.hasMoreHistory === true;
   const loading = history?.loading === true;
   const cursor = history?.historyCursor ?? null;
   const walk = searchState.walk?.threadKey === threadKey ? searchState.walk : null;
+  const inFeed = (id: string) => feed.some((entry) => entry.id === id);
+  // A jump to a message that has not loaded yet still owns history loading.
+  const pendingJumpLoading = pendingJumpId !== null && !inFeed(pendingJumpId);
+
+  const jump = (messageId: MessageId) => {
+    search.noteJump(threadKey, messageId);
+    input.requestJump(messageId);
+  };
 
   const stepSearch = useEffectEvent(() =>
-    search.step({ threadKey, feed, history, requestJump, announce }),
+    search.step({ threadKey, feed, history, jump, announce }),
   );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- advances a prompt search after each history page or loading change it waits on
   useEffect(() => {
@@ -169,42 +230,53 @@ export function usePreviousPromptNavigation(input: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect event reads these values; listing them steps the search after each change
   }, [searchState, feed, threadKey, hasMoreHistory, loading, cursor]);
 
+  const jumpWalk = walk?.purpose === "jump" ? walk : null;
   const mode: PreviousPromptMode =
-    walk === null || walk.purpose === "list"
-      ? searchState.startFor === threadKey
-        ? "start"
-        : "idle"
-      : walk.phase === "failed"
+    pendingJumpLoading || isActive(jumpWalk)
+      ? "searching"
+      : jumpWalk?.phase === "failed"
         ? "failed"
-        : walk.phase === "exhausted"
+        : jumpWalk?.phase === "exhausted"
           ? "exhausted"
-          : "searching";
+          : searchState.startFor === threadKey
+            ? "start"
+            : "idle";
 
   const goToPrevious = () => {
     if (mode === "searching") return;
-    if (walk !== null && walk.purpose === "jump") {
+    if (jumpWalk !== null) {
       // A retry or "keep looking" continues from where the last search stopped.
-      search.start(threadKey, walk.beforeId, "jump");
+      search.start(threadKey, jumpWalk.beforeId, "jump");
       return;
     }
-    const list = listRef.current;
-    const line = list ? readingLine(list) : undefined;
-    const target =
-      pendingJumpId !== null
-        ? promptBefore(feed, pendingJumpId)
-        : list && line !== undefined
-          ? promptAboveReadingLine(prompts, (id) => list.getState().positionByKey(id), line)
+    const lastJump =
+      searchState.lastJump?.threadKey === threadKey && inFeed(searchState.lastJump.id)
+        ? searchState.lastJump.id
+        : null;
+    const from = pendingJumpId ?? lastJump;
+    let target: HumanPrompt | null;
+    let searchFrom: string | null;
+    if (from !== null) {
+      target = promptBefore(feed, from);
+      searchFrom = from;
+    } else {
+      const list = listRef.current;
+      const top = list ? visibleTop(list, coveredTop) : undefined;
+      target =
+        list && top !== undefined
+          ? promptAboveVisibleTop(prompts, (id) => list.getState().positionByKey(id), top)
           : null;
+      searchFrom = prompts[0]?.id ?? feed[0]?.id ?? null;
+    }
     if (target) {
-      search.clearStart();
-      requestJump(target.id);
+      jump(target.id);
       return;
     }
     if (!hasMoreHistory) {
       search.reachedStart({ threadKey, announce });
       return;
     }
-    search.start(threadKey, pendingJumpId ?? prompts[0]?.id ?? feed[0]?.id ?? null, "jump");
+    search.start(threadKey, searchFrom, "jump");
   };
 
   const listWalk = walk?.purpose === "list" ? walk : null;
@@ -212,31 +284,37 @@ export function usePreviousPromptNavigation(input: {
     /** Shown while the person has a prompt to go back to or more history to search. */
     available: prompts.length > 0 || hasMoreHistory,
     mode,
+    /** True while this search owns history loading, so prefetch waits. */
+    searching: isActive(walk),
     goToPrevious,
     /** The person's loaded prompts, newest first. */
     prompts: [...prompts].reverse() as ReadonlyArray<HumanPrompt>,
-    listOpen,
-    openList: () => setListOpen(true),
-    closeList: () => setListOpen(false),
+    listOpen: listOpenFor === threadKey,
+    openList: () => setListOpenFor(threadKey),
+    closeList: () => {
+      setListOpenFor(null);
+      search.cancelWalk("list");
+    },
     jumpTo: (messageId: MessageId) => {
-      setListOpen(false);
-      search.clearStart();
-      requestJump(messageId);
+      setListOpenFor(null);
+      jump(messageId);
     },
     /** Loads older pages until one more prompt appears in the list, or history ends. */
     loadEarlierPrompts: hasMoreHistory
       ? () => {
-          if (walk === null || walk.phase === "failed" || walk.phase === "exhausted")
-            search.start(threadKey, prompts[0]?.id ?? feed[0]?.id ?? null, "list");
+          if (isActive(walk) || pendingJumpLoading) return;
+          search.start(threadKey, prompts[0]?.id ?? feed[0]?.id ?? null, "list");
         }
       : null,
     listStatus:
-      listWalk === null || listWalk.phase === "exhausted"
+      listWalk === null
         ? ("idle" as const)
         : listWalk.phase === "failed"
           ? ("failed" as const)
-          : ("loading" as const),
-    /** A scroll leaves the start notice behind. */
-    noteUserScroll: () => search.clearStart(),
+          : listWalk.phase === "exhausted"
+            ? ("exhausted" as const)
+            : ("loading" as const),
+    /** The reader scrolled or went to the end, so the next tap starts from what they see. */
+    resetPosition: () => search.resetPosition(),
   };
 }

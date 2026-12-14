@@ -5,7 +5,7 @@ import type { ThreadFeedEntry, ThreadFeedMessage } from "../../lib/threadActivit
 import {
   humanPrompts,
   isHumanPrompt,
-  promptAboveReadingLine,
+  promptAboveVisibleTop,
   promptBefore,
   promptSnippet,
 } from "./previousPrompt.logic";
@@ -81,7 +81,11 @@ describe("prompt search", () => {
     expect(promptBefore(feed, "u1")).toBeNull();
   });
 
-  it("treats a prompt on the reading line as current whichever way positions round", () => {
+  it("has no earlier prompt for an entry the feed no longer holds", () => {
+    expect(promptBefore(feed, "gone-after-reconnect")).toBeNull();
+  });
+
+  it("picks the nearest prompt that starts above the visible top", () => {
     const prompts = humanPrompts(feed);
     const positions = new Map([
       ["u1", 0],
@@ -89,16 +93,16 @@ describe("prompt search", () => {
       ["u3", 900],
     ]);
     const positionOf = (id: string) => positions.get(id);
-    // u3 landed on the line at 900, measured a fraction either side.
-    expect(promptAboveReadingLine(prompts, positionOf, 900.4)?.id).toBe("u2");
-    expect(promptAboveReadingLine(prompts, positionOf, 899.6)?.id).toBe("u2");
-    expect(promptAboveReadingLine(prompts, positionOf, 1_200)?.id).toBe("u3");
-    expect(promptAboveReadingLine(prompts, positionOf, 3)).toBeNull();
+    // u3 cut off at the top counts; u3 starting right at or below the top does not.
+    expect(promptAboveVisibleTop(prompts, positionOf, 950)?.id).toBe("u3");
+    expect(promptAboveVisibleTop(prompts, positionOf, 900.5)?.id).toBe("u2");
+    expect(promptAboveVisibleTop(prompts, positionOf, 880)?.id).toBe("u2");
+    expect(promptAboveVisibleTop(prompts, positionOf, 0)).toBeNull();
   });
 
   it("skips prompts the list does not show", () => {
     const prompts = humanPrompts(feed);
-    expect(promptAboveReadingLine(prompts, (id) => (id === "u1" ? 0 : undefined), 2_000)?.id).toBe(
+    expect(promptAboveVisibleTop(prompts, (id) => (id === "u1" ? 0 : undefined), 2_000)?.id).toBe(
       "u1",
     );
   });

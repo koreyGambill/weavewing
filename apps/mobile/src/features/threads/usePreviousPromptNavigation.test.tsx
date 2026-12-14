@@ -8,14 +8,18 @@ import type { ThreadFeedEntry, ThreadFeedMessage } from "../../lib/threadActivit
 import type { ThreadHistoryLoadOutcome } from "./threadHistoryPrefetch";
 import { PROMPT_SEARCH_PAGES, usePreviousPromptNavigation } from "./usePreviousPromptNavigation";
 
-const VIEWPORT = 1_000;
-const ROW = 500;
-
-function entry(id: string, role: "user" | "assistant"): ThreadFeedEntry {
+function entry(
+  id: string,
+  role: "user" | "assistant",
+  height = 300,
+): ThreadFeedEntry & {
+  height: number;
+} {
   return {
     type: "message",
     id,
     createdAt: "2026-12-01T00:00:00.000Z",
+    height,
     message: {
       id: MessageId.make(id),
       role,
@@ -27,19 +31,53 @@ function entry(id: string, role: "user" | "assistant"): ThreadFeedEntry {
   };
 }
 
-const turn = (n: number) => [entry(`u${n}`, "user"), entry(`a${n}`, "assistant")];
+const turn = (n: number, promptHeight = 60, replyHeight = 700) => [
+  entry(`u${n}`, "user", promptHeight),
+  entry(`a${n}`, "assistant", replyHeight),
+];
+
+/** Insets and header as LegendList sees them on one platform. */
+interface Geometry {
+  readonly scrollLength: number;
+  /** Native top content inset (iOS automatic insets); 0 on Android. */
+  readonly leadingInset: number;
+  /** Bottom inset the composer adds. */
+  readonly trailingInset: number;
+  /** List padding plus header height, before the first row. */
+  readonly startOffset: number;
+  /** Top height a bar covers; the hook's `coveredTop`. */
+  readonly coveredTop: number;
+}
+
+const ANDROID: Geometry = {
+  scrollLength: 800,
+  leadingInset: 0,
+  trailingInset: 160,
+  startOffset: 152,
+  coveredTop: 96,
+};
+const IOS: Geometry = {
+  scrollLength: 844,
+  leadingInset: 100,
+  trailingInset: 120,
+  startOffset: 56,
+  coveredTop: 100,
+};
 
 interface World {
   readonly threadKey: string;
-  readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly feed: ReadonlyArray<ThreadFeedEntry & { height?: number }>;
   readonly hasMoreHistory: boolean;
   readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly pendingJumpId: MessageId | null;
 }
 
-/** One thread's feed, history state and list geometry, with rows ROW tall. */
-function world(initial: Partial<World>) {
+/**
+ * One thread's feed, history state and a LegendList model: variable row heights,
+ * `scrollToIndex({ viewPosition: 0.2 })` landing, top clamping and `anchorVisibleContent`.
+ */
+function world(initial: Partial<World>, geometry: Geometry = ANDROID) {
   let state: World = {
     threadKey: "t1",
     feed: [],
@@ -54,18 +92,35 @@ function world(initial: Partial<World>) {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   };
-  let viewportStart = 0;
-  const positionByKey = (key: string) => {
-    const index = state.feed.findIndex((item) => item.id === key);
-    return index < 0 ? undefined : index * ROW;
+  const heightOf = (index: number) => state.feed[index]?.height ?? 300;
+  const positionAt = (index: number) => {
+    let top = 0;
+    for (let i = 0; i < index; i += 1) top += heightOf(i);
+    return top;
   };
+  const totalSize = () => positionAt(state.feed.length);
+  const indexOf = (key: string) => state.feed.findIndex((item) => item.id === key);
+  const positionByKey = (key: string) => {
+    const index = indexOf(key);
+    return index < 0 ? undefined : positionAt(index);
+  };
+  const clamp = (scroll: number) =>
+    Math.min(
+      Math.max(scroll, -geometry.leadingInset),
+      Math.max(
+        -geometry.leadingInset,
+        geometry.startOffset + totalSize() + geometry.trailingInset - geometry.scrollLength,
+      ),
+    );
+  let scroll = clamp(Number.MAX_SAFE_INTEGER);
   const list = {
     anchorVisibleContent: () => {
-      const first = state.feed[Math.max(0, Math.floor(viewportStart / ROW))];
-      if (!first) return undefined;
-      return { key: first.id, offset: viewportStart - positionByKey(first.id)! };
+      const viewportStart = scroll - geometry.startOffset;
+      const index = state.feed.findIndex((_, i) => positionAt(i) + heightOf(i) > viewportStart);
+      if (index < 0) return undefined;
+      return { key: state.feed[index]!.id, offset: viewportStart - positionAt(index) };
     },
-    getState: () => ({ positionByKey, scrollLength: VIEWPORT }),
+    getState: () => ({ positionByKey, scrollLength: geometry.scrollLength }),
   } as unknown as LegendListRef;
   const pending: Array<(apply: () => ThreadHistoryLoadOutcome) => void> = [];
   const onLoadEarlier = vi.fn(
@@ -76,6 +131,7 @@ function world(initial: Partial<World>) {
       }),
   );
   return {
+    geometry,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -86,20 +142,31 @@ function world(initial: Partial<World>) {
     set,
     list,
     onLoadEarlier,
-    /** Puts a prompt on the reading line, as a landed jump does, off by `rounding`. */
-    land(id: string, rounding = 0) {
-      viewportStart = positionByKey(id)! - VIEWPORT * 0.2 + rounding;
+    /** Where `scrollToIndex({ index, viewPosition: 0.2 })` leaves the list. */
+    landOn(id: string) {
+      const index = indexOf(id);
+      const available =
+        geometry.scrollLength - geometry.leadingInset - geometry.trailingInset - heightOf(index);
+      scroll = clamp(
+        positionAt(index) + geometry.startOffset - geometry.leadingInset - 0.2 * available,
+      );
     },
-    scrollTo(start: number) {
-      viewportStart = start;
+    /** Scrolls so a row's top sits `below` points under the visible top. */
+    scrollRowTo(id: string, below: number) {
+      scroll = clamp(positionAt(indexOf(id)) + geometry.startOffset - geometry.coveredTop - below);
     },
     /** Older entries arrive above; the list keeps the same content in view. */
-    async finishPage(older: ReadonlyArray<ThreadFeedEntry>, next: Partial<World> = {}) {
+    async finishPage(
+      older: ReadonlyArray<ThreadFeedEntry & { height?: number }>,
+      next: Partial<World> = {},
+      outcome: ThreadHistoryLoadOutcome = "loaded",
+    ) {
       await act(async () => {
         pending.shift()?.(() => {
-          viewportStart += older.length * ROW;
+          const before = totalSize();
           set({ feed: [...older, ...state.feed], loading: false, ...next });
-          return "loaded";
+          scroll += totalSize() - before;
+          return outcome;
         });
       });
     },
@@ -134,6 +201,7 @@ function render(model: ReturnType<typeof world>) {
         onLoadThrough: () => {},
       },
       pendingJumpId: state.pendingJumpId,
+      coveredTop: model.geometry.coveredTop,
       requestJump,
       announce,
     });
@@ -147,14 +215,15 @@ function render(model: ReturnType<typeof world>) {
     announce,
     nav: () => latest!,
     mode: () => container.querySelector("[data-mode]")?.getAttribute("data-mode"),
+    jumps: () => requestJump.mock.calls.map(([id]) => id),
     tap() {
       act(() => latest!.goToPrevious());
     },
-    /** The jump lands: the prompt sits on the reading line and the jump ends. */
-    landJump(rounding = 0) {
+    /** ThreadFeed lands the jump with LegendList's own placement, then the jump ends. */
+    landJump() {
       const id = model.get().pendingJumpId;
       if (id === null) throw new Error("No jump in flight");
-      model.land(id, rounding);
+      model.landOn(id);
       act(() => model.set({ pendingJumpId: null }));
     },
     [Symbol.dispose]() {
@@ -164,78 +233,133 @@ function render(model: ReturnType<typeof world>) {
 }
 
 describe("usePreviousPromptNavigation", () => {
-  it("walks back prompt by prompt, whichever way the landed position rounds", () => {
-    const model = world({ feed: [...turn(1), ...turn(2), ...turn(3), entry("a3b", "assistant")] });
-    model.scrollTo(7 * ROW - VIEWPORT * 0.2);
-    using view = render(model);
+  it.each([
+    { platform: "Android", geometry: ANDROID },
+    { platform: "iOS", geometry: IOS },
+  ])("walks every prompt once with mixed heights on $platform", ({ geometry }) => {
+    const feed = [
+      ...turn(1, 60, 900),
+      ...turn(2, 420, 200),
+      entry("u3", "user", 48),
+      ...turn(4, 52, 60),
+      ...turn(5, 300, 1_400),
+    ];
+    using view = render(world({ feed }, geometry));
 
-    view.tap();
-    view.landJump(0.4);
-    view.tap();
-    view.landJump(-0.4);
-    view.tap();
-    view.landJump(0.6);
-    expect(view.requestJump.mock.calls.map(([id]) => id)).toEqual(["u3", "u2", "u1"]);
-
-    view.tap();
-    expect(view.requestJump).toHaveBeenCalledTimes(3);
+    for (let step = 0; step < 6; step += 1) {
+      view.tap();
+      if (view.nav().mode === "start") break;
+      view.landJump();
+    }
+    // The first tap is from the end, where u5 starts above the visible top.
+    expect(view.jumps()).toEqual(["u5", "u4", "u3", "u2", "u1"]);
     expect(view.mode()).toBe("start");
     expect(view.announce).toHaveBeenCalledWith("No earlier prompts in this thread.");
   });
 
-  it("keeps walking when taps arrive before the previous jump lands", () => {
-    const model = world({ feed: [...turn(1), ...turn(2), ...turn(3)] });
-    model.scrollTo(5 * ROW - VIEWPORT * 0.2);
-    using view = render(model);
-    view.tap();
-    view.tap();
-    view.tap();
-    expect(view.requestJump.mock.calls.map(([id]) => id)).toEqual(["u3", "u2", "u1"]);
-  });
-
-  it("loads an older page when no earlier prompt is loaded, then jumps to it", async () => {
+  it("searches older history after a jump clamps the oldest prompt to the top", async () => {
     const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c5" });
-    model.land("u5");
     using view = render(model);
+    view.tap();
+    view.landJump();
+    expect(view.jumps()).toEqual(["u5"]);
 
     view.tap();
+    expect(view.jumps()).toEqual(["u5"]);
     expect(view.mode()).toBe("searching");
     expect(model.onLoadEarlier).toHaveBeenCalledTimes(1);
-    view.tap();
-    expect(model.onLoadEarlier).toHaveBeenCalledTimes(1);
-
     await model.finishPage(turn(4), { historyCursor: "c4" });
-    expect(view.requestJump).toHaveBeenCalledWith("u4");
-    expect(view.mode()).toBe("idle");
+    expect(view.jumps()).toEqual(["u5", "u4"]);
+  });
+
+  it("after the reader scrolls, starts from the prompt cut off under the bar", () => {
+    const model = world({ feed: [...turn(1), ...turn(2), ...turn(3)] }, IOS);
+    using view = render(model);
+    view.tap();
+    view.landJump();
+
+    // u2's top sits 20 points under the bar: it is cut off, so it is next.
+    model.scrollRowTo("u2", -20);
+    act(() => view.nav().resetPosition());
+    view.tap();
+    expect(view.jumps()).toEqual(["u3", "u2"]);
+
+    // u1 fully in view below the visible top is not "previous"; nothing above it is.
+    view.landJump();
+    model.scrollRowTo("u1", 10);
+    act(() => view.nav().resetPosition());
+    view.tap();
+    expect(view.jumps()).toEqual(["u3", "u2"]);
+    expect(view.mode()).toBe("start");
+  });
+
+  it("keeps walking when taps arrive before the previous jump lands", () => {
+    using view = render(world({ feed: [...turn(1), ...turn(2), ...turn(3)] }));
+    view.tap();
+    view.tap();
+    view.tap();
+    expect(view.jumps()).toEqual(["u3", "u2", "u1"]);
+  });
+
+  it("waits while a jump to a message that has not loaded is still loading", () => {
+    const model = world({
+      feed: turn(5),
+      hasMoreHistory: true,
+      historyCursor: "c5",
+      pendingJumpId: MessageId.make("found-in-search"),
+    });
+    using view = render(model);
+    expect(view.mode()).toBe("searching");
+    view.tap();
+    expect(view.requestJump).not.toHaveBeenCalled();
+    expect(model.onLoadEarlier).not.toHaveBeenCalled();
   });
 
   it("stops after a bounded number of pages and continues from there on the next tap", async () => {
     const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c0" });
-    model.land("u5");
     using view = render(model);
+    view.tap();
+    view.landJump();
 
     view.tap();
+    expect(view.nav().searching).toBe(true);
     for (let page = 1; page <= PROMPT_SEARCH_PAGES; page += 1) {
       await model.finishPage([entry(`tool${page}`, "assistant")], { historyCursor: `c${page}` });
     }
     expect(model.onLoadEarlier).toHaveBeenCalledTimes(PROMPT_SEARCH_PAGES);
     expect(view.mode()).toBe("exhausted");
-    expect(view.announce).toHaveBeenCalledWith(
-      "No prompt in the pages just loaded. Tap again to keep looking.",
-    );
+    expect(view.nav().searching).toBe(false);
     expect(view.announce).not.toHaveBeenCalledWith("No earlier prompts in this thread.");
 
     view.tap();
     expect(model.onLoadEarlier).toHaveBeenCalledTimes(PROMPT_SEARCH_PAGES + 1);
     await model.finishPage(turn(2), { historyCursor: "c9" });
-    expect(view.requestJump).toHaveBeenCalledWith("u2");
+    expect(view.jumps()).toEqual(["u5", "u2"]);
+  });
+
+  it("does not count a busy answer as a page and stops on a skipped one", async () => {
+    const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c0" });
+    using view = render(model);
+    view.tap();
+    view.landJump();
+    view.tap();
+    await model.finishPage([], {}, "busy");
+    for (let page = 1; page <= PROMPT_SEARCH_PAGES; page += 1) {
+      await model.finishPage([entry(`tool${page}`, "assistant")], { historyCursor: `c${page}` });
+    }
+    expect(model.onLoadEarlier).toHaveBeenCalledTimes(PROMPT_SEARCH_PAGES + 1);
+
+    view.tap();
+    await model.finishPage([], {}, "skipped");
+    expect(model.onLoadEarlier).toHaveBeenCalledTimes(PROMPT_SEARCH_PAGES + 2);
+    expect(view.mode()).toBe("exhausted");
   });
 
   it("offers retry on the button after a failed page", async () => {
     const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c5" });
-    model.land("u5");
     using view = render(model);
-
+    view.tap();
+    view.landJump();
     view.tap();
     await model.failPage();
     expect(view.mode()).toBe("failed");
@@ -244,18 +368,48 @@ describe("usePreviousPromptNavigation", () => {
     view.tap();
     expect(model.onLoadEarlier).toHaveBeenCalledTimes(2);
     await model.finishPage(turn(4), { historyCursor: "c4" });
-    expect(view.requestJump).toHaveBeenCalledWith("u4");
+    expect(view.jumps()).toEqual(["u5", "u4"]);
+  });
+
+  it("clears a failed or exhausted search when the reader scrolls or goes to the end", async () => {
+    const model = world({ feed: [...turn(3), ...turn(5)], hasMoreHistory: true });
+    using view = render(model);
+    view.tap();
+    view.landJump();
+    view.tap();
+    view.landJump();
+    view.tap();
+    await model.failPage();
+    expect(view.mode()).toBe("failed");
+
+    act(() => view.nav().resetPosition());
+    expect(view.mode()).toBe("idle");
+    model.landOn("a5");
+    view.tap();
+    expect(view.jumps()).toEqual(["u5", "u3", "u5"]);
+  });
+
+  it("drops a search when a reconnect replaces the window it started from", async () => {
+    const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c5" });
+    using view = render(model);
+    view.tap();
+    view.landJump();
+    view.tap();
+    act(() => model.set({ feed: [...turn(8), ...turn(9)], loading: false }));
+    await model.finishPage(turn(4));
+    expect(view.jumps()).toEqual(["u5"]);
+    expect(view.mode()).toBe("idle");
   });
 
   it("drops a search when the thread changes before its page arrives", async () => {
     const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c5" });
-    model.land("u5");
     using view = render(model);
     view.tap();
-
+    view.landJump();
+    view.tap();
     act(() => model.set({ threadKey: "t2", feed: turn(9), hasMoreHistory: false }));
     await model.finishPage(turn(4));
-    expect(view.requestJump).not.toHaveBeenCalled();
+    expect(view.jumps()).toEqual(["u5"]);
     expect(view.mode()).toBe("idle");
   });
 
@@ -264,16 +418,31 @@ describe("usePreviousPromptNavigation", () => {
     expect(view.nav().available).toBe(false);
   });
 
-  it("loads earlier prompts into the list without jumping", async () => {
+  it("loads earlier prompts into the list, and a pick from the list ends that load", async () => {
     const model = world({ feed: turn(5), hasMoreHistory: true, historyCursor: "c5" });
     using view = render(model);
-    expect(view.nav().prompts.map((prompt) => prompt.id)).toEqual(["u5"]);
-
+    act(() => view.nav().openList());
     act(() => view.nav().loadEarlierPrompts?.());
     expect(view.nav().listStatus).toBe("loading");
+    expect(view.nav().searching).toBe(true);
     await model.finishPage(turn(4), { historyCursor: "c4" });
     expect(view.nav().prompts.map((prompt) => prompt.id)).toEqual(["u5", "u4"]);
     expect(view.nav().listStatus).toBe("idle");
     expect(view.requestJump).not.toHaveBeenCalled();
+
+    act(() => view.nav().loadEarlierPrompts?.());
+    act(() => view.nav().jumpTo(MessageId.make("u5")));
+    expect(view.nav().listOpen).toBe(false);
+    expect(view.nav().searching).toBe(false);
+    await model.finishPage(turn(3), { historyCursor: "c3" });
+    expect(view.jumps()).toEqual(["u5"]);
+  });
+
+  it("closes the list on a thread switch", () => {
+    const model = world({ feed: turn(5) });
+    using view = render(model);
+    act(() => view.nav().openList());
+    act(() => model.set({ threadKey: "t2" }));
+    expect(view.nav().listOpen).toBe(false);
   });
 });
