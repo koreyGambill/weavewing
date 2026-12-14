@@ -2922,12 +2922,13 @@ it.effect(
 );
 
 it.effect.each([
-  { relationshipToParent: null, remote: false, subagent: false },
-  { relationshipToParent: "subagent", remote: false, subagent: true },
-  { relationshipToParent: null, remote: true, subagent: false },
+  { relationshipToParent: null, remote: false, subagent: false, waitingCards: true },
+  { relationshipToParent: "subagent", remote: false, subagent: true, waitingCards: true },
+  { relationshipToParent: null, remote: true, subagent: false, waitingCards: true },
+  { relationshipToParent: null, remote: false, subagent: false, waitingCards: false },
 ] as const)(
-  "ProviderSessionManagerV2 scopes question tools by local lineage ($relationshipToParent, remote $remote)",
-  ({ relationshipToParent, remote, subagent }) =>
+  "ProviderSessionManagerV2 scopes question tools by local lineage and predicts them before issuing ($relationshipToParent, remote $remote, cards $waitingCards)",
+  ({ relationshipToParent, remote, subagent, waitingCards }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
@@ -2969,6 +2970,8 @@ it.effect.each([
             },
           ],
         });
+        const predicted = yield* manager.predictMcpTools(threadId);
+        assert.deepEqual(yield* Ref.get(mcpConfigs), []);
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
 
         const token = (yield* Ref.get(mcpConfigs))[0]?.authorizationHeader.replace(
@@ -2978,7 +2981,11 @@ it.effect.each([
         assert.isDefined(token);
         const credential = yield* registry.resolve(token!);
         assert.equal(credential?.thread.subagent, subagent);
-        assert.equal(credential?.capabilities.has("questions"), !subagent);
+        assert.equal(credential?.capabilities.has("questions"), !subagent && waitingCards);
+        assert.deepEqual(predicted, {
+          questions: credential?.capabilities.has("questions"),
+          lists: credential?.capabilities.has("orchestration"),
+        });
         yield* manager.close(providerSessionId);
       });
 
@@ -2988,7 +2995,7 @@ it.effect.each([
             state,
             idleTimeoutMs: 1_000,
             mcpConfigs,
-            serverSettingsLayer: ServerSettings.layerTest({ waitingCardsEnabled: true }),
+            serverSettingsLayer: ServerSettings.layerTest({ waitingCardsEnabled: waitingCards }),
           }),
         ),
       );

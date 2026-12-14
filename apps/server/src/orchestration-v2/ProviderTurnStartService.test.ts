@@ -554,6 +554,8 @@ function makeLocalCommandHarness(input: {
   /** The adapter carries channel guidance itself. */
   readonly nativeGuidance?: boolean;
   readonly noMcpSession?: boolean;
+  /** The thread has no MCP session until turn start opens one, as after a server restart. */
+  readonly coldMcpSession?: boolean;
   readonly delegated?: boolean;
   readonly recordBefore?: {
     readonly covered: number | null;
@@ -1494,8 +1496,9 @@ function makeLocalCommandHarness(input: {
         Layer.mock(McpProviderSessions.McpProviderSessions)({
           // Every Weave session has the list and evidence tools; questions follow the setting.
           read: () =>
-            Effect.succeed(
-              input.noMcpSession === true
+            Effect.sync(() =>
+              input.noMcpSession === true ||
+              (input.coldMcpSession === true && open.mock.calls.length === 0)
                 ? undefined
                 : ({
                     capabilities: new Set(
@@ -1639,6 +1642,12 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          predictMcpTools: () =>
+            Effect.succeed(
+              input.noMcpSession === true
+                ? undefined
+                : { questions: input.questionTools === true, lists: true },
+            ),
           get: () =>
             Effect.succeed(
               input.previousTurn?.liveSession === false
@@ -3376,6 +3385,44 @@ effectIt.effect.each(["delegated", "no-mcp"] as const)(
       yield* harness.start;
       expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("Continue the release.");
       expect(harness.noteGuidanceDelivery).not.toHaveBeenCalled();
+    }),
+);
+
+effectIt.effect.each([
+  { name: "a lead with question tools", questionTools: true },
+  { name: "a delegated child", delegated: true },
+  { name: "a thread without Weave tools", noMcpSession: true },
+] as const)(
+  "measures a cold switch with the waiting context and guidance its session will carry: $name",
+  (input) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue the release.",
+        recordDriver: "opencode",
+        coldMcpSession: true,
+        channelGuidance: GUIDANCE,
+        waitingWork: {
+          questions: [waitingQuestion("Q1"), waitingQuestion("Q2")],
+          tasks: [userTask("T1")],
+        },
+        ...input,
+      });
+      const preview = yield* harness.measureSwitchPrompt;
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.events).toEqual([]);
+
+      yield* harness.start;
+      const started = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      if ("questionTools" in input) {
+        expect(started).toContain(WAITING_PREFIX);
+        expect(started).toContain(GUIDANCE_TEXT);
+      }
+      // The measured prompt stands in a one-character history; delivery here carries none.
+      const withoutStandIn = preview.text
+        .replace(/^ \n\nUser message:\n/, "")
+        .replace("\n\n \n\n", "\n\n")
+        .replace(/^ \n\n/, "");
+      expect(withoutStandIn).toBe(started);
     }),
 );
 
