@@ -558,8 +558,6 @@ function makeLocalCommandHarness(input: {
     readonly latest: number;
     /** The fingerprint the conversation last acknowledged; null before fingerprints. */
     readonly fingerprint?: string | null;
-    /** The fingerprint of the thread's own entries in force, as builds before fingerprints sent. */
-    readonly legacy?: string;
     /** The notice for delivered entries that have since ended. */
     readonly expired?: string;
   };
@@ -1525,7 +1523,6 @@ function makeLocalCommandHarness(input: {
             Effect.succeed({
               text: input.threadRecord ?? "",
               fingerprint: fingerprintOf(input.threadRecord ?? ""),
-              legacy: input.recordBefore?.legacy ?? fingerprintOf(input.threadRecord ?? ""),
               expired: input.recordBefore?.expired ?? "",
             }),
           promptDeliveryState: ({ replayCompactions }) =>
@@ -2801,7 +2798,7 @@ effectIt.effect("tells the conversation that received a decision once it has end
           threadRecord: "",
           recordDriver: "opencode",
           // The same conversation the decision was delivered in.
-          recordBefore: { covered: 0, latest: 0 },
+          recordBefore: { covered: 0, latest: 0, fingerprint: "" },
           questionTools: true,
           decisions,
         });
@@ -2866,7 +2863,6 @@ effectIt.effect(
         threadRecord: string,
         fingerprint: string | null,
         extra: {
-          readonly legacy?: string;
           readonly expired?: string;
           readonly latest?: number;
         } = {},
@@ -2901,17 +2897,15 @@ effectIt.effect(
         notes: [[4, ""]],
       });
       expect(yield* turn("", "")).toEqual({ prompt: "Continue the release.", notes: [] });
-      expect(yield* turn("", null)).toEqual({ prompt: "Continue the release.", notes: [] });
 
-      // Delivered before fingerprints: the thread's own entries are what it was given.
-      expect(yield* turn(earlier, null, { legacy: fingerprintOf(earlier) })).toEqual({
-        prompt: "Continue the release.",
+      // Delivered before fingerprints, with an unknown set: replayed once, or cleared.
+      expect(yield* turn(earlier, null)).toEqual({
+        prompt: withInlineContext(earlier, "Continue the release."),
         notes: [[4, fingerprintOf(earlier)]],
       });
-      // A rule another thread scoped here since then is new to the conversation.
-      expect(yield* turn(later, null, { legacy: fingerprintOf(earlier) })).toEqual({
-        prompt: withInlineContext(later, "Continue the release."),
-        notes: [[4, fingerprintOf(later)]],
+      expect(yield* turn("", null)).toEqual({
+        prompt: withInlineContext(THREAD_RECORD_NONE_IN_FORCE, "Continue the release."),
+        notes: [[4, ""]],
       });
     }),
 );
@@ -2956,10 +2950,15 @@ effectIt.effect("names an ended entry once, with the record or with its clearing
       prompt: withInlineContext(remaining, "Continue the release."),
       notes: [[9, fingerprintOf(remaining)]],
     });
+    // A compact command's reset keeps what was given, so the notice still comes once.
+    expect(yield* turn(remaining, { ...given, covered: null })).toEqual({
+      prompt: withInlineContext(`${remaining}\n\n${expired}`, "Continue the release."),
+      notes: [[4, fingerprintOf(remaining)]],
+    });
     // A conversation that never received the entry, or that predates fingerprints, is not told.
     for (const before of [
-      { ...given, covered: null },
-      { ...given, fingerprint: null, legacy: fingerprintOf(remaining) },
+      { ...given, covered: null, fingerprint: null },
+      { ...given, fingerprint: null },
     ]) {
       const { prompt } = yield* turn(remaining, before);
       expect(prompt).not.toContain("weave_record_expired");
@@ -2993,7 +2992,7 @@ effectIt.effect.each(
           text: "Continue the release.",
           threadRecord,
           recordDriver: driver,
-          recordBefore: { covered: 0, latest },
+          recordBefore: { covered: 0, latest, fingerprint: fingerprintOf(threadRecord) },
         });
         yield* harness.start;
         const shouldSend = observesCompaction && latest > 0;
@@ -3002,12 +3001,13 @@ effectIt.effect.each(
             ? withInlineContext(threadRecord, "Continue the release.")
             : "Continue the release.",
         );
-        // A delivery from before digests is acknowledged as the record now stands, unsent.
-        expect(harness.notePromptDelivery).toHaveBeenCalledWith(
-          expect.anything(),
-          shouldSend ? latest : 0,
-          fingerprintOf(threadRecord),
-        );
+        if (shouldSend)
+          expect(harness.notePromptDelivery).toHaveBeenCalledWith(
+            expect.anything(),
+            latest,
+            fingerprintOf(threadRecord),
+          );
+        else expect(harness.notePromptDelivery).not.toHaveBeenCalled();
       }
     }),
 );
@@ -3038,7 +3038,7 @@ effectIt.effect.each([
         scheduledHistory: "scheduledPast" in input ? [MessageId.make("past-prompt-message")] : [],
         threadRecord: "",
         recordDriver: "claudeAgent",
-        recordBefore: { covered: state === "new" ? null : 0, latest: 0 },
+        recordBefore: { covered: state === "new" ? null : 0, latest: 0, fingerprint: "" },
         ...(withBrief ? { brief: historicalBriefFixture } : {}),
         goalContext: { checkpoint: "GOAL_CHECKPOINT", changes: "GOAL_CHANGES" },
       });

@@ -161,13 +161,12 @@ export function renderCompactionRestore(
 
 /**
  * The record text a prompt carries and the fingerprint to acknowledge, or undefined when none is
- * due. A conversation gets it again only once changed, with `expired` alongside. A delivery from
- * before fingerprints counts as `legacy`; an empty `text` then only acknowledges it.
+ * due. A conversation gets it again once changed, compacted or reset, with `expired` alongside.
+ * One delivered before fingerprints held an unknown set, so it gets the record or a clear once.
  */
 export function recordToSend(input: {
   readonly text: string;
   readonly fingerprint: string;
-  readonly legacy: string;
   readonly expired: string;
   readonly fresh: boolean;
   readonly covered: number | null;
@@ -179,14 +178,16 @@ export function recordToSend(input: {
     text: parts.filter((part) => part !== "").join("\n\n"),
     fingerprint,
   });
-  if (input.fresh || input.covered === null) {
+  if (input.fresh || (input.covered === null && input.delivered === null)) {
     return input.text === "" ? undefined : sent(input.text);
   }
-  const given = input.delivered ?? input.legacy;
-  const expired = input.delivered === null ? "" : input.expired;
-  if (input.text === "") {
-    return given === "" ? undefined : sent(expired, THREAD_RECORD_NONE_IN_FORCE);
+  if (input.delivered === null) {
+    return sent(input.text === "" ? THREAD_RECORD_NONE_IN_FORCE : input.text);
   }
-  if (input.latest > input.covered || given !== fingerprint) return sent(input.text, expired);
-  return input.delivered === null ? { text: "", fingerprint } : undefined;
+  if (input.text === "") {
+    return input.delivered === "" ? undefined : sent(input.expired, THREAD_RECORD_NONE_IN_FORCE);
+  }
+  const reset = input.covered === null || input.latest > input.covered;
+  if (reset || input.delivered !== fingerprint) return sent(input.text, input.expired);
+  return undefined;
 }
