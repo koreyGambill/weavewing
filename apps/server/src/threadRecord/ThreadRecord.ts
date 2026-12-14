@@ -443,10 +443,21 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
       if (row === undefined) continue;
       const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
-      // Only the delivered revision lapsing; a revision or withdrawal since is not an expiry.
-      if (entry.revision === revision && stateAt(entry, nowMs).state === "expired") {
+      if (stateAt(entry, nowMs).state !== "expired") continue;
+      // The delivered rule lapsing, through any scope changes since; new wording or dates are a
+      // new rule, and a withdrawal is not an expiry.
+      if (entry.revision === revision) {
         ended.push(entry);
+        continue;
       }
+      const [given] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM thread_record_revisions
+        WHERE thread_id = ${source} AND entry_id = ${id}
+          AND json_extract(payload_json, '$.revision') = ${revision}
+      `.pipe(Effect.mapError(storage));
+      if (given === undefined) continue;
+      const delivered = yield* decode(given.payload_json).pipe(Effect.mapError(storage));
+      if (sameDraft(draftFields(delivered), draftFields(entry))) ended.push(entry);
     }
     return {
       text: renderThreadRecord(inForce).text,
