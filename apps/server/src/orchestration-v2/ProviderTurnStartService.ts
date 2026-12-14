@@ -7,6 +7,7 @@ import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import { recordToSend } from "../threadRecord/renderThreadRecord.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
@@ -1247,13 +1248,6 @@ export const layer: Layer.Layer<
           ? ""
           : yield* readChannelGuidance(notifications);
       const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
-      const recordContext =
-        threadRecord === undefined
-          ? ""
-          : yield* threadRecord.preview(projection.thread.id).pipe(
-              Effect.map(({ text }) => text),
-              Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })),
-            );
       const brief = yield* workspaces
         .readBrief(projection.thread.id)
         .pipe(
@@ -1332,8 +1326,9 @@ export const layer: Layer.Layer<
       });
       const replaysRecordCompactions =
         THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item";
+      // Read even for an empty record: a conversation given entries since withdrawn is told so.
       const deliveryState =
-        threadRecord === undefined || (recordContext === "" && channelGuidance === "")
+        threadRecord === undefined
           ? undefined
           : yield* threadRecord
               .promptDeliveryState({
@@ -1341,6 +1336,12 @@ export const layer: Layer.Layer<
                 threadId: projection.thread.id,
                 replayCompactions: replaysRecordCompactions,
               })
+              .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      const recordPrompt =
+        threadRecord === undefined || deliveryState === undefined
+          ? undefined
+          : yield* threadRecord
+              .promptRecord(projection.thread.id, deliveryState.recordFingerprint)
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       const decisionDelivery =
         decisions === undefined
@@ -1405,12 +1406,17 @@ export const layer: Layer.Layer<
           input.target.id === providerThread.id &&
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
         const recordLatest = replaysRecordCompactions ? (deliveryState?.latest ?? 0) : 0;
-        const recordDue =
-          deliveryState !== undefined &&
-          (!sameConversation ||
-            deliveryState.covered === null ||
-            recordLatest > deliveryState.covered);
-        const record = deferred || input.resume || !recordDue ? "" : recordContext;
+        const recordDelivery =
+          deliveryState === undefined || recordPrompt === undefined || deferred || input.resume
+            ? undefined
+            : recordToSend({
+                ...recordPrompt,
+                fresh: !sameConversation,
+                covered: deliveryState.covered,
+                latest: recordLatest,
+                delivered: deliveryState.recordFingerprint,
+              });
+        const record = recordDelivery?.text ?? "";
         const briefBoundary = acceptedPromptAt.get(input.target.id) ?? -Infinity;
         const briefDue =
           !sameConversation ||
@@ -1441,7 +1447,11 @@ export const layer: Layer.Layer<
           decisionDelivery !== undefined &&
           (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");
         const decisionsContext =
-          deferred || input.resume || !decisionsDue ? "" : decisionDelivery.text;
+          deferred || input.resume || !decisionsDue
+            ? ""
+            : [sameConversation ? decisionDelivery.expired : "", decisionDelivery.text]
+                .filter((part) => part !== "")
+                .join("\n\n");
         // Inline guidance stays in the agent's history, so it is sent again only to a new
         // conversation, after a compaction the agent may have dropped it in, or once it changes.
         const guidanceDue =
@@ -1472,7 +1482,10 @@ export const layer: Layer.Layer<
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
-          deliveredRecordOrdinal: record === "" ? undefined : recordLatest,
+          deliveredRecord:
+            recordDelivery === undefined
+              ? undefined
+              : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
         };
@@ -2930,7 +2943,7 @@ export const layer: Layer.Layer<
               sideChatContext,
               rewindSummary,
               rewindSummaryContext,
-              deliveredRecordOrdinal,
+              deliveredRecord,
               deliveredDecisions,
               deliveredGuidanceOrdinal,
             } = promptFor({ ...promptShape, history: delivery.context });
@@ -2968,13 +2981,14 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
-                ...(threadRecord === undefined || deliveredRecordOrdinal === undefined
+                ...(threadRecord === undefined || deliveredRecord === undefined
                   ? []
                   : [
                       threadRecord
                         .notePromptDelivery(
                           recordDeliveryKey(runningProviderThread),
-                          deliveredRecordOrdinal,
+                          deliveredRecord.ordinal,
+                          deliveredRecord.fingerprint,
                         )
                         .pipe(
                           Effect.catch((cause) =>

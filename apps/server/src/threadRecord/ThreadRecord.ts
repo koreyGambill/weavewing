@@ -41,7 +41,10 @@ import {
 } from "../decisions/scopeOptions.ts";
 import {
   estimateRecordEntryTokens,
+  fingerprintKeys,
+  recordFingerprint,
   renderCompactionRestore,
+  renderRecordExpired,
   renderThreadRecord,
 } from "./renderThreadRecord.ts";
 
@@ -126,6 +129,8 @@ export class ThreadRecord extends Context.Service<
         readonly latest: number;
         readonly guidanceCovered: number | null;
         readonly guidanceDigest: string | null;
+        /** The `recordFingerprint` last delivered; null before fingerprints were kept. */
+        readonly recordFingerprint: string | null;
       },
       ThreadRecordError
     >;
@@ -133,11 +138,32 @@ export class ThreadRecord extends Context.Service<
     readonly changes: Stream.Stream<ThreadId>;
     /** Threads holding live proposals, or whose thread row still counts some. */
     readonly draftThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadRecordError>;
-    /** Acknowledge only the compactions known before the accepted prompt. */
+    /**
+     * Acknowledge the record entries this fingerprint names, through only the compactions known
+     * before the accepted prompt.
+     */
     readonly notePromptDelivery: (
       key: PromptDeliveryKey,
       throughCompaction: number,
+      fingerprint: string,
     ) => Effect.Effect<void, ThreadRecordError>;
+    /**
+     * The record as a prompt carries it now, its fingerprint, the fingerprint of the thread's own
+     * entries in force, which builds before fingerprints delivered, and the notice for entries
+     * the `delivered` fingerprint names that have since reached their end date unchanged.
+     */
+    readonly promptRecord: (
+      threadId: ThreadId,
+      delivered: string | null,
+    ) => Effect.Effect<
+      {
+        readonly text: string;
+        readonly fingerprint: string;
+        readonly legacy: string;
+        readonly expired: string;
+      },
+      ThreadRecordError
+    >;
     /** Acknowledge channel guidance with this digest, through the compactions known before it. */
     readonly noteGuidanceDelivery: (
       key: PromptDeliveryKey,
@@ -168,6 +194,19 @@ const draftFields = (draft: ThreadRecordDraft): ThreadRecordDraft => ({
   ...(draft.until === undefined ? {} : { until: draft.until }),
   ...(draft.source === undefined ? {} : { source: draft.source }),
 });
+
+/**
+ * Whether two drafts make the same request. A source on only one side does not tell them apart:
+ * an agent often loses the message ID after compaction. Two different sources do.
+ */
+const sameRequest = (current: ThreadRecordDraft, entry: ThreadRecordDraft) => {
+  if (current.source !== undefined && entry.source !== undefined) {
+    return sameDraft(draftFields(current), draftFields(entry));
+  }
+  const { source: _current, ...currentFields } = draftFields(current);
+  const { source: _entry, ...entryFields } = draftFields(entry);
+  return sameDraft(currentFields, entryFields);
+};
 
 const validUntil = (until: string) => {
   const date = until.slice(0, 10);
@@ -236,10 +275,8 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
+    // Confirmed entries reach the agent whole, however long, so only their number is capped.
     if (entry.state !== "retired") {
-      if (renderThreadRecord([entry]).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
-        return yield* new ThreadRecordError({ code: "limit", limit: "entry-tokens" });
-      }
       const entries = (yield* open(entry.threadId, nowMs)).filter(
         ({ id, state }) => id !== entry.id && state === entry.state,
       );
@@ -250,8 +287,6 @@ const make = Effect.gen(function* () {
         }
       } else if (entries.length > THREAD_RECORD_MAX_ENTRIES) {
         return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-entries" });
-      } else if (renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
-        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-tokens" });
       }
     }
     if (entry.revision > 1) {
@@ -383,7 +418,49 @@ const make = Effect.gen(function* () {
     ];
   });
 
+  const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const inForce = yield* reaching(threadId, nowMs);
+    const proposed = (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
+    return { inForce, proposed };
+  });
+
+  const promptRecord = Effect.fn("ThreadRecord.promptRecord")(function* (
+    threadId: ThreadId,
+    delivered: string | null,
+  ) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const inForce = yield* reaching(threadId, nowMs);
+    const fingerprint = recordFingerprint(inForce);
+    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const keyOf = ([source, id, revision]: readonly [string, string, number]) =>
+      `${source}\n${id}\n${revision}`;
+    const current = new Set(fingerprintKeys(fingerprint).map(keyOf));
+    const ended: Array<ThreadRecordEntry> = [];
+    for (const key of fingerprintKeys(delivered ?? "")) {
+      if (current.has(keyOf(key))) continue;
+      const [source, id, revision] = key;
+      const [row] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM thread_record_revisions
+        WHERE thread_id = ${source} AND entry_id = ${id} AND is_current = 1
+      `.pipe(Effect.mapError(storage));
+      if (row === undefined) continue;
+      const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+      // Only the delivered revision lapsing; a revision or withdrawal since is not an expiry.
+      if (entry.revision === revision && stateAt(entry, nowMs).state === "expired") {
+        ended.push(entry);
+      }
+    }
+    return {
+      text: renderThreadRecord(inForce).text,
+      fingerprint,
+      legacy: recordFingerprint(own),
+      expired: renderRecordExpired(ended),
+    };
+  });
+
   return ThreadRecord.of({
+    promptRecord,
     changes: Stream.fromPubSub(written),
     draftThreads: sql<{ thread_id: ThreadId }>`
       SELECT DISTINCT thread_id FROM thread_record_revisions
@@ -407,11 +484,13 @@ const make = Effect.gen(function* () {
         latest: number;
         guidance_covered: number | null;
         guidance_digest: string | null;
+        record_fingerprint: string | null;
       }>`
           SELECT
             delivered.compaction_ordinal AS covered,
             delivered.channel_guidance_ordinal AS guidance_covered,
             delivered.channel_guidance_digest AS guidance_digest,
+            delivered.record_fingerprint,
             CASE WHEN ${replayCompactions ? 1 : 0} = 1 THEN COALESCE((
               SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
               WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThreadId}
@@ -426,17 +505,21 @@ const make = Effect.gen(function* () {
         latest: row!.latest,
         guidanceCovered: row!.guidance_covered,
         guidanceDigest: row!.guidance_digest,
+        recordFingerprint: row!.record_fingerprint,
       };
     }, Effect.mapError(storage)),
     notePromptDelivery: Effect.fn("ThreadRecord.notePromptDelivery")(function* (
       { providerThreadId, nativeThreadId },
       throughCompaction,
+      fingerprint,
     ) {
       yield* sql`
-          INSERT INTO thread_record_prompt_deliveries (provider_thread_id, native_thread_id, compaction_ordinal)
-          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction})
+          INSERT INTO thread_record_prompt_deliveries
+            (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
+          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${fingerprint})
           ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
-            compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal)
+            compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
+            record_fingerprint = excluded.record_fingerprint
         `;
     }, Effect.mapError(storage)),
     noteGuidanceDelivery: Effect.fn("ThreadRecord.noteGuidanceDelivery")(function* (
@@ -566,19 +649,22 @@ const make = Effect.gen(function* () {
               original.author === author &&
               sameDraft(original, entry)
             ) {
-              return original;
+              // The same answer as the first call, but never a lapsed proposal as still waiting.
+              return stateAt(original, DateTime.toEpochMillis(yield* DateTime.now));
             }
             return yield* new ThreadRecordError({ code: "conflict" });
           }
         }
         if (author === "agent") {
-          // One card per proposal: the same wording, dates and source already waiting or in
-          // force is the agent's answer, so it never has to read the queue to avoid repeats.
+          // One card per request: the same entry already waiting, or in force for this thread
+          // from its own record or another thread's scope, is the agent's answer. Retired and
+          // expired entries never count, so a user asking again gets a new card.
           const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-          const same = (yield* open(threadId, nowMs)).find(
-            (current) =>
-              (current.state === "proposed" || current.state === "active") &&
-              sameDraft(current, entry),
+          const waiting = (yield* open(threadId, nowMs)).filter(
+            ({ state }) => state === "proposed",
+          );
+          const same = [...waiting, ...(yield* reaching(threadId, nowMs))].find((current) =>
+            sameRequest(current, entry),
           );
           if (same !== undefined) return same;
         }
@@ -665,25 +751,17 @@ const make = Effect.gen(function* () {
         }),
       ),
     ),
-    overview: Effect.fn("ThreadRecord.overview")(function* (threadId) {
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      const inForce = yield* reaching(threadId, nowMs);
-      const proposed = (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
-      return { inForce, proposed };
-    }),
+    overview,
     preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {
-      yield* requireThread(threadId);
-      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
-      const delivered = renderThreadRecord(entries.filter(({ state }) => state === "active"));
+      const delivered = renderThreadRecord((yield* overview(threadId)).inForce);
       return {
         ...delivered,
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
     }),
     compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
-      yield* requireThread(threadId);
-      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
-      return renderCompactionRestore(entries, check);
+      const { inForce, proposed } = yield* overview(threadId);
+      return renderCompactionRestore([...inForce, ...proposed], check);
     }),
   });
 });

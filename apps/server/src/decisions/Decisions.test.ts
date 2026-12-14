@@ -426,6 +426,61 @@ it.effect("retires what a restored replacement replaces", () =>
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("names a delivered decision once when its date passes, and no other", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-expiry-reader");
+    const sourceId = ThreadId.make("decision-expiry-source");
+    const key = {
+      providerThreadId: ProviderThreadId.make("decision-expiry-conversation"),
+      nativeThreadId: "native",
+    };
+    yield* createThread(threadId);
+    yield* createThread(sourceId);
+    const at = (seconds: number) =>
+      Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.add(now, { seconds })));
+    const dated = (thread: ThreadId, text: string) =>
+      Effect.gen(function* () {
+        const expiry = { kind: "date" as const, at: yield* at(10) };
+        const { id } = yield* decisions.create({ ...proposal(thread), text, expiry });
+        return id;
+      });
+    const opus = yield* dated(threadId, "Use Opus.");
+    yield* decisions.confirm({ id: opus });
+    const corrected = yield* dated(threadId, "Draft in Markdown.");
+    yield* decisions.confirm({ id: corrected });
+    const shared = yield* dated(sourceId, "Ship on Fridays.");
+    yield* decisions.confirm({
+      id: shared,
+      scope: { kind: "project", projectId: ProjectId.make("project"), label: "project" },
+    });
+    const kept = yield* decisions.create(proposal(threadId));
+    yield* decisions.confirm({ id: kept.id });
+
+    const fresh = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+    expect(fresh.expired).toBe("");
+    yield* decisions.notePromptDelivery(key, fresh);
+    yield* decisions.withdraw({ id: corrected });
+
+    yield* TestClock.adjust("9 seconds");
+    const before = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+    // The end date itself is past: a decision ending now no longer applies.
+    yield* TestClock.adjust("1 second");
+    const atEnd = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+    yield* decisions.notePromptDelivery(key, atEnd);
+    yield* TestClock.adjust("1 second");
+    const acknowledged = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+
+    expect(before.expired).toBe("");
+    expect(atEnd.expired).toContain(`- ${opus} ended`);
+    expect(atEnd.expired).toContain(`- ${shared} ended`);
+    expect(atEnd.expired).not.toContain(corrected);
+    expect(atEnd.text).not.toMatch(/Use Opus|Ship on Fridays/);
+    expect(atEnd.text).toContain(`- ${kept.id} `);
+    expect(acknowledged).toMatchObject({ due: false, expired: "" });
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("hands a thread a restored decision again on its next turn", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
