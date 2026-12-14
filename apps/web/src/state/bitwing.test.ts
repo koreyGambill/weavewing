@@ -5,22 +5,28 @@ import { expect, it, vi } from "vite-plus/test";
 import { bitwingAvailable } from "./bitwing";
 
 const state = vi.hoisted(() => ({
+  signals: [] as Array<(target: { environmentId: EnvironmentId }) => Atom.Atom<unknown>>,
   permitted: new Map<string, boolean>(),
   on: new Map<string, boolean>(),
   onReads: [] as string[],
 }));
 
 vi.mock("@weave/client-runtime/state/runtime", () => ({
-  createEnvironmentGuardedRpcQueryAtomFamily: () =>
-    Object.assign(() => Atom.make(null), {
+  createEnvironmentGuardedRpcQueryAtomFamily: (
+    _runtime: unknown,
+    { refreshTrigger }: { refreshTrigger: (typeof state.signals)[number] },
+  ) => {
+    state.signals.push(refreshTrigger);
+    return Object.assign(() => Atom.make(null), {
       permissionAtom: (environmentId: string | null) =>
         Atom.make(environmentId !== null && state.permitted.get(environmentId) === true),
-    }),
+    });
+  },
 }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./server", () => ({
   serverEnvironment: {
-    wingTools: () => Atom.make({ kind: "loading" }),
+    wingTools: () => statusView,
     bitwingOn: (environmentId: string) =>
       Atom.make(() => {
         state.onReads.push(environmentId);
@@ -48,4 +54,25 @@ it("never reads Bitwing's status where the connection may not read Bitwing", () 
   state.onReads.length = 0;
   expect(AtomRegistry.make().get(bitwingAvailable(restricted))).toBe(false);
   expect(state.onReads).not.toContain(restricted);
+});
+
+const ready = (value: "on" | "off") => ({
+  kind: "ready" as const,
+  status: { bitwing: { state: value, version: "1" } },
+});
+const statusView = Atom.make(ready("on"));
+
+it("refreshes mounted queries on a switch change but not an unrelated settings update", () => {
+  const registry = AtomRegistry.make();
+  expect(state.signals).toHaveLength(3);
+  for (const signal of state.signals) {
+    const changes = vi.fn();
+    const unsubscribe = registry.subscribe(signal({ environmentId: laptop }), changes);
+    registry.set(statusView, ready("on"));
+    expect(changes).not.toHaveBeenCalled();
+    registry.set(statusView, ready("off"));
+    registry.set(statusView, ready("on"));
+    expect(changes).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  }
 });

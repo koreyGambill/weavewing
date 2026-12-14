@@ -6,13 +6,22 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { formatEnvironmentQueryError } from "./query";
 import { serverEnvironment } from "./server";
 
-// Each read runs the server's bitwing CLI, so the panel mounts these only while it is shown and
-// nothing polls; Refresh asks again. Turning Bitwing on or off, or detecting it again, re-reads.
+// Unrelated configuration pushes rebuild the view. Only a change to Bitwing itself should
+// rerun every mounted ticket query, each of which starts a CLI process.
+const bitwingSource = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const view = get(serverEnvironment.wingTools(environmentId));
+    if (view.kind !== "ready") return view.kind;
+    const { state, version } = view.status.bitwing;
+    return `${state}:${version ?? ""}`;
+  }).pipe(Atom.withLabel("bitwing:source")),
+);
+
 const queryOptions = {
   staleTimeMs: 30_000,
   idleTtlMs: 60_000,
   refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
-    serverEnvironment.wingTools(environmentId),
+    bitwingSource(environmentId),
 };
 
 export const bitwingTickets = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {

@@ -618,7 +618,7 @@ function TicketTable({
           <tr
             key={key}
             data-selected={selected === key || undefined}
-            className="data-selected:bg-accent"
+            className="data-selected:[&>td]:bg-primary/10 data-selected:[&>td:first-child]:inset-ring-2 data-selected:[&>td:first-child]:inset-ring-primary"
           >
             <td data-column="key" className="font-mono text-muted-foreground">
               {key}

@@ -327,6 +327,11 @@ it("keeps titles readable beside open details in a wide panel", async () => {
   await loadTickets(registry);
   await userEvent.click(screen.getByRole("button", { name: list[0]!.title }));
   await expect.element(screen.getByRole("article", { name: "Ticket BW-1" })).toBeVisible();
+  const selectedKey = screen.getByRole("cell", { name: "BW-1", exact: true });
+  const otherKey = screen.getByRole("cell", { name: "BW-2", exact: true });
+  expect(getComputedStyle(selectedKey.element()).boxShadow).not.toBe(
+    getComputedStyle(otherKey.element()).boxShadow,
+  );
   const title = screen.getByRole("button", { name: list[1]!.title }).element();
   expect(title.getBoundingClientRect().width).toBeGreaterThan(160);
   await page.screenshot({
