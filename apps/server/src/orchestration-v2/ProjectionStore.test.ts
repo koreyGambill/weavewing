@@ -1641,6 +1641,9 @@ it.effect("shells name the automation whose run started the thread", () =>
     yield* message(bound, "bound-first", at, undefined);
     yield* message(bound, "bound-run", later, taskId);
 
+    const scheduled = yield* store.getScheduledMessageIds(bound);
+    assert.deepEqual([...scheduled], [MessageId.make("message:automation-shell:bound-run")]);
+
     const listed = (yield* store.getShellSnapshot()).threads;
     for (const [threadId, expected] of [
       [launched, taskId],

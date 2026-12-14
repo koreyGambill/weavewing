@@ -559,6 +559,7 @@ function makeLocalCommandHarness(input: {
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
   readonly goalContext?: { readonly checkpoint: string; readonly changes: string };
+  readonly scheduledHistory?: ReadonlyArray<MessageId>;
   readonly runtimePolicy?: {
     readonly interactionMode?: "default" | "plan";
     readonly sandboxPolicy?: unknown;
@@ -1593,6 +1594,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords,
           getTurnStartContext,
+          getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
           getRuntimeRecoveryProjection,
           getRun,
           getTurnStartHistory: () =>
@@ -2870,6 +2872,7 @@ effectIt.effect.each([
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: "Continue with the revised plan.",
+        scheduledHistory: "scheduledPast" in input ? [MessageId.make("past-prompt-message")] : [],
         threadRecord: "",
         recordDriver: "claudeAgent",
         recordBefore: { covered: state === "new" ? null : 0, latest: 0 },
@@ -2921,16 +2924,7 @@ effectIt.effect.each([
                 ...projection.messages,
                 { ...projection.messages[0]!, id: switchMessageId, text: state },
               ]
-            : "scheduledPast" in input
-              ? [
-                  {
-                    ...projection.messages[0]!,
-                    id: pastMessageId,
-                    scheduledTaskId: ScheduledTaskId.make("task:nightly"),
-                  },
-                  ...projection.messages,
-                ]
-              : projection.messages,
+            : projection.messages,
           contextHandoffs: pending
             ? [
                 {

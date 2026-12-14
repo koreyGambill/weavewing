@@ -1319,15 +1319,20 @@ export const layer: Layer.Layer<
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
-      const scheduledMessages = new Set(
-        projection.messages
-          .filter(
-            (message) =>
-              message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
-          )
-          .map(({ id }) => id),
-      );
       if (resetContext) {
+        // The turn-start projection omits prior ordinary inputs. Only leads need their schedule IDs.
+        const scheduledMessages =
+          goalContext.checkpoint === ""
+            ? null
+            : yield* projectionStore
+                .getScheduledMessageIds(projection.thread.id)
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not identify scheduled goal turns", { cause }).pipe(
+                      Effect.as(null),
+                    ),
+                  ),
+                );
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
         for (const turn of projection.providerTurns) {
@@ -1349,6 +1354,7 @@ export const layer: Layer.Layer<
           const prior = acceptedPromptAt.get(turn.providerThreadId) ?? -Infinity;
           acceptedPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
           if (
+            scheduledMessages === null ||
             (previous.inputMessageIds ?? [previous.userMessageId]).some((id) =>
               scheduledMessages.has(id),
             )
