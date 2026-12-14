@@ -8,6 +8,7 @@ import {
   CircleDashedIcon,
   ImageIcon,
   MessageCircleIcon,
+  TargetIcon,
   MessagesSquareIcon,
   MonitorIcon,
   MousePointerClickIcon,
@@ -42,6 +43,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "artifact-answer": () => <MessageCircleIcon />,
   "waiting-item": () => <MessageCircleIcon />,
   "page-answer": () => <AppWindowIcon />,
+  goal: () => <TargetIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
 };
@@ -104,7 +106,8 @@ export function CollapsedComposerPromptPreview(props: {
             kind={
               entry.kind === "artifact-answer" ||
               entry.kind === "waiting-item" ||
-              entry.kind === "page-answer"
+              entry.kind === "page-answer" ||
+              entry.kind === "goal"
                 ? "neutral"
                 : entry.kind
             }

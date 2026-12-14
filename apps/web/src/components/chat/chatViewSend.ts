@@ -297,6 +297,7 @@ export function restoreComposerDraft(
   store.setEnvironmentContexts(draftTarget, snapshot.environmentContexts);
   store.setWaitingItems(draftTarget, snapshot.waitingItems);
   store.setPageAnswers(draftTarget, snapshot.pageAnswers);
+  store.setGoals(draftTarget, snapshot.goals);
   store.setArtifactAnswers(draftTarget, snapshot.artifactAnswers);
   return images;
 }

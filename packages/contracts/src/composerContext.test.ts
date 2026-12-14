@@ -147,6 +147,15 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     title: "Pick a palette",
     text: "Palette: Harbor\nNote: warmer greys",
   },
+  goal: {
+    ...base,
+    kind: "goal",
+    label: "Ship the docs",
+    environmentId: "environment-1",
+    groupId: "8f14e45f-ceea-4e67-a6b1-1b5c7c6a9d01",
+    title: "Ship the docs",
+    initiative: { groupId: "c9f0f895-fb98-4b91-9f4b-2f2e6a1b7c02", name: "Launch" },
+  },
   mention: { ...base, kind: "mention", label: "@src/index.ts", path: "src/index.ts" },
   skill: { ...base, kind: "skill", label: "$pinchtab", name: "pinchtab" },
   thread: {
@@ -205,6 +214,12 @@ describe("ComposerContextRecord", () => {
 
   it("does not let a malformed known kind slide through as unknown", () => {
     expect(Option.isNone(decodeRecord({ ...base, kind: "image", label: "x" }))).toBe(true);
+  });
+
+  it("refuses a goal reference without a goal id", () => {
+    const { groupId: _groupId, ...withoutId } = knownRecords.goal;
+    expect(Option.isNone(decodeRecord(withoutId))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...knownRecords.goal, groupId: "not-a-uuid" }))).toBe(true);
   });
 
   it("caps a page answer's text at 4,000 characters", () => {

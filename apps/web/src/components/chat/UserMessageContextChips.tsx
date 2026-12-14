@@ -13,6 +13,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { GoalContextChip } from "../GoalContextChip";
 import { QuestionAnswerChip, QuestionDiscussChip } from "../questions/QuestionAnswerChip";
 import { ReviewCommentChip } from "../composerContextPresentation";
 import { PageAnswerChip } from "./PageAnswerChip";
@@ -369,6 +370,16 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             leading={context.reference.leading ?? false}
             trailing={context.reference.trailing ?? false}
           />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "goal",
+      canRender: (record) => record.kind === "goal",
+      render: (record, context) =>
+        record.kind === "goal" ? (
+          <GoalContextChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

@@ -38,6 +38,7 @@ import type {
   EnvironmentContextRecord,
   WaitingItemContextRecord,
   PageAnswerContextRecord,
+  GoalContextRecord,
   ArtifactAnswerContextRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
@@ -385,6 +386,7 @@ export interface ChatComposerHandle {
     environmentContexts: EnvironmentContextRecord[];
     waitingItems: WaitingItemContextRecord[];
     pageAnswers: PageAnswerContextRecord[];
+    goals: GoalContextRecord[];
     artifactAnswers: ArtifactAnswerContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
@@ -769,6 +771,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerEnvironmentContexts = composerDraft.environmentContexts;
   const composerWaitingItems = composerDraft.waitingItems;
   const composerPageAnswers = composerDraft.pageAnswers;
+  const composerGoals = composerDraft.goals;
   const composerArtifactAnswers = composerDraft.artifactAnswers;
   // A question answer chip shows its note's images as glyphs, so the strip leaves them out.
   const questionChipImages = useComposerQuestionNoteImages(composerDraftTarget);
@@ -841,6 +844,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentContexts: composerEnvironmentContexts,
     waitingItems: composerWaitingItems,
     pageAnswers: composerPageAnswers,
+    goals: composerGoals,
     artifactAnswers: composerArtifactAnswers,
     images: composerImages,
     files: composerFiles,
@@ -1233,6 +1237,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       environmentContexts: composerEnvironmentContexts,
       waitingItems: composerWaitingItems,
       pageAnswers: composerPageAnswers,
+      goals: composerGoals,
       artifactAnswers: composerArtifactAnswers,
     }),
   });
@@ -1477,6 +1482,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const setComposerDraftWaitingItems = useComposerDraftStore((store) => store.setWaitingItems);
   const setComposerDraftPageAnswers = useComposerDraftStore((store) => store.setPageAnswers);
+  const setComposerDraftGoals = useComposerDraftStore((store) => store.setGoals);
   const setComposerDraftArtifactAnswerContexts = useComposerDraftStore(
     (store) => store.setArtifactAnswers,
   );
@@ -1499,6 +1505,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
       ...composerWaitingItems.filter((record) => wanted.has(record.contextId)),
       ...composerPageAnswers.filter((record) => wanted.has(record.contextId)),
+      ...composerGoals.filter((record) => wanted.has(record.contextId)),
       ...composerArtifactAnswers.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
@@ -1911,6 +1918,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (nextPageAnswers.length !== composerPageAnswers.length || restoredPageAnswers.length > 0) {
       setComposerDraftPageAnswers(composerDraftTarget, nextPageAnswers);
+    }
+
+    const liveGoalIds = new Set<string>(composerGoals.map((record) => record.contextId));
+    const restoredGoals = [...referenced].flatMap((contextId) => {
+      if (liveGoalIds.has(contextId)) return [];
+      const record = retained.goals.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextGoals = [
+      ...composerGoals.filter((record) => referenced.has(record.contextId)),
+      ...restoredGoals,
+    ];
+    for (const record of composerGoals) {
+      if (!referenced.has(record.contextId)) retained.goals.set(record.contextId, record);
+    }
+    if (nextGoals.length !== composerGoals.length || restoredGoals.length > 0) {
+      setComposerDraftGoals(composerDraftTarget, nextGoals);
     }
 
     const liveArtifactAnswerIds = new Set<string>(
@@ -3548,6 +3572,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentContexts: composerEnvironmentContexts,
         waitingItems: composerWaitingItems,
         pageAnswers: composerPageAnswers,
+        goals: composerGoals,
         artifactAnswers: composerArtifactAnswers,
         selectedPromptEffort,
         selectedModelSelection,
@@ -3611,6 +3636,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts,
       composerWaitingItems,
       composerPageAnswers,
+      composerGoals,
       composerArtifactAnswers,
       focusComposer,
       environmentId,

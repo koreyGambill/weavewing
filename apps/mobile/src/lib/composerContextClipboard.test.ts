@@ -3,12 +3,14 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
   EnvironmentId,
+  GroupId,
   ThreadId,
 } from "@weave/contracts";
 import { encodeComposerContextFragment } from "@weave/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  goalContextRecord,
 } from "@weave/shared/composerContextReferences";
 
 const mocks = vi.hoisted(() => ({
@@ -242,6 +244,41 @@ describe("mobile context clipboard imports", () => {
     });
     expect(mocks.execute).not.toHaveBeenCalled();
     expect(mocks.download).not.toHaveBeenCalled();
+  });
+
+  it("leaves out a goal from another machine and keeps the words and the local goal", async () => {
+    const goal = (environmentId: string, groupId: string, name: string) =>
+      goalContextRecord({
+        environmentId: EnvironmentId.make(environmentId),
+        groupId: GroupId.make(groupId),
+        name,
+      });
+    const local = goal("destination", "8f14e45f-ceea-4e67-a6b1-1b5c7c6a9d01", "Ship the docs");
+    const foreign = goal("source", "1679091c-5a88-4faf-9fb5-e6087eb1b2dc", "Ship the API");
+    const result = await importComposerContextClipboard(
+      {
+        text: `Is ${formatComposerContextReference(foreign)} or ${formatComposerContextReference(local)} done?`,
+        fragment: encodeComposerContextFragment({
+          version: 1,
+          source: { environmentId: EnvironmentId.make("source") },
+          records: [
+            foreign,
+            local,
+            goal("source", "1679091c-5a88-4faf-9fb5-e6087eb1b2dd", "Unselected"),
+          ],
+        })!,
+        html: "",
+      },
+      0,
+      new AbortController().signal,
+      0,
+      EnvironmentId.make("destination"),
+    );
+    expect(result!.droppedGoals).toEqual(["Ship the API"]);
+    expect(result!.context.records.map((record) => record.kind)).toEqual(["goal"]);
+    expect(result!.text).toMatch(
+      /^Is {2}or \[Ship the docs\]\(weave-context:\/\/v1\/goal\/.+\) done\?$/,
+    );
   });
 
   it("pastes local threads, text context and files at the cap after excluding foreign threads", async () => {

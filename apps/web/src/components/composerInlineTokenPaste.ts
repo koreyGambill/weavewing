@@ -64,6 +64,14 @@ export function readPastedComposerContext(
   };
 }
 
+// A refused page answer or goal has no record here, so its link would paste as a broken chip.
+const DROPPED_WHEN_REFUSED = new Set(["page-answer", "goal"]);
+
+/** Whether a reference the composer did not take should leave the text instead of staying. */
+export function dropsRefusedReference(kind: string): boolean {
+  return DROPPED_WHEN_REFUSED.has(kind);
+}
+
 export function importPastedComposerText(
   clipboardData: Pick<DataTransfer, "getData">,
   importContextFragment?: (
@@ -74,8 +82,9 @@ export function importPastedComposerText(
   const fragment = importContextFragment ? readPastedComposerContext(clipboardData) : null;
   const rewrittenIds =
     fragment && fragment.records.length > 0 ? importContextFragment!(fragment) : null;
-  const hasPageAnswer = fragment?.records.some((record) => record.kind === "page-answer") ?? false;
-  if (!rewrittenIds || (rewrittenIds.size === 0 && !hasPageAnswer)) return pastedText;
+  const hasDroppable =
+    fragment?.records.some((record) => dropsRefusedReference(record.kind)) ?? false;
+  if (!rewrittenIds || (rewrittenIds.size === 0 && !hasDroppable)) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);
     return id ? ComposerContextId.make(id) : undefined;
@@ -88,7 +97,7 @@ export function importPastedComposerText(
           contextId,
           kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
         })
-      : occurrence.kind === "page-answer"
+      : dropsRefusedReference(occurrence.kind)
         ? ""
         : occurrence.source;
   });

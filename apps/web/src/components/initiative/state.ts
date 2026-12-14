@@ -16,6 +16,8 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
+import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
+import type { GoalRequestScope } from "./goalRequests";
 import { threadFamilies } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -49,6 +51,14 @@ export function useGroupProjection(environmentId: EnvironmentId | null) {
 /** Environments whose thread shells reflect the server now; goal status trusts only these. */
 export function useLiveShellEnvironments() {
   return useAtomValue(liveShellEnvironmentIdsAtom);
+}
+
+/** Where goals can read tagged questions: live environments with agent questions on. */
+export function useGoalRequestScope(): GoalRequestScope {
+  return {
+    live: useLiveShellEnvironments(),
+    questionsOn: useAtomValue(waitingCardsEnvironmentIdsAtom),
+  };
 }
 
 /**

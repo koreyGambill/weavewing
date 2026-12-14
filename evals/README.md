@@ -15,6 +15,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [message-summaries](message-summaries/) | Whether card and handoff summaries capture the required facts and ignore instructions inside the input.                   |
 | [context-line-refs](context-line-refs/) | Whether agents act on the commented line when a file or diff comment reaches them as context.                             |
 | [approval-discuss](approval-discuss/)   | Whether agents explain a command and ask for it again when the user picks Discuss on its approval.                        |
+| [goal-refs](goal-refs/)                 | Whether agents act on the exact goal a user cited, and decline one they cannot find, instead of matching by name.         |
 
 ## Run an eval
 

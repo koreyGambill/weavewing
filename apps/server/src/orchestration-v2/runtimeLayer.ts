@@ -77,6 +77,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as GroupService from "./groups/GroupService.ts";
+import * as QuestionTargets from "./groups/QuestionTargets.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
@@ -330,6 +331,8 @@ export const layerThreadWorkspaceProvided = ThreadWorkspace.layer.pipe(
       layerOrchestratorProvided,
       layerThreadManagementProvided,
       layerTicketTrackerProvided,
+      // Checks the initiatives and goals questions are tagged with.
+      QuestionTargets.layer,
     ),
   ),
 );

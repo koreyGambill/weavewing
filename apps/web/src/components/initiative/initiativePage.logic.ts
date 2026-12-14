@@ -8,7 +8,6 @@ import type {
   GroupTicketStates,
   ScopedProjectRef,
 } from "@weave/contracts";
-import type { WaitingToolRow } from "../questions/waitingTool.logic";
 import { sameThread } from "./goals";
 
 export type InitiativeThreadShell = Pick<
@@ -71,21 +70,6 @@ export function initiativeThreadRows<T extends InitiativeThreadShell>(
     active: sorted.filter((row) => !isSettled(row.shell)),
     settled: sorted.filter((row) => isSettled(row.shell)),
   };
-}
-
-/** Open questions from the Waiting tool's rows that belong to the initiative's threads. */
-export function initiativeQuestions(
-  questions: readonly WaitingToolRow[],
-  projection: Pick<GroupProjection, "memberships">,
-  initiative: Pick<Group, "id" | "leadThread">,
-) {
-  const keys = new Set(
-    projection.memberships
-      .filter((member) => member.groupId === initiative.id)
-      .map((member) => scopedThreadKey(member.thread)),
-  );
-  if (initiative.leadThread) keys.add(scopedThreadKey(initiative.leadThread));
-  return questions.filter((row) => keys.has(scopedThreadKey(row.thread)));
 }
 
 /** The home project first, then each other project an initiative thread belongs to. */

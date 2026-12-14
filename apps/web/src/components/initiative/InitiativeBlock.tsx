@@ -10,7 +10,8 @@ export function InitiativeBlock({
   children,
 }: {
   title: string;
-  count?: number | undefined;
+  /** A number, or text such as "2+" when it may be short. */
+  count?: number | string | undefined;
   action?: ReactNode;
   className?: string;
   children: ReactNode;

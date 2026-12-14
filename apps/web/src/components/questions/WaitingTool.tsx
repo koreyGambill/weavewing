@@ -98,6 +98,7 @@ const ALL_VALUE = "all";
 const toggleRow = (key: string) =>
   useWaitingToolStore.setState((state) => ({
     openKey: state.openKey === key ? null : key,
+    openChoice: null,
     focusThreadKey: null,
   }));
 
@@ -163,7 +164,8 @@ export function WaitingTool({
     const lower = event.key.toLowerCase();
     if (event.key === "Escape") {
       event.preventDefault();
-      if (openKey !== null) useWaitingToolStore.setState({ openKey: null, focusThreadKey: null });
+      if (openKey !== null)
+        useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
       else onClose();
       return;
     }
@@ -173,7 +175,7 @@ export function WaitingTool({
       const next = order[index === -1 ? 0 : index + (lower === "j" ? 1 : -1)];
       if (next === undefined) return;
       event.preventDefault();
-      useWaitingToolStore.setState({ openKey: next.key, focusThreadKey: null });
+      useWaitingToolStore.setState({ openKey: next.key, openChoice: null, focusThreadKey: null });
       rootRef.current
         ?.querySelector(`[data-waiting-row="${CSS.escape(next.key)}"]`)
         ?.scrollIntoView({ block: "nearest" });
@@ -211,7 +213,9 @@ export function WaitingTool({
       ) : (
         <Tabs.Root
           value={tab}
-          onValueChange={(value: WaitingTab) => useWaitingToolStore.setState({ tab: value })}
+          onValueChange={(value: WaitingTab) =>
+            useWaitingToolStore.setState({ tab: value, openChoice: null })
+          }
           className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <SideToolStrip
@@ -221,7 +225,9 @@ export function WaitingTool({
                 label="Waiting tabs"
                 tabs={tabs}
                 value={tab}
-                onChange={(value) => useWaitingToolStore.setState({ tab: value as WaitingTab })}
+                onChange={(value) =>
+                  useWaitingToolStore.setState({ tab: value as WaitingTab, openChoice: null })
+                }
               />
             }
             search={null}
@@ -509,6 +515,9 @@ function WaitingRowDetail({
   readonly detailKeys: (keys: DetailKeys | null) => void;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
+  const openChoice = useWaitingToolStore((state) =>
+    state.openChoice?.rowKey === row.key ? state.openChoice : null,
+  );
   const onScreen = useRouteThreadKey() === row.threadKey;
   const openInThread = useOpenInThread();
   const key = scopedThreadKey(row.thread);
@@ -546,10 +555,12 @@ function WaitingRowDetail({
       if (design !== undefined && design.questions.length > 0)
         return frame(
           <DesignGroupCard
+            key={row.key}
             threadRef={row.thread}
             workspace={workspace}
             group={design.group}
             questions={design.questions}
+            focusRequest={openChoice}
             sentNotes={sentNotes}
             elsewhereTitle={onScreen ? null : row.threadTitle}
             onQueued={(announced) => queued(`${design.group.id}'s answers are`, announced)}

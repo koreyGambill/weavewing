@@ -20,6 +20,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import { dropsRefusedReference } from "../composerInlineTokenPaste";
 import {
   MAX_STASH_ENTRIES,
   type PromptStashEntry,
@@ -265,8 +266,9 @@ export function useComposerStash(input: {
             contextId,
             kind: reference.kind === "element" ? "preview-annotation" : reference.kind,
           })
-        : // A page answer restores only into its own thread; anywhere else its chip could not resolve.
-          reference.kind === "page-answer"
+        : // A page answer restores only into its own thread and a goal only on its own machine;
+          // anywhere else their chips could not resolve.
+          dropsRefusedReference(reference.kind)
           ? ""
           : reference.source;
     });
@@ -517,6 +519,7 @@ export function useComposerStash(input: {
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
       ...(getComposerDraft(composerDraftTarget)?.pageAnswers ?? []),
+      ...(getComposerDraft(composerDraftTarget)?.goals ?? []),
       ...artifactAnswers,
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
@@ -635,6 +638,7 @@ export function useComposerStash(input: {
       setComposerDraftEnvironmentContexts(stashTarget, []);
       setComposerDraftReplyTo(stashTarget, null);
       useComposerDraftStore.getState().setPageAnswers(stashTarget, []);
+      useComposerDraftStore.getState().setGoals(stashTarget, []);
       for (const comment of composerReviewComments) {
         removeComposerDraftReviewComment(stashTarget, comment.id);
       }

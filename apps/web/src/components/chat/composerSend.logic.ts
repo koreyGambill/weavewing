@@ -22,6 +22,7 @@ export function composerDraftContentChanged(
     before.environmentContexts !== after.environmentContexts ||
     before.waitingItems !== after.waitingItems ||
     before.pageAnswers !== after.pageAnswers ||
+    before.goals !== after.goals ||
     before.trackedAnswer !== after.trackedAnswer ||
     before.replyTo !== after.replyTo
   );
