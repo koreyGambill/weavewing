@@ -109,6 +109,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  AccessibilityInfo,
   AppState,
   Keyboard,
   Platform,
@@ -172,8 +173,11 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
+  requestThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
+import { PreviousPromptSheet } from "./previous-prompt-control";
+import { usePreviousPromptNavigation } from "./usePreviousPromptNavigation";
 import {
   clearThreadComposerError,
   threadComposerErrorsAtom,
@@ -1053,6 +1057,18 @@ function ThreadDetailBody(
     sideChats,
     collectInlineSideChatSourceMessages(displayedThreadFeed),
   );
+  const previousPrompt = usePreviousPromptNavigation({
+    threadKey: selectedThreadKey,
+    feed: displayedThreadFeed,
+    listRef,
+    history: props.historyControls,
+    pendingJumpId: jumpMessageId,
+    requestJump: (messageId) => {
+      void Haptics.selectionAsync();
+      requestThreadMessageJump(selectedThreadKey, messageId);
+    },
+    announce: (message) => AccessibilityInfo.announceForAccessibility(message),
+  });
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1685,6 +1701,7 @@ function ThreadDetailBody(
   };
 
   const handleFeedScrollBeginDrag = () => {
+    previousPrompt.noteUserScroll();
     if (Platform.OS === "android" && ownedInputFocusedRef.current) {
       collapseComposer();
     }
@@ -1972,6 +1989,15 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    previousPrompt={
+                      previousPrompt.available
+                        ? {
+                            mode: previousPrompt.mode,
+                            onPress: previousPrompt.goToPrevious,
+                            onShowList: previousPrompt.openList,
+                          }
+                        : null
+                    }
                     agents={floatingAgents}
                     onOpenAgents={openAgents}
                     queuedCount={queuedCount}
@@ -2058,6 +2084,15 @@ function ThreadDetailBody(
                           : { startQuestionId: props.questionsSheetStartId })}
                         onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
+                      />
+                    )}
+                    {props.draftMode || !previousPrompt.listOpen ? null : (
+                      <PreviousPromptSheet
+                        prompts={previousPrompt.prompts}
+                        onSelect={previousPrompt.jumpTo}
+                        onLoadEarlier={previousPrompt.loadEarlierPrompts}
+                        loadStatus={previousPrompt.listStatus}
+                        onClose={previousPrompt.closeList}
                       />
                     )}
                     {props.draftMode ? null : (
