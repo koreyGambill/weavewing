@@ -195,6 +195,19 @@ const draftFields = (draft: ThreadRecordDraft): ThreadRecordDraft => ({
   ...(draft.source === undefined ? {} : { source: draft.source }),
 });
 
+/**
+ * Whether two drafts make the same request. A source on only one side does not tell them apart:
+ * an agent often loses the message ID after compaction. Two different sources do.
+ */
+const sameRequest = (current: ThreadRecordDraft, entry: ThreadRecordDraft) => {
+  if (current.source !== undefined && entry.source !== undefined) {
+    return sameDraft(draftFields(current), draftFields(entry));
+  }
+  const { source: _current, ...currentFields } = draftFields(current);
+  const { source: _entry, ...entryFields } = draftFields(entry);
+  return sameDraft(currentFields, entryFields);
+};
+
 const validUntil = (until: string) => {
   const date = until.slice(0, 10);
   const calendarDay = DateTime.make(`${date}T00:00:00Z`);
@@ -636,19 +649,22 @@ const make = Effect.gen(function* () {
               original.author === author &&
               sameDraft(original, entry)
             ) {
-              return original;
+              // The same answer as the first call, but never a lapsed proposal as still waiting.
+              return stateAt(original, DateTime.toEpochMillis(yield* DateTime.now));
             }
             return yield* new ThreadRecordError({ code: "conflict" });
           }
         }
         if (author === "agent") {
-          // One card per proposal: the same wording, dates and source already waiting or in
-          // force is the agent's answer, so it never has to read the queue to avoid repeats.
+          // One card per request: the same entry already waiting, or in force for this thread
+          // from its own record or another thread's scope, is the agent's answer. Retired and
+          // expired entries never count, so a user asking again gets a new card.
           const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-          const same = (yield* open(threadId, nowMs)).find(
-            (current) =>
-              (current.state === "proposed" || current.state === "active") &&
-              sameDraft(current, entry),
+          const waiting = (yield* open(threadId, nowMs)).filter(
+            ({ state }) => state === "proposed",
+          );
+          const same = [...waiting, ...(yield* reaching(threadId, nowMs))].find((current) =>
+            sameRequest(current, entry),
           );
           if (same !== undefined) return same;
         }

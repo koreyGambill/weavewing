@@ -1,4 +1,5 @@
 import {
+  MessageId,
   ProjectId,
   ThreadId,
   ThreadRecordEntry,
@@ -245,6 +246,64 @@ it.effect("returns the waiting proposal for an identical agent proposal", () =>
     expect(dated.id).not.toBe(first.id);
     expect(user.id).not.toBe(first.id);
     expect((yield* record.read({ threadId, view: "pending-count" })).pendingCount).toBe(2);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("matches a repeated request by source, by scope, and never by ended entries", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("dedupe-reader");
+    const source = yield* createThread("dedupe-source");
+    const fromMessage = (messageId: string) => ({
+      ...draft,
+      source: { kind: "message" as const, messageId: MessageId.make(messageId) },
+    });
+
+    const sourced = yield* record.add({ threadId: reader, entry: fromMessage("m-1") }, "agent");
+    const unsourced = yield* record.add({ threadId: reader, entry: draft }, "agent");
+    const otherMessage = yield* record.add(
+      { threadId: reader, entry: fromMessage("m-2") },
+      "agent",
+    );
+
+    const scopedDraft = { ...draft, label: "Project rule" };
+    const rule = yield* record.add({ threadId: source, entry: scopedDraft }, "user");
+    yield* record.rescope(
+      {
+        threadId: source,
+        id: rule.id,
+        expectedRevision: rule.revision,
+        scope: projectScope("project-a"),
+        widening: { threadCount: 2 },
+      },
+      "user",
+    );
+    const reached = yield* record.add({ threadId: reader, entry: scopedDraft }, "agent");
+
+    const withdrawnDraft = { ...draft, label: "Withdrawn rule" };
+    const withdrawn = yield* record.add({ threadId: reader, entry: withdrawnDraft }, "user");
+    yield* record.retire(
+      { threadId: reader, id: withdrawn.id, expectedRevision: withdrawn.revision },
+      "user",
+    );
+    const renewed = yield* record.add({ threadId: reader, entry: withdrawnDraft }, "agent");
+
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+    const datedDraft = { ...draft, label: "Dated", until };
+    const retryId = "6f1c2c3a-1b2c-4d5e-8f90-123456789abd";
+    yield* record.add({ threadId: reader, id: retryId, entry: datedDraft }, "agent");
+    yield* TestClock.adjust("1 second");
+    const retried = yield* record.add(
+      { threadId: reader, id: retryId, entry: datedDraft },
+      "agent",
+    );
+
+    expect(unsourced.id).toBe(sourced.id);
+    expect(otherMessage.id).not.toBe(sourced.id);
+    expect(reached).toMatchObject({ id: rule.id, threadId: source, state: "active" });
+    expect(renewed).toMatchObject({ state: "proposed" });
+    expect(renewed.id).not.toBe(withdrawn.id);
+    expect(retried).toMatchObject({ id: retryId, state: "expired" });
   }).pipe(Effect.provide(layer)),
 );
 
