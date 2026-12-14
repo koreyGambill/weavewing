@@ -148,9 +148,8 @@ export class ThreadRecord extends Context.Service<
       fingerprint: string,
     ) => Effect.Effect<void, ThreadRecordError>;
     /**
-     * The record as a prompt carries it now, its fingerprint, the fingerprint of the thread's own
-     * entries in force, which builds before fingerprints delivered, and the notice for entries
-     * the `delivered` fingerprint names that have since reached their end date unchanged.
+     * The record as a prompt carries it now, its fingerprint, and the notice for entries the
+     * `delivered` fingerprint names that have since reached their end date unchanged.
      */
     readonly promptRecord: (
       threadId: ThreadId,
@@ -159,7 +158,6 @@ export class ThreadRecord extends Context.Service<
       {
         readonly text: string;
         readonly fingerprint: string;
-        readonly legacy: string;
         readonly expired: string;
       },
       ThreadRecordError
@@ -432,7 +430,6 @@ const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const inForce = yield* reaching(threadId, nowMs);
     const fingerprint = recordFingerprint(inForce);
-    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
     const keyOf = ([source, id, revision]: readonly [string, string, number]) =>
       `${source}\n${id}\n${revision}`;
     const current = new Set(fingerprintKeys(fingerprint).map(keyOf));
@@ -454,7 +451,6 @@ const make = Effect.gen(function* () {
     return {
       text: renderThreadRecord(inForce).text,
       fingerprint,
-      legacy: recordFingerprint(own),
       expired: renderRecordExpired(ended),
     };
   });
