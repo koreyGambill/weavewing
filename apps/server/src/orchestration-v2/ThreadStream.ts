@@ -14,6 +14,7 @@ import {
   capProjectionCheckpointFilesForWire,
   projectProviderThreadsForWire,
   projectProviderTurnsForWire,
+  projectRunForWire,
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 
@@ -53,9 +54,12 @@ export function boundedSnapshotResponseFields(input: {
   readonly compactIds: boolean;
 }) {
   const { bounded } = input;
-  const capped = capProjectionCheckpointFilesForWire(
-    projectProviderTurnsForWire(projectProviderThreadsForWire(bounded.projection)),
-  );
+  const slimmed = projectProviderTurnsForWire(projectProviderThreadsForWire(bounded.projection));
+  // Callers project first; a run's approval still never leaves the server if one did not.
+  const capped = capProjectionCheckpointFilesForWire({
+    ...slimmed,
+    runs: slimmed.runs.map(projectRunForWire),
+  });
   // Dedupe keeps shared items one object, which the compaction's identity check needs.
   const projection = input.dedupeBodies ? dedupeSnapshotBodies(capped) : capped;
   const compactProjection = input.compactTurnItems ? omitLocalVisibleTurnItems(projection) : null;

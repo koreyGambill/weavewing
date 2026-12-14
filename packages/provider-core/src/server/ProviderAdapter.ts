@@ -837,6 +837,10 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly ensureThread: (
     input: ProviderAdapterV2EnsureThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
+  /** Prepare a native destination with no app-thread tool access. Adoption resumes it normally. */
+  readonly prepareDetachedHandoffThread?: (
+    input: ProviderAdapterV2EnsureThreadInput,
+  ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
   readonly resumeThread: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly threadId?: ThreadId;
@@ -960,6 +964,19 @@ export class ProviderAdapterV2 extends Context.Service<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error
     >;
+    /**
+     * What a provider-switch preview may read before any session exists: no process, RPC or
+     * write. A window is `provisional` when live provider configuration could still change it.
+     */
+    readonly switchPlanning?: {
+      readonly injectsHistory: boolean;
+      readonly cachedModelContextWindow: (
+        modelSelection: ModelSelection,
+        threadCompaction?: CodexCompactionOverride,
+      ) => Effect.Effect<{ readonly tokens: number; readonly provisional: boolean } | undefined>;
+      readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
+      readonly promptCharsLeft?: (message: ProviderAdapterV2TurnMessage) => Effect.Effect<number>;
+    };
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;

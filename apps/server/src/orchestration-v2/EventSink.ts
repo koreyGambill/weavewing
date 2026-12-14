@@ -41,6 +41,7 @@ import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
+import { consumeApprovedProviderSwitch } from "./PendingProviderSwitch.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -88,7 +89,17 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
   }
 }
 
+export class EventSinkProviderSwitchStaleError extends Schema.TaggedError<EventSinkProviderSwitchStaleError>()(
+  "EventSinkProviderSwitchStaleError",
+  { commandId: CommandId },
+) {
+  override get message(): string {
+    return "The provider switch reservation is no longer current. Preview the switch again.";
+  }
+}
+
 const isGroupError = Schema.is(GroupError);
+const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
@@ -242,6 +253,7 @@ export interface EventSinkV2Shape {
       readonly targetThreadId: ThreadId;
     };
     readonly acceptedAt: DateTime.Utc;
+    readonly pendingProviderSwitchPlanId?: string;
     readonly groupSource?: GroupCreationMembership;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -260,7 +272,7 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error | EventSinkRunNotRunningError | GroupError
+    EventSinkV2Error | EventSinkRunNotRunningError | EventSinkProviderSwitchStaleError | GroupError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -961,6 +973,16 @@ const layerBase: Layer.Layer<
             }
           }
 
+          if (input.pendingProviderSwitchPlanId !== undefined) {
+            const finished = yield* consumeApprovedProviderSwitch({
+              threadId: input.threadId,
+              planId: input.pendingProviderSwitchPlanId,
+            }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+            if (!finished) {
+              return yield* new EventSinkProviderSwitchStaleError({ commandId: input.commandId });
+            }
+          }
+
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
@@ -1387,7 +1409,9 @@ const layerBase: Layer.Layer<
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError((cause) =>
-            isEventSinkRunNotRunningError(cause) || isGroupError(cause)
+            isEventSinkRunNotRunningError(cause) ||
+            isEventSinkProviderSwitchStaleError(cause) ||
+            isGroupError(cause)
               ? cause
               : new EventSinkWriteError({
                   commandId: input.commandId,

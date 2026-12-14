@@ -2160,9 +2160,84 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
 
+  const codexPromptTextWith = (
+    message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+    resolveExtractedTextPath: (path: string) => Effect.Effect<string | undefined>,
+  ) =>
+    providerMessageTextWithAttachmentPaths({
+      text: codexSkillMentionText(message.text),
+      attachments: message.attachments,
+      resolveExtractedTextPath,
+      resolveAttachmentPath: (attachment) =>
+        resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
+    });
+  const codexPromptText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+    codexPromptTextWith(message, (path) =>
+      DocumentText.resolveExtractedTextPath(path).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      ),
+    );
+  // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
+  // A document's extracted text appears once its upload is claimed, so sizing counts it either way
+  // and a switch measures the same room before and after the claim.
+  const codexPromptCharsLeft = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+    codexPromptTextWith(message, (path) =>
+      Effect.succeed(DocumentText.extractedTextPathFor(path)),
+    ).pipe(Effect.map((text) => 1_048_576 - text.length));
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
+    switchPlanning: {
+      injectsHistory: true,
+      canReuseContextUsage: canReuseCodexContextUsage,
+      promptCharsLeft: codexPromptCharsLeft,
+      // The local model catalog only: config.toml overrides need the app-server, so it stays provisional.
+      cachedModelContextWindow: Effect.fn("CodexAdapterV2.cachedModelContextWindow")(
+        function* (selection, threadCompaction) {
+          if (selection.instanceId !== adapterOptions.instanceId) return undefined;
+          // The connection's own compaction setting reaches Codex as launch config.
+          const autoCompaction = adapterOptions.settings.autoCompaction;
+          const launchConfig =
+            autoCompaction === undefined
+              ? {}
+              : {
+                  model_auto_compact_token_limit: autoCompaction.limit,
+                  model_auto_compact_token_limit_scope: autoCompaction.scope,
+                };
+          const baseUrl = adapterOptions.environment.OPENAI_BASE_URL?.trim();
+          if (baseUrl && !routesToNativeOpenai({ openai_base_url: baseUrl })) {
+            const tokens = codexHandoffWindow(
+              undefined,
+              selection.model,
+              launchConfig,
+              threadCompaction,
+            );
+            return tokens === undefined ? undefined : { tokens, provisional: true };
+          }
+          const home = yield* resolveCodexHomeLayout(
+            withEnvironmentCodexHome(adapterOptions.settings, adapterOptions.environment),
+          );
+          const catalog = yield* fileSystem
+            .readFileString(
+              path.join(home.effectiveHomePath ?? home.sharedHomePath, "models_cache.json"),
+            )
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const tokens = codexHandoffWindow(
+            catalog,
+            selection.model,
+            launchConfig,
+            threadCompaction,
+          );
+          return tokens === undefined ? undefined : { tokens, provisional: true };
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      ),
+    },
     ...(adapterOptions.settings.contextRewind ? { offersContextRewind: "turn" as const } : {}),
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilitiesV2);
@@ -4050,17 +4125,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
-        const toCodexText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
-          providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(message.text),
-            attachments: message.attachments,
-            resolveExtractedTextPath: (path) =>
-              DocumentText.resolveExtractedTextPath(path).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-              ),
-            resolveAttachmentPath: (attachment) =>
-              resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
-          });
+        const toCodexText = codexPromptText;
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
           turnInput: Pick<
@@ -8695,6 +8760,59 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
 
+        const ensureThread = (
+          threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+          detached: boolean,
+        ) =>
+          ensureInitialized.pipe(
+            Effect.andThen(detached ? Effect.undefined : mcpSessions.read(threadInput.threadId)),
+            Effect.flatMap((mcpSession) =>
+              client.request("thread/start", {
+                ...codexThreadRuntimeParams({
+                  nativeSubagents: adapterOptions.settings.nativeSubagents,
+                  threadId: detached ? null : threadInput.threadId,
+                  mcpSession,
+                  modelSelection: threadInput.modelSelection,
+                  runtimePolicy: threadInput.runtimePolicy,
+                }),
+                // Codex tags the child's MCP calls with thread_source "subagent".
+                ...(!detached && IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                  ? { threadSource: "subagent" }
+                  : {}),
+              }),
+            ),
+            Effect.tap((response) =>
+              recordThreadCompaction(response.thread.id, threadInput.runtimePolicy).pipe(
+                Effect.andThen(
+                  Effect.sync(() =>
+                    instructionSourcesByThread.set(
+                      response.thread.id,
+                      response.instructionSources ?? [],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Effect.map((response): OrchestrationV2ProviderThread =>
+              providerThreadFromCodexThread({
+                appThreadId: detached ? null : threadInput.threadId,
+                idAllocator,
+                ownerNodeId: null,
+                providerSessionId: input.providerSessionId,
+                providerInstanceId: adapterOptions.instanceId,
+                thread: response.thread,
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                  driver: CODEX_PROVIDER,
+                  threadId: threadInput.threadId,
+                  cause,
+                }),
+            ),
+          );
+
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -8753,9 +8871,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.orElseSucceed(() => undefined),
               ),
           ),
-          // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
-          promptCharsLeft: (message) =>
-            toCodexText(message).pipe(Effect.map((text) => 1_048_576 - text.length)),
+          promptCharsLeft: codexPromptCharsLeft,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
@@ -8803,59 +8919,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             return false;
           }),
-          ensureThread: (threadInput) =>
-            ensureInitialized.pipe(
-              Effect.andThen(mcpSessions.read(threadInput.threadId)),
-              Effect.flatMap((mcpSession) =>
-                client.request("thread/start", {
-                  ...codexThreadRuntimeParams({
-                    nativeSubagents: adapterOptions.settings.nativeSubagents,
-                    threadId: threadInput.threadId,
-                    mcpSession,
-                    modelSelection: threadInput.modelSelection,
-                    runtimePolicy: threadInput.runtimePolicy,
-                  }),
-                  // Codex tags the child's MCP calls with thread_source "subagent".
-                  ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                    ? { threadSource: "subagent" }
-                    : {}),
-                }),
-              ),
-              Effect.tap((response) =>
-                recordThreadCompaction(response.thread.id, threadInput.runtimePolicy).pipe(
-                  Effect.andThen(
-                    Effect.sync(() =>
-                      instructionSourcesByThread.set(
-                        response.thread.id,
-                        response.instructionSources ?? [],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Effect.map((response): OrchestrationV2ProviderThread =>
-                providerThreadFromCodexThread({
-                  appThreadId: threadInput.threadId,
-                  idAllocator,
-                  ownerNodeId: null,
-                  providerSessionId: input.providerSessionId,
-                  providerInstanceId: adapterOptions.instanceId,
-                  thread: response.thread,
-                }),
-              ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                    driver: CODEX_PROVIDER,
-                    threadId: threadInput.threadId,
-                    cause,
-                  }),
-              ),
-            ),
+          ensureThread: (threadInput) => ensureThread(threadInput, false),
+          prepareDetachedHandoffThread: (threadInput) => ensureThread(threadInput, true),
           resumeThread: Effect.fn("CodexAdapterV2.resumeThread")(
             function* (threadInput) {
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
+              const mcpSession = yield* readMcpSession(appThreadId);
+              if (
+                mcpSession !== undefined &&
+                mcpSession.providerInstanceId !== adapterOptions.instanceId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "The thread's tool grant belongs to a different provider instance.",
+                });
+              }
               const resume = resumeNativeThread(
                 nativeThreadId,
                 {
@@ -8863,7 +8942,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...codexThreadRuntimeParams({
                     nativeSubagents: adapterOptions.settings.nativeSubagents,
                     threadId: appThreadId,
-                    mcpSession: yield* readMcpSession(appThreadId),
+                    mcpSession,
                     ...(threadInput.modelSelection === undefined
                       ? {}
                       : { modelSelection: threadInput.modelSelection }),

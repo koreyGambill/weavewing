@@ -1,17 +1,22 @@
-import type {
-  OrchestrationV2ContextCarry,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ContextHandoffSource,
-  OrchestrationV2HandoffCarry,
+import {
+  ModelSelection,
   OrchestrationV2HistoricalMessage,
-  OrchestrationV2ProviderThread,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ContextCarry,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextHandoffSource,
+  type OrchestrationV2HandoffCarry,
+  type OrchestrationV2ProviderThread,
 } from "@weave/contracts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@weave/provider-core/server/failure";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
+  historyResponseItems,
   inlineHistoryBudget,
   isToolOutputKind,
   renderHistory,
@@ -22,6 +27,67 @@ import {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+const HandoffApprovalBinding = Schema.Struct({
+  planId: Schema.String,
+  threadId: ThreadId,
+  target: ModelSelection,
+});
+
+export type ContextHandoffRenderedPayload =
+  | { readonly route: "inline"; readonly context: string }
+  | { readonly route: "native"; readonly items: ReturnType<typeof historyResponseItems> };
+
+class ContextHandoffFingerprintError extends Schema.TaggedError<ContextHandoffFingerprintError>()(
+  "ContextHandoffFingerprintError",
+  {},
+) {
+  override get message() {
+    return "Could not verify the prepared handoff.";
+  }
+}
+
+const encodeHandoffPayload = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Tuple([HandoffApprovalBinding, Schema.Array(TurnItemId), Schema.Json]),
+  ),
+);
+
+export const fingerprintHandoffPayload = Effect.fn("orchestrationV2.fingerprintHandoffPayload")(
+  function* (
+    binding: typeof HandoffApprovalBinding.Type,
+    itemIds: ReadonlyArray<OrchestrationV2HistoricalMessage["itemId"]>,
+    payload: ContextHandoffRenderedPayload,
+  ) {
+    const encoded = yield* encodeHandoffPayload([binding, itemIds, payload]).pipe(
+      Effect.mapError(() => new ContextHandoffFingerprintError()),
+    );
+    const digest = yield* Digest.Digest;
+    return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(encoded));
+  },
+);
+
+const encodeHandoffSources = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(OrchestrationV2HistoricalMessage)),
+);
+
+/**
+ * Digest of the distinct source items pending handoffs cover, in first-seen order, as they read
+ * now. Records naming the same items deliver once, so a duplicate record changes nothing here.
+ */
+export const fingerprintHandoffSources = Effect.fn("orchestrationV2.fingerprintHandoffSources")(
+  function* (sources: ReadonlyArray<ReadonlyArray<OrchestrationV2HistoricalMessage>>) {
+    const distinct = new Map<string, OrchestrationV2HistoricalMessage>();
+    for (const message of sources.flat()) {
+      if (!distinct.has(message.itemId)) distinct.set(message.itemId, message);
+    }
+    const encoded = yield* encodeHandoffSources([...distinct.values()]).pipe(
+      Effect.mapError(() => new ContextHandoffFingerprintError()),
+    );
+    const digest = yield* Digest.Digest;
+    return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(encoded));
+  },
+);
 
 /** The items a delivery carried. A record that names its sources stores only what it omitted. */
 export const deliveredItemIds = (
@@ -212,10 +278,18 @@ const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContext
         ? `${coverage}\n${oldContext}`
         : coverage;
     // The carry answers a provider switch's records; other records ride along as before.
-    const switchIndexes = pending.flatMap((handoff, index) =>
+    // A switch record repeated by recovery counts once toward the carried totals.
+    const allSwitchIndexes = pending.flatMap((handoff, index) =>
       handoff.history?.carry === undefined ? [] : [index],
     );
-    const canonicalSwitchIndex = switchIndexes.at(-1);
+    const switchIndexes = allSwitchIndexes.filter(
+      (index) =>
+        !allSwitchIndexes.some(
+          (other) =>
+            other !== index && covers(other, index) && (!covers(index, other) || other > index),
+        ),
+    );
+    const canonicalSwitchIndex = allSwitchIndexes.at(-1);
     const carry: OrchestrationV2ContextCarry =
       canonicalSwitchIndex === undefined
         ? { mode: "messages" }
@@ -393,7 +467,15 @@ export const previewContextHandoffs = Effect.fn("orchestrationV2.previewContextH
     if (plan.type === "skip") return plan;
     const selected = plan.select(input.route);
     if (selected === undefined) return { type: "insufficient" as const };
-    return { type: "ready" as const, ...plan.proposal(selected, input.route) };
+    return {
+      type: "ready" as const,
+      ...plan.proposal(selected, input.route),
+      /** What the route would send, rendered as delivery renders it. */
+      payload: (): ContextHandoffRenderedPayload =>
+        input.route === "native"
+          ? { route: "native", items: historyResponseItems(selected.messages, selected.context) }
+          : { route: "inline", context: renderHistory(selected.messages, selected.context) },
+    };
   },
 );
 
@@ -415,9 +497,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         readonly persist: (
           handoff: OrchestrationV2ContextHandoff,
         ) => Effect.Effect<void, PersistError>;
-        /** Authorizes the exact selection before each route can write history. */
+        /** Authorizes the exact rendered selection before a route writes. */
         readonly authorize?: (
           proposal: ContextHandoffProposal,
+          payload: ContextHandoffRenderedPayload,
         ) => Effect.Effect<void, AuthorizationError>;
         readonly reportCarry?: (
           handoff: OrchestrationV2ContextHandoff,
@@ -506,14 +589,18 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     ) {
       return yield* new ContextHandoffDeliveryUncertainError();
     }
-    const authorize = (selected: Selected, route: ContextHandoffRoute) =>
-      input.authorize?.(plan.proposal(selected, route)) ?? Effect.void;
     if (inject !== undefined) {
       const selected = plan.select("native");
       if (selected === undefined) return yield* fail;
-      yield* authorize(selected, "native");
+      const history = { messages: selected.messages, context: selected.context };
+      if (input.authorize !== undefined) {
+        yield* input.authorize(plan.proposal(selected, "native"), {
+          route: "native",
+          items: historyResponseItems(history.messages, history.context),
+        });
+      }
       yield* persist("pending", selected);
-      if (yield* inject({ messages: selected.messages, context: selected.context })) {
+      if (yield* inject(history)) {
         yield* persist("injected", selected);
         yield* reportDelivered(selected);
         return { context: "", delivered: Effect.void, unsent: Effect.void, deferred: false };
@@ -526,10 +613,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     }
     const selected = plan.select("inline");
     if (selected === undefined) return yield* fail;
-    yield* authorize(selected, "inline");
+    const context = renderHistory(selected.messages, selected.context);
+    yield* (
+      input.authorize?.(plan.proposal(selected, "inline"), { route: "inline", context }) ??
+        Effect.void
+    );
     yield* persist("pending", selected);
     return {
-      context: renderHistory(selected.messages, selected.context),
+      context,
       delivered: persist("inline", selected).pipe(Effect.andThen(reportDelivered(selected))),
       unsent,
       deferred: false,

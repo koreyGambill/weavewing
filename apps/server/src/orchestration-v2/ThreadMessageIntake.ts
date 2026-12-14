@@ -342,25 +342,36 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
       }
     }
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: command.threadId,
-    attachments: command.attachments ?? [],
-  });
-  return yield* threads
-    .dispatch({
-      ...command,
-      attachments: claimed.attachments,
-      ...(command.context
-        ? {
-            context: remapComposerContextAttachments(
-              command.context,
-              command.attachments ?? [],
-              claimed.attachments,
-            ),
-          }
-        : {}),
-    })
-    .pipe(
+  return yield* dispatchClaimingUploads(command, threads.dispatch, (error) =>
+    isOrchestratorError(error) || isThreadManagementError(error)
+      ? dispatchWasNotAccepted(error)
+      : false,
+  );
+});
+
+type ClaimingSend = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" | "queued-run.edit" }
+>;
+
+/**
+ * Sends a message with its pending uploads claimed, the way every user send does: copies the
+ * send does not keep are released, and all of them when it was not accepted. Discussed and
+ * tracked notes are recorded once it is.
+ */
+export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchClaimingUploads")(
+  function* <E, R>(
+    command: ClaimingSend,
+    send: (claimed: ClaimingSend) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E, R>,
+    notAccepted: (
+      error: E | Orchestrator.OrchestratorDispatchError,
+    ) => boolean | Effect.Effect<boolean, never, R>,
+  ) {
+    const claimed = yield* AttachmentClaims.claimPendingAttachments({
+      threadId: command.threadId,
+      attachments: command.attachments ?? [],
+    });
+    return yield* send(AttachmentClaims.withClaimedAttachments(command, claimed.attachments)).pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -390,13 +401,16 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
           ),
         ),
       ),
-      Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void,
-      ),
+      Effect.tapError((error) => {
+        const verdict = notAccepted(error);
+        return Effect.when(
+          AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths),
+          typeof verdict === "boolean" ? Effect.succeed(verdict) : verdict,
+        );
+      }),
     );
-});
+  },
+);
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   request: ThreadManagement.ThreadManagementSendInput,

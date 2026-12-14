@@ -46,12 +46,14 @@ import {
   type OrchestrationV2DevelopmentEnvironmentCheckout,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2HandoffCarry,
   type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ContextTransferResolution,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DelegatedCompletionCohort,
   type OrchestrationV2DelegatedCompletionDelivery,
+  type OrchestrationV2ApprovedSwitch,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderSession,
@@ -155,6 +157,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
+import { matchAdoptedHandoffs } from "./ApprovedSwitchAdoption.ts";
 import { notificationTurnItem } from "@weave/provider-core/server/notification";
 import {
   cancelledBeforeStart,
@@ -503,6 +506,37 @@ export interface OrchestratorV2DispatchResult {
   readonly replayed?: true;
 }
 
+/** Why the orchestrator refused an approved switch before writing anything. */
+export class ApprovedSwitchRefused extends Schema.TaggedError<ApprovedSwitchRefused>()(
+  "ApprovedSwitchRefused",
+  { reason: Schema.Literals(["queued_run", "not_started", "not_adoptable"]) },
+) {}
+
+export interface ApprovedProviderSwitchAdoption {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  /** What the switch delivered, for its handoff row. */
+  readonly carry?: OrchestrationV2HandoffCarry;
+  /** Records preparation created itself rather than took from the send's plan. */
+  readonly createdByPreparation?: ReadonlyArray<string>;
+}
+
+export interface ApprovedProviderSwitch {
+  readonly planId: string;
+  /** Returns what the run's turn start must find again before it sends. */
+  readonly verify: (planned: {
+    readonly runId: RunId;
+    readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+  }) => Effect.Effect<
+    {
+      readonly binding: OrchestrationV2ApprovedSwitch;
+      /** A destination prepared and injected before the send, recorded with it. */
+      readonly adoption?: ApprovedProviderSwitchAdoption;
+    },
+    OrchestratorDispatchError
+  >;
+}
+
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
@@ -529,6 +563,28 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /**
+   * Sends a provider switch the user approved. `verify` runs under the thread lock with the
+   * planned run before anything is written, and the commit consumes the switch's reservation.
+   */
+  readonly dispatchApprovedProviderSwitch: (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    approved: ApprovedProviderSwitch,
+  ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /**
+   * Plans an immediate provider-switch send under the thread lock without committing anything.
+   * Returns the run it would start and the events it would record, or null when the send would
+   * not start a run that carries a switch record.
+   */
+  readonly planProviderSwitch: (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) => Effect.Effect<
+    {
+      readonly runId: RunId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    } | null,
+    OrchestratorV2Error
+  >;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -3482,11 +3538,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         queuedProviderThread.id,
       );
+      const needsSwitchRecord =
+        !freshContext &&
+        !canResumeAcrossInstances &&
+        latestHandoffRun !== undefined &&
+        (workspaceChanged || latestHandoffRun.providerInstanceId !== queuedRun.providerInstanceId);
+      // A run parked by a restart already owns its switch record; resuming it adds no second one.
+      const ownsSwitchRecord =
+        needsSwitchRecord &&
+        (yield* projectionStore.getThreadRecords(threadId, ["contextHandoffs"]).pipe(
+          Effect.map(({ contextHandoffs }) =>
+            contextHandoffs.some(
+              (handoff) =>
+                handoff.targetRunId === queuedRun.id &&
+                handoff.status === "ready" &&
+                handoff.history?.carry !== undefined,
+            ),
+          ),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        ));
       const coveredRuns =
-        freshContext ||
-        canResumeAcrossInstances ||
-        latestHandoffRun === undefined ||
-        (!workspaceChanged && latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId)
+        !needsSwitchRecord || ownsSwitchRecord || latestHandoffRun === undefined
           ? []
           : projection.runs.filter(
               (run) =>
@@ -3737,7 +3809,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "starting",
         queuePosition: null,
         startedAt: null,
-        contextHandoffId: activeHandoff?.id ?? mergeBackHandoff?.id ?? null,
+        // A resumed run keeps the switch record it already owns.
+        contextHandoffId:
+          activeHandoff?.id ??
+          mergeBackHandoff?.id ??
+          (ownsSwitchRecord ? queuedRun.contextHandoffId : null),
         ...wakeWorkStartedAt(
           projection,
           {
@@ -3795,7 +3871,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: now,
         completedAt: now,
         updatedAt: now,
-        ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
+        ...(startingRun.contextHandoffId === null
+          ? modelSwitchSince(projection, queuedRun.modelSelection)
+          : {}),
       }));
       const summarizingHandoff =
         activeHandoff !== null &&
@@ -14316,6 +14394,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} is not queued.`,
       });
     }
+    // The approval covers the message as approved, so a changed message needs a fresh preview.
+    if (queuedRun.approvedSwitch !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "An approved provider switch cannot be edited. Preview the switch again.",
+      });
+    }
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
@@ -18838,6 +18924,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     replans = 0,
+    approvedSwitch?: ApprovedProviderSwitch,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -18890,7 +18977,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    let plan = yield* dispatchOnce(command, sideChatIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.tap((planned) =>
         limit === undefined
@@ -18949,6 +19036,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // Resolving a turn's policy refuses the same way, from inside the decision.
           const ceiling = runtimePolicyCeilingCause(cause);
+          // An approved switch records nothing until its approval verifies.
+          if (approvedSwitch !== undefined && ceiling === undefined) return yield* cause;
           if (ceiling !== undefined) {
             const { threadId, runtimeMode, maxRuntimeMode, organization } = ceiling;
             return yield* new OrchestratorRuntimeModeAboveCeilingError({
@@ -18995,6 +19084,130 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+    if (approvedSwitch !== undefined) {
+      const run = plan.events.find((event) => event.type === "run.created");
+      if (run?.type !== "run.created" || run.payload.status === "queued") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new ApprovedSwitchRefused({ reason: "not_started" }),
+        });
+      }
+      // Under this thread's lock and before any write, so nothing commits on a stale approval.
+      const { binding, adoption } = yield* approvedSwitch.verify({
+        runId: run.payload.id,
+        events: plan.events,
+      });
+      // Every record the prepared destination took is recorded with the send, each paired with
+      // exactly one record of this plan or riding along under its own ID.
+      const plannedHandoffs = plan.events.flatMap((event) =>
+        event.type === "context-handoff.updated" ? [event.payload] : [],
+      );
+      const matched =
+        adoption === undefined
+          ? undefined
+          : matchAdoptedHandoffs({
+              runId: run.payload.id,
+              planned: plannedHandoffs,
+              plannedTransferIds: new Set(
+                plan.events.flatMap((event) =>
+                  event.type === "context-transfer.created" ? [event.payload.id] : [],
+                ),
+              ),
+              adopted: adoption.handoffs.filter((handoff) => handoff.delivery !== undefined),
+              createdByPreparation: new Set(adoption.createdByPreparation ?? []),
+            });
+      if (matched?.type === "refused") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new ApprovedSwitchRefused({ reason: "not_adoptable" }),
+        });
+      }
+      const adoptedFor = (handoff: OrchestrationV2ContextHandoff) =>
+        matched?.delivered.get(handoff.id);
+      const withAdoptedDelivery = (
+        handoff: OrchestrationV2ContextHandoff,
+        delivered: OrchestrationV2ContextHandoff,
+      ): OrchestrationV2ContextHandoff => ({
+        ...handoff,
+        summaryText: delivered.summaryText,
+        ...(handoff.history === undefined || delivered.history === undefined
+          ? {}
+          : { history: { ...handoff.history, carry: delivered.history.carry } }),
+        ...(delivered.delivery === undefined ? {} : { delivery: delivered.delivery }),
+      });
+      const ridingEvents = yield* Effect.forEach(
+        matched?.riding ?? [],
+        Effect.fnUntraced(function* (handoff) {
+          return yield* makeEvent(command, {
+            type: "context-handoff.updated",
+            threadId: run.payload.threadId,
+            runId: run.payload.id,
+            providerInstanceId: run.payload.providerInstanceId,
+            occurredAt: yield* DateTime.now,
+            payload: handoff,
+          });
+        }),
+      );
+      // The run carries the approval, so every later start of it checks the same thing; an
+      // adopted destination and its delivered history are recorded with the send.
+      plan = {
+        ...plan,
+        events: [
+          ...plan.events.map((event) => {
+            if (
+              (event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.id === run.payload.id
+            ) {
+              return { ...event, payload: { ...event.payload, approvedSwitch: binding } };
+            }
+            if (
+              adoption !== undefined &&
+              event.type === "provider-thread.updated" &&
+              event.payload.id === run.payload.providerThreadId
+            ) {
+              return {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  nativeThreadRef: adoption.providerThread.nativeThreadRef,
+                  ...(adoption.providerThread.nativeMetadata === undefined
+                    ? {}
+                    : { nativeMetadata: adoption.providerThread.nativeMetadata }),
+                },
+              };
+            }
+            // The run's handoff row reports the delivery as turn start would have.
+            if (
+              adoption?.carry !== undefined &&
+              event.type === "turn-item.updated" &&
+              event.payload.type === "handoff" &&
+              event.payload.runId === run.payload.id &&
+              event.payload.carry !== undefined
+            ) {
+              return {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  status: "completed" as const,
+                  completedAt: event.payload.completedAt ?? event.occurredAt,
+                  carry: adoption.carry,
+                },
+              };
+            }
+            if (event.type === "context-handoff.updated") {
+              const delivered = adoptedFor(event.payload);
+              return delivered === undefined
+                ? event
+                : { ...event, payload: withAdoptedDelivery(event.payload, delivered) };
+            }
+            return event;
+          }),
+          ...ridingEvents,
+        ],
+      };
+    }
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
@@ -19091,6 +19304,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           : {}),
         acceptedAt,
+        ...(approvedSwitch === undefined
+          ? {}
+          : { pendingProviderSwitchPlanId: approvedSwitch.planId }),
         events:
           cancelledTask === undefined
             ? plan.events
@@ -19133,7 +19349,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     if (committed === null) {
-      return yield* dispatchWithReceiptEffect(command, sideChatIds, cancelledTask, replans + 1);
+      return yield* dispatchWithReceiptEffect(
+        command,
+        sideChatIds,
+        cancelledTask,
+        replans + 1,
+        approvedSwitch,
+      );
     }
 
     if (committed.receipt.status === "rejected") {
@@ -19831,6 +20053,74 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    dispatchApprovedProviderSwitch: Effect.fn("OrchestratorV2.dispatchApprovedProviderSwitch")(
+      function* (command, approved) {
+        return yield* threadDispatch.withLock(
+          command.threadId,
+          Effect.gen(function* () {
+            // A retry of an accepted send replays its receipt whatever the thread holds now.
+            const receipt = yield* mapDispatchError(command)(
+              commandReceipts.getByCommandId(command.commandId),
+            );
+            if (Option.isSome(receipt)) return yield* replayCommandReceipt(command, receipt.value);
+            const { runs } = yield* projectionStore
+              .getThreadRecords(command.threadId, ["runs"])
+              .pipe(mapDispatchError(command));
+            // Dispatch would first start this queued run, a write the approval never covered.
+            if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: new ApprovedSwitchRefused({ reason: "queued_run" }),
+              });
+            }
+            return yield* dispatchWithReceiptEffect(command, [], undefined, 0, approved);
+          }),
+        );
+      },
+    ),
+    planProviderSwitch: Effect.fn("OrchestratorV2.planProviderSwitch")(function* (command) {
+      if (
+        command.dispatchMode.type !== "start_immediately" ||
+        command.restartContinuationOfRunId !== undefined ||
+        command.manualContinuationOfRunId !== undefined ||
+        command.usageLimitContinuationOfRunId !== undefined
+      )
+        return null;
+      const planned = yield* threadDispatch.withLock(
+        command.threadId,
+        Effect.gen(function* () {
+          const { runs, contextHandoffs } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs", "contextHandoffs"])
+            .pipe(mapDispatchError(command));
+          // A real send first starts a waiting queued run, which leaves this send queued.
+          if (runs.some((run) => run.status === "queued" && run.queueHeld !== true)) return null;
+          const { events } = yield* dispatchOnce(command, []);
+          return { events, contextHandoffs };
+        }),
+      );
+      if (planned === null) return null;
+      const run = planned.events.find(
+        (event) => event.type === "run.created" && event.payload.status !== "queued",
+      );
+      if (run?.type !== "run.created") return null;
+      // A switch record this send creates, or one an earlier /compact or /goal turn deferred to
+      // the same provider thread; turn start's own inputs decide what it actually delivers.
+      const handoffs = new Map(planned.contextHandoffs.map((handoff) => [handoff.id, handoff]));
+      for (const event of planned.events) {
+        if (event.type === "context-handoff.updated") handoffs.set(event.payload.id, event.payload);
+      }
+      const carriesSwitch = [...handoffs.values()].some(
+        (handoff) =>
+          handoff.history?.carry !== undefined &&
+          handoff.status === "ready" &&
+          handoff.toProviderThreadId === run.payload.providerThreadId &&
+          (handoff.targetRunId === run.payload.id ||
+            handoff.delivery === undefined ||
+            handoff.delivery.status === "pending"),
+      );
+      return carriesSwitch ? { runId: run.payload.id, events: planned.events } : null;
+    }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import { isSvgAttachment } from "@weave/shared/image";
 
 import {
@@ -13,14 +14,53 @@ import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   planAttachmentClaim,
   resolveAttachmentPath,
+  resolveAttachmentPathById,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+
+/** An upload as claiming stores it under its final ID; planning predicts a send with the same. */
+export function claimedAttachment(attachment: ChatAttachment, finalId: string): ChatAttachment {
+  return {
+    ...attachment,
+    id: ChatAttachmentId.make(finalId),
+    name:
+      attachment.type === "file" && isSvgAttachment(attachment) && !/\.svg$/i.test(attachment.name)
+        ? `${attachment.name}.svg`
+        : attachment.name,
+    mimeType: attachment.mimeType.toLowerCase(),
+  };
+}
+
+/** A send's attachments replaced by their claimed copies, with composer references following. */
+export function withClaimedAttachments<
+  C extends {
+    readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+    readonly context?: import("@weave/contracts").OrchestrationMessageContext | undefined;
+  },
+>(command: C, claimed: ReadonlyArray<ChatAttachment>): C {
+  return {
+    ...command,
+    attachments: claimed,
+    ...(command.context
+      ? {
+          context: remapComposerContextAttachments(
+            command.context,
+            command.attachments ?? [],
+            claimed,
+          ),
+        }
+      : {}),
+  };
+}
 
 export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimError>()(
   "AttachmentClaimError",
   {
     message: Schema.String,
+    missingAttachments: Schema.optional(
+      Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -40,6 +80,30 @@ export interface ClaimedAttachments {
 export function attachmentIsPendingUpload(attachment: ChatAttachment): boolean {
   return parseThreadSegmentFromAttachmentId(attachment.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
 }
+
+/** Checks draft uploads without claiming them or extending their lifetime. */
+export const validateDraftUploads = Effect.fn("AttachmentClaims.validateDraftUploads")(function* (
+  attachments: ReadonlyArray<ChatAttachment>,
+) {
+  const pending = attachments.filter(attachmentIsPendingUpload);
+  if (pending.length === 0) return;
+  const config = yield* ServerConfig.ServerConfig;
+  const missingAttachments = pending
+    .filter(
+      (attachment) =>
+        resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: attachment.id,
+        }) === null,
+    )
+    .map(({ id, name }) => ({ id, name }));
+  if (missingAttachments.length > 0) {
+    return yield* new AttachmentClaimError({
+      message: `Attachments removed or expired: ${missingAttachments.map(({ name }) => name).join(", ")}.`,
+      missingAttachments,
+    });
+  }
+});
 
 /** Remove partial claims only before dispatch, or after proving they were not accepted. */
 export const releaseClaimedAttachments = Effect.fn("AttachmentClaims.releaseClaimedAttachments")(
@@ -81,6 +145,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
     if (!input.attachments.some(attachmentIsPendingUpload)) {
       return { attachments: input.attachments, claimedPaths: [] } satisfies ClaimedAttachments;
     }
+    yield* validateDraftUploads(input.attachments);
     const serverConfig = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const claimedPaths: string[] = [];
@@ -116,17 +181,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               message: `Attachment '${attachment.name}' cannot be sent: stored size does not match.`,
             });
           }
-          const normalized: ChatAttachment = {
-            ...attachment,
-            id: ChatAttachmentId.make(claim.finalId),
-            name:
-              attachment.type === "file" &&
-              isSvgAttachment(attachment) &&
-              !/\.svg$/i.test(attachment.name)
-                ? `${attachment.name}.svg`
-                : attachment.name,
-            mimeType: attachment.mimeType.toLowerCase(),
-          };
+          const normalized = claimedAttachment(attachment, claim.finalId);
           const expectedPath = resolveAttachmentPath({
             attachmentsDir: serverConfig.attachmentsDir,
             attachment: normalized,

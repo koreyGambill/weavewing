@@ -306,7 +306,9 @@ export function layerWithRegistry<Error>(
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
-  | ThreadCommandExecutor.ThreadCommandExecutor,
+  | ThreadCommandExecutor.ThreadCommandExecutor
+  | ProviderTurnStartService.ProviderTurnStartServiceV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
   const layerServerConfig = Layer.effect(
@@ -452,6 +454,13 @@ export function layerWithRegistry<Error>(
   const layerWorkspace = Layer.mock(ThreadWorkspace)({
     readBrief: () => Effect.succeed(null),
     waitingWork: () => Effect.succeed({ questions: [], tasks: [], asks: [] }),
+    previewTrackedMessages: () =>
+      Effect.succeed({
+        workspaceRevision: 0,
+        asks: [],
+        waitingWork: { questions: [], tasks: [] },
+        brief: null,
+      }),
     recordTrackedMessages: () => Effect.succeed([]),
   });
   const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
@@ -607,6 +616,8 @@ export function layerWithRegistry<Error>(
     layerContinuationWorkerProvided,
     layerCommandOutputHubProvided,
     ThreadCommandExecutor.layer,
+    layerProviderTurnStartServiceProvided,
+    layerProvidedRegistry,
   ).pipe(
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -1049,6 +1049,18 @@ export type OrchestrationV2ThreadLaunchRequestWorkspaceStrategy =
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
+/**
+ * An approved provider switch, by reference only: its plan, the ordered items it carries and
+ * digests of its source history and exact payload.
+ */
+export const OrchestrationV2ApprovedSwitch = Schema.Struct({
+  planId: Schema.String,
+  carriedItemIds: Schema.Array(TurnItemId),
+  sourceDigest: Schema.String,
+  payloadDigest: Schema.String,
+});
+export type OrchestrationV2ApprovedSwitch = typeof OrchestrationV2ApprovedSwitch.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1100,6 +1112,11 @@ export const OrchestrationV2Run = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   /** True when a move-aware client explicitly chose `contextCarry`. */
   contextCarryExplicit: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Server only, never sent to clients: the provider switch the user approved for this run. Turn
+   * start sends only history that still matches it.
+   */
+  approvedSwitch: Schema.optionalKey(OrchestrationV2ApprovedSwitch),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 

@@ -2,7 +2,6 @@ import type { CodexCompactionOverride } from "@weave/contracts";
 import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, vi } from "vite-plus/test";
-import { providerMessageTextWithAttachmentPaths } from "@weave/provider-core/server/attachmentPrompt";
 import {
   estimateTextTokens,
   historyResponseItems,
@@ -11,24 +10,19 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   type ChatAttachment,
+  ChatAttachmentId,
   EventId,
   MessageId,
   type ModelSelection,
-  NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  type RuntimeMode,
   ScheduledTaskId,
   TextGenerationError,
   ThreadId,
@@ -38,14 +32,16 @@ import {
 } from "@weave/contracts";
 import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -62,7 +58,11 @@ import {
   canReuseCodexContextUsage,
 } from "../Adapters/CodexAdapterV2.ts";
 import { AcpProviderCapabilitiesV2 } from "@weave/provider-acp/server/adapter";
-import { deliveredItemIds } from "../ContextHandoffDelivery.ts";
+import {
+  type ContextHandoffRenderedPayload,
+  deliveredItemIds,
+  fingerprintHandoffPayload,
+} from "../ContextHandoffDelivery.ts";
 import { importedMessageEvents } from "../importedHistory.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
@@ -78,6 +78,13 @@ import * as EffectOutbox from "../EffectOutbox.ts";
 import * as ProjectionReplay from "./ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderTurnStart from "../ProviderTurnStartService.ts";
+import * as ProviderSwitchConsent from "../ProviderSwitchConsent.ts";
+import { readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
+import { createPendingAttachmentId } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
+import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
@@ -86,6 +93,12 @@ import {
   GROK_MODEL_SELECTION,
 } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import {
+  type CapturedTurn,
+  makeTestAdapter,
+  unimplemented,
+  waitForIdle,
+} from "./ScriptedSwitchAdapter.ts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
@@ -96,548 +109,6 @@ const projectId = ProjectId.make("project:provider-switch");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const GROK_DRIVER = ProviderDriverKind.make("acp");
-
-interface CapturedTurn {
-  readonly driver: ProviderDriverKind;
-  readonly threadId: ThreadId;
-  readonly providerThreadId: ProviderThreadId;
-  readonly text: string;
-  readonly modelSelection: ModelSelection;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly nativeThreadId?: string | null;
-  readonly providerTurnOrdinal?: number;
-  readonly nativeThreadHasTurns?: boolean;
-  readonly toolOverrides?: ThreadToolOverrides;
-  /** How many sessions had closed when the turn started. */
-  readonly closedSessionsAtStart?: number;
-  readonly runtimeMode?: RuntimeMode;
-}
-
-function unimplemented(driver: ProviderDriverKind, detail: string) {
-  return Effect.fail(new ProviderAdapter.ProviderAdapterProtocolError({ driver, detail }));
-}
-
-function makeTestAdapter(input: {
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-  readonly capabilities: OrchestrationV2ProviderCapabilities;
-  readonly modelSelection: ModelSelection;
-  readonly responseByRunOrdinal: Readonly<Record<number, string>>;
-  readonly responseByThreadId?: Readonly<Record<string, Readonly<Record<number, string>>>>;
-  readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
-  readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
-  readonly failStartOnce?: Ref.Ref<boolean>;
-  readonly releaseRunningStartFailure?: Deferred.Deferred<void>;
-  readonly refuseStarts?: Ref.Ref<number>;
-  readonly refusalCause?: unknown;
-  readonly failInjectionOnce?: Ref.Ref<boolean>;
-  readonly declineInjection?: boolean;
-  readonly nativeThreadGeneration?: Ref.Ref<number>;
-  readonly failResume?: boolean;
-  readonly failResumeOnce?: Ref.Ref<boolean>;
-  readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
-  readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
-  readonly readModelContextWindow?: ProviderAdapter.ProviderAdapterV2SessionRuntime["readModelContextWindow"];
-  readonly maxPromptChars?: number;
-  readonly canReuseContextUsage?: ProviderAdapter.ProviderAdapterV2SessionRuntime["canReuseContextUsage"];
-  readonly tokenUsageByRunOrdinal?: Readonly<
-    Record<number, Omit<OrchestrationV2ProviderTurnTokenUsage, "updatedAt">>
-  >;
-  readonly failure?: ReturnType<typeof makeProviderFailure>;
-  readonly failedRunOrdinals?: ReadonlySet<number>;
-  readonly interruptedRunOrdinals?: ReadonlySet<number>;
-  readonly cancelledRunOrdinals?: ReadonlySet<number>;
-  readonly holdRunOrdinal?: number;
-  readonly pendingBackgroundWork?: Ref.Ref<boolean>;
-  readonly subagentOnlyBackgroundWork?: boolean;
-  readonly holdFirstTurn?: Deferred.Deferred<void>;
-  readonly releaseFirstTurn?: Deferred.Deferred<void>;
-  /** A tool call the held turn reports running before it holds. */
-  readonly heldRunningToolCall?: {
-    readonly id: TurnItemId;
-    readonly toolName: string;
-  };
-  readonly backgroundTasksEndWithProcess?: true;
-  readonly backgroundWork?: Ref.Ref<boolean>;
-  readonly closedSessions?: Ref.Ref<ReadonlyArray<string>>;
-  readonly failSessionOpen?: Ref.Ref<boolean>;
-  readonly forkThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"];
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
-  // An adapter with a prompt limit sends attachment paths in its text, as Codex does.
-  const renderedText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
-    input.maxPromptChars === undefined
-      ? Effect.succeed(message.text)
-      : providerMessageTextWithAttachmentPaths({
-          text: message.text,
-          attachments: message.attachments,
-          resolveAttachmentPath: (attachment) => `/attachments/${attachment.id}`,
-        });
-  return {
-    instanceId: input.instanceId,
-    driver: input.driver,
-    getCapabilities: () => Effect.succeed(input.capabilities),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    openSession: (sessionInput) =>
-      Effect.gen(function* () {
-        if (input.failSessionOpen && (yield* Ref.get(input.failSessionOpen))) {
-          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
-            driver: input.driver,
-            providerSessionId: sessionInput.providerSessionId,
-            requiresSignIn: true,
-          });
-        }
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-        if (input.closedSessions !== undefined) {
-          const closedSessions = input.closedSessions;
-          yield* Effect.addFinalizer(() =>
-            Ref.update(closedSessions, (ids) => [...ids, sessionInput.providerSessionId]),
-          );
-        }
-        const now = yield* DateTime.now;
-        const providerSession: OrchestrationV2ProviderSession = {
-          id: sessionInput.providerSessionId,
-          driver: input.driver,
-          providerInstanceId: input.instanceId,
-          status: "ready",
-          cwd: sessionInput.runtimePolicy.cwd ?? process.cwd(),
-          model: input.modelSelection.model,
-          capabilities: input.capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        };
-
-        const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
-          instanceId: input.instanceId,
-          driver: input.driver,
-          providerSessionId: sessionInput.providerSessionId,
-          providerSession,
-          events: Stream.fromPubSub(events),
-          ...(input.backgroundTasksEndWithProcess === undefined
-            ? {}
-            : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
-          ...(input.pendingBackgroundWork === undefined
-            ? {}
-            : {
-                hasPendingBackgroundWorkForThread: (_thread, options) =>
-                  input.subagentOnlyBackgroundWork && options?.includeSubagents !== true
-                    ? Effect.succeed(false)
-                    : Ref.get(input.pendingBackgroundWork!),
-              }),
-          ...(input.getModelContextWindow === undefined
-            ? {}
-            : { getModelContextWindow: input.getModelContextWindow }),
-          ...(input.readModelContextWindow === undefined
-            ? {}
-            : { readModelContextWindow: input.readModelContextWindow }),
-          ...(input.maxPromptChars === undefined
-            ? {}
-            : {
-                promptCharsLeft: (message) =>
-                  renderedText(message).pipe(
-                    Effect.map((text) => input.maxPromptChars! - text.length),
-                  ),
-              }),
-          ...(input.canReuseContextUsage === undefined
-            ? {}
-            : { canReuseContextUsage: input.canReuseContextUsage }),
-          ...(input.backgroundWork === undefined
-            ? {}
-            : {
-                // Like Claude: native subagents are visible only to the session-wide
-                // probe, never to the per-thread roster probe.
-                hasPendingBackgroundWork: Ref.get(input.backgroundWork),
-                hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
-              }),
-          ensureThread: (threadInput) =>
-            Effect.gen(function* () {
-              const createdAt = yield* DateTime.now;
-              const generation =
-                input.nativeThreadGeneration === undefined
-                  ? ""
-                  : `:${yield* Ref.getAndUpdate(input.nativeThreadGeneration, (value) => value + 1)}`;
-              const nativeThreadId = `${input.driver}:${threadInput.threadId}${generation}`;
-              return {
-                id: ProviderThreadId.make(`provider-thread:${nativeThreadId}`),
-                driver: input.driver,
-                providerInstanceId: input.instanceId,
-                providerSessionId: sessionInput.providerSessionId,
-                appThreadId: threadInput.threadId,
-                ownerNodeId: null,
-                nativeThreadRef: {
-                  driver: input.driver,
-                  nativeId: nativeThreadId,
-                  strength: "strong",
-                },
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: null,
-                lastRunOrdinal: null,
-                handoffIds: [],
-                contextUsage: input.initialContextUsage ?? null,
-                forkedFrom: null,
-                createdAt,
-                updatedAt: createdAt,
-              } satisfies OrchestrationV2ProviderThread;
-            }),
-          resumeThread: ({ providerThread }) =>
-            Effect.gen(function* () {
-              if (
-                input.failResume ||
-                (input.failResumeOnce !== undefined &&
-                  (yield* Ref.getAndSet(input.failResumeOnce, false)))
-              )
-                return yield* unimplemented(input.driver, "simulated native resume failure");
-              return providerThread;
-            }),
-          ...(input.injectedHistory === undefined && input.declineInjection !== true
-            ? {}
-            : {
-                injectHistory: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
-                  (input.injectedHistory === undefined
-                    ? Effect.void
-                    : Ref.update(input.injectedHistory, (current) => [
-                        ...current,
-                        ...historyResponseItems(history.messages, history.context),
-                      ])
-                  ).pipe(
-                    Effect.andThen(
-                      Effect.gen(function* () {
-                        if (input.declineInjection === true) return false;
-                        if (
-                          input.failInjectionOnce !== undefined &&
-                          (yield* Ref.getAndSet(input.failInjectionOnce, false))
-                        )
-                          return yield* unimplemented(
-                            input.driver,
-                            "lost injection acknowledgement",
-                          );
-                        return true;
-                      }),
-                    ),
-                  ),
-              }),
-          compactThread: (turnInput) => runtime.startTurn(turnInput),
-          startTurn: (turnInput) =>
-            Effect.gen(function* () {
-              const providerTurnId = ProviderTurnId.make(
-                `provider-turn:${input.driver}:${turnInput.threadId}:${turnInput.runOrdinal}`,
-              );
-              if (
-                input.failStartOnce !== undefined &&
-                (yield* Ref.getAndSet(input.failStartOnce, false))
-              ) {
-                if (input.releaseRunningStartFailure !== undefined) {
-                  yield* PubSub.publish(events, {
-                    type: "provider_turn.updated",
-                    driver: input.driver,
-                    providerTurn: {
-                      id: providerTurnId,
-                      providerThreadId: turnInput.providerThread.id,
-                      nodeId: turnInput.rootNodeId,
-                      runAttemptId: turnInput.attemptId,
-                      nativeTurnRef: null,
-                      ordinal: turnInput.runOrdinal,
-                      status: "running",
-                      startedAt: yield* DateTime.now,
-                      completedAt: null,
-                    },
-                  });
-                  yield* Deferred.await(input.releaseRunningStartFailure);
-                }
-                return yield* unimplemented(input.driver, "turn start failed after injection");
-              }
-              if (
-                input.refuseStarts !== undefined &&
-                (yield* Ref.getAndUpdate(input.refuseStarts, (left) => Math.max(0, left - 1))) > 0
-              )
-                return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: input.driver,
-                  threadId: turnInput.threadId,
-                  providerThreadId: turnInput.providerThread.id,
-                  runId: turnInput.runId,
-                  cause:
-                    input.refusalCause ?? new ClaudeBackgroundWorkBlocksQueryReplacementError(),
-                });
-              yield* Effect.yieldNow;
-              const closedSessionsAtStart =
-                input.closedSessions === undefined
-                  ? undefined
-                  : (yield* Ref.get(input.closedSessions)).length;
-              const sentText = yield* renderedText(turnInput.message);
-              yield* Ref.update(input.capturedTurns, (turns) => [
-                ...turns,
-                {
-                  driver: input.driver,
-                  threadId: turnInput.threadId,
-                  providerThreadId: turnInput.providerThread.id,
-                  text: sentText,
-                  modelSelection: turnInput.modelSelection,
-                  attachments: turnInput.message.attachments,
-                  nativeThreadId: turnInput.providerThread.nativeThreadRef?.nativeId ?? null,
-                  providerTurnOrdinal: turnInput.providerTurnOrdinal,
-                  ...(turnInput.appThread.toolOverrides === undefined
-                    ? {}
-                    : { toolOverrides: turnInput.appThread.toolOverrides }),
-                  ...(closedSessionsAtStart === undefined ? {} : { closedSessionsAtStart }),
-                  runtimeMode: turnInput.runtimePolicy.runtimeMode,
-                  ...(turnInput.nativeThreadHasTurns === undefined
-                    ? {}
-                    : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),
-                },
-              ]);
-              if (
-                turnInput.runOrdinal === (input.holdRunOrdinal ?? 1) &&
-                input.holdFirstTurn !== undefined
-              ) {
-                if (input.heldRunningToolCall !== undefined) {
-                  const startedAt = yield* DateTime.now;
-                  yield* PubSub.publish(events, {
-                    type: "provider_turn.updated",
-                    driver: input.driver,
-                    providerTurn: {
-                      id: providerTurnId,
-                      providerThreadId: turnInput.providerThread.id,
-                      nodeId: turnInput.rootNodeId,
-                      runAttemptId: turnInput.attemptId,
-                      nativeTurnRef: null,
-                      ordinal: turnInput.runOrdinal,
-                      status: "running",
-                      startedAt,
-                      completedAt: null,
-                    },
-                  });
-                  yield* PubSub.publish(events, {
-                    type: "turn_item.updated",
-                    driver: input.driver,
-                    turnItem: {
-                      id: input.heldRunningToolCall.id,
-                      threadId: turnInput.threadId,
-                      runId: turnInput.runId,
-                      nodeId: turnInput.rootNodeId,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId,
-                      nativeItemRef: null,
-                      parentItemId: null,
-                      ordinal: turnInput.runOrdinal * 100 + 1,
-                      status: "running",
-                      title: null,
-                      startedAt,
-                      completedAt: null,
-                      updatedAt: startedAt,
-                      type: "dynamic_tool",
-                      toolName: input.heldRunningToolCall.toolName,
-                      input: {},
-                    },
-                  });
-                }
-                yield* Deferred.succeed(input.holdFirstTurn, undefined);
-                if (input.releaseFirstTurn === undefined) return;
-                yield* Deferred.await(input.releaseFirstTurn);
-              }
-              const eventTime = yield* DateTime.now;
-              const terminalStatus = input.failedRunOrdinals?.has(turnInput.runOrdinal)
-                ? "failed"
-                : input.interruptedRunOrdinals?.has(turnInput.runOrdinal)
-                  ? "interrupted"
-                  : input.cancelledRunOrdinals?.has(turnInput.runOrdinal)
-                    ? "cancelled"
-                    : "completed";
-              const scriptedResponse =
-                input.responseByThreadId?.[turnInput.threadId]?.[turnInput.runOrdinal];
-              const response =
-                scriptedResponse ??
-                input.responseByRunOrdinal[turnInput.runOrdinal] ??
-                `${input.driver} response for run ${turnInput.runOrdinal}`;
-              const messageId = MessageId.make(
-                `message:${input.driver}:${turnInput.threadId}:${turnInput.runOrdinal}:assistant`,
-              );
-              const messageNodeId =
-                scriptedResponse === undefined
-                  ? turnInput.rootNodeId
-                  : NodeId.make(`node:${messageId}`);
-              const providerEvents: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> = [
-                {
-                  type: "provider_turn.updated",
-                  driver: input.driver,
-                  providerTurn: {
-                    id: providerTurnId,
-                    providerThreadId: turnInput.providerThread.id,
-                    nodeId: turnInput.rootNodeId,
-                    runAttemptId: turnInput.attemptId,
-                    nativeTurnRef: {
-                      driver: input.driver,
-                      nativeId: `native-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
-                      strength: "strong",
-                    },
-                    ordinal: turnInput.runOrdinal,
-                    status: terminalStatus,
-                    startedAt: eventTime,
-                    completedAt: eventTime,
-                  },
-                },
-                ...(scriptedResponse === undefined
-                  ? []
-                  : [
-                      {
-                        type: "node.updated" as const,
-                        driver: input.driver,
-                        node: {
-                          id: messageNodeId,
-                          threadId: turnInput.threadId,
-                          runId: turnInput.runId,
-                          parentNodeId: turnInput.rootNodeId,
-                          rootNodeId: turnInput.rootNodeId,
-                          kind: "assistant_message" as const,
-                          status: "completed" as const,
-                          countsForRun: false,
-                          providerThreadId: turnInput.providerThread.id,
-                          providerTurnId,
-                          nativeItemRef: null,
-                          runtimeRequestId: null,
-                          checkpointScopeId: null,
-                          startedAt: eventTime,
-                          completedAt: eventTime,
-                        },
-                      },
-                      {
-                        type: "message.updated" as const,
-                        driver: input.driver,
-                        message: {
-                          id: messageId,
-                          threadId: turnInput.threadId,
-                          runId: turnInput.runId,
-                          nodeId: messageNodeId,
-                          role: "assistant" as const,
-                          text: scriptedResponse,
-                          attachments: [],
-                          streaming: false,
-                          createdBy: "agent" as const,
-                          creationSource: "provider" as const,
-                          createdAt: eventTime,
-                          updatedAt: eventTime,
-                        },
-                      },
-                    ]),
-                {
-                  type: "turn_item.updated",
-                  driver: input.driver,
-                  turnItem: {
-                    id: TurnItemId.make(
-                      `turn-item:${input.driver}:${turnInput.threadId}:${turnInput.runOrdinal}:assistant`,
-                    ),
-                    threadId: turnInput.threadId,
-                    runId: turnInput.runId,
-                    nodeId: messageNodeId,
-                    providerThreadId: turnInput.providerThread.id,
-                    providerTurnId,
-                    nativeItemRef: null,
-                    parentItemId: null,
-                    ordinal: turnInput.runOrdinal * 100 + 1,
-                    status: terminalStatus,
-                    title: null,
-                    startedAt: eventTime,
-                    completedAt: eventTime,
-                    updatedAt: eventTime,
-                    type: "assistant_message",
-                    messageId,
-                    text: response,
-                    streaming: false,
-                  },
-                },
-                {
-                  type: "turn.terminal",
-                  driver: input.driver,
-                  providerThreadId: turnInput.providerThread.id,
-                  providerTurnId,
-                  runOrdinal: turnInput.runOrdinal,
-                  ...(terminalStatus === "failed"
-                    ? {
-                        status: terminalStatus,
-                        failureItemOrdinal: turnInput.runOrdinal * 100 + 2,
-                        failure:
-                          input.failure ??
-                          makeProviderFailure({
-                            message: "Simulated provider failure.",
-                            code: "simulated_failure",
-                            class: "provider_error",
-                          }),
-                      }
-                    : { status: terminalStatus, failure: null }),
-                  threadDisposition: "reusable" as const,
-                },
-              ];
-              const reportedUsage = input.tokenUsageByRunOrdinal?.[turnInput.runOrdinal];
-              const turnEvent = providerEvents[0];
-              if (reportedUsage && turnEvent?.type === "provider_turn.updated") {
-                yield* PubSub.publish(events, {
-                  ...turnEvent,
-                  providerTurn: {
-                    ...turnEvent.providerTurn,
-                    status: "running",
-                    completedAt: null,
-                    tokenUsage: { ...reportedUsage, updatedAt: DateTime.formatIso(eventTime) },
-                  },
-                });
-              }
-              for (const event of providerEvents) {
-                yield* PubSub.publish(events, event);
-              }
-            }),
-          steerTurn: () => Effect.void,
-          interruptTurn: () => Effect.void,
-          respondToRuntimeRequest: () => Effect.void,
-          readThreadSnapshot: () =>
-            unimplemented(input.driver, "readThreadSnapshot unused in provider switch test"),
-          rollbackThread: ({ providerThread }) =>
-            Effect.succeed({
-              providerThread: { ...providerThread, status: "idle" as const },
-              providerTurns: [],
-              messages: [],
-              runtimeRequests: [],
-            }),
-          forkThread:
-            input.forkThread ??
-            (() => unimplemented(input.driver, "forkThread unused in provider switch test")),
-        };
-        return runtime;
-      }),
-  };
-}
-
-const waitForIdle = Effect.fn("ProviderSwitchTest.waitForIdle")(function* (
-  targetThreadId: ThreadId,
-) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const eventSink = yield* EventSink.EventSinkV2;
-  const isIdle = (projection: OrchestrationV2ThreadProjection) =>
-    projection.runs.every(
-      (run) =>
-        run.checkpointPending !== true &&
-        // A held queued run waits for the user, so nothing more happens on its own.
-        (run.status === "queued"
-          ? run.queueHeld === true
-          : !["starting", "running", "waiting"].includes(run.status)),
-    );
-  const afterSequence = yield* eventSink.latestSequence();
-  const current = yield* orchestrator.getThreadProjection(targetThreadId);
-  if (isIdle(current)) {
-    return current;
-  }
-  // Projections commit with their events, so each later event is the only time to re-read.
-  const [idle] = yield* eventSink.stream({ afterSequence }).pipe(
-    Stream.mapEffect(() => orchestrator.getThreadProjection(targetThreadId)),
-    Stream.filter(isIdle),
-    Stream.take(1),
-    Stream.runCollect,
-  );
-  if (idle === undefined) {
-    return yield* Effect.die(
-      new Error("Provider switch test event stream ended before the thread went idle"),
-    );
-  }
-  return idle;
-});
 
 // Same tag as the adapter's unexported error raised when Claude never answers setMcpServers.
 class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegistrationTimeoutError>()(
@@ -1067,8 +538,67 @@ describe("context carry on a provider switch", () => {
       readonly started: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     };
+    /** Codex accepts injected history, so a switch tries the native route first. */
+    readonly codexInjects?: boolean;
+    /** Plan the first switch before sending it, recording what planning changed. */
+    readonly planFirstSwitch?: boolean;
+    /** Whether the planner knows Codex's window without a live provider. */
+    readonly planKnowsWindow?: boolean;
+    /** The provider each later send picks, overriding `laterSendsTo`. */
+    readonly laterSendsToEach?: ReadonlyArray<ModelSelection>;
+    /** Plan the last send instead of the first. */
+    readonly planLastSwitch?: boolean;
+    /** The first switch's text, such as a goal command that defers history. */
+    readonly firstSwitchText?: string;
+    /** Send the first switch through consent; `drift` lowers the window after approval. */
+    readonly consent?:
+      | "approve"
+      | "drift"
+      | "tamper"
+      | "replay"
+      | "changed_draft"
+      | "changed_draft_and_history"
+      | "revision_not_saved"
+      | "changed_carry"
+      | "changed_runtime_mode"
+      | "busy"
+      | "replay_behind_queue";
+    /** Codex takes the first switch's history, then fails that turn before it starts. */
+    readonly codexFailsFirstStart?: boolean;
+    /** Codex declines injected history after the first switch. */
+    readonly codexDeclinesLater?: boolean;
+    /** The text of each later switch, overriding `Switch n`. */
+    readonly laterSwitchTexts?: ReadonlyArray<string>;
+    /**
+     * The consented switch is a fork's second send: its first, on Claude, fails before the native
+     * fork resolves, so the switch also carries the fork's history.
+     */
+    readonly consentOnFork?: boolean;
+    /** A newer draft is proposed while the approved destination is being prepared. */
+    readonly reproposeWhilePreparing?: boolean;
+    /** The consented switch's upload is gone by the time it is approved. */
+    readonly consentUploadMissing?: boolean;
+    /** Codex cannot open a session for the first switch, leaving its history undelivered. */
+    readonly codexFailsFirstOpen?: boolean;
+    /** Which switch goes through consent, counting from 1; the first by default. */
+    readonly consentOnSwitch?: number;
+    /** Attach a pending upload to the consented switch. */
+    readonly consentUpload?: boolean;
+    /** Codex's first injection fails without saying whether it landed. */
+    readonly failFirstInjection?: boolean;
+    /** Codex refuses injected history outright. */
+    readonly codexDeclinesInjection?: boolean;
+    /** Codex can prepare a detached destination before the send is recorded. */
+    readonly codexPrepares?: boolean;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
+    const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const preparedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
+    const codexOpenFails = yield* Ref.make(input.codexFailsFirstOpen === true);
+    const codexClosedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
+    const whilePreparing = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const codexDeclining = yield* Ref.make(false);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1099,6 +629,18 @@ describe("context carry on a provider switch", () => {
         modelSelection: CODEX_MODEL_SELECTION,
         responseByRunOrdinal: {},
         capturedTurns,
+        ...(input.codexInjects === true ? { injectedHistory } : {}),
+        ...(input.failFirstInjection === true ? { failInjectionOnce: yield* Ref.make(true) } : {}),
+        ...(input.codexDeclinesInjection === true ? { declineInjection: true } : {}),
+        ...(input.codexPrepares === true ? { preparedThreads } : {}),
+        failSessionOpen: codexOpenFails,
+        closedSessions: codexClosedSessions,
+        whilePreparing,
+        ...(input.codexDeclinesLater === true ? { declineInjectionWhile: codexDeclining } : {}),
+        ...(input.codexFailsFirstStart === true ? { failStartOnce: yield* Ref.make(true) } : {}),
+        ...(input.planKnowsWindow === false
+          ? {}
+          : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
         readModelContextWindow: (selection, _cwd, threadCompaction) =>
           Effect.succeed(
             input.connectionCompactionLimit === undefined
@@ -1119,13 +661,13 @@ describe("context carry on a provider switch", () => {
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const dispatch = (
+      const sendCommand = (
         prompt: string,
         modelSelection: ModelSelection,
         contextCarry?: OrchestrationV2ContextCarry,
         queue = false,
       ) =>
-        orchestrator.dispatch({
+        ({
           type: "message.dispatch",
           commandId: CommandId.make(`context-carry:${prompt}`),
           threadId: carryThreadId,
@@ -1138,11 +680,99 @@ describe("context carry on a provider switch", () => {
           creationSource: "web",
           dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
           ...(contextCarry === undefined ? {} : { contextCarry }),
-        });
+        }) satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+      const dispatch = (...args: Parameters<typeof sendCommand>) =>
+        orchestrator.dispatch(sendCommand(...args));
       const settle = Effect.gen(function* () {
         yield* waitForIdle(carryThreadId);
         yield* worker.drain();
       });
+      const sql = yield* SqlClient.SqlClient;
+      // Every table's rows, so planning is shown to change no stored state at all.
+      const storedState = Effect.gen(function* () {
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name
+        `;
+        const rows: Record<string, string> = {};
+        for (const { name } of tables)
+          rows[name] = JSON.stringify(
+            yield* sql.unsafe(
+              // The worker settles the previous turn's effects in the background; planning adds none.
+              name === "orchestration_v2_effect_outbox"
+                ? `SELECT effect_id, payload_json FROM "${name}" ORDER BY effect_id`
+                : `SELECT * FROM "${name}"`,
+            ),
+          );
+        return rows;
+      });
+      const providerCalls = Effect.all([Ref.get(capturedTurns), Ref.get(injectedHistory)]);
+      const planSwitch = Effect.fn("ContextCarryTest.planSwitch")(function* (
+        command: ReturnType<typeof sendCommand>,
+      ) {
+        const stateBefore = yield* storedState;
+        const callsBefore = yield* providerCalls;
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        const turnStart = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const codexAdapter = yield* (yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2).get(
+          CODEX_MODEL_SELECTION.instanceId,
+        );
+        const planned = yield* Effect.gen(function* () {
+          const staying = yield* orchestrator.planProviderSwitch({
+            ...command,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+          });
+          const planning = yield* orchestrator.planProviderSwitch(command);
+          assert.isNotNull(planning);
+          // No session: only what is known before the destination starts.
+          const plan = (planId: string) =>
+            turnStart.planSwitch({
+              threadId: carryThreadId,
+              planId,
+              runId: planning!.runId,
+              planned: planning!.events,
+              target: codexAdapter,
+            });
+          const first = yield* plan("plan-a");
+          const again = yield* plan("plan-a");
+          return { staying, first, again, otherPlan: yield* plan("plan-b") };
+        }).pipe(Effect.provideService(Tracer.Tracer, tracer));
+        return {
+          plan: planned.first,
+          repeatable: JSON.stringify(planned.first) === JSON.stringify(planned.again),
+          staying: planned.staying,
+          otherPlan: planned.otherPlan,
+          statements: spans.flatMap((span) => {
+            const text = span.attributes.get("db.query.text");
+            return typeof text === "string" ? [text.trim()] : [];
+          }),
+          changedTables: Object.entries(yield* storedState).flatMap(([name, rows]) =>
+            rows === stateBefore[name] ? [] : [name],
+          ),
+          calledProvider: JSON.stringify(yield* providerCalls) !== JSON.stringify(callsBefore),
+        };
+      });
+      let planned: Effect.Success<ReturnType<typeof planSwitch>> | undefined;
+      const eventSink = yield* EventSink.EventSinkV2;
+      let consent:
+        | {
+            readonly proposed: Effect.Success<
+              ReturnType<typeof ProviderSwitchConsent.proposeProviderSwitch>
+            >;
+            readonly approval: Exit.Exit<unknown, unknown>;
+            readonly wroteEvents: boolean;
+            readonly pending: Effect.Success<ReturnType<typeof readPendingProviderSwitch>>;
+            readonly pendingUploads: number;
+            readonly claimedUploads: number;
+            readonly lastTurnStart: string;
+          }
+        | undefined;
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("context-carry-create"),
@@ -1173,6 +803,204 @@ describe("context carry on a provider switch", () => {
         yield* settle;
       }
       yield* dispatch("Request 6", CLAUDE_MODEL_SELECTION);
+      // The thread whose switch goes through consent: this one, or a fork of it.
+      let switchThreadId = carryThreadId;
+      /** Sends one switch through consent, recording what the approval did. */
+      const approveSwitch = Effect.fn("ContextCarryTest.approveSwitch")(function* (
+        text: string,
+        to: ModelSelection,
+        carry: OrchestrationV2ContextCarry | undefined,
+      ) {
+        const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+          `context-carry-${input.name}-consent`,
+        ).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+        const fs = yield* Effect.service(FileSystem.FileSystem).pipe(
+          Effect.provide(NodeServices.layer),
+        );
+        const upload: ReadonlyArray<ChatAttachment> =
+          input.consentUpload === true
+            ? yield* Effect.gen(function* () {
+                const id = createPendingAttachmentId()!;
+                yield* fs.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
+                yield* fs.writeFile(
+                  `${serverConfig.attachmentsDir}/${id}.png`,
+                  new Uint8Array([1, 2, 3]),
+                );
+                return [
+                  {
+                    type: "image" as const,
+                    id: ChatAttachmentId.make(id),
+                    name: "upload.png",
+                    mimeType: "image/png",
+                    sizeBytes: 3,
+                  },
+                ];
+              })
+            : [];
+        const command = {
+          ...sendCommand(text, to, carry),
+          threadId: switchThreadId,
+          attachments: upload,
+        };
+        const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
+          command,
+          planId: "consent-a",
+        }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
+        if (input.reproposeWhilePreparing === true) {
+          const services =
+            yield* Effect.context<
+              Exclude<
+                Effect.Services<ReturnType<typeof ProviderSwitchConsent.proposeProviderSwitch>>,
+                ServerConfig.ServerConfig
+              >
+            >();
+          yield* Ref.set(
+            whilePreparing,
+            ProviderSwitchConsent.proposeProviderSwitch({
+              command: { ...command, text: `${text}, newer` },
+              planId: "consent-newer",
+            }).pipe(
+              Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+              Effect.provideContext(services),
+              Effect.orDie,
+              Effect.asVoid,
+            ),
+          );
+        }
+        if (input.consentUploadMissing === true) {
+          // The pending upload expires after the user approved the send.
+          for (const attachment of upload) {
+            yield* fs.remove(`${serverConfig.attachmentsDir}/${attachment.id}.png`);
+          }
+        }
+        const changesDraft =
+          input.consent === "changed_draft" || input.consent === "changed_draft_and_history";
+        const { contextCarry: _carry, ...withoutCarry } = command;
+        const sent =
+          input.consent === "changed_carry"
+            ? withoutCarry
+            : input.consent === "changed_runtime_mode"
+              ? { ...command, runtimeMode: "approval-required" as const }
+              : changesDraft
+                ? { ...command, text: `${text}, edited` }
+                : command;
+        if (input.consent === "busy") {
+          // Another send starts first, so the approved one would only queue.
+          yield* dispatch("Busy request", CLAUDE_MODEL_SELECTION);
+        }
+        if (
+          input.consent === "drift" ||
+          input.consent === "changed_draft_and_history" ||
+          input.consent === "revision_not_saved"
+        ) {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("context-carry-consent-drift"),
+            threadId: carryThreadId,
+            compactionOverride: {
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              value: { driver: "codex", limit: 20_000, scope: "total" },
+            },
+          });
+        }
+        const sequenceBefore = yield* eventSink.latestSequence();
+        const services = Effect.provideService(ServerConfig.ServerConfig, serverConfig);
+        // Stands in for history that changed after the commit, as a restart could find it.
+        const tampered = orchestrator.dispatchApprovedProviderSwitch(command, {
+          planId: "consent-a",
+          verify: () =>
+            Effect.gen(function* () {
+              const saved = (yield* readPendingProviderSwitch(switchThreadId))!;
+              return {
+                binding: {
+                  planId: "consent-a",
+                  carriedItemIds: saved.proposal.carriedItemIds,
+                  sourceDigest: saved.historyRevision,
+                  payloadDigest: "tampered",
+                },
+              };
+            }).pipe(Effect.provideService(SqlClient.SqlClient, sql), services, Effect.orDie),
+        });
+        const approved = ProviderSwitchConsent.dispatchApprovedProviderSwitch({
+          command: sent,
+          planId: "consent-a",
+          revisedPlanId: input.consent === "revision_not_saved" ? "consent-a" : "consent-b",
+        });
+        const approval = yield* Effect.exit(
+          (input.consent === "tamper"
+            ? tampered
+            : input.consent === "replay"
+              ? Effect.andThen(approved, approved)
+              : input.consent === "replay_behind_queue"
+                ? approved.pipe(
+                    Effect.andThen(
+                      dispatch("Queued request", CODEX_MODEL_SELECTION, undefined, true),
+                    ),
+                    Effect.andThen(approved),
+                  )
+                : approved
+          ).pipe(
+            Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+            Effect.provide(
+              Layer.mergeAll(
+                DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+                NodeServices.layer,
+                Layer.mock(ThreadWorkspace)({}),
+              ),
+            ),
+          ),
+        );
+        yield* settle;
+        const stored = yield* fs
+          .readDirectory(serverConfig.attachmentsDir)
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        const [outbox] = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_effect_outbox
+          WHERE effect_type = 'provider-turn.start' ORDER BY created_at DESC LIMIT 1
+        `;
+        consent = {
+          proposed,
+          approval,
+          wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
+          pending: yield* readPendingProviderSwitch(switchThreadId),
+          pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
+          claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
+          lastTurnStart: outbox?.payload_json ?? "",
+        };
+      });
+      const forkThreadId = ThreadId.make("thread:context-carry-fork");
+      if (input.consentOnFork === true) {
+        yield* settle;
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("context-carry-fork"),
+          sourceThreadId: carryThreadId,
+          targetThreadId: forkThreadId,
+          sourcePoint: {
+            type: "run",
+            runId: (yield* orchestrator.getThreadProjection(carryThreadId)).runs.at(-1)!.id,
+          },
+          title: "Fork",
+        });
+        // The first send is stopped while it starts, before the native fork resolves.
+        yield* orchestrator.dispatch({
+          ...sendCommand("Fork request", CLAUDE_MODEL_SELECTION),
+          commandId: CommandId.make("context-carry-fork-request"),
+          messageId: MessageId.make("context-carry-fork-request"),
+          threadId: forkThreadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("context-carry-fork-interrupt"),
+          threadId: forkThreadId,
+          runId: (yield* orchestrator.getThreadProjection(forkThreadId)).runs[0]!.id,
+        });
+        yield* waitForIdle(forkThreadId);
+        yield* worker.drain();
+        switchThreadId = forkThreadId;
+      }
       const [firstSwitch, ...laterSwitches] = input.sends;
       if (input.queueFirstSwitch === true) {
         yield* Deferred.await(lastClaudeStarted);
@@ -1184,7 +1012,18 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(releaseLastClaude, undefined);
       } else {
         yield* settle;
-        yield* dispatch("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        if (input.planFirstSwitch === true) {
+          planned = yield* planSwitch(sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch));
+        }
+        if (input.consent === undefined || (input.consentOnSwitch ?? 1) !== 1) {
+          yield* dispatch(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
+        } else {
+          yield* approveSwitch(
+            input.firstSwitchText ?? "Switch 1",
+            CODEX_MODEL_SELECTION,
+            firstSwitch,
+          );
+        }
       }
       if (input.interruptWhileSummarizing !== undefined) {
         yield* Deferred.await(input.interruptWhileSummarizing.started);
@@ -1203,12 +1042,35 @@ describe("context carry on a provider switch", () => {
         yield* Deferred.succeed(input.interruptWhileSummarizing.release, undefined);
       }
       yield* settle;
+      yield* Ref.set(codexOpenFails, false);
+      if (input.codexDeclinesLater === true) yield* Ref.set(codexDeclining, true);
       for (const [index, carry] of laterSwitches.entries()) {
-        yield* dispatch(`Switch ${index + 2}`, input.laterSendsTo ?? CODEX_MODEL_SELECTION, carry);
+        const to = input.laterSendsToEach?.[index] ?? input.laterSendsTo ?? CODEX_MODEL_SELECTION;
+        if (input.planLastSwitch === true && index === laterSwitches.length - 1) {
+          planned = yield* planSwitch(sendCommand(`Switch ${index + 2}`, to, carry));
+        }
+        const text = input.laterSwitchTexts?.[index] ?? `Switch ${index + 2}`;
+        if (input.consent !== undefined && input.consentOnSwitch === index + 2) {
+          yield* approveSwitch(text, to, carry);
+        } else {
+          yield* dispatch(text, to, carry);
+        }
         yield* settle;
       }
       return {
         cwd,
+        planned,
+        consent,
+        injected: yield* Ref.get(injectedHistory),
+        prepared: yield* Ref.get(preparedThreads),
+        forkProjection:
+          input.consentOnFork === true
+            ? yield* waitForIdle(forkThreadId).pipe(
+                Effect.andThen(worker.drain()),
+                Effect.andThen(orchestrator.getThreadProjection(forkThreadId)),
+              )
+            : undefined,
+        codexClosedSessions: yield* Ref.get(codexClosedSessions),
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1217,22 +1079,29 @@ describe("context carry on a provider switch", () => {
       };
     }).pipe(
       Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          {
-            name: `context-carry-${input.name}`,
-            runtimePolicyOverride: {
-              cwd,
-              approvalPolicy: "never",
-              sandboxPolicy: { type: "readOnly" },
+        Layer.merge(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: `context-carry-${input.name}`,
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "readOnly" },
+              },
             },
-          },
-          layerRegistry,
-          {
-            ...(input.textGenerationLayer === undefined
-              ? {}
-              : { textGenerationLayer: input.textGenerationLayer }),
-            ...(input.serverSettings === undefined ? {} : { serverSettings: input.serverSettings }),
-          },
+            layerRegistry,
+            {
+              ...(input.textGenerationLayer === undefined
+                ? {}
+                : { textGenerationLayer: input.textGenerationLayer }),
+              ...(input.serverSettings === undefined
+                ? {}
+                : { serverSettings: input.serverSettings }),
+              databaseLayer: layerDatabase,
+            },
+          ),
+          // The harness and the planning checks read the same database.
+          Layer.merge(layerDatabase, CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
         ),
       ),
     );
@@ -1253,7 +1122,11 @@ describe("context carry on a provider switch", () => {
         candidate.runId === run.id,
     );
     assert.equal(item?.type, "handoff");
-    return { record: record!, carry: item?.type === "handoff" ? item.carry : undefined };
+    return {
+      record: record!,
+      carry: item?.type === "handoff" ? item.carry : undefined,
+      status: item?.status,
+    };
   };
   const latestRunOf = (projection: OrchestrationV2ThreadProjection) =>
     projection.runs.filter((run) => run.status !== "queued").at(-1)!;
@@ -1312,6 +1185,702 @@ describe("context carry on a provider switch", () => {
           ),
         );
       }),
+  );
+
+  it.live.each([
+    { label: "inline", codexInjects: false },
+    { label: "native", codexInjects: true },
+  ])(
+    "plans a switch that omits history exactly as delivery then carries it, without writing: $label",
+    ({ codexInjects }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `plan-matches-delivery-${codexInjects ? "native" : "inline"}`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          codexInjects,
+          planFirstSwitch: true,
+        });
+        const planned = result.planned!;
+        assert.deepEqual(planned.changedTables, []);
+        assert.isAbove(planned.statements.length, 0);
+        assert.deepEqual(
+          planned.statements.filter((statement) =>
+            /^(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i.test(statement),
+          ),
+          [],
+        );
+        assert.isFalse(planned.calledProvider);
+        assert.isNull(planned.staying);
+        assert.isTrue(planned.repeatable);
+        assert.deepEqual(
+          planned.plan.routes.map(({ route, outcome }) => ({ route, outcome })),
+          codexInjects
+            ? [
+                { route: "native", outcome: "ready" },
+                { route: "inline", outcome: "ready" },
+              ]
+            : [{ route: "inline", outcome: "ready" }],
+        );
+        const [first] = planned.plan.routes;
+        const [otherFirst] = planned.otherPlan.routes;
+        assert.isTrue(first?.outcome === "ready" && otherFirst?.outcome === "ready");
+        if (first?.outcome !== "ready" || otherFirst?.outcome !== "ready") return;
+        // The digest binds the plan identity as well as the payload.
+        assert.notEqual(first.payloadDigest, otherFirst.payloadDigest);
+        assert.deepEqual(first.proposal.carriedItemIds, otherFirst.proposal.carriedItemIds);
+
+        const { record, carry } = handoffOf(result.projection);
+        assert.deepEqual(
+          [...first.proposal.carriedItemIds].sort(),
+          [...deliveredItemIds(record)].sort(),
+        );
+        const { coverage } = first.proposal;
+        assert.isAbove(coverage.omittedMessages, 0);
+        assert.equal(
+          coverage.omittedMessages + coverage.omittedToolItems + coverage.unavailableItems,
+          carry?.omittedItems,
+        );
+        const { mode, coveredItems, omittedItems, omittedToolItems, fellBack } =
+          first.proposal.carry;
+        assert.deepEqual(
+          { mode, coveredItems, omittedItems, omittedToolItems, fellBack },
+          {
+            mode: carry?.mode,
+            coveredItems: carry?.coveredItems,
+            omittedItems: carry?.omittedItems,
+            omittedToolItems: carry?.omittedToolItems,
+            fellBack: carry?.fellBack,
+          },
+        );
+        assert.deepEqual(planned.plan.provisional, ["tool_access"]);
+        assert.lengthOf(result.codexTurns, 1);
+        const sent = result.codexTurns[0]!.text;
+        // What the destination received, as the route sends it.
+        const delivered: ContextHandoffRenderedPayload = codexInjects
+          ? { route: "native", items: result.injected as ReturnType<typeof historyResponseItems> }
+          : { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) };
+        if (codexInjects) assert.notInclude(sent, "ANSWER-6 ");
+        const deliveredDigest = yield* fingerprintHandoffPayload(
+          { planId: "plan-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
+          deliveredItemIds(record),
+          delivered,
+        ).pipe(Effect.provide(Digest.layerWebCrypto));
+        assert.equal(first.payloadDigest, deliveredDigest);
+      }),
+  );
+
+  it.live(
+    "marks a plan provisional when the destination's window is unknown before it starts",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "plan-unknown-window",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          planFirstSwitch: true,
+          planKnowsWindow: false,
+        });
+        const { plan } = result.planned!;
+        assert.include(plan.provisional, "model_window");
+        const [first] = plan.routes;
+        assert.equal(first?.outcome, "ready");
+        // The conservative estimate carries more than the real window allowed.
+        const { record } = handoffOf(result.projection);
+        if (first?.outcome === "ready") {
+          assert.isAbove(first.proposal.carriedItemIds.length, deliveredItemIds(record).length);
+        }
+      }),
+  );
+
+  it.live.each([
+    { label: "resumed", failFirstInjection: false },
+    { label: "with an unconfirmed delivery", failFirstInjection: true },
+  ])(
+    "plans a return to a native conversation $label without assuming the resume",
+    ({ failFirstInjection }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `plan-return-${failFirstInjection ? "uncertain" : "resumed"}`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }, undefined, { mode: "whole" }],
+          laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+          codexInjects: true,
+          failFirstInjection,
+          planLastSwitch: true,
+        });
+        const { plan } = result.planned!;
+        assert.include(plan.provisional, "native_resume");
+        if (failFirstInjection) {
+          assert.deepEqual(
+            plan.routes.map(({ outcome }) => outcome),
+            ["uncertain_delivery", "uncertain_delivery"],
+          );
+        } else {
+          assert.isTrue(plan.routes.every(({ outcome }) => outcome !== "uncertain_delivery"));
+        }
+      }),
+  );
+
+  it.live("plans the turn that delivers a switch a goal command deferred", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "plan-deferred-goal",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }, undefined],
+        firstSwitchText: "/goal finish the request",
+        planLastSwitch: true,
+      });
+      const [first] = result.planned!.plan.routes;
+      assert.equal(first?.outcome, "ready");
+      const { record } = handoffOf(result.projection);
+      if (first?.outcome === "ready") {
+        assert.deepEqual(
+          [...first.proposal.carriedItemIds].sort(),
+          [...deliveredItemIds(record)].sort(),
+        );
+      }
+    }),
+  );
+
+  it.live(
+    "sends an approved switch with exactly the approved payload and consumes its reservation",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "consent-approved",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          consent: "approve",
+          consentUpload: true,
+        });
+        const consent = result.consent!;
+        assert.equal(consent.proposed.type, "awaiting_consent");
+        assert.isTrue(Exit.isSuccess(consent.approval));
+        assert.isNull(consent.pending);
+        // The run keeps the approval by reference only, and clients never receive it.
+        const switchRun = latestRunOf(result.projection);
+        assert.equal(switchRun.approvedSwitch?.planId, "consent-a");
+        assert.notInclude(JSON.stringify(switchRun.approvedSwitch), "ANSWER-");
+        assert.isUndefined(
+          projectThreadProjectionForWire(result.projection).runs.at(-1)?.approvedSwitch,
+        );
+        assert.notInclude(consent.lastTurnStart, "approvedSwitch");
+        assert.deepEqual(
+          { pending: consent.pendingUploads, claimed: consent.claimedUploads },
+          { pending: 1, claimed: 1 },
+        );
+        const plan =
+          consent.proposed.type === "awaiting_consent" ? consent.proposed.plan : undefined;
+        const [first] = plan?.routes ?? [];
+        assert.equal(first?.outcome, "ready");
+        const { record } = handoffOf(result.projection);
+        const sent = result.codexTurns[0]!.text;
+        const deliveredDigest = yield* fingerprintHandoffPayload(
+          { planId: "consent-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
+          deliveredItemIds(record),
+          { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) },
+        ).pipe(Effect.provide(Digest.layerWebCrypto));
+        assert.equal(first?.outcome === "ready" ? first.payloadDigest : undefined, deliveredDigest);
+      }),
+  );
+
+  it.live("saves a revised plan instead of sending when the approved coverage drifted", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-drift",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent: "drift",
+        consentUpload: true,
+      });
+      const consent = result.consent!;
+      assert.equal(consent.proposed.type, "awaiting_consent");
+      assert.isTrue(Exit.isFailure(consent.approval));
+      assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
+      assert.isFalse(consent.wroteEvents);
+      assert.deepInclude(consent.pending, { planId: "consent-b", status: "awaiting_consent" });
+      assert.lengthOf(result.codexTurns, 0);
+      // The draft's upload stays for the next attempt; the refused claim's copy does not.
+      assert.deepEqual(
+        { pending: consent.pendingUploads, claimed: consent.claimedUploads },
+        { pending: 1, claimed: 0 },
+      );
+    }),
+  );
+
+  it.live.each([
+    { consent: "changed_draft", label: "a changed send" },
+    { consent: "changed_draft_and_history", label: "a changed send and changed coverage" },
+    { consent: "revision_not_saved", label: "a revision that could not be saved" },
+  ] as const)("refuses an approval for $label without sending or overwriting it", ({ consent }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `consent-${consent}`,
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent,
+      });
+      const outcome = result.consent!;
+      assert.isTrue(Exit.isFailure(outcome.approval));
+      assert.include(JSON.stringify(outcome.approval), "ProviderSwitchConsentStaleError");
+      assert.include(
+        JSON.stringify(outcome.approval),
+        consent === "revision_not_saved" ? "revision_not_saved" : '"draft"',
+      );
+      assert.isFalse(outcome.wroteEvents);
+      assert.lengthOf(result.codexTurns, 0);
+      // The original approval stays exactly as the user gave it.
+      assert.deepInclude(outcome.pending, { planId: "consent-a", status: "awaiting_consent" });
+    }),
+  );
+
+  it.live.each([
+    { consent: "changed_carry", label: "an omitted carry where whole was approved" },
+    { consent: "changed_runtime_mode", label: "a changed runtime mode" },
+  ] as const)("refuses an approval sent with $label", ({ consent }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `consent-${consent}`,
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent,
+      });
+      assert.include(JSON.stringify(result.consent!.approval), '"draft"');
+      assert.isFalse(result.consent!.wroteEvents);
+      assert.lengthOf(result.codexTurns, 0);
+    }),
+  );
+
+  it.live("releases the claimed upload when a busy thread refuses an approved switch", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-busy",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent: "busy",
+        consentUpload: true,
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isFailure(consent.approval));
+      assert.deepEqual(
+        { pending: consent.pendingUploads, claimed: consent.claimedUploads },
+        { pending: 1, claimed: 0 },
+      );
+      assert.deepInclude(consent.pending, { planId: "consent-a", status: "awaiting_consent" });
+    }),
+  );
+
+  it.live("replays an accepted approved switch even after another send queues behind it", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-replay-queued",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent: "replay_behind_queue",
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+    }),
+  );
+
+  it.live.each(["/goal finish the request", "/compact"])(
+    "records nothing when Codex declines an approved %s switch's native history",
+    (text) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `consent-${text.slice(1, 5)}-declined`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          firstSwitchText: text,
+          codexInjects: true,
+          codexPrepares: true,
+          codexDeclinesInjection: true,
+          consent: "approve",
+        });
+        const consent = result.consent!;
+        assert.equal(consent.proposed.type, "awaiting_consent");
+        // Only inline delivery defers on such a turn; native history is prepared before the send.
+        assert.lengthOf(result.prepared, 1);
+        assert.isTrue(Exit.isFailure(consent.approval));
+        // Inline would only defer this turn's history, so nothing is offered in its place.
+        assert.include(JSON.stringify(consent.approval), "not_approvable");
+        assert.isFalse(result.projection.messages.some((message) => message.text === text));
+        assert.lengthOf(result.codexTurns, 0);
+      }),
+  );
+
+  it.live.each(["/goal finish the request", "/compact"])(
+    "prepares an approved %s switch's native history before the send",
+    (text) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `consent-${text.slice(1, 5)}-prepared`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          firstSwitchText: text,
+          codexInjects: true,
+          codexPrepares: true,
+          consent: "approve",
+        });
+        assert.isTrue(Exit.isSuccess(result.consent!.approval));
+        assert.lengthOf(result.prepared, 1);
+        const { record } = handoffOf(result.projection);
+        assert.equal(record.delivery?.status, "injected");
+        assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }),
+  );
+
+  it.live("does not count an earlier failed turn's history as an approved send's delivery", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-earlier-failed",
+        codexWindow: 128_000,
+        // Codex takes the first switch's history, then that turn fails. After a turn on Claude,
+        // an approved goal switch returns to the same conversation, which now declines history.
+        sends: [{ mode: "whole" }, { mode: "whole" }, { mode: "whole" }],
+        laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+        laterSwitchTexts: ["Switch 2", "/goal finish the request"],
+        codexInjects: true,
+        codexPrepares: true,
+        codexFailsFirstStart: true,
+        codexDeclinesLater: true,
+        consent: "approve",
+        consentOnSwitch: 3,
+      });
+      // The approved history never reached Codex, so its turn does not run.
+      assert.isFalse(
+        result.codexTurns.some((turn) => turn.text.includes("/goal finish the request")),
+      );
+      const returned = latestRunOf(result.projection);
+      assert.notEqual(returned.status, "completed");
+    }),
+  );
+
+  it.live("lets a follow-up deliver history that an approved switch elsewhere never carried", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-other-provider-follow-up",
+        codexWindow: 128_000,
+        // A goal switch to Codex defers its history; an approved switch to Claude follows.
+        sends: [{ mode: "whole" }, { mode: "whole" }, { mode: "whole" }],
+        firstSwitchText: "/goal finish the request",
+        laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+        consent: "approve",
+        consentOnSwitch: 2,
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      const [, approved, followUp] = result.projection.runs.slice(-3);
+      assert.isDefined(approved!.approvedSwitch);
+      // Back on Codex, the plain follow-up is not held to the Claude switch's approval.
+      assert.equal(followUp!.status, "completed");
+      assert.include(result.codexTurns.at(-1)!.text, "Switch 3");
+    }),
+  );
+
+  it.live("prepares a native destination after approval and adopts it once", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-adopt",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isSuccess(consent.approval));
+      assert.lengthOf(result.prepared, 1);
+      // Injected once, into the prepared destination, which the turn then resumed.
+      const injected = result.injected.map((item) => JSON.stringify(item));
+      assert.equal(new Set(injected).size, injected.length);
+      assert.isAbove(injected.length, 0);
+      assert.lengthOf(result.codexTurns, 1);
+      assert.equal(result.codexTurns[0]!.nativeThreadId, result.prepared[0]);
+      assert.notInclude(result.codexTurns[0]!.text, "ANSWER-6 ");
+      const { record, carry, status } = handoffOf(result.projection);
+      assert.equal(record.delivery?.status, "injected");
+      assert.equal(latestRunOf(result.projection).status, "completed");
+      // The handoff row reports what was delivered at dispatch, as one delivered at turn start.
+      assert.equal(status, "completed");
+      assert.isAbove(carry?.estimatedTokens ?? 0, 0);
+      assert.isNumber(carry?.omittedItems);
+    }),
+  );
+
+  it.live("keeps the native conversation a switch back to Codex continues", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-return",
+        codexWindow: 128_000,
+        // Codex, then Claude, then an approved switch back to Codex.
+        sends: [{ mode: "whole" }, { mode: "whole" }, { mode: "whole" }],
+        laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentOnSwitch: 3,
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      // No detached thread replaces the conversation Codex already has.
+      assert.lengthOf(result.prepared, 0);
+      const [first, last] = [result.codexTurns[0]!, result.codexTurns.at(-1)!];
+      assert.equal(last.nativeThreadId, first.nativeThreadId);
+      assert.include(last.text, "Switch 3");
+      assert.equal(latestRunOf(result.projection).status, "completed");
+    }),
+  );
+
+  it.live("records every history record a prepared destination took with the send", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-riding",
+        codexWindow: 128_000,
+        // The first switch never reaches Codex, so its record rides along with the approved one.
+        sends: [{ mode: "whole" }, { mode: "whole" }],
+        codexFailsFirstOpen: true,
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentOnSwitch: 2,
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      assert.lengthOf(result.prepared, 1);
+      const switched = latestRunOf(result.projection);
+      assert.equal(switched.status, "completed");
+      assert.include(result.codexTurns.at(-1)!.text, "Switch 2");
+      // The earlier switch's record and the delta since it were both injected into the prepared
+      // destination and recorded with the send.
+      const records = result.projection.contextHandoffs;
+      assert.lengthOf(records, 2);
+      for (const record of records) {
+        assert.equal(record.delivery?.status, "injected");
+        assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }
+    }),
+  );
+
+  it.live("leaves no Codex session open for a send that fails before it is recorded", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-upload-gone",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentUpload: true,
+        consentUploadMissing: true,
+      });
+      assert.isTrue(Exit.isFailure(result.consent!.approval));
+      assert.isFalse(result.projection.messages.some((message) => message.text === "Switch 1"));
+      assert.lengthOf(result.codexTurns, 0);
+      // A session opened only to prepare the destination was closed again.
+      if (result.prepared.length > 0) assert.isNotEmpty(result.codexClosedSessions);
+    }),
+  );
+
+  it.live("opens no destination for an approved send whose upload is gone", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-upload-gone-early",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentUpload: true,
+        consentUploadMissing: true,
+      });
+      assert.include(JSON.stringify(result.consent!.approval), "cannot be sent");
+      assert.lengthOf(result.prepared, 0);
+      assert.deepInclude(result.consent!.pending, {
+        planId: "consent-a",
+        status: "awaiting_consent",
+      });
+    }),
+  );
+
+  it.live("keeps a newer proposal when the destination refuses an older approved send", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-refused-race",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        codexDeclinesInjection: true,
+        consent: "approve",
+        reproposeWhilePreparing: true,
+      });
+      assert.isTrue(Exit.isFailure(result.consent!.approval));
+      // The refusal's inline revision does not replace what the user previewed since.
+      assert.deepInclude(result.consent!.pending, {
+        planId: "consent-newer",
+        status: "awaiting_consent",
+      });
+    }),
+  );
+
+  it.live("records the fork history a prepared destination took with a fork's switch", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-fork",
+        codexWindow: 128_000,
+        sends: [{ mode: "whole" }],
+        consentOnFork: true,
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+      });
+      const fork = result.forkProjection!;
+      assert.equal(fork.runs[0]!.status, "interrupted");
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      assert.lengthOf(result.prepared, 1);
+      const switched = latestRunOf(fork);
+      assert.equal(switched.status, "completed");
+      // The fork's record and the switch's were each injected once and recorded once.
+      const carried = fork.contextHandoffs.filter((handoff) => handoff.targetRunId === switched.id);
+      assert.lengthOf(carried, 2);
+      for (const record of carried) {
+        assert.equal(record.delivery?.status, "injected");
+        assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }
+    }),
+  );
+
+  it.live("records nothing when an approved native destination cannot be prepared", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-unpreparable",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        // Codex takes injected history but has no detached destination to prepare.
+        codexInjects: true,
+        consent: "approve",
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isFailure(consent.approval));
+      assert.isFalse(result.projection.messages.some((message) => message.text === "Switch 1"));
+      assert.lengthOf(result.codexTurns, 0);
+      // Only the inline route remains, offered for fresh consent.
+      assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
+      assert.equal(consent.pending?.proposal.route, "inline");
+    }),
+  );
+
+  it.live.each([
+    { label: "refuses history outright", decline: true },
+    { label: "fails without saying whether history landed", decline: false },
+  ])("records nothing when the prepared destination $label", ({ decline }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `consent-native-${decline ? "refused" : "uncertain"}`,
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        ...(decline ? { codexDeclinesInjection: true } : { failFirstInjection: true }),
+        consent: "approve",
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isFailure(consent.approval));
+      // No visible turn: the send's message and run were never recorded.
+      assert.isFalse(result.projection.messages.some((message) => message.text === "Switch 1"));
+      assert.lengthOf(result.projection.runs, 6);
+      assert.lengthOf(result.codexTurns, 0);
+      assert.lengthOf(result.prepared, 1);
+      if (decline) {
+        // A revised inline plan awaits fresh consent, bound to the same draft.
+        assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
+        assert.deepInclude(consent.pending, { planId: "consent-b", status: "awaiting_consent" });
+        assert.equal(consent.pending?.proposal.route, "inline");
+      } else {
+        assert.include(JSON.stringify(consent.approval), "uncertain_delivery");
+        assert.deepInclude(consent.pending, { planId: "consent-a", status: "awaiting_consent" });
+      }
+    }),
+  );
+
+  it.live.each([
+    { label: "refused", consent: "tamper", sends: 0 },
+    { label: "delivered", consent: "approve", sends: 2 },
+  ] as const)(
+    "treats a plain follow-up after an approved switch that $label as the approval requires",
+    ({ consent, sends }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `consent-follow-up-${consent}`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }, undefined],
+          laterSendsTo: CODEX_MODEL_SELECTION,
+          consent,
+        });
+        // A follow-up never carries history the approval did not cover.
+        assert.lengthOf(result.codexTurns, sends);
+        if (consent === "tamper") {
+          assert.equal(latestRunOf(result.projection).status, "failed");
+          const [record] = result.projection.contextHandoffs.filter(
+            (handoff) => handoff.history?.carry !== undefined,
+          );
+          assert.isUndefined(record?.delivery);
+        }
+      }),
+  );
+
+  it.live("sends a replayed approved switch once", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-replay",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent: "replay",
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      assert.lengthOf(result.codexTurns, 1);
+      assert.isNull(result.consent!.pending);
+    }),
+  );
+
+  it.live(
+    "refuses at turn start when the approved payload no longer matches, without sending",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "consent-tampered",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          consent: "tamper",
+        });
+        const consent = result.consent!;
+        assert.isTrue(Exit.isSuccess(consent.approval));
+        assert.lengthOf(result.codexTurns, 0);
+        const switched = latestRunOf(result.projection);
+        assert.equal(switched.status, "failed");
+        const error = result.projection.turnItems.find(
+          (item) => item.runId === switched.id && item.type === "error",
+        );
+        assert.include(
+          error?.type === "error" ? error.failure.message : "",
+          "no longer matches what you approved",
+        );
+        const [record] = result.projection.contextHandoffs.filter(
+          (handoff) => handoff.history?.carry !== undefined,
+        );
+        // Still pending, so a fresh approval can deliver it.
+        assert.isUndefined(record?.delivery);
+      }),
+  );
+
+  it.live("plans a summary switch without substituting messages first", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "plan-summary",
+        codexWindow: 32_000,
+        sends: [{ mode: "summary" }],
+        planFirstSwitch: true,
+      });
+      assert.deepEqual(result.planned!.plan.routes, [{ route: "inline", outcome: "summary" }]);
+    }),
   );
 
   it.live.each([

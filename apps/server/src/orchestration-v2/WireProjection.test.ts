@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -65,6 +66,45 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
+  it.each(["run.created", "run.updated"] as const)(
+    "keeps a run's provider switch approval out of %s events",
+    (type) => {
+      const run = {
+        id: RunId.make("run-approved-switch"),
+        threadId: ThreadId.make("thread-1"),
+        ordinal: 1,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" },
+        providerThreadId: null,
+        userMessageId: MessageId.make("message-approved-switch"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "queued" as const,
+        requestedAt: base.startedAt,
+        startedAt: null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const event = {
+        id: EventId.make(`event-${type}`),
+        type,
+        threadId: run.threadId,
+        occurredAt: base.startedAt,
+        payload: {
+          ...run,
+          approvedSwitch: {
+            planId: "plan-approved",
+            carriedItemIds: [TurnItemId.make("item-0")],
+            sourceDigest: "source-digest",
+            payloadDigest: "payload-digest",
+          },
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      expect(projectDomainEventForWire(event)).toEqual({ ...event, payload: run });
+    },
+  );
+
   it("keeps copied handoff transcripts out of activity items and live events, but not a rewind summary", () => {
     const item = {
       ...base,

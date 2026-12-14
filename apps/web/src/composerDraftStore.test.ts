@@ -489,6 +489,48 @@ describe("composerDraftStore file attachments", () => {
     resetComposerDraftStore();
   });
 
+  it("restores unsent text and file references from browser storage after reload", async () => {
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage }));
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { useComposerDraftStore: original } = await import("./composerDraftStore");
+      const draft = original.getState();
+      const prompt =
+        "Continue the investigation [report.pdf](weave-context://v1/file/file_uploaded) " +
+        "[local.txt](weave-context://v1/file/file_local) ";
+      draft.setPrompt(threadRef, prompt);
+      draft.addFiles(threadRef, [
+        makeFile("uploaded"),
+        { ...makeFile("local"), name: "local.txt" },
+      ]);
+      draft.setFileUpload(threadRef, "uploaded", TEST_ENVIRONMENT_ID, "pending-report-pdf");
+      await vi.advanceTimersByTimeAsync(300);
+
+      vi.resetModules();
+      const { useComposerDraftStore: reloaded } = await import("./composerDraftStore");
+      const restored = reloaded.getState().getComposerDraft(threadRef);
+      expect(restored?.prompt).toBe(prompt);
+      expect(restored?.files).toMatchObject([
+        {
+          id: "uploaded",
+          name: "report.pdf",
+          file: null,
+          uploadedAttachmentId: "pending-report-pdf",
+          uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+        },
+        { id: "local", name: "local.txt", file: null },
+      ]);
+      expect(restored?.files[1]?.uploadedAttachmentId).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("persists uploaded file references without including file contents", () => {
     const store = useComposerDraftStore.getState();
     store.addFiles(threadRef, [

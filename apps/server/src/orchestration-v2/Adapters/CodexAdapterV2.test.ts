@@ -9,6 +9,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
   CommandId,
   CheckpointId,
   CodexSettings,
@@ -52,7 +53,11 @@ import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@weave/shared/mcpApp";
 import { toolOutputImages } from "@weave/shared/toolOutput";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import {
+  createAttachmentId,
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -1314,6 +1319,7 @@ describe("CodexAdapterV2 session initialize", () => {
     compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"],
     settings = DEFAULT_CODEX_SETTINGS,
     environment: NodeJS.ProcessEnv = {},
+    onRequest?: (method: string, params: unknown) => void,
   ) =>
     Effect.gen(function* () {
       const driver = yield* CodexReplay.makeReplayDriver(
@@ -1336,9 +1342,17 @@ describe("CodexAdapterV2 session initialize", () => {
                 (client) =>
                   ({
                     ...client,
+                    raw: {
+                      ...client.raw,
+                      request: (method, params) =>
+                        Effect.sync(() => onRequest?.(method, params)).pipe(
+                          Effect.andThen(client.raw.request(method, params)),
+                        ),
+                    },
                     request: (method, params) =>
                       Effect.sync(() => {
                         if (method === "initialize") initializeRequests++;
+                        onRequest?.(method, params);
                       }).pipe(Effect.andThen(client.request(method, params))),
                   }) satisfies CodexClient.CodexAppServerClient["Service"],
               ),
@@ -1366,6 +1380,7 @@ describe("CodexAdapterV2 session initialize", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
       });
       return {
+        runtime,
         ensureThread: (threadId: string) =>
           runtime.ensureThread({
             threadId: ThreadId.make(threadId),
@@ -1380,6 +1395,166 @@ describe("CodexAdapterV2 session initialize", () => {
 
   const replayPreamble = (nativeThreadId: string) =>
     codexReplayPreamble({ nativeThreadId, nativeTurnId: "unused", prompt: "unused" });
+
+  it.effect.each(["accepted", "refused", "cancelled", "uncertain"] as const)(
+    "isolates the source credentials when a detached handoff is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const scenario = `detached-handoff-${outcome}`;
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const nativeThreadId = "detached-handoff-thread";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const grant = {
+          environmentId: EnvironmentId.make("environment-handoff-preparation"),
+          threadId,
+          providerSessionId: "source-session",
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-source-token",
+          browserToolsAvailable: false,
+        };
+        const destination = {
+          ...grant,
+          providerSessionId: "destination-session",
+          providerInstanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+          authorizationHeader: "Bearer fixture-destination-token",
+        };
+        yield* sessions.set(grant);
+        const history = { context: "Approved historical notes.", messages: [] };
+        const injection: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> =
+          outcome === "cancelled"
+            ? []
+            : [
+                {
+                  type: "expect_outbound",
+                  label: "inject approved history",
+                  frame: {
+                    id: 3,
+                    method: "thread/inject_items",
+                    params: {
+                      threadId: nativeThreadId,
+                      items: historyResponseItems(history.messages, history.context),
+                    },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "history injection result",
+                  frame:
+                    outcome === "accepted"
+                      ? { id: 3, result: {} }
+                      : {
+                          id: 3,
+                          error: {
+                            code: outcome === "refused" ? -32601 : -32602,
+                            message: "Injection rejected",
+                          },
+                        },
+                },
+              ];
+        const requests: Array<{ method: string; params: unknown }> = [];
+        const connection = yield* openReplaySession(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...replayPreamble(nativeThreadId).slice(0, 5),
+              ...injection,
+              ...(outcome === "accepted"
+                ? [
+                    {
+                      type: "expect_outbound" as const,
+                      label: "adopted native thread resumes",
+                      frame: {
+                        id: 4,
+                        method: "thread/resume",
+                        params: {
+                          ...CODEX_FULL_ACCESS_RESUME,
+                          threadId: nativeThreadId,
+                          excludeTurns: true,
+                          ...CodexAdapterV2.codexThreadRuntimeParams({
+                            threadId,
+                            mcpSession: destination,
+                            modelSelection: CODEX_TEST_MODEL_SELECTION,
+                            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+                            nativeSubagents: false,
+                          }),
+                        },
+                      },
+                    },
+                    {
+                      type: "emit_inbound" as const,
+                      label: "adopted native thread resumes",
+                      frame: {
+                        id: 4,
+                        result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          }),
+          undefined,
+          undefined,
+          DEFAULT_CODEX_SETTINGS,
+          {},
+          (method, params) => requests.push({ method, params }),
+        );
+        const prepared = yield* connection.runtime.prepareDetachedHandoffThread!({
+          threadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        assert.isNull(prepared.appThreadId);
+        assert.deepEqual(yield* sessions.read(threadId), grant);
+        const started = requests.find(({ method }) => method === "thread/start")?.params;
+        assert.deepInclude(started, { config: CodexAdapterV2.CODEX_THREAD_CONFIG });
+
+        if (outcome !== "cancelled") {
+          const attempted = yield* connection.runtime.injectHistory!({
+            providerThread: prepared,
+            ...history,
+          }).pipe(Effect.result);
+          if (outcome === "uncertain") assert.isTrue(Result.isFailure(attempted));
+          else assert.deepEqual(attempted, Result.succeed(outcome === "accepted"));
+        }
+        assert.deepEqual(yield* sessions.read(threadId), grant);
+        if (outcome !== "accepted") return;
+
+        const adoption = {
+          threadId,
+          providerThread: { ...prepared, appThreadId: threadId },
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        };
+        const mismatched = yield* connection.runtime.resumeThread(adoption).pipe(Effect.flip);
+        assert.equal(mismatched._tag, "ProviderAdapterResumeThreadError");
+        assert.propertyVal(
+          mismatched.cause,
+          "detail",
+          "The thread's tool grant belongs to a different provider instance.",
+        );
+        assert.deepEqual(yield* sessions.read(threadId), grant);
+
+        yield* sessions.set(destination);
+        const resumed = yield* connection.runtime.resumeThread(adoption);
+        const resumes = requests.filter(({ method }) => method === "thread/resume");
+        assert.lengthOf(resumes, 1);
+        assert.include(JSON.stringify(resumes[0]!.params), destination.authorizationHeader);
+        assert.notInclude(JSON.stringify(resumes[0]!.params), grant.authorizationHeader);
+        assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
+        assert.equal(resumed.appThreadId, threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect.each([
     { name: "before initialization", config: {}, expected: 184_000 },
@@ -1535,6 +1710,102 @@ describe("CodexAdapterV2 session initialize", () => {
           expected,
         );
       }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("sizes a switch target from the local catalog without starting Codex", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        `${home}/models_cache.json`,
+        JSON.stringify({
+          models: [
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              context_window: 200_000,
+              max_context_window: 900_000,
+              effective_context_window_percent: 92,
+            },
+          ],
+        }),
+      );
+      const services = {
+        digest: yield* Digest.Digest,
+        fileSystem: fs,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          "switch-planning-window",
+        ).pipe(Effect.orDie),
+      };
+      const makeAdapter = (environment: NodeJS.ProcessEnv) =>
+        CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: { ...DEFAULT_CODEX_SETTINGS, homePath: home },
+          environment,
+          clientFactory: { open: () => Effect.die("Planning must not start Codex.") },
+          ...services,
+        });
+      const planning = (yield* makeAdapter({})).switchPlanning!;
+      assert.isTrue(planning.injectsHistory);
+      assert.deepEqual(yield* planning.cachedModelContextWindow(CODEX_TEST_MODEL_SELECTION), {
+        tokens: 184_000,
+        provisional: true,
+      });
+      assert.deepEqual(
+        yield* planning.cachedModelContextWindow(CODEX_TEST_MODEL_SELECTION, {
+          limit: 25_000,
+          scope: "total",
+        }),
+        { tokens: 25_000, provisional: true },
+      );
+      const proxied = (yield* makeAdapter({ OPENAI_BASE_URL: "https://proxy.example/v1" }))
+        .switchPlanning!;
+      assert.isUndefined(yield* proxied.cachedModelContextWindow(CODEX_TEST_MODEL_SELECTION));
+      assert.equal(
+        yield* planning.promptCharsLeft!({
+          messageId: MessageId.make("switch-planning-message"),
+          text: "x".repeat(1_000),
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        }),
+        1_048_576 - 1_000,
+      );
+      // A claim extracts a document's text after the switch was sized; the room stays the same.
+      const document = {
+        type: "file" as const,
+        id: ChatAttachmentId.make(createAttachmentId("thread-sizing", "docx")!),
+        name: "notes.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        sizeBytes: 1,
+      };
+      const withDocument = {
+        messageId: MessageId.make("switch-planning-document"),
+        text: "Read the notes",
+        attachments: [document],
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      };
+      const beforeClaim = yield* planning.promptCharsLeft!(withDocument);
+      const documentPath = resolveAttachmentPath({
+        attachmentsDir: services.serverConfig.attachmentsDir,
+        attachment: document,
+      })!;
+      yield* fs.makeDirectory(services.serverConfig.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(documentPath, "x");
+      yield* fs.writeFileString(`${documentPath}.txt`, "Extracted notes");
+      assert.equal(yield* planning.promptCharsLeft!(withDocument), beforeClaim);
     }).pipe(
       Effect.scoped,
       Effect.provide(

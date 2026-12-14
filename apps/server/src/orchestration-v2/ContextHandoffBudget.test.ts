@@ -19,6 +19,7 @@ import {
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
 } from "@weave/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,6 +42,8 @@ import {
   deliverContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds,
+  fingerprintHandoffPayload,
+  type ContextHandoffRenderedPayload,
   previewContextHandoffs,
   type ContextHandoffProposal,
 } from "./ContextHandoffDelivery.ts";
@@ -573,6 +576,8 @@ describe("handoff delivery", () => {
     readonly reported?: Array<OrchestrationV2HandoffCarry>;
     /** The switch covers only these items, and a record without a carry covers the long thread. */
     readonly switchItems?: ReadonlyArray<OrchestrationV2TurnItem>;
+    /** A restart left a second switch record for the same items. */
+    readonly repeatedSwitch?: boolean;
   }) =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
@@ -596,6 +601,9 @@ describe("handoff delivery", () => {
         });
       const prepared = yield* prepare(input.switchItems ?? longThread, input.carry);
       const riding = input.switchItems === undefined ? [] : [yield* prepare(longThread, undefined)];
+      if (input.repeatedSwitch === true) {
+        riding.push(yield* prepare(input.switchItems ?? longThread, input.carry));
+      }
       const target = { ...providerThread, nativeThreadRef: null };
       const delivery = yield* deliverContextHandoffs({
         handoffs: [...riding, prepared],
@@ -792,6 +800,25 @@ describe("handoff delivery", () => {
     }),
   );
 
+  it.effect("counts a switch record repeated by a restart once", () =>
+    Effect.gen(function* () {
+      const reported: Array<OrchestrationV2HandoffCarry> = [];
+      const switchItems = longThread.slice(-6).filter((item) => item.type !== "command_execution");
+      yield* deliverLongThread({
+        modelContextWindow: 128_000,
+        storedItems: longThread,
+        carry: { mode: "whole" },
+        switchItems,
+        repeatedSwitch: true,
+        reported,
+      });
+      assert.deepEqual(
+        reported.map((carry) => carry.coveredItems),
+        [4],
+      );
+    }),
+  );
+
   it.effect.each([
     { native: true, label: "injected" },
     { native: false, label: "inline" },
@@ -868,6 +895,113 @@ describe("handoff delivery", () => {
       assert.equal(second.context, "");
       assert.lengthOf(history, 3);
     }),
+  );
+
+  it.effect.each(["inline", "native"] as const)(
+    "binds %s approval to the ordered IDs and exact rendered history",
+    (route) =>
+      Effect.gen(function* () {
+        let approvedDigest: string | undefined;
+        const binding = {
+          planId: "approved-plan",
+          threadId,
+          target: { instanceId: providerThread.providerInstanceId, model: "target-model" },
+        };
+        let writes = 0;
+        let injections = 0;
+        let injectedPayload: ContextHandoffRenderedPayload | undefined;
+        const deliver = (record: OrchestrationV2ContextHandoff, approval = binding) =>
+          deliverContextHandoffs({
+            handoffs: [record],
+            providerThread,
+            budget: 16_000,
+            alreadyDeliveredItemIds: new Set<string>(),
+            readSources,
+            ...(route === "native"
+              ? {
+                  inject: ({ messages, context }) =>
+                    Effect.sync(() => {
+                      injectedPayload = {
+                        route: "native",
+                        items: historyResponseItems(messages, context),
+                      };
+                      injections++;
+                      return true;
+                    }),
+                }
+              : {}),
+            authorize: (proposal, payload) =>
+              Effect.gen(function* () {
+                const fingerprint = yield* fingerprintHandoffPayload(
+                  approval,
+                  proposal.carriedItemIds,
+                  payload,
+                );
+                if (approvedDigest === undefined) approvedDigest = fingerprint;
+                else if (approvedDigest !== fingerprint)
+                  return yield* Effect.fail("changed history");
+              }).pipe(Effect.provide(NodeCrypto.layer)),
+            persist: () =>
+              Effect.sync(() => {
+                writes++;
+              }),
+          });
+        const initial = yield* deliver(handoff);
+        const payload =
+          route === "native"
+            ? injectedPayload
+            : ({ route: "inline", context: initial.context } as const);
+        assert.isDefined(payload);
+        const itemIds = messages.map(({ itemId }) => itemId);
+        assert.equal(yield* fingerprintHandoffPayload(binding, itemIds, payload!), approvedDigest);
+        assert.notEqual(
+          yield* fingerprintHandoffPayload(binding, itemIds.toReversed(), payload!),
+          approvedDigest,
+        );
+        assert.equal(writes, route === "native" ? 2 : 1);
+
+        const edited = { ...messages[0]!, text: "Replaced text under the same item id." };
+        const history = handoff.history!;
+        const records = [
+          { ...handoff, history: { ...history, messages: [edited, messages[1]!] } },
+          { ...handoff, history: { ...history, coverage: "Revised handoff envelope." } },
+        ];
+        for (const record of records) {
+          assert.deepEqual(
+            yield* deliver(record).pipe(Effect.result),
+            Result.fail("changed history"),
+          );
+        }
+        for (const changedBinding of [
+          { ...binding, planId: "other-plan" },
+          { ...binding, threadId: ThreadId.make("other-thread") },
+          { ...binding, target: { ...binding.target, model: "other-model" } },
+        ]) {
+          assert.deepEqual(
+            yield* deliver(handoff, changedBinding).pipe(Effect.result),
+            Result.fail("changed history"),
+          );
+        }
+        assert.equal(writes, route === "native" ? 2 : 1);
+        assert.equal(injections, route === "native" ? 1 : 0);
+      }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+
+  it.effect("does not attach rendered history to fingerprint failures", () =>
+    Effect.gen(function* () {
+      const privateText = "Private thread record";
+      const error = yield* fingerprintHandoffPayload(
+        {
+          planId: "plan",
+          threadId,
+          target: { instanceId: providerThread.providerInstanceId, model: "" },
+        },
+        [messages[0]!.itemId],
+        { route: "inline", context: privateText },
+      ).pipe(Effect.flip);
+      assert.equal(error.message, "Could not verify the prepared handoff.");
+      assert.notProperty(error, "cause");
+    }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
   it.effect("previews the smaller selection on explicit native fallback", () =>
@@ -1565,11 +1699,13 @@ describe("handoff delivery", () => {
         assert.equal(settledFirst.delivery?.envelopeText, "");
         assert.include(settledSecond.delivery?.envelopeText ?? "", "omitted 2 items");
         assert.lengthOf(reported, 1);
+        // The second record repeats the first record's item, so the row counts two items, as the
+        // envelope does.
         assert.deepInclude(reported[0], {
           mode: "summary",
           fellBack: true,
-          coveredItems: 3,
-          omittedItems: 3,
+          coveredItems: 2,
+          omittedItems: 2,
         });
         const occupancy = yield* deliveredHandoffOccupancy({
           settledHandoffs: [settledFirst, settledSecond],
