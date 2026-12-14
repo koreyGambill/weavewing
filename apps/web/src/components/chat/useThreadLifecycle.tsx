@@ -11,7 +11,6 @@ import {
   chatActionErrorMessage,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
-import { getClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import {
@@ -47,7 +46,7 @@ import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { type SetStateAction, useRef, useState } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -59,7 +58,6 @@ import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -84,8 +82,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@weave/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
-import { resolveThreadOpenRoute, revealWorkspaceThread } from "../../lib/sideChatPane";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { openThreadInWorkspace } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import { holdBusySwitch, holdSwitchForReview } from "./holdSwitchForReview";
 import {
@@ -201,7 +198,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     scrollToEnd,
     persistThreadSettingsForNextTurn,
   } = input;
-  const navigate = useNavigate();
   const router = useRouter();
   const { settleThread, pinThread, confirmAndUnpinThread } = useThreadActions();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -529,29 +525,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add({ type: "info", title: "This thread is no longer available" });
       return;
     }
-    if (revealWorkspaceThread(workspaceThreadRef, threadRef)) return;
     const agent = findSubagent(input.projection, environmentId, threadRef);
-    if (
-      relation === "subagent" ||
-      agent ||
-      shell?.source.lineage.relationshipToParent === "subagent"
-    ) {
-      useRightPanelStore
-        .getState()
-        .openRelatedThread(
-          workspaceThreadRef,
-          threadRef,
-          "subagent",
-          shell?.title ?? agent?.title ?? "Subagent",
-          getClientSettings().linkTileDestination,
-        );
-      return;
-    }
-    const routeRef = resolveThreadOpenRoute(threadRef, shell);
-    if (scopedThreadKey(routeRef) === routeThreadKey) return;
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(routeRef),
+    openThreadInWorkspace(workspaceThreadRef, threadRef, shell, {
+      subagent: relation === "subagent" || agent !== undefined,
+      ...(agent?.title ? { title: agent.title } : {}),
     });
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);

@@ -49,7 +49,7 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { selectThreadTileLayout, useRightPanelStore } from "~/rightPanelStore";
-import { getTileGroups } from "~/threadTileLayout";
+import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -228,13 +228,17 @@ it("renders a related thread with saved panels as a single workspace tab", async
 });
 
 it.each([
-  ["tile-2", 2, 1],
-  ["focused", 1, 0],
+  ["subagent", "tile-2", 2, 1],
+  ["subagent", "focused", 1, 0],
+  ["thread", "tile-2", 2, 1],
 ] as const)(
-  "a thread link in a message opens its subagent where the %s link setting says, keeping the chat",
-  async (linkTileDestination, groupCount, targetGroup) => {
+  "a thread link in a message opens a %s where the %s link setting says, keeping the chat",
+  async (relation, linkTileDestination, groupCount, targetGroup) => {
     const lead = threadWithHistory("link-lead", 1);
-    const child = { ...threadWithHistory("link-child", 1), subagentOf: lead.id };
+    const child = {
+      ...threadWithHistory("link-child", 1),
+      ...(relation === "subagent" ? { subagentOf: lead.id } : {}),
+    };
     const runId = RunId.make("link-lead-run-0");
     const linked = {
       ...lead,
@@ -272,9 +276,82 @@ it.each([
       expect(groups).toHaveLength(groupCount);
       expect(groups[targetGroup]?.tabs).toContain(tabId);
     });
+    expect(
+      useRightPanelStore
+        .getState()
+        .byThreadKey[scopedThreadKey(leadRef)]?.surfaces.find((surface) => surface.id === tabId),
+    ).toMatchObject({ relation });
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
     await expect
       .element(page.getByText("Answer 0 for link-child.", { exact: false }))
+      .toBeVisible();
+  },
+);
+
+it.each(["tile", "side area"] as const)(
+  "a delegate in the Links tool shown in a %s opens once in a tile, keeping the chat",
+  async (toolHost) => {
+    useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false });
+    const lead = threadWithHistory("links-lead", 1);
+    const child = { ...threadWithHistory("links-child", 1), subagentOf: lead.id };
+    using _environment = installFakeEnvironment([lead, child]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      linkTileDestination: "tile-2",
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const leadRef = scopeThreadRef(ENVIRONMENT_ID, lead.id);
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => useRightPanelStore.getState().removeThread(leadRef));
+    cleanup.defer(() =>
+      useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false }),
+    );
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect
+      .element(page.getByText("Answer 0 for links-lead.", { exact: false }))
+      .toBeVisible();
+
+    await act(() =>
+      toolHost === "tile"
+        ? useRightPanelStore.getState().openView(leadRef, "links", null, "tile-2")
+        : useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }),
+    );
+    const tool = toolHost === "tile" ? '[data-view-tile="links"]' : "[data-side-area]";
+    const link = page
+      .elementLocator(
+        await vi.waitFor(() => {
+          const element = document.querySelector(tool);
+          expect(element?.querySelector(`a[aria-label="${child.title}"]`)).toBeTruthy();
+          return element!;
+        }),
+      )
+      .getByRole("link", { name: child.title, exact: true });
+    await link.click();
+    // The delegate opens in the Links tool's tile group, so show the tool again to click it twice.
+    if (toolHost === "tile") {
+      await act(() => useRightPanelStore.getState().openView(leadRef, "links", null, "tile-2"));
+    }
+    await link.click();
+
+    const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
+    await vi.waitFor(() => {
+      const panels = useRightPanelStore.getState().byThreadKey;
+      const tabs = getTileGroups(selectThreadTileLayout(panels, leadRef)).flatMap(
+        (group) => group.tabs,
+      );
+      expect(tabs.filter((tab) => tab === tabId)).toHaveLength(1);
+      expect(tabs).toContain(CONVERSATION_TAB_ID);
+      expect(
+        panels[scopedThreadKey(leadRef)]?.surfaces.find((surface) => surface.id === tabId),
+      ).toMatchObject({ relation: "subagent", title: child.title });
+    });
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+    await expect
+      .element(page.getByText("Answer 0 for links-child.", { exact: false }))
       .toBeVisible();
   },
 );

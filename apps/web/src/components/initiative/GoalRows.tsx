@@ -1,5 +1,5 @@
 import { cn, randomUUID } from "../../lib/utils";
-import { Link } from "@tanstack/react-router";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
@@ -48,14 +48,13 @@ import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
-    <Link
+    <ThreadOpenLink
       className="inline-flex min-w-0 max-w-full items-center gap-1 break-words align-bottom hover:underline"
-      to="/$environmentId/$threadId"
-      params={thread}
+      thread={thread}
     >
       <ThreadSymbol thread={thread} />
       <span className="min-w-0">{title}</span>
-    </Link>
+    </ThreadOpenLink>
   );
 }
 

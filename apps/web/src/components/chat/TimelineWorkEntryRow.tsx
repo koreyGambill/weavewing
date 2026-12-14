@@ -14,7 +14,6 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@weave/client-runtime/state/thread-execution";
 import {
   resolveViewedImageAsset,
@@ -36,6 +35,7 @@ import {
   workLogEntryIsToolLike,
 } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
@@ -104,15 +104,14 @@ export function ThreadReadLabel({
     <span className="flex min-w-0">
       <span className="shrink-0">{label.prefix} “</span>
       {linked ? (
-        <Link
-          to="/$environmentId/$threadId"
-          params={{ environmentId, threadId: label.threadId }}
+        <ThreadOpenLink
+          thread={scopeThreadRef(environmentId, label.threadId)}
           className="min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           onClick={stopRowToggle}
           onKeyDown={stopRowToggle}
         >
           {label.title}
-        </Link>
+        </ThreadOpenLink>
       ) : (
         <span className="min-w-0 truncate">{label.title}</span>
       )}

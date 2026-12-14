@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import { ThreadOpenLink } from "~/components/ThreadOpenLink";
 import {
   formatWorkMapDuration,
   mergeWorkMapSnapshots,
@@ -99,13 +100,12 @@ function ThreadLink({
   readonly thread: WorkMapThreadRef;
 }) {
   return (
-    <Link
+    <ThreadOpenLink
       className="min-w-0 rounded-sm break-words hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-      to="/$environmentId/$threadId"
-      params={thread}
+      thread={thread}
     >
       {title}
-    </Link>
+    </ThreadOpenLink>
   );
 }
 

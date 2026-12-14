@@ -1,5 +1,4 @@
 import { minuteTickMs } from "@weave/client-runtime/clock";
-import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AuthOrchestrationReadScope,
   ThreadId,
@@ -18,7 +17,7 @@ import { useQuietThreadProjection, useQuietThreadShells } from "../state/entitie
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { threadTimelineGet } from "../state/threadInsights";
-import { buildThreadRouteParams } from "../threadRoutes";
+import { ThreadOpenLink, useOpenThread } from "./ThreadOpenLink";
 import {
   availableZooms,
   formatTimelineSpan,
@@ -150,7 +149,7 @@ function TimelineChart({
         : [],
     ),
   );
-  const navigate = useNavigate();
+  const openThread = useOpenThread();
   const [hover, setHover] = useState<Hover | null>(null);
   const whole = layoutTimeline(timeline, { now, windowMs: null });
   const zooms = availableZooms(whole.spanMs);
@@ -327,10 +326,6 @@ function TimelineChart({
           {rows.map(({ lane, role, model, bars, relation, label, seed }) => {
             const key = `${lane.lane}:${model}`;
             const title = lane.title || "Untitled thread";
-            const route = {
-              to: "/$environmentId/$threadId" as const,
-              params: buildThreadRouteParams(threadOf(lane.lane)),
-            };
             return (
               <tr key={key}>
                 <td data-column="run">
@@ -340,13 +335,13 @@ function TimelineChart({
                   >
                     <ThreadGlyph threadId={lane.threadId} seed={seed} className="size-4" />
                     <div className="min-w-0">
-                      <Link
-                        {...route}
+                      <ThreadOpenLink
+                        thread={threadOf(lane.lane)}
                         aria-label={title}
                         className="block whitespace-nowrap font-medium hover:underline focus-visible:underline"
                       >
                         <MiddleTruncate value={title} tail={0} />
-                      </Link>
+                      </ThreadOpenLink>
                       <div className="flex min-w-0 items-center gap-1 text-3xs text-muted-foreground">
                         {relation !== "self" ? <span className="truncate">{label}</span> : null}
                         {role ? (
@@ -375,7 +370,7 @@ function TimelineChart({
                     onPointerOver={onPointerOver}
                     onPointerLeave={() => setHover(null)}
                     onClick={(event) => {
-                      if (runAt(event.target)) void navigate(route);
+                      if (runAt(event.target)) openThread(threadOf(lane.lane));
                     }}
                   >
                     {bars.map((bar) => (

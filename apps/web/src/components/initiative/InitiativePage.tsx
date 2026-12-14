@@ -30,6 +30,7 @@ import {
 } from "../../state/groups";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { SideToolStrip } from "../SideToolFrame";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
@@ -595,9 +596,8 @@ function InitiativeContent({
           <div className="contents @3xl/initiative:flex @3xl/initiative:min-w-0 @3xl/initiative:flex-1 @3xl/initiative:flex-col">
             <Block title="Lead" className="order-5">
               {lead ? (
-                <Link
-                  to="/$environmentId/$threadId"
-                  params={buildThreadRouteParams(lead.member.thread)}
+                <ThreadOpenLink
+                  thread={lead.member.thread}
                   className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-2 text-sm hover:bg-accent/50"
                 >
                   <ThreadStatusDot row={lead} />
@@ -610,7 +610,7 @@ function InitiativeContent({
                     </span>
                   </span>
                   <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
-                </Link>
+                </ThreadOpenLink>
               ) : (
                 <p className="text-sm text-muted-foreground">
                   {canEdit ? "No lead thread. Choose one in Edit initiative." : "No lead thread."}

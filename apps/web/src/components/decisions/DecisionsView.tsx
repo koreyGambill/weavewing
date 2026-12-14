@@ -14,7 +14,6 @@ import {
   type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
-import { Link } from "@tanstack/react-router";
 import {
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -29,7 +28,7 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { msUntilRelativeTimeChange } from "../../timestampFormat";
 import { revealQuestionInChat } from "../questions/questionReveal";
 import { HelpButton } from "../questions/ThreadCardShell";
@@ -946,12 +945,7 @@ function DecisionSource({
           <Button
             variant="link"
             size="micro"
-            render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(scopeThreadRef(threadRef.environmentId, threadId))}
-              />
-            }
+            render={<ThreadOpenLink thread={scopeThreadRef(threadRef.environmentId, threadId)} />}
           >
             <span className="truncate">{title === "" ? "another thread" : title}</span>
           </Button>

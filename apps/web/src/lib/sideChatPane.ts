@@ -115,3 +115,44 @@ export function revealWorkspaceThread(host: ScopedThreadRef, target: ScopedThrea
   panels.activateSurface(host, tab.id);
   return true;
 }
+
+/**
+ * Opens a thread in the host's tiles where the link setting places them, so the host's own chat
+ * stays put. A thread already there is revealed, and the host's own tab-based side chat opens as
+ * its side chat tab.
+ *
+ * @example openThreadInWorkspace(routeThreadRef, delegateRef, readThreadShell(delegateRef))
+ */
+export function openThreadInWorkspace(
+  host: ScopedThreadRef,
+  target: ScopedThreadRef,
+  shell: Pick<OrchestrationV2ThreadShell, "lineage" | "title"> | null,
+  hint: { readonly subagent?: boolean; readonly title?: string } = {},
+) {
+  if (revealWorkspaceThread(host, target)) return;
+  const panels = useRightPanelStore.getState();
+  const destination = getClientSettings().linkTileDestination;
+  const lineage = shell?.lineage;
+  if (
+    lineage?.sideChat === true &&
+    lineage.sideChatAnchor === undefined &&
+    target.environmentId === host.environmentId &&
+    lineage.parentThreadId === host.threadId
+  ) {
+    panels.openSideChat(host, target.threadId, destination);
+    return;
+  }
+  const relation =
+    hint.subagent === true || lineage?.relationshipToParent === "subagent"
+      ? "subagent"
+      : lineage?.relationshipToParent === "fork"
+        ? "fork"
+        : "thread";
+  panels.openRelatedThread(
+    host,
+    target,
+    relation,
+    shell?.title ?? hint.title ?? (relation === "subagent" ? "Subagent" : "Thread"),
+    destination,
+  );
+}

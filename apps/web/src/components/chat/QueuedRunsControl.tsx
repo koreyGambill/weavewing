@@ -19,7 +19,7 @@ import {
   resolveUserMessagePresentation,
 } from "@weave/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { buildThreadRouteParams } from "../../threadRoutes";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
@@ -535,7 +535,7 @@ function QueuedMessage(props: {
                 tone="muted"
                 render={
                   sender.environmentId === props.environmentId ? undefined : (
-                    <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(sender)} />
+                    <ThreadOpenLink thread={sender} />
                   )
                 }
                 onClick={
