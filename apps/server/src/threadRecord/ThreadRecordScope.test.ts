@@ -611,3 +611,30 @@ it.effect("names only delivered entries that reached their end date unchanged", 
     expect(later.state).toBe("active");
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("names an entry that ends after only its scope changed", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const threadId = yield* createThread("scope-then-expiry");
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 }));
+    const entry = yield* record.add(
+      { threadId, entry: { ...draft, label: "Use Opus", until } },
+      "user",
+    );
+    const delivered = (yield* record.promptRecord(threadId, null)).fingerprint;
+    yield* record.rescope(
+      {
+        threadId,
+        id: entry.id,
+        expectedRevision: entry.revision,
+        scope: projectScope("project-a"),
+        widening: { threadCount: 1 },
+      },
+      "user",
+    );
+
+    yield* TestClock.adjust("10 seconds");
+
+    expect((yield* record.promptRecord(threadId, delivered)).expired).toContain('"Use Opus" ended');
+  }).pipe(Effect.provide(layer)),
+);
