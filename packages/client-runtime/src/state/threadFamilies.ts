@@ -20,6 +20,7 @@ import type { EnvironmentShellState } from "./shell.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+const CONCURRENT_COVER_READS = 4;
 
 interface MountedRows {
   readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>;
@@ -144,47 +145,46 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ),
   );
 
-  const familyRowsAtom = Atom.family((key: string) =>
-    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
-      const family = selectEnvironmentQueryData(get(familyAtom(key)));
-      return family === null ? EMPTY_READS : [family];
-    }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
-  );
-
-  const mountEntries = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    entries: ReadonlyArray<readonly [string, MountedRows["rows"]]>,
-  ): (() => void) => {
-    if (entries.length === 0) return () => {};
-    const atom = mountsAtom(environmentId);
-    const publish = (mounts: ReadonlyMap<string, MountedRows>) => {
-      // The quiet shell list reads the snapshot through several atoms that must settle together.
-      if (entries.length > 1) Atom.batch(() => registry.set(atom, mounts));
-      else registry.set(atom, mounts);
-    };
-    const mounts = new Map(registry.get(atom));
-    for (const [key, rows] of entries) {
-      const entry = mounts.get(key);
-      mounts.set(key, { rows: entry?.rows ?? rows, count: (entry?.count ?? 0) + 1 });
-    }
-    publish(mounts);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = new Map(registry.get(atom));
-      for (const [key] of entries) {
-        const entry = next.get(key);
-        if (entry !== undefined && entry.count > 1) {
-          next.set(key, { ...entry, count: entry.count - 1 });
-        } else {
-          next.delete(key);
+  // One read finds the family most linked threads share, then later reads skip every thread an
+  // earlier response already holds. A few run at once so unrelated families do not queue behind
+  // each other, without flooding the server's readers.
+  const coverAtom = Atom.family((key: string) => {
+    const [environmentId, threadIds] = JSON.parse(key) as [EnvironmentId, ThreadId[]];
+    let previous: ReadonlyArray<OrchestrationV2ThreadFamily> = EMPTY_READS;
+    return Atom.make((get) => {
+      const generation = get(generationAtom(environmentId));
+      const families: OrchestrationV2ThreadFamily[] = [];
+      const failed: ThreadId[] = [];
+      if (generation !== 0) {
+        const covered = new Set<ThreadId>();
+        let reading = 0;
+        for (const threadId of threadIds) {
+          if (covered.has(threadId)) continue;
+          if (reading >= (families.length + failed.length === 0 ? 1 : CONCURRENT_COVER_READS)) {
+            break;
+          }
+          const result = get(queryFor(environmentId, threadId, generation));
+          const family = selectEnvironmentQueryData(result);
+          if (family !== null) {
+            families.push(family);
+            for (const thread of family.threads) covered.add(thread.id);
+          } else if (threadFamilyRead(result) === "failed") {
+            failed.push(threadId);
+          } else {
+            reading += 1;
+          }
         }
       }
-      publish(next);
-    };
-  };
+      if (!arrayElementsEqual(previous, families)) previous = families;
+      return { families: previous, failed };
+    }).pipe(Atom.withLabel(`environment-thread-family-cover:${key}`));
+  });
+
+  const coveredRowsAtom = Atom.family((key: string) =>
+    Atom.make((get) => get(coverAtom(key)).families).pipe(
+      Atom.withLabel(`environment-thread-family-rows:${key}`),
+    ),
+  );
 
   /** Merges rows behind the shell until released. Mounts with the same key share one entry. */
   const mountRows = (
@@ -192,27 +192,45 @@ export function createThreadFamilyAtoms<R, ER, E>(
     environmentId: EnvironmentId,
     key: string,
     rows: MountedRows["rows"],
-  ) => mountEntries(registry, environmentId, [[key, rows]]);
+  ): (() => void) => {
+    const atom = mountsAtom(environmentId);
+    // The quiet shell list reads the snapshot through several atoms that must settle together.
+    const publish = (mounts: ReadonlyMap<string, MountedRows>) =>
+      Atom.batch(() => registry.set(atom, mounts));
+    const mounts = new Map(registry.get(atom));
+    const entry = mounts.get(key);
+    mounts.set(key, { rows: entry?.rows ?? rows, count: (entry?.count ?? 0) + 1 });
+    publish(mounts);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = new Map(registry.get(atom));
+      const current = next.get(key);
+      if (current !== undefined && current.count > 1) {
+        next.set(key, { ...current, count: current.count - 1 });
+      } else {
+        next.delete(key);
+      }
+      publish(next);
+    };
+  };
 
-  /** Publishes family row registrations together so shell subscribers see one update. */
+  /**
+   * Keeps the families of these threads in the merged rows until the returned release runs. A
+   * thread found in another thread's current family needs no read of its own.
+   */
   const mountMany = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     threadIds: ReadonlyArray<ThreadId>,
   ): (() => void) => {
-    const keys = threadIds.map((threadId) => familyKey(environmentId, threadId));
-    const release = mountEntries(
-      registry,
-      environmentId,
-      keys.map((key) => [`family:${key}`, familyRowsAtom(key)]),
-    );
+    if (threadIds.length === 0) return () => {};
+    const key = JSON.stringify([environmentId, [...new Set(threadIds)].sort()]);
+    const release = mountRows(registry, environmentId, `families:${key}`, coveredRowsAtom(key));
     // Mounting again after a failure retries instead of keeping the failure until reconnect.
-    for (const threadId of new Set(threadIds)) {
-      if (
-        threadFamilyRead(registry.get(familyAtom(familyKey(environmentId, threadId)))) === "failed"
-      ) {
-        refresh(registry, environmentId, threadId);
-      }
+    for (const threadId of registry.get(coverAtom(key)).failed) {
+      refresh(registry, environmentId, threadId);
     }
     return release;
   };
