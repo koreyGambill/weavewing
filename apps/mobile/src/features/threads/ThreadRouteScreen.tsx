@@ -824,11 +824,7 @@ function ThreadRouteContent(
     const threadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
     const release = beginThreadSubmission(threadKey, { kind: "send" });
     if (release === null) return;
-    try {
-      await resumeQueueOrRun(threadKey);
-    } finally {
-      release();
-    }
+    await resumeQueueOrRun(threadKey).finally(release);
   };
 
   const resumeQueueOrRun = async (threadKey: ReturnType<typeof scopedThreadKey>) => {

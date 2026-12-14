@@ -175,7 +175,7 @@ export function ProviderSwitchConsentNotice(props: {
   const approve = async () => {
     const release = beginThreadSubmission(props.threadKey, { kind: "send" });
     if (release === null) return;
-    try {
+    const send = async () => {
       appAtomRegistry.set(consentAtom, { ...consent, sending: true });
       const outcome = await approveProviderSwitch({
         consent,
@@ -196,9 +196,8 @@ export function ProviderSwitchConsentNotice(props: {
           input: { threadId: consent.command.threadId },
         });
       }
-    } finally {
-      release();
-    }
+    };
+    await send().finally(release);
   };
 
   const omits = providerSwitchOmitsHistory(consent.preview);
