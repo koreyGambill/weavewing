@@ -28,6 +28,29 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
   expect(shouldRefocusComposerOnWindowFocus(document.activeElement)).toBe(false);
 });
 
+it("keeps keyboard focus on a control inside a sidebar row on window return, but not a clicked one", async () => {
+  const row = document.createElement("li");
+  row.dataset.sidebarRow = "thread";
+  const chip = (name: string) => {
+    const button = document.createElement("button");
+    button.textContent = name;
+    row.append(button);
+    return button;
+  };
+  const clicked = chip("Beta");
+  const tabbed = chip("1 more initiative");
+  document.body.append(row);
+  using _row = { [Symbol.dispose]: () => row.remove() };
+
+  await userEvent.click(clicked);
+  expect(document.activeElement).toBe(clicked);
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement)).toBe(true);
+
+  await userEvent.tab();
+  expect(document.activeElement).toBe(tabbed);
+  expect(shouldRefocusComposerOnWindowFocus(document.activeElement)).toBe(false);
+});
+
 it("keeps focus in a region with its own keys on window return", async () => {
   const region = document.createElement("div");
   region.tabIndex = -1;

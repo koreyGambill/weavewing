@@ -567,6 +567,8 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
   await expect.element(menu.getByText("Initiatives", { exact: true })).toBeVisible();
   await expect.element(menu.getByRole("group")).toHaveAccessibleName("Initiatives");
   expect(menu.getByRole("group").element().children).toHaveLength(5);
+  // Keys reach the menu only once its opening moves focus off the chip.
+  await expect.element(menu).toHaveFocus();
 
   await userEvent.keyboard("{Home}");
   await expect.element(menu.getByRole("menuitem", { name: "Demo", exact: true })).toHaveFocus();
