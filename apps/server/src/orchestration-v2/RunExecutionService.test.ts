@@ -3206,8 +3206,11 @@ it.effect.each(["completed", "cancelled"] as const)(
       });
       const decisionReceipts = Effect.flatMap(
         SqlClient.SqlClient,
-        (sql) => sql<{ count: number }>`SELECT count(*) AS count FROM decision_prompt_deliveries`,
-      ).pipe(Effect.map(([row]) => row?.count));
+        (sql) =>
+          sql<{
+            covered: number;
+          }>`SELECT compaction_ordinal AS covered FROM decision_prompt_deliveries`,
+      ).pipe(Effect.map(([row]) => row?.covered));
       const completed = yield* captureRootRunTermination({
         key,
         driver: cursor,
@@ -3230,7 +3233,8 @@ it.effect.each(["completed", "cancelled"] as const)(
         (yield* record.promptDeliveryState(read)).covered,
         status === "completed" ? null : 0,
       );
-      assert.strictEqual(yield* decisionReceipts, status === "completed" ? 0 : 1);
+      // A completed compact makes the decisions due again but keeps what was given.
+      assert.strictEqual(yield* decisionReceipts, status === "completed" ? -1 : 0);
     }).pipe(
       Effect.provide(
         Decisions.layer.pipe(
