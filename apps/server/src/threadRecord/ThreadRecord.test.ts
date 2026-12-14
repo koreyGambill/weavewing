@@ -6,7 +6,6 @@ import {
   ScheduledTaskId,
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
-  THREAD_RECORD_MAX_TOKENS,
   ThreadRecordEntry,
   type ThreadRecordDraft,
   type ThreadRecordPage,
@@ -340,21 +339,6 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("rejects an over-budget write without changing the record", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("limits");
-    const record = yield* ThreadRecord.ThreadRecord;
-    yield* createThread(threadId);
-    const first = yield* record.add({ threadId, entry: draft }, "user");
-    const error = yield* Effect.flip(
-      record.add({ threadId, entry: { ...draft, text: "漢".repeat(2_200) } }, "agent"),
-    );
-    expect(error.limit).toBe("entry-tokens");
-    expect(error.message).toContain(`at most ${THREAD_RECORD_MAX_TOKENS} estimated tokens`);
-    expect((yield* record.read({ threadId, history: true })).entries).toEqual([first]);
-  }).pipe(Effect.provide(layer)),
-);
-
 it.effect("caps confirmed entries and pages current entries and history across retirements", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("record-page");
@@ -542,16 +526,14 @@ it.effect("leaves a proposal waiting when confirming it would overfill the confi
     const record = yield* ThreadRecord.ThreadRecord;
     yield* createThread(threadId);
     const [proposal] = yield* fillProposals(threadId, 1);
-    // Nearly half the confirmed budget each, so two fit and a third does not.
-    const large = { ...draft, text: "漢".repeat(900) };
-    yield* record.add({ threadId, entry: large }, "user");
-    yield* record.add({ threadId, entry: large }, "user");
+    for (let index = 0; index < THREAD_RECORD_MAX_ENTRIES; index++) {
+      yield* record.add({ threadId, entry: { ...draft, label: `Rule ${index}` } }, "user");
+    }
 
-    const tokens = yield* Effect.flip(
+    const full = yield* Effect.flip(
       record.revise({ threadId, id: proposal!.id, expectedRevision: 1, entry: proposal! }, "user"),
     );
-    expect(tokens.limit).toBe("confirmed-tokens");
-    expect(tokens.message).toContain(`${THREAD_RECORD_MAX_TOKENS} estimated tokens together`);
+    expect(full.limit).toBe("confirmed-entries");
     expect((yield* record.read({ threadId, view: "current" })).entries[0]).toEqual(proposal);
     expect((yield* record.read({ threadId, view: "pending-count" })).pendingCount).toBe(1);
   }).pipe(Effect.provide(layer)),
@@ -579,11 +561,15 @@ it.effect(
       const selected = yield* record.promptDeliveryState(read);
       expect(selected).toMatchObject({ covered: null, latest: 10 });
       yield* compaction(12, "completed");
-      yield* record.notePromptDelivery(key, selected.latest);
+      yield* record.notePromptDelivery(key, selected.latest, "first");
       expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: 10, latest: 12 });
-      yield* record.notePromptDelivery(key, 12);
-      yield* record.notePromptDelivery(key, 10);
-      expect(yield* record.promptDeliveryState(read)).toMatchObject({ covered: 12, latest: 12 });
+      yield* record.notePromptDelivery(key, 12, "second");
+      yield* record.notePromptDelivery(key, 10, "third");
+      expect(yield* record.promptDeliveryState(read)).toMatchObject({
+        covered: 12,
+        latest: 12,
+        recordDigest: "third",
+      });
     }).pipe(Effect.provide(layer)),
 );
 
@@ -602,6 +588,7 @@ it.effect("tracks channel guidance delivery apart from the record's in the same 
       latest: 0,
       guidanceCovered: null,
       guidanceDigest: null,
+      recordDigest: null,
     });
     yield* record.noteGuidanceDelivery(key, 4, "first");
     yield* record.noteGuidanceDelivery(key, 2, "second");
@@ -610,12 +597,14 @@ it.effect("tracks channel guidance delivery apart from the record's in the same 
       latest: 0,
       guidanceCovered: 4,
       guidanceDigest: "second",
+      recordDigest: null,
     });
-    yield* record.notePromptDelivery(key, 3);
+    yield* record.notePromptDelivery(key, 3, "record");
     expect(yield* record.promptDeliveryState(read)).toMatchObject({
       covered: 3,
       guidanceCovered: 4,
       guidanceDigest: "second",
+      recordDigest: "record",
     });
     yield* record.resetPromptDelivery(key);
     expect(yield* record.promptDeliveryState(read)).toMatchObject({

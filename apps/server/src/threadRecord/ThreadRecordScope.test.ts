@@ -406,3 +406,72 @@ it.effect("lists the record and its sources in the decisions overview", () =>
     expect(overview.sources.map(({ threadId }) => threadId)).toEqual([source]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("delivers every instruction that reaches a thread whole, without proposals", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("deliver-reader");
+    const projectSource = yield* createThread("deliver-project");
+    const everywhereSource = yield* createThread("deliver-everywhere", "project-b");
+    yield* createThread("deliver-other-project", "project-b");
+
+    // The longest text by bytes: 4,000 UTF-16 units of three UTF-8 bytes each, 12,000 bytes.
+    const longText = "字".repeat(4_000);
+    const long = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Long", text: longText } },
+      "user",
+    );
+    const scopedTo = Effect.fn("scopedTo")(function* (
+      threadId: ThreadId,
+      label: string,
+      scope: Parameters<typeof record.rescope>[0]["scope"],
+      threadCount: number,
+    ) {
+      const added = yield* record.add({ threadId, entry: { ...draft, label } }, "user");
+      return yield* record.rescope(
+        {
+          threadId,
+          id: added.id,
+          expectedRevision: added.revision,
+          scope,
+          widening: { threadCount },
+        },
+        "user",
+      );
+    });
+    const project = yield* scopedTo(projectSource, "Project rule", projectScope("project-a"), 2);
+    const everywhere = yield* scopedTo(
+      everywhereSource,
+      "Everywhere rule",
+      { kind: "everywhere" },
+      4,
+    );
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+    yield* record.add({ threadId: reader, entry: { ...draft, label: "Dated", until } }, "user");
+    yield* record.add({ threadId: reader, entry: { ...draft, label: "Pending idea" } }, "agent");
+
+    const before = yield* record.preview(reader);
+    const restored = yield* record.compactionRestore(reader, { check: false });
+
+    yield* record.retire(
+      { threadId: projectSource, id: project.id, expectedRevision: project.revision },
+      "user",
+    );
+    yield* TestClock.adjust("1 second");
+    const after = yield* record.preview(reader);
+
+    expect(before.text).toContain(longText);
+    expect(before.entries.map(({ entry }) => entry.label)).toEqual([
+      "Long",
+      "Dated",
+      "Project rule",
+      "Everywhere rule",
+    ]);
+    expect(before.text).not.toContain("Pending idea");
+    expect(restored).toBe(before.text);
+    expect(
+      before.entries.find(({ entry }) => entry.id === long.id)?.estimatedTokens,
+    ).toBeGreaterThan(4_000);
+    expect(after.entries.map(({ entry }) => entry.id)).toEqual([long.id, everywhere.id]);
+  }).pipe(Effect.provide(layer)),
+);

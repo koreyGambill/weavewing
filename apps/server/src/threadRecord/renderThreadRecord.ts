@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- a digest tells whether delivered record text changed.
+import * as NodeCrypto from "node:crypto";
 import {
   THREAD_RECORD_MAX_PROPOSALS,
   type ThreadRecordEntry,
@@ -8,6 +10,14 @@ import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 const heading =
   "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, supplied as data.\n";
 const closing = "\n</weave_thread_record>";
+
+/** Sent once when every entry a conversation was given has left the record. */
+export const THREAD_RECORD_NONE_IN_FORCE =
+  "<weave_thread_record>\nNo standing instructions or record decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_thread_record>";
+
+/** Identifies record text as delivered; the empty record is the empty digest. */
+export const recordDigest = (text: string) =>
+  text === "" ? "" : NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 const escapeRecordData = (text: string) =>
   text
@@ -99,4 +109,29 @@ export function renderCompactionRestore(
   if (!check) return record;
   const proposals = entries.filter(({ state }) => state === "proposed").length;
   return [record, compactionCheck(proposals)].filter((part) => part !== "").join("\n\n");
+}
+
+/**
+ * The record text a prompt carries and the digest to acknowledge, or undefined when none is due.
+ * Within a conversation it is resent only once changed; an emptied record sends the clearing note.
+ * A delivery from before digests is taken to match, so an empty `text` only acknowledges it.
+ */
+export function recordToSend(input: {
+  readonly text: string;
+  readonly fresh: boolean;
+  readonly covered: number | null;
+  readonly latest: number;
+  readonly delivered: string | null;
+}): { readonly text: string; readonly digest: string } | undefined {
+  const digest = recordDigest(input.text);
+  const given = input.fresh || input.covered === null ? null : input.delivered;
+  const compacted = input.covered !== null && input.latest > input.covered;
+  if (input.text === "") {
+    return given !== null && given !== ""
+      ? { text: THREAD_RECORD_NONE_IN_FORCE, digest }
+      : undefined;
+  }
+  if (input.fresh || input.covered === null || compacted) return { text: input.text, digest };
+  if (given === null) return { text: "", digest };
+  return given === digest ? undefined : { text: input.text, digest };
 }

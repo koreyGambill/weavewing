@@ -3198,7 +3198,7 @@ it.effect.each(["completed", "cancelled"] as const)(
       const receiptKey = { providerThreadId: ids.providerThreadId, nativeThreadId: "" };
       const read = { ...receiptKey, threadId: ids.threadId, replayCompactions: false };
       const accepted = yield* Deferred.make<void>();
-      yield* record.notePromptDelivery(receiptKey, 0);
+      yield* record.notePromptDelivery(receiptKey, 0, "");
       const decisions = yield* Decisions.Decisions;
       yield* decisions.notePromptDelivery(receiptKey, {
         fingerprint: "D-1@0",

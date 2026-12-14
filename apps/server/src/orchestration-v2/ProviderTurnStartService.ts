@@ -7,6 +7,7 @@ import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import { recordToSend } from "../threadRecord/renderThreadRecord.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
@@ -1332,8 +1333,9 @@ export const layer: Layer.Layer<
       });
       const replaysRecordCompactions =
         THREAD_RECORD_DELIVERY_POLICIES[providerThread.driver] === "compaction-item";
+      // Read even for an empty record: a conversation given entries since withdrawn is told so.
       const deliveryState =
-        threadRecord === undefined || (recordContext === "" && channelGuidance === "")
+        threadRecord === undefined
           ? undefined
           : yield* threadRecord
               .promptDeliveryState({
@@ -1405,12 +1407,17 @@ export const layer: Layer.Layer<
           input.target.id === providerThread.id &&
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
         const recordLatest = replaysRecordCompactions ? (deliveryState?.latest ?? 0) : 0;
-        const recordDue =
-          deliveryState !== undefined &&
-          (!sameConversation ||
-            deliveryState.covered === null ||
-            recordLatest > deliveryState.covered);
-        const record = deferred || input.resume || !recordDue ? "" : recordContext;
+        const recordDelivery =
+          deliveryState === undefined || deferred || input.resume
+            ? undefined
+            : recordToSend({
+                text: recordContext,
+                fresh: !sameConversation,
+                covered: deliveryState.covered,
+                latest: recordLatest,
+                delivered: deliveryState.recordDigest,
+              });
+        const record = recordDelivery?.text ?? "";
         const briefBoundary = acceptedPromptAt.get(input.target.id) ?? -Infinity;
         const briefDue =
           !sameConversation ||
@@ -1472,7 +1479,10 @@ export const layer: Layer.Layer<
           sideChatContext,
           rewindSummary,
           rewindSummaryContext,
-          deliveredRecordOrdinal: record === "" ? undefined : recordLatest,
+          deliveredRecord:
+            recordDelivery === undefined
+              ? undefined
+              : { ordinal: recordLatest, digest: recordDelivery.digest },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
         };
@@ -2930,7 +2940,7 @@ export const layer: Layer.Layer<
               sideChatContext,
               rewindSummary,
               rewindSummaryContext,
-              deliveredRecordOrdinal,
+              deliveredRecord,
               deliveredDecisions,
               deliveredGuidanceOrdinal,
             } = promptFor({ ...promptShape, history: delivery.context });
@@ -2968,13 +2978,14 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
-                ...(threadRecord === undefined || deliveredRecordOrdinal === undefined
+                ...(threadRecord === undefined || deliveredRecord === undefined
                   ? []
                   : [
                       threadRecord
                         .notePromptDelivery(
                           recordDeliveryKey(runningProviderThread),
-                          deliveredRecordOrdinal,
+                          deliveredRecord.ordinal,
+                          deliveredRecord.digest,
                         )
                         .pipe(
                           Effect.catch((cause) =>
