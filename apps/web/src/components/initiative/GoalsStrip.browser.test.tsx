@@ -340,12 +340,15 @@ const setup = Effect.fnUntraced(function* (
               return { ...record, name: command.name };
             case "group.set-notes":
               return { ...record, notes: command.notes, notesEditedAt: timestamp };
-            case "group.set-status":
+            case "group.set-status": {
+              const { statusReason: _previous, ...rest } = record;
               return {
-                ...record,
+                ...rest,
                 status: command.status,
                 statusChangedAt: new Date(Date.parse(timestamp) + sequenceBump()).toISOString(),
+                ...(command.reason === undefined ? {} : { statusReason: command.reason }),
               };
+            }
             case "group.confirm":
               return {
                 ...record,
@@ -1333,4 +1336,139 @@ it.effect(
         expect(rowBox.width).toBeGreaterThan(stripBox.width * 0.6);
       });
     }),
+);
+
+it.effect("pauses and blocks a goal with a reason it shows, edits and clears on resume", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+      );
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+      await goalAction("First goal", "Pause…");
+      let dialog = page.getByRole("dialog", { name: "Pause goal" });
+      await expect.element(dialog.getByRole("button", { name: "Pause" })).toBeDisabled();
+      await dialog.getByLabelText("Why is it paused?").fill("  Release freeze  ");
+      await dialog.getByRole("button", { name: "Pause" }).click();
+      await expect.element(strip.getByText("Paused: Release freeze")).toBeVisible();
+      await expect.element(goalLine("First goal")).toHaveAccessibleName(/paused\W+Release freeze/);
+      await strip.getByRole("button", { name: "Edit reason" }).click();
+      dialog = page.getByRole("dialog", { name: "Edit reason" });
+      // The label's accessible name includes the field's current text, so find the field by role.
+      await expect.element(dialog.getByRole("textbox")).toHaveValue("Release freeze");
+      await dialog.getByRole("textbox").fill("Freeze until Monday");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect.element(strip.getByText("Paused: Freeze until Monday")).toBeVisible();
+      const dot = () =>
+        goalLine("First goal").element().closest("li")?.querySelector(".rounded-full");
+      // A halted goal keeps its thread-activity dot, drawn hollow.
+      expect(dot()?.classList.contains("border")).toBe(true);
+      await goalAction("First goal", "Mark blocked…");
+      dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await expect.element(dialog.getByRole("textbox")).toHaveValue("");
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Pause…" })).toBeVisible();
+      await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
+      await expect
+        .element(strip.getByText("Blocked: Staging access from ops"))
+        .not.toBeInTheDocument();
+      expect(dot()?.classList.contains("border")).toBe(false);
+      expect(
+        fixture.commands.map((command) =>
+          command.type === "group.set-status" ? [command.status, command.reason] : [command.type],
+        ),
+      ).toEqual([
+        ["paused", "Release freeze"],
+        ["paused", "Freeze until Monday"],
+        ["blocked", "Staging access from ops"],
+        ["active", undefined],
+      ]);
+    });
+  }),
+);
+
+it.effect(
+  "keeps a blocked goal's reason beside its tagged question without counting it twice",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ requests: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(
+          `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+        );
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+        await page.getByRole("button", { name: "Actions for First goal" }).click();
+        await expect.element(page.getByRole("menuitem", { name: "Copy name" })).toBeVisible();
+        await expect.element(page.getByRole("menuitem", { name: /Cite in chat/ })).toBeVisible();
+        await page.getByRole("menuitem", { name: "Mark blocked…" }).click();
+        const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+        await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+        await dialog.getByRole("button", { name: "Mark blocked" }).click();
+        await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
+        await expect
+          .element(goalLine("First goal"))
+          .toHaveAccessibleName("First goal, 1 question on you, blocked: Staging access from ops");
+        const first = await goalRow("First goal");
+        await expect
+          .element(first.getByText("Q1 Which callback host?", { exact: true }))
+          .toBeVisible();
+        const summary = strip.getByRole("button", { name: /^Goals/ });
+        await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
+        // The question waits on the user, so its dot stays solid on a blocked goal.
+        const dot = goalLine("First goal").element().closest("li")?.querySelector(".rounded-full");
+        expect(dot?.classList.contains("bg-warning")).toBe(true);
+        expect(dot?.classList.contains("border")).toBe(false);
+      });
+    }),
+);
+
+it.effect("names a tagged question on a blocked goal's page without the threads label", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect
+        .element(page.getByRole("heading", { name: "Improve navigation", level: 1 }), {
+          timeout: 5000,
+        })
+        .toBeVisible();
+      await goalAction("First goal", "Mark blocked…");
+      const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      const goal = page
+        .getByRole("heading", { name: "First goal", level: 3 })
+        .element().parentElement!;
+      await vi.waitFor(() => expect(goal.textContent).toMatch(/blocked.*1 question on you/));
+      expect(goal.textContent).not.toContain("Threads:");
+    });
+  }),
+);
+
+it.effect("labels a halted goal on the initiative page apart from its thread activity", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect
+        .element(page.getByRole("heading", { name: "Improve navigation", level: 1 }), {
+          timeout: 5000,
+        })
+        .toBeVisible();
+      await goalAction("First goal", "Mark blocked…");
+      const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      const goal = page
+        .getByRole("heading", { name: "First goal", level: 3 })
+        .element().parentElement!;
+      await vi.waitFor(() => expect(goal.textContent).toMatch(/blocked.*Threads: /));
+    });
+  }),
 );

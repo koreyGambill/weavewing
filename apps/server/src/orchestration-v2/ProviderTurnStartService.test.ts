@@ -558,7 +558,11 @@ function makeLocalCommandHarness(input: {
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
-  readonly goalContext?: string;
+  readonly goalContext?: { readonly checkpoint: string; readonly changes: string };
+  readonly runtimePolicy?: {
+    readonly interactionMode?: "default" | "plan";
+    readonly sandboxPolicy?: unknown;
+  };
   readonly goalContextFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
   /** The thread's questions and user tasks, as the workspace store holds them. */
@@ -1279,6 +1283,11 @@ function makeLocalCommandHarness(input: {
     () => Effect.void,
   );
   const compactThread = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
+  const goalCurationContext = vi.fn<GroupService["Service"]["goalCurationContext"]>(() =>
+    input.goalContextFailure !== undefined
+      ? Effect.fail(input.goalContextFailure)
+      : Effect.succeed(input.goalContext ?? { checkpoint: "", changes: "" }),
+  );
   const decisionDelivery = vi.fn<Decisions.Decisions["Service"]["promptDelivery"]>(() =>
     Effect.succeed({ ...input.decisions!, compactionOrdinal: 3 }),
   );
@@ -1415,6 +1424,7 @@ function makeLocalCommandHarness(input: {
         cwd: thread.worktreePath ?? "/tmp/native-account-command",
         runtimeMode: thread.runtimeMode ?? "full-access",
         interactionMode: "default",
+        ...input.runtimePolicy,
       }),
   );
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
@@ -1484,12 +1494,7 @@ function makeLocalCommandHarness(input: {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
         }),
         ThreadCommandExecutor.layer,
-        Layer.mock(GroupService)({
-          staleGoalContext: () =>
-            input.goalContextFailure !== undefined
-              ? Effect.fail(input.goalContextFailure)
-              : Effect.succeed(input.goalContext ?? ""),
-        }),
+        Layer.mock(GroupService)({ goalCurationContext }),
         Layer.mock(ThreadWorkspace)({
           readBrief: () => Effect.succeed(input.brief ?? null),
           waitingWork: () =>
@@ -1652,6 +1657,7 @@ function makeLocalCommandHarness(input: {
     noteDecisionDelivery,
     noteGuidanceDelivery,
     decisionDelivery,
+    goalCurationContext,
     forkThread,
     interruptTurn,
     tryHandlePromptCommand,
@@ -2626,13 +2632,13 @@ effectIt.effect.each([
     scheduledTaskId: ScheduledTaskId.make("task:wake"),
     expected: false,
   },
-] as const)("handles stale goal notes in the prompt for $name", (input) =>
+] as const)("handles goal curation context in the prompt for $name", (input) =>
   Effect.gen(function* () {
-    const line = 'Refresh or confirm stale goal notes for "Payments".';
+    const line = "<weave_goals>\n- goal Payments\n</weave_goals>";
     const text = "Continue checkout rollout.";
     const harness = makeLocalCommandHarness({
       text,
-      goalContext: line,
+      goalContext: { checkpoint: line, changes: "GOAL_CHANGES" },
       ...input,
     });
     yield* harness.start;
@@ -2642,17 +2648,61 @@ effectIt.effect.each([
   }),
 );
 
-effectIt.effect("drops stale goal notes instead of failing turn start when groups read fails", () =>
+effectIt.effect.each([
+  { name: "the user's own message", expected: true },
+  {
+    name: "a message from another thread",
+    origin: {
+      kind: "thread",
+      event: "reply",
+      title: "Retry fix",
+      threadId: ThreadId.make("thread:helper"),
+      environmentId: EnvironmentId.make("environment:test"),
+      relationship: "child",
+    },
+    expected: false,
+  },
+] as const)("tells goal curation whether the user spoke for $name", (input) =>
   Effect.gen(function* () {
-    const text = "Continue checkout rollout.";
     const harness = makeLocalCommandHarness({
-      text,
-      goalContextFailure: new GroupError({ reason: "storage" }),
+      text: "Continue checkout rollout.",
+      goalContext: { checkpoint: "", changes: "" },
+      ...("origin" in input ? { origin: input.origin } : {}),
     });
     yield* harness.start;
-    expect(harness.startTurn).toHaveBeenCalledTimes(1);
-    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(text);
+    expect(harness.goalCurationContext.mock.calls[0]?.[1]).toEqual({ userTurn: input.expected });
   }),
+);
+
+effectIt.effect.each([
+  { name: "a plan turn", runtimePolicy: { interactionMode: "plan" } },
+  { name: "a read-only sandbox", runtimePolicy: { sandboxPolicy: { type: "readOnly" } } },
+] as const)("leaves goal curation out of $name, which cannot write goals", (input) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue checkout rollout.",
+      goalContext: { checkpoint: "GOAL_CHECKPOINT", changes: "GOAL_CHANGES" },
+      runtimePolicy: input.runtimePolicy,
+    });
+    yield* harness.start;
+    expect(harness.goalCurationContext).not.toHaveBeenCalled();
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).not.toContain("GOAL_");
+  }),
+);
+
+effectIt.effect(
+  "drops goal curation context instead of failing turn start when groups read fails",
+  () =>
+    Effect.gen(function* () {
+      const text = "Continue checkout rollout.";
+      const harness = makeLocalCommandHarness({
+        text,
+        goalContextFailure: new GroupError({ reason: "storage" }),
+      });
+      yield* harness.start;
+      expect(harness.startTurn).toHaveBeenCalledTimes(1);
+      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(text);
+    }),
 );
 
 effectIt.effect("includes the record preview text in the first prompt of a new conversation", () =>
@@ -2808,132 +2858,161 @@ const historicalBriefFixture: ThreadBrief = {
 };
 
 effectIt.effect.each([
-  "new",
-  "compacted",
-  "covered",
-  "/compact",
-  "/goal finish",
-  "failed",
-] as const)("restores a brief independently of confirmed record delivery for %s context", (state) =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Continue with the revised plan.",
-      threadRecord: "",
-      recordDriver: "claudeAgent",
-      recordBefore: { covered: state === "new" ? null : 0, latest: 0 },
-      brief: historicalBriefFixture,
-    });
-    const projection = harness.projection();
-    const run = projection.runs[0]!;
-    const attempt = projection.attempts[0]!;
-    const providerThread = projection.providerThreads[0]!;
-    const pastRunId = RunId.make("past-prompt");
-    const pastAttemptId = RunAttemptId.make("past-prompt-attempt");
-    const pastTurnId = ProviderTurnId.make("past-prompt-turn");
-    const startedAt = DateTime.makeUnsafe("2026-12-01T12:00:00Z");
-    const compactedAt = DateTime.makeUnsafe(
-      state === "covered" ? "2026-12-01T11:00:00Z" : "2026-12-01T13:00:00Z",
-    );
-    if (state !== "new") {
-      const pending = state === "/compact" || state === "/goal finish" || state === "failed";
-      const switchBackId = RunId.make("switch-back");
-      const switchMessageId = MessageId.make("switch-back-message");
-      harness.setProjection({
-        ...projection,
-        runs: [
-          { ...run, id: pastRunId, ordinal: 1, status: "completed" },
-          ...(pending
+  ...(["new", "compacted", "covered", "/compact", "/goal finish", "failed"] as const).map(
+    (state) => ({ state, withBrief: true }),
+  ),
+  ...(["new", "compacted", "covered"] as const).map((state) => ({ state, withBrief: false })),
+  // A scheduled run carries no goals, so the checkpoint still waits for this prompt.
+  { state: "covered" as const, withBrief: false, scheduledPast: true },
+])(
+  "restores a brief and goal checkpoint independently of confirmed record delivery for $state context (brief: $withBrief)",
+  ({ state, withBrief, ...input }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue with the revised plan.",
+        threadRecord: "",
+        recordDriver: "claudeAgent",
+        recordBefore: { covered: state === "new" ? null : 0, latest: 0 },
+        ...(withBrief ? { brief: historicalBriefFixture } : {}),
+        goalContext: { checkpoint: "GOAL_CHECKPOINT", changes: "GOAL_CHANGES" },
+      });
+      const projection = harness.projection();
+      const run = projection.runs[0]!;
+      const attempt = projection.attempts[0]!;
+      const providerThread = projection.providerThreads[0]!;
+      const pastRunId = RunId.make("past-prompt");
+      const pastMessageId = MessageId.make("past-prompt-message");
+      const pastAttemptId = RunAttemptId.make("past-prompt-attempt");
+      const pastTurnId = ProviderTurnId.make("past-prompt-turn");
+      const startedAt = DateTime.makeUnsafe("2026-12-01T12:00:00Z");
+      const compactedAt = DateTime.makeUnsafe(
+        state === "covered" ? "2026-12-01T11:00:00Z" : "2026-12-01T13:00:00Z",
+      );
+      if (state !== "new") {
+        const pending = state === "/compact" || state === "/goal finish" || state === "failed";
+        const switchBackId = RunId.make("switch-back");
+        const switchMessageId = MessageId.make("switch-back-message");
+        harness.setProjection({
+          ...projection,
+          runs: [
+            {
+              ...run,
+              id: pastRunId,
+              ordinal: 1,
+              status: "completed",
+              ...("scheduledPast" in input ? { userMessageId: pastMessageId } : {}),
+            },
+            ...(pending
+              ? [
+                  {
+                    ...run,
+                    id: switchBackId,
+                    ordinal: 2,
+                    providerThreadId: providerThread.id,
+                    userMessageId: switchMessageId,
+                    status: state === "failed" ? ("failed" as const) : ("completed" as const),
+                  },
+                ]
+              : []),
+            { ...run, ordinal: 3 },
+          ],
+          messages: pending
+            ? [
+                ...projection.messages,
+                { ...projection.messages[0]!, id: switchMessageId, text: state },
+              ]
+            : "scheduledPast" in input
+              ? [
+                  {
+                    ...projection.messages[0]!,
+                    id: pastMessageId,
+                    scheduledTaskId: ScheduledTaskId.make("task:nightly"),
+                  },
+                  ...projection.messages,
+                ]
+              : projection.messages,
+          contextHandoffs: pending
             ? [
                 {
-                  ...run,
-                  id: switchBackId,
-                  ordinal: 2,
-                  providerThreadId: providerThread.id,
-                  userMessageId: switchMessageId,
-                  status: state === "failed" ? ("failed" as const) : ("completed" as const),
+                  id: ContextHandoffId.make("pending-switch-back"),
+                  threadId: run.threadId,
+                  targetRunId: switchBackId,
+                  fromProviderThreadIds: [],
+                  toProviderThreadId: providerThread.id,
+                  coveredRunOrdinals: { from: 1, to: 1 },
+                  strategy: "delta_since_target_last_seen",
+                  status: "ready",
+                  summaryMessageId: null,
+                  summaryText: "Newer delta from provider B.",
+                  createdByProviderInstanceId: null,
+                  createdAt: startedAt,
+                  updatedAt: startedAt,
                 },
               ]
-            : []),
-          { ...run, ordinal: 3 },
-        ],
-        messages: pending
-          ? [
-              ...projection.messages,
-              { ...projection.messages[0]!, id: switchMessageId, text: state },
-            ]
-          : projection.messages,
-        contextHandoffs: pending
-          ? [
-              {
-                id: ContextHandoffId.make("pending-switch-back"),
-                threadId: run.threadId,
-                targetRunId: switchBackId,
-                fromProviderThreadIds: [],
-                toProviderThreadId: providerThread.id,
-                coveredRunOrdinals: { from: 1, to: 1 },
-                strategy: "delta_since_target_last_seen",
-                status: "ready",
-                summaryMessageId: null,
-                summaryText: "Newer delta from provider B.",
-                createdByProviderInstanceId: null,
-                createdAt: startedAt,
-                updatedAt: startedAt,
-              },
-            ]
-          : [],
-        attempts: [...projection.attempts, { ...attempt, id: pastAttemptId, runId: pastRunId }],
-        providerTurns: [
-          {
-            id: pastTurnId,
-            providerThreadId: providerThread.id,
-            nodeId: run.rootNodeId!,
-            runAttemptId: pastAttemptId,
-            nativeTurnRef: null,
-            ordinal: 1,
-            status: "completed",
-            startedAt,
-            completedAt: startedAt,
-          },
-        ],
-        turnItems: pending
-          ? []
-          : [
-              {
-                id: TurnItemId.make("observed-compaction"),
-                type: "compaction",
-                providerThreadId: providerThread.id,
-                driver: providerThread.driver,
-                threadId: run.threadId,
-                runId: pastRunId,
-                nodeId: null,
-                providerTurnId: pastTurnId,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 1,
-                title: null,
-                status: "completed",
-                startedAt: compactedAt,
-                completedAt: compactedAt,
-                updatedAt: compactedAt,
-              },
-            ],
-      });
-    }
-    yield* harness.start;
-    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
-    if (state === "covered") {
-      expect(prompt).toBe("Continue with the revised plan.");
-    } else {
-      expect(prompt).toContain("<weave_thread_brief>");
-      expect(prompt).toContain("Earlier plan: Friday.");
-      expect(prompt).not.toContain("<weave_decisions>");
-      expect(prompt).not.toContain("\u200b");
-      expect(prompt).toContain("Continue with the revised plan.");
-      if (state === "/compact" || state === "/goal finish" || state === "failed")
-        expect(prompt).toContain("Newer delta from provider B.");
-    }
-    expect(harness.notePromptDelivery).not.toHaveBeenCalled();
-  }),
+            : [],
+          attempts: [...projection.attempts, { ...attempt, id: pastAttemptId, runId: pastRunId }],
+          providerTurns: [
+            {
+              id: pastTurnId,
+              providerThreadId: providerThread.id,
+              nodeId: run.rootNodeId!,
+              runAttemptId: pastAttemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt,
+              completedAt: startedAt,
+            },
+          ],
+          turnItems: pending
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("observed-compaction"),
+                  type: "compaction",
+                  providerThreadId: providerThread.id,
+                  driver: providerThread.driver,
+                  threadId: run.threadId,
+                  runId: pastRunId,
+                  nodeId: null,
+                  providerTurnId: pastTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  title: null,
+                  status: "completed",
+                  startedAt: compactedAt,
+                  completedAt: compactedAt,
+                  updatedAt: compactedAt,
+                },
+              ],
+        });
+      }
+      yield* harness.start;
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+      if (state === "covered" && "scheduledPast" in input) {
+        expect(prompt).toBe(
+          withInlineContext("GOAL_CHECKPOINT", "Continue with the revised plan."),
+        );
+      } else if (state === "covered") {
+        expect(prompt).toBe(withInlineContext("GOAL_CHANGES", "Continue with the revised plan."));
+      } else if (!withBrief) {
+        expect(prompt).toBe(
+          withInlineContext("GOAL_CHECKPOINT", "Continue with the revised plan."),
+        );
+      } else {
+        expect(prompt).toContain("GOAL_CHECKPOINT");
+        expect(prompt).not.toContain("GOAL_CHANGES");
+        expect(prompt).toContain("<weave_thread_brief>");
+        expect(prompt).toContain("Earlier plan: Friday.");
+        expect(prompt).not.toContain("<weave_decisions>");
+        expect(prompt).not.toContain("\u200b");
+        expect(prompt).toContain("Continue with the revised plan.");
+        if (state === "/compact" || state === "/goal finish" || state === "failed")
+          expect(prompt).toContain("Newer delta from provider B.");
+      }
+      expect(harness.notePromptDelivery).not.toHaveBeenCalled();
+    }),
 );
 
 effectIt.effect.each(["goal", "resume"] as const)(

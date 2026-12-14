@@ -1,9 +1,10 @@
-import type {
-  EnvironmentId,
-  Group,
-  GroupMembership,
-  GroupProjection,
-  ScopedThreadRef,
+import {
+  goalStatusNeedsReason,
+  type EnvironmentId,
+  type Group,
+  type GroupMembership,
+  type GroupProjection,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
@@ -62,10 +63,27 @@ const GOAL_STATUS_ORDER: ReadonlyArray<string | null> = [
   "needs_you",
   "active",
   null,
+  "blocked",
   "paused",
   "done",
   "dropped",
 ];
+
+export type ReasonStatus = "paused" | "blocked";
+
+/**
+ * A paused or blocked goal's status and reason, or null for any other status, so a reason left on
+ * another status is never shown as a pause.
+ */
+export function goalReason(goal: Pick<Group, "status" | "statusReason">) {
+  return goalStatusNeedsReason(goal.status) && goal.statusReason
+    ? {
+        status: goal.status,
+        label: goal.status === "paused" ? "Paused" : "Blocked",
+        reason: goal.statusReason,
+      }
+    : null;
+}
 
 /** A goal's recorded status in words; null when it has none. */
 export function goalStatusLabel(status: string | null) {

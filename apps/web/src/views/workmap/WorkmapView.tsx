@@ -53,6 +53,7 @@ import {
   useHiddenThreadKeys,
   useThreadShells,
 } from "../../state/entities";
+import { goalReason } from "../../components/initiative/goals";
 import { groupProjectionsAtom } from "../../state/groups";
 import { useOpenGoalRequest } from "../../components/initiative/GoalRequestList";
 import { goalRequestIndex, type GoalRequest } from "../../components/initiative/goalRequests";
@@ -625,6 +626,9 @@ type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number]
 
 const GOAL_DOTS: Partial<Record<string, string>> = {
   active: "bg-info",
+  // Hollow: the goal is open but not moving.
+  paused: "border border-muted-foreground",
+  blocked: "border border-muted-foreground",
   done: "bg-success",
   dropped: "bg-muted-foreground/50",
 };
@@ -632,6 +636,7 @@ const GOAL_DOTS: Partial<Record<string, string>> = {
 function GoalBox({
   title,
   status,
+  reason,
   leadKey,
   threads,
   requests = [],
@@ -639,6 +644,7 @@ function GoalBox({
 }: {
   title: string;
   status?: string | null;
+  reason?: ReturnType<typeof goalReason>;
   leadKey?: string | null;
   threads: InitiativeRowModel["unassigned"];
   /** Open questions explicitly tagged with this goal. */
@@ -671,6 +677,11 @@ function GoalBox({
         ) : null}
         <span className="min-w-0">{title}</span>
       </h4>
+      {reason ? (
+        <p className="mt-1 text-xs break-words text-muted-foreground">
+          {`${reason.label}: ${reason.reason}`}
+        </p>
+      ) : null}
       {first ? (
         <Tooltip>
           <TooltipTrigger
@@ -774,6 +785,7 @@ function InitiativeRow({
               key={goal.id}
               title={goal.name}
               status={goal.status}
+              reason={goalReason(goal)}
               leadKey={leadKey}
               threads={threads}
               requests={requests}

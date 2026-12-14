@@ -1,5 +1,6 @@
 import {
   GoalStatus,
+  goalStatusNeedsReason,
   GroupError,
   MAX_GROUP_TRACKER_LINKS,
   type EnvironmentId,
@@ -78,6 +79,17 @@ export class GroupDecision {
       status: kind === "initiative" ? "active" : null,
       statusChangedAt: kind === "initiative" ? this.now : null,
     };
+  }
+
+  /** Replaces a group with the patch applied, dropping a status reason the new status cannot carry. */
+  private put(current: Group, patch: Partial<Group>) {
+    const { statusReason, ...next } = { ...current, ...patch, updatedAt: this.now };
+    this.groups.set(
+      current.id,
+      statusReason !== undefined && goalStatusNeedsReason(next.status) && next.kind === "goal"
+        ? { ...next, statusReason }
+        : next,
+    );
   }
 
   private childrenOf(groupId: GroupId) {
@@ -237,9 +249,7 @@ export class GroupDecision {
       return new GroupError({ reason: "goal-required" });
     }
 
-    const update = (patch: Partial<Group>) => {
-      this.groups.set(current.id, { ...current, ...patch, updatedAt: this.now });
-    };
+    const update = (patch: Partial<Group>) => this.put(current, patch);
     const memberFor = (groupId: GroupId, thread: ScopedThreadRef) =>
       this.members(groupId).find((member) => sameThread(member.thread, thread));
 
@@ -291,7 +301,21 @@ export class GroupDecision {
             ? status === "active" || status === "paused" || status === "done"
             : current.kind === "goal" && isGoalStatus(status);
         if (!valid) return new GroupError({ reason: "invalid-status" });
-        if (current.status !== status) update({ status, statusChangedAt: this.now });
+        const reason = command.reason;
+        if (
+          current.kind === "goal"
+            ? goalStatusNeedsReason(status) !== (reason !== undefined)
+            : reason !== undefined
+        )
+          return new GroupError({ reason: "invalid-status-reason" });
+        if (current.status !== status)
+          update({
+            status,
+            statusChangedAt: this.now,
+            ...(reason === undefined ? {} : { statusReason: reason }),
+          });
+        else if (reason !== undefined && current.statusReason !== reason)
+          update({ statusReason: reason });
         break;
       }
       case "group.set-lead": {
@@ -373,13 +397,11 @@ export class GroupDecision {
         for (const child of children.flatMap((child) =>
           demote(child) ? this.goalSubtree(child) : [child],
         )) {
-          const promoted = {
-            ...child,
-            parentId: current.parentId,
-            ...(child.kind === "goal" && !this.goalParent(current.parentId)
-              ? this.kindPatch("group")
-              : {}),
-          };
+          const { statusReason: _reason, ...plain } = child;
+          const promoted =
+            child.kind === "goal" && !this.goalParent(current.parentId)
+              ? { ...plain, parentId: current.parentId, ...this.kindPatch("group") }
+              : { ...child, parentId: current.parentId };
           if (child.parentId !== current.id) this.placeGroups(this.siblings(child));
           const siblings = this.siblings(promoted);
           const sameContainer =
