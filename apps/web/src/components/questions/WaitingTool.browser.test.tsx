@@ -13,7 +13,7 @@ import "~/index.css";
 
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import {
   ALL_THREADS_SCOPE,
   setPanelThreadScope,
@@ -377,6 +377,25 @@ it("steps past the folded Set aside rows with J", async () => {
     .element(screen.getByRole("button", { name: /^Q4 Cap the delay/ }))
     .toHaveAttribute("aria-expanded", "true");
   expect(useWaitingToolStore.getState().openKey).toBe("env-1:thread-b:questions:Q4");
+});
+
+it("switches between tagged choices in the same open design group", async () => {
+  setup();
+  const focusChoice = (questionId: string) =>
+    focusWaitingThread(designing, here, {
+      tab: "questions",
+      key: "env-1:thread-c:questions:G1",
+      questionId,
+    });
+  focusChoice("Q6");
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  const choice = (number: number) =>
+    screen.getByRole("button", { name: new RegExp(`^Choice ${number}:`) });
+  await expect.element(choice(1)).toHaveAttribute("aria-current", "step");
+  await act(() => focusChoice("Q7"));
+  await expect.element(choice(2)).toHaveAttribute("aria-current", "step");
+  await screen.getByRole("button", { name: /^G1 Settings page layout/ }).click();
+  expect(useWaitingToolStore.getState().openChoice).toBeNull();
 });
 
 it("says once where Answer all put another thread's design answers", async () => {

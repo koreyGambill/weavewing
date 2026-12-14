@@ -91,5 +91,5 @@ export function focusWaitingThread(
 /** Changes which threads the tool lists, from its filter, and closes the open row with it. */
 export function chooseWaitingScope(scope: PanelThreadScope) {
   setPanelThreadScope("questions", scope);
-  useWaitingToolStore.setState({ openKey: null, focusThreadKey: null });
+  useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
 }

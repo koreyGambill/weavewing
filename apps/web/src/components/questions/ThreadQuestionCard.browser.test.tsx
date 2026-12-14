@@ -976,11 +976,53 @@ it(
 );
 
 it(
+  "shows the current finished parent only once above its open child",
+  withGoals(async () => {
+    const child = GroupId.make("00000000-0000-4000-8000-000000000004");
+    appAtomRegistry.set(
+      groupState.atom!,
+      new Map([
+        [
+          threadRef.environmentId,
+          {
+            sequence: 2,
+            groups: [
+              goal(SHIP, "Ship", "initiative"),
+              { ...goal(LAUNCH, "Launch", "goal", SHIP), status: "done" },
+              goal(child, "Check", "goal", LAUNCH),
+            ],
+            memberships: [],
+          } satisfies GroupProjection,
+        ],
+      ]),
+    );
+    await using screen = await renderCard({ ...openQuestion, targetGroupId: LAUNCH });
+    await userEvent.click(screen.getByRole("button", { name: "Goal for Q8: Launch" }));
+    const parent = page.getByRole("menuitemradio", { name: /Ship \/ Launch \(/ });
+    await expect
+      .element(page.getByRole("menuitemradio", { name: /Launch \/ Check/ }))
+      .toBeVisible();
+    expect(parent.elements()).toHaveLength(1);
+    await expect.element(parent).toBeChecked();
+    await expect.element(parent).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+  }),
+);
+
+it(
   "shows a task's tag but turns its control off when the user may not update questions",
   withGoals(async () => {
     appAtomRegistry.set(updateAccess.atom!, false);
     await using screen = await renderCard({ ...openQuestion, kind: "task", targetGroupId: SHIP });
-    await expect.element(screen.getByRole("button", { name: "Goal for Q8: Ship" })).toBeDisabled();
+    const tag = screen.getByRole("button", { name: "Goal for Q8: Ship" });
+    await expect.element(tag).toBeDisabled();
+    await expect
+      .element(tag)
+      .toHaveAttribute("aria-description", "Q8 is tagged with initiative Ship.");
+    await userEvent.hover(tag.element().parentElement!);
+    await expect
+      .element(page.getByText("Q8 is tagged with initiative Ship.", { exact: true }))
+      .toBeVisible();
   }),
 );
 

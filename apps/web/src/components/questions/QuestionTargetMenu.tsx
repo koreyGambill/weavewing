@@ -73,26 +73,25 @@ export function QuestionTargetMenu({
   return (
     <Menu>
       <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger
-              disabled={locked}
-              aria-label={`Goal for ${questionId}: ${current.kind === "none" ? "none" : label}`}
-              render={
-                <Button size="xs" variant="ghost-muted" disabled={locked} className="max-w-64" />
-              }
-            />
-          }
-        >
-          <TargetIcon aria-hidden />
-          <span
-            className={cn(
-              "min-w-0 truncate",
-              current.kind === "group" && current.settled && "line-through",
-            )}
+        <TooltipTrigger render={<span className="inline-flex min-w-0 max-w-full" />}>
+          <MenuTrigger
+            disabled={locked}
+            aria-label={`Goal for ${questionId}: ${current.kind === "none" ? "none" : label}`}
+            aria-description={help}
+            render={
+              <Button size="xs" variant="ghost-muted" disabled={locked} className="max-w-64" />
+            }
           >
-            {label}
-          </span>
+            <TargetIcon aria-hidden />
+            <span
+              className={cn(
+                "min-w-0 truncate",
+                current.kind === "group" && current.settled && "line-through",
+              )}
+            >
+              {label}
+            </span>
+          </MenuTrigger>
         </TooltipTrigger>
         <TooltipPopup side="top" className="max-w-72">
           {help}
@@ -105,7 +104,7 @@ export function QuestionTargetMenu({
             if (next === value) return;
             if (next === NONE) return onChange(null);
             const option = options.find((candidate) => candidate.id === next);
-            if (option !== undefined) onChange(option.id);
+            if (option !== undefined && !option.context) onChange(option.id);
           }}
         >
           <MenuRadioItem value={NONE} closeOnClick>
@@ -113,7 +112,10 @@ export function QuestionTargetMenu({
               <span className="min-w-0 wrap-break-word">No goal</span>
             </CheckedLabel>
           </MenuRadioItem>
-          {current.kind === "unavailable" || (current.kind === "group" && current.settled) ? (
+          {current.kind === "unavailable" ||
+          (current.kind === "group" &&
+            current.settled &&
+            !options.some((option) => option.id === targetGroupId)) ? (
             <MenuRadioItem value={targetGroupId ?? NONE} disabled>
               <CheckedLabel>
                 <span className="min-w-0 wrap-break-word">

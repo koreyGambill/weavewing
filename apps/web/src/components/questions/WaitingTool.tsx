@@ -98,6 +98,7 @@ const ALL_VALUE = "all";
 const toggleRow = (key: string) =>
   useWaitingToolStore.setState((state) => ({
     openKey: state.openKey === key ? null : key,
+    openChoice: null,
     focusThreadKey: null,
   }));
 
@@ -163,7 +164,8 @@ export function WaitingTool({
     const lower = event.key.toLowerCase();
     if (event.key === "Escape") {
       event.preventDefault();
-      if (openKey !== null) useWaitingToolStore.setState({ openKey: null, focusThreadKey: null });
+      if (openKey !== null)
+        useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
       else onClose();
       return;
     }
@@ -173,7 +175,7 @@ export function WaitingTool({
       const next = order[index === -1 ? 0 : index + (lower === "j" ? 1 : -1)];
       if (next === undefined) return;
       event.preventDefault();
-      useWaitingToolStore.setState({ openKey: next.key, focusThreadKey: null });
+      useWaitingToolStore.setState({ openKey: next.key, openChoice: null, focusThreadKey: null });
       rootRef.current
         ?.querySelector(`[data-waiting-row="${CSS.escape(next.key)}"]`)
         ?.scrollIntoView({ block: "nearest" });
@@ -549,6 +551,7 @@ function WaitingRowDetail({
       if (design !== undefined && design.questions.length > 0)
         return frame(
           <DesignGroupCard
+            key={JSON.stringify([row.key, openChoice])}
             threadRef={row.thread}
             workspace={workspace}
             group={design.group}
