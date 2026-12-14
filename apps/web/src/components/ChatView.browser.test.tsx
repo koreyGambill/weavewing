@@ -1677,7 +1677,7 @@ it("preserves chat width, details visibility and focus as the tile resizes", asy
   expect(document.activeElement).toBe(control);
   await resize(1300, 736);
   // The details shortcut closes a card left open in the chat before it opens the side panel.
-  await userEvent.keyboard("{Control>}{Shift>}b{/Shift}{/Control}");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
   expect(useToolSidebarStore.getState().open).toBe(false);
   tile.style.width = "1050px";
   await vi.waitFor(() => {
@@ -1764,7 +1764,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
     [Symbol.asyncDispose]: () =>
       act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
   };
-  await userEvent.keyboard("{Control>}{Shift>}b{/Shift}{/Control}");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
   const sidePanel = page.getByRole("complementary", { name: "Side panel" });
   await expect
     .element(sidePanel.getByRole("button", { name: /Fixture running agent/ }))

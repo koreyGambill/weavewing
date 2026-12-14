@@ -30,6 +30,7 @@ import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ThreadSymbol } from "../ThreadTitle";
 import {
   goalCheckedAt,
+  goalReason,
   goalStale,
   goalStatusLabel,
   goalTouchedAt,
@@ -38,10 +39,12 @@ import {
   subgoalSummary,
   type goalStatus,
   type InitiativeGoalRow,
+  type ReasonStatus,
 } from "./goals";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { useGoalMutation } from "./state";
+import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
@@ -171,6 +174,24 @@ const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> =
   "all finished": "bg-success",
   unknown: "bg-muted-foreground/40",
 };
+
+/**
+ * Thread activity in the dot's colour; a paused or blocked goal draws it hollow. A tagged question
+ * stays solid, since it waits on the user whatever the goal's own status.
+ */
+function activityDot(status: ReturnType<typeof goalStatus>, halted: boolean) {
+  const fill = GOAL_DOT[status.kind] ?? "bg-muted-foreground/60";
+  return halted && status.kind !== "on you" ? fill.replace("bg-", "border border-") : fill;
+}
+
+/**
+ * What the threads are doing, named apart from a recorded pause or block. Tagged questions can
+ * come from any thread, so they keep their own label.
+ */
+function activityLabel(status: ReturnType<typeof goalStatus>, halted: boolean) {
+  const label = derivedStatusLabel(status);
+  return halted && status.kind !== "on you" ? `Threads: ${label}` : label;
+}
 
 const STATUS_BADGE: Record<string, "warning" | "info" | "success"> = {
   needs_you: "warning",
@@ -317,6 +338,7 @@ export function GoalRow({
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
   const { copyToClipboard } = useCopyToClipboard({
     target: "goal name",
     onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
@@ -330,6 +352,7 @@ export function GoalRow({
   const citeTarget = useGoalCiteTarget(environmentId);
   const [addingSubgoal, setAddingSubgoal] = useState(false);
   const groupId = goal.id;
+  const halted = goalReason(goal);
   const closed = status.kind === "done" || status.kind === "dropped";
   const stale = goalStale(goal, activityAt, now);
   const confirmed = goal.confirmed;
@@ -411,6 +434,26 @@ export function GoalRow({
               >
                 {closed ? "Reopen" : "Mark done"}
               </MenuItem>
+              {!closed && halted && (
+                <MenuItem
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({ type: "group.set-status", groupId, status: "active" })
+                  }
+                >
+                  Resume
+                </MenuItem>
+              )}
+              {!closed && halted?.status !== "paused" && (
+                <MenuItem disabled={mutation.pending} onClick={() => setReasonFor("paused")}>
+                  Pause…
+                </MenuItem>
+              )}
+              {!closed && halted?.status !== "blocked" && (
+                <MenuItem disabled={mutation.pending} onClick={() => setReasonFor("blocked")}>
+                  Mark blocked…
+                </MenuItem>
+              )}
               {!closed && (
                 <MenuItem
                   disabled={mutation.pending}
@@ -452,6 +495,21 @@ export function GoalRow({
     </Menu>
   );
   const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
+  const reason = (
+    <GoalStatusReason
+      goal={goal}
+      actions={
+        mutation.allowed
+          ? {
+              pending: mutation.pending,
+              onEdit: setReasonFor,
+              onResume: () =>
+                void mutation.change({ type: "group.set-status", groupId, status: "active" }),
+            }
+          : null
+      }
+    />
+  );
   const requestList = (
     <GoalRequestList
       {...{ goal, status, requests, doubts }}
@@ -576,6 +634,14 @@ export function GoalRow({
           onClose={() => setEditing(false)}
         />
       )}
+      {reasonFor && (
+        <GoalReasonDialog
+          environmentId={environmentId}
+          goal={goal}
+          status={reasonFor}
+          onClose={() => setReasonFor(null)}
+        />
+      )}
       {addingSubgoal && (
         <GoalEditor
           environmentId={environmentId}
@@ -622,12 +688,14 @@ export function GoalRow({
                 <span
                   className={cn(
                     "size-1.5 shrink-0 rounded-full",
-                    GOAL_DOT[status.kind] ?? "bg-muted-foreground/60",
+                    activityDot(status, halted !== null),
                   )}
                 />
               }
             />
-            <TooltipPopup>{`Status: ${derivedStatusLabel(status)}`}</TooltipPopup>
+            <TooltipPopup>
+              {halted ? activityLabel(status, true) : `Status: ${derivedStatusLabel(status)}`}
+            </TooltipPopup>
           </Tooltip>
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span
@@ -645,9 +713,19 @@ export function GoalRow({
             </span>
           </span>
           <SubgoalProgress subgoals={row.subgoals} />
-          {statusLabel && recordedStatus !== "needs_you" && (
-            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-          )}
+          {statusLabel &&
+            recordedStatus !== "needs_you" &&
+            (halted ? (
+              <Tooltip>
+                <TooltipTrigger render={<span className="max-w-[40%] shrink-0 truncate" />}>
+                  <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+                  <span className="sr-only">{`: ${halted.reason}`}</span>
+                </TooltipTrigger>
+                <TooltipPopup className="max-w-80 break-words">{halted.reason}</TooltipPopup>
+              </Tooltip>
+            ) : (
+              <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+            ))}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -668,7 +746,7 @@ export function GoalRow({
             size="icon-xs"
             variant="ghost-muted"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon
@@ -682,6 +760,7 @@ export function GoalRow({
         </div>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
+            {reason}
             {requestList}
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1 text-xs text-muted-foreground">
@@ -705,16 +784,18 @@ export function GoalRow({
         <h3 className="break-words font-medium">{goal.name}</h3>
         <div className="flex items-center gap-2">
           <SubgoalProgress subgoals={row.subgoals} />
+          {halted && <GoalStatusBadge status={halted.status}>{halted.status}</GoalStatusBadge>}
           <span
             className={
               status.kind === "on you" ? "text-warning-foreground" : "text-muted-foreground"
             }
           >
-            {derivedStatusLabel(status)}
+            {activityLabel(status, halted !== null)}
           </span>
           {menu}
         </div>
       </div>
+      {reason}
       {requestList}
       {notes}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />

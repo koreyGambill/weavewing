@@ -45,7 +45,9 @@ interface MockSize {
  * wider than the tile lays out at its own width and shrinks to fit, never clipping a side.
  */
 function tileMockLayout(tileWidth: number, size: MockSize | undefined) {
-  const width = Math.max(tileWidth, size?.width ?? 0);
+  // The frame reports whole CSS pixels, while ResizeObserver gives the tile's fractional width.
+  const width =
+    size?.width !== undefined && size.width > Math.ceil(tileWidth) ? size.width : tileWidth;
   const widthScale = tileWidth > 0 ? tileWidth / width : 1;
   const measured = size?.width !== undefined && size.height !== undefined;
   const naturalHeight = size?.height ?? 0;

@@ -169,6 +169,7 @@ it("expands a tile's mock and steps through the options, picking one with Select
   // Larger than true size, it says by how much.
   await expect.element(dialog.getByText(/^Shown at \d+%$/)).toBeVisible();
 
+  await vi.waitFor(() => expect(dialog.element().contains(document.activeElement)).toBe(true));
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(dialog.getByRole("heading", { name: /Rows/ })).toBeVisible();
   await expect.element(dialog.getByRole("button", { name: "Next option" })).toBeDisabled();
@@ -211,6 +212,23 @@ it("shows a mock at true size when it fits its tile, and shrinks only one that w
   await expect.element(pictures.nth(0).getByText(`Shown at ${percent}%`)).toBeInTheDocument();
   await expect.element(pictures.nth(1).getByText(/Shown at/)).not.toBeInTheDocument();
   await expect.element(pictures.nth(2).getByText(/Shown at/)).not.toBeInTheDocument();
+});
+
+it("keeps a mock at true size when its edges snap to opposite sides of a pixel", async () => {
+  await using screen = await render(
+    <ThreadQuestionCard question={visual} threadRef={threadRef} />,
+    { router: false },
+  );
+  const pictures = screen.getByTestId("tile-picture").elements();
+  for (const picture of pictures) {
+    if (picture instanceof HTMLElement) picture.style.width = "349.33px";
+  }
+  await vi.waitFor(() => {
+    const tile = pictures[0]!;
+    expect(tile.getBoundingClientRect().width).toBeCloseTo(349.33, 1);
+    const wide = screen.getByTestId("wide-content").element();
+    expect(wide.getBoundingClientRect().width).toBe(350);
+  });
 });
 
 it("scales tall mocks to the cap and fades previews that would become too small", async () => {

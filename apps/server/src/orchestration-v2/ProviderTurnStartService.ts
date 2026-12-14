@@ -1221,21 +1221,35 @@ export const layer: Layer.Layer<
               new Set(inputMessages.map((message) => message.id)),
             )
           : "";
+      const noGoals = { checkpoint: "", changes: "" };
+      // Curation asks for goal writes, which a plan or read-only turn cannot make.
+      const sandboxPolicy = resolvedRuntimePolicy.sandboxPolicy;
+      const goalWritesAllowed =
+        resolvedRuntimePolicy.interactionMode !== "plan" &&
+        !(
+          typeof sandboxPolicy === "object" &&
+          sandboxPolicy !== null &&
+          "type" in sandboxPolicy &&
+          sandboxPolicy.type === "readOnly"
+        );
       const goalContext =
         groups === undefined ||
         !available.lists ||
+        !goalWritesAllowed ||
         isDelegatedAppThread(projection.thread) ||
         inputMessages.some(
           (message) =>
             message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
         )
-          ? ""
+          ? noGoals
           : yield* groups
-              .staleGoalContext(projection.thread.id)
+              .goalCurationContext(projection.thread.id, {
+                userTurn: inputMessages.some(fromUser),
+              })
               .pipe(
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not read stale goal notes for the turn", error).pipe(
-                    Effect.as(""),
+                  Effect.logWarning("Could not read goals for the turn", error).pipe(
+                    Effect.as(noGoals),
                   ),
                 ),
               );
@@ -1267,7 +1281,9 @@ export const layer: Layer.Layer<
               "</weave_thread_brief>",
             ].join("\n")
           : "";
-      const compactItems = briefContext
+      // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
+      const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
+      const compactItems = resetContext
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
               turnItemTypes: ["compaction"],
@@ -1283,19 +1299,34 @@ export const layer: Layer.Layer<
             )
         : [];
       const compactMessages = new Set(
-        briefContext
+        resetContext
           ? projection.messages.filter(isCompactionCommandMessage).map(({ id }) => id)
           : [],
       );
       const goalMessages = new Set(
-        briefContext
+        resetContext
           ? projection.messages
               .filter((message) => parseGoalCommand(message) !== null)
               .map(({ id }) => id)
           : [],
       );
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
-      if (briefContext) {
+      // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
+      const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
+      if (resetContext) {
+        // The turn-start projection omits prior ordinary inputs. Only leads need their schedule IDs.
+        const scheduledMessages =
+          goalContext.checkpoint === ""
+            ? null
+            : yield* projectionStore
+                .getScheduledMessageIds(projection.thread.id)
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not identify scheduled goal turns", { cause }).pipe(
+                      Effect.as(null),
+                    ),
+                  ),
+                );
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
         for (const turn of projection.providerTurns) {
@@ -1313,11 +1344,18 @@ export const layer: Layer.Layer<
           )
             continue;
           // A later ordinary prompt has already carried the brief past earlier compactions.
+          const startedAt = DateTime.toEpochMillis(turn.startedAt);
           const prior = acceptedPromptAt.get(turn.providerThreadId) ?? -Infinity;
-          acceptedPromptAt.set(
-            turn.providerThreadId,
-            Math.max(prior, DateTime.toEpochMillis(turn.startedAt)),
-          );
+          acceptedPromptAt.set(turn.providerThreadId, Math.max(prior, startedAt));
+          if (
+            scheduledMessages === null ||
+            (previous.inputMessageIds ?? [previous.userMessageId]).some((id) =>
+              scheduledMessages.has(id),
+            )
+          )
+            continue;
+          const goalPrior = goalPromptAt.get(turn.providerThreadId) ?? -Infinity;
+          goalPromptAt.set(turn.providerThreadId, Math.max(goalPrior, startedAt));
         }
       }
       const recordDeliveryKey = (target: OrchestrationV2ProviderThread) => ({
@@ -1417,14 +1455,15 @@ export const layer: Layer.Layer<
                 delivered: deliveryState.recordFingerprint,
               });
         const record = recordDelivery?.text ?? "";
-        const briefBoundary = acceptedPromptAt.get(input.target.id) ?? -Infinity;
-        const briefDue =
+        // The agent starts without its earlier context: a new conversation, a compaction or a
+        // handoff since the boundary prompt.
+        const resetSince = (boundary: number) =>
           !sameConversation ||
-          briefBoundary === -Infinity ||
+          boundary === -Infinity ||
           compactItems.some(
             (item) =>
               item.providerThreadId === input.target.id &&
-              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= briefBoundary,
+              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= boundary,
           ) ||
           (input.target.driver === "cursor" &&
             projection.runs.some(
@@ -1432,7 +1471,7 @@ export const layer: Layer.Layer<
                 earlier.providerThreadId === input.target.id &&
                 earlier.status === "completed" &&
                 earlier.completedAt !== null &&
-                DateTime.toEpochMillis(earlier.completedAt) >= briefBoundary &&
+                DateTime.toEpochMillis(earlier.completedAt) >= boundary &&
                 compactMessages.has(earlier.userMessageId),
             )) ||
           effectiveHandoffs.some(
@@ -1442,7 +1481,11 @@ export const layer: Layer.Layer<
               handoff.delivery.status === "pending",
           ) ||
           input.retryingHandoff === true;
-        const historicalBrief = deferred || input.resume || !briefDue ? "" : briefContext;
+        const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
+        const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
+          ? goalContext.checkpoint
+          : goalContext.changes;
         const decisionsDue =
           decisionDelivery !== undefined &&
           (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");
@@ -1469,7 +1512,7 @@ export const layer: Layer.Layer<
           restartNote,
           newestContext,
           questions,
-          deferred || input.resume ? "" : goalContext,
+          deferred || input.resume ? "" : goals,
           guidance,
           record,
           decisionsContext,

@@ -38,13 +38,13 @@ import { GroupDecision } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
   readGroupHistory,
+  readGoalInventory,
   readGroupProjection,
   readOpenGoals,
   recordGroupChange,
   requireOpenGoal,
 } from "./GroupStore.ts";
-
-import { renderStaleGoalContext } from "./staleGoalContext.ts";
+import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurationContext.ts";
 
 export class GroupService extends Context.Service<
   GroupService,
@@ -59,7 +59,11 @@ export class GroupService extends Context.Service<
     readonly list: (threadId?: ThreadId) => Effect.Effect<GroupProjection, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
-    readonly staleGoalContext: (leadThreadId: ThreadId) => Effect.Effect<string, GroupError>;
+    /** The lead's open goals as a full checkpoint and as the changes since each was curated. */
+    readonly goalCurationContext: (
+      leadThreadId: ThreadId,
+      turn: { readonly userTurn: boolean },
+    ) => Effect.Effect<GoalCurationContext, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
@@ -358,20 +362,15 @@ const make = Effect.gen(function* () {
         Effect.mapError(storageError),
       ),
     ),
-    staleGoalContext: Effect.fn("GroupService.staleGoalContext")(function* (
+    goalCurationContext: Effect.fn("GroupService.goalCurationContext")(function* (
       leadThreadId: ThreadId,
+      turn: { readonly userTurn: boolean },
     ) {
-      const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId }).pipe(
+      const goals = yield* readGoalInventory(sql, { environmentId, threadId: leadThreadId }).pipe(
         Effect.mapError(storageError),
       );
-      if (goals.length === 0) return "";
-      const cutoff = DateTime.toEpochMillis(yield* DateTime.now) - 24 * 60 * 60 * 1000;
-      return renderStaleGoalContext(
-        goals.flatMap(({ goal }) => {
-          const lastUpdate = goal.confirmed?.at ?? goal.notesEditedAt;
-          return lastUpdate !== null && Date.parse(lastUpdate) < cutoff ? [goal.name] : [];
-        }),
-      );
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      return renderGoalCurationContext(goals, { now, userTurn: turn.userTurn });
     }),
     dispatch: Effect.fn("GroupService.dispatch")(
       (request: GroupDispatchInput, actor: GroupMembershipActor = userActor) =>

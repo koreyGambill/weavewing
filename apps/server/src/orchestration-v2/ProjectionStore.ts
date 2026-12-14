@@ -57,7 +57,6 @@ import type {
   RunAttemptId,
 } from "@weave/contracts";
 import {
-  IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   canActivateProviderThread,
   isQueuedProviderThreadPlaceholder,
@@ -110,6 +109,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { currentUserMessage, type CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import type * as Statement from "effect/sql/Statement";
+import {
+  isIdleCompactionMessage as isIdleCompactionMessageSql,
+  isSilentShellRun as isSilentShellRunSql,
+  presentedShellRunId as presentedShellRunIdSql,
+} from "./presentedRunSql.ts";
 
 import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
@@ -587,6 +591,9 @@ export interface ProjectionStoreV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  readonly getScheduledMessageIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlySet<MessageId>, ProjectionStoreV2Error>;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -7209,6 +7216,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
+    const getScheduledMessageIds = Effect.fn("ProjectionStore.getScheduledMessageIds")(
+      function* (threadId: ThreadId) {
+        const rows = yield* sql<{ message_id: string }>`
+          SELECT message_id FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${threadId} AND role = 'user'
+            AND (json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL
+              OR json_extract(payload_json, '$.origin.kind') = 'scheduled-task')
+        `;
+        return new Set(rows.map((row) => MessageId.make(row.message_id)));
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(
       function* (threadId: ThreadId, messageIds: ReadonlyArray<MessageId>) {
         if (messageIds.length === 0)
@@ -8696,71 +8716,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
         );
 
-    // Mirror idleCompactionOf, including JavaScript trim whitespace.
-    const isIdleCompactionMessage = (alias: string) => {
-      const payload = sql.literal(`${alias}.payload_json`);
-      return sql`(
-        ${sql.literal(`${alias}.role`)} = 'user'
-        AND lower(trim(json_extract(${payload}, '$.text'),
-          char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195,
-            8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)
-        )) = ${IDLE_COMPACTION_TEXT}
-        AND coalesce(json_array_length(${payload}, '$.attachments'), 0) = 0
-        AND (
-          json_extract(${payload}, '$.idleCompaction') IS NOT NULL
-          OR (
-            json_extract(${payload}, '$.createdBy') = 'agent'
-            AND json_extract(${payload}, '$.creationSource') = 'server'
-          )
-        )
-      )`;
-    };
-    // Mirrors isSilentRunForShell.
-    const isSilentShellRun = (alias: string) => {
-      const run = sql.literal(alias);
-      return sql`(
-        ${run}.status <> 'failed'
-        AND EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_messages prompt
-          WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
-            AND ${isIdleCompactionMessage("prompt")}
-        ) AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_turn_items compaction
-          WHERE compaction.thread_id = ${run}.thread_id AND compaction.run_id = ${run}.run_id
-            AND compaction.type = 'compaction'
-            AND compaction.status = 'failed'
-        )
-      )`;
-    };
-    // The newest run not held or outlived before it started, matching latestUnheldRun.
-    const presentedShellRunId = (threadId: Statement.Fragment) => sql`(
-      SELECT candidate.run_id
-      FROM orchestration_v2_projection_runs candidate
-      WHERE candidate.thread_id = ${threadId}
-        AND NOT (
-          candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
-        )
-        AND NOT (
-          candidate.status = 'cancelled'
-          AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
-          AND candidate.completed_at IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_runs earlier
-            WHERE earlier.thread_id = candidate.thread_id
-              AND earlier.ordinal < candidate.ordinal
-              AND earlier.status <> 'queued'
-              AND NOT ${isSilentShellRun("earlier")}
-              AND (
-                earlier.completed_at IS NULL
-                OR julianday(earlier.completed_at) >= julianday(candidate.completed_at)
-              )
-          )
-        )
-        AND NOT ${isSilentShellRun("candidate")}
-      ORDER BY candidate.ordinal DESC, candidate.run_id DESC
-      LIMIT 1
-    )`;
+    const isIdleCompactionMessage = (alias: string) => isIdleCompactionMessageSql(sql, alias);
+    const isSilentShellRun = (alias: string) => isSilentShellRunSql(sql, alias);
+    const presentedShellRunId = (threadId: Statement.Fragment) =>
+      presentedShellRunIdSql(sql, threadId);
 
     // Mirrors isBackgroundWakeRunForShell. Stored sources keep the legacy encoding, where a
     // command is background_command and a subagent is background_task with work "subagent".
@@ -10414,6 +10373,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       listDelegatedCompletionDeliveryRunIds: readOnReader(listDelegatedCompletionDeliveryRunIds),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
+      getScheduledMessageIds: readOnReader(getScheduledMessageIds),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRewindOrdinal: readOnReader(getForkSourceRewindOrdinal),
       getSideChatRefresh: readOnReader(getSideChatRefresh),

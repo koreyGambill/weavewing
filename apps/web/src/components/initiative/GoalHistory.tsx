@@ -1,46 +1,12 @@
-import type { EnvironmentId, GroupHistoryPage, GroupId } from "@weave/contracts";
+import type { EnvironmentId, GroupId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useSideToolPreferences } from "../SideToolFrame";
+import { describeHistoryChange } from "./goalHistory.logic";
 import { groupHistory, useGroupProjection } from "./state";
-
-type Change = GroupHistoryPage["entries"][number]["changes"][number];
-
-function describe(
-  change: Change,
-  names: ReadonlyMap<string, string>,
-  threads: ReadonlyMap<string, string>,
-) {
-  if (change.entity === "membership") {
-    const link = change.after ?? change.before;
-    if (!link) return [];
-    const thread = threads.get(link.thread.threadId) ?? "A thread";
-    const name = names.get(link.groupId) ?? "Initiative";
-    if (!change.after) return [`${name} · ${thread} was unlinked`];
-    if (change.before?.relation === change.after.relation) return [];
-    const verb = link.relation === "watches" ? "started watching" : "started helping";
-    return [`${name} · ${thread} ${verb}`];
-  }
-  const { before, after } = change;
-  const label = (after ?? before)?.kind === "goal" ? "Goal" : "Initiative";
-  if (!before && after) return [`${label} added · ${after.name}`];
-  if (before && !after) return [`${label} removed · ${before.name}`];
-  if (!before || !after) return [];
-  return [
-    before.name !== after.name && `Renamed ${before.name} to ${after.name}`,
-    before.notes !== after.notes &&
-      `${after.name} · ${label === "Goal" ? "Summary" : "Objective"} updated`,
-    before.status !== after.status &&
-      `${after.name} · ${after.status ? `Marked ${after.status.replaceAll("_", " ")}` : "Reopened"}`,
-    before.order !== after.order && `${after.name} · Order changed`,
-    before.leadThread?.threadId !== after.leadThread?.threadId && `${after.name} · Lead changed`,
-    before.trackerLinks.length !== after.trackerLinks.length &&
-      `${after.name} · Tracker links changed`,
-  ].filter((description): description is string => Boolean(description));
-}
 
 export function GoalHistory({
   environmentId,
@@ -99,7 +65,7 @@ export function GoalHistory({
                     threadNames.get(entry.actor.threadId)) ||
                   "Agent thread";
           const descriptions = entry.changes.flatMap((change) =>
-            describe(change, names, threadNames),
+            describeHistoryChange(change, names, threadNames),
           );
           return (
             <li key={entry.sequence} className="flex flex-wrap justify-between gap-x-4 py-2">

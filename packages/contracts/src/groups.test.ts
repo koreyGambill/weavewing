@@ -78,7 +78,15 @@ it("decodes legacy and current group statuses and degrades unknown statuses to n
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
-  for (const status of [null, "active", "paused", "needs_you", "done", "dropped"] as const) {
+  for (const status of [
+    null,
+    "active",
+    "paused",
+    "blocked",
+    "needs_you",
+    "done",
+    "dropped",
+  ] as const) {
     expect(decodeGroup({ ...baseGroup, status }).status).toBe(status);
   }
   expect(decodeGroup({ ...baseGroup, status: "future_status" }).status).toBeNull();
@@ -94,4 +102,44 @@ it("decodes legacy and current group statuses and degrades unknown statuses to n
       commands: [{ type: "group.set-status", groupId, status: "future_status" }],
     }),
   ).toBe(false);
+});
+
+it("carries a bounded goal status reason and accepts goals stored without one", () => {
+  const stored = {
+    id: groupId,
+    name: "Goal",
+    parentId: null,
+    homeProject: { environmentId: "env-1", projectId: "project-1" },
+    kind: "goal",
+    order: 0,
+    notes: "",
+    notesEditedAt: null,
+    status: "blocked",
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  expect(decodeGroup(stored)).not.toHaveProperty("statusReason");
+  expect(decodeGroup({ ...stored, statusReason: "Waiting on staging access" }).statusReason).toBe(
+    "Waiting on staging access",
+  );
+  const setStatus = (reason?: string) =>
+    validDispatch({
+      commandId: "block",
+      commands: [
+        {
+          type: "group.set-status",
+          groupId,
+          status: "blocked",
+          ...(reason === undefined ? {} : { reason }),
+        },
+      ],
+    });
+  expect(setStatus()).toBe(true);
+  expect(setStatus("Waiting on staging access")).toBe(true);
+  expect(setStatus("   ")).toBe(false);
+  expect(setStatus("x".repeat(281))).toBe(false);
 });
