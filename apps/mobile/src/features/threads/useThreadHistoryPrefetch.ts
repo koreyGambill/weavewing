@@ -61,7 +61,7 @@ export function useThreadHistoryPrefetch(input: {
     controller.evaluate(
       threadKey,
       {
-        hasMoreHistory: hasMoreHistory && list !== undefined,
+        hasMoreHistory,
         cursor,
         loading,
         failed,
@@ -80,7 +80,7 @@ export function useThreadHistoryPrefetch(input: {
   }, [state, threadKey, ready, suspended, hasMoreHistory, cursor, loading, failed]);
 
   return {
-    status: threadHistoryPrefetchStatus(state, threadKey, { loading, failed }),
+    status: threadHistoryPrefetchStatus(state, threadKey, { loading, failed, hasMoreHistory }),
     // After the last page the row stays as blank space, so the rows below do not move.
     showRow: hasMoreHistory || failed || (state.threadKey === threadKey && state.loadedPage),
     evaluate,

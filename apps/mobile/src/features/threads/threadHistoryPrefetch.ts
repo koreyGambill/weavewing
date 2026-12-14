@@ -46,11 +46,13 @@ const INITIAL_STATE: ThreadHistoryPrefetchState = {
 export function threadHistoryPrefetchStatus(
   state: ThreadHistoryPrefetchState,
   threadKey: string,
-  history: { readonly loading: boolean; readonly failed: boolean },
+  history: Pick<ThreadHistoryPrefetchSnapshot, "hasMoreHistory" | "loading" | "failed">,
 ): ThreadHistoryPrefetchStatus {
   const current = state.threadKey === threadKey;
   if (history.loading || (current && state.inFlight)) return "loading";
-  if (history.failed || (current && state.pause === "failed")) return "failed";
+  if (history.failed) return "failed";
+  if (!history.hasMoreHistory) return "idle";
+  if (current && state.pause === "failed") return "failed";
   if (current && state.pause !== null) return "paused";
   return "idle";
 }
@@ -84,8 +86,12 @@ export class ThreadHistoryPrefetchController {
     load: () => Promise<ThreadHistoryLoadOutcome>,
   ): boolean {
     this.selectThread(threadKey);
-    // New history from elsewhere, such as a reconnect snapshot, lifts a stall.
-    if (this.state.pause === "stalled" && snapshot.cursor !== this.cursorAtLastLoad) {
+    // A jump or a reconnect can finish history or move past the page that failed.
+    const movedPastPage =
+      (this.state.pause === "stalled" || this.state.pause === "failed") &&
+      snapshot.cursor !== this.cursorAtLastLoad;
+    if (!snapshot.failed && !snapshot.loading && (!snapshot.hasMoreHistory || movedPastPage)) {
+      if (!snapshot.hasMoreHistory) this.loadsWithoutScroll = 0;
       this.cursorAtLastLoad = null;
       this.update({ pause: null });
     }
@@ -188,7 +194,7 @@ export class ThreadHistoryPrefetchController {
           this.update({ inFlight: false, pause: "stalled" });
           return;
         case "failed":
-          // A transport failure may leave no error in history state; only a retry resumes.
+          this.cursorAtLastLoad = cursor;
           this.update({ inFlight: false, pause: "failed" });
           return;
       }

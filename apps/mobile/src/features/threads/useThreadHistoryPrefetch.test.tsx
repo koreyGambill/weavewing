@@ -175,6 +175,32 @@ describe("useThreadHistoryPrefetch", () => {
 
     expect(store.onLoadEarlier).toHaveBeenCalledTimes(3);
     expect(view.status()).toBe("paused");
+
+    view.update({ store: null });
+    expect(view.status()).toBe("idle");
+    expect(store.onLoadEarlier).toHaveBeenCalledTimes(3);
+  });
+
+  it("clears an obsolete retry after a jump finishes history", async () => {
+    const store = historyStore(HAS_MORE);
+    using view = render({ store });
+    await store.finish({ historyCursor: "c1" });
+    await store.finish({}, "failed");
+    expect(view.status()).toBe("failed");
+
+    view.update({ suspended: true, store: null });
+    expect(view.status()).toBe("idle");
+    expect(store.onLoadEarlier).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes after a reconnect supplies a new cursor for a failed page", async () => {
+    const store = historyStore(HAS_MORE);
+    using view = render({ store });
+    await store.finish({}, "failed");
+    expect(view.status()).toBe("failed");
+    act(() => store.set({ historyCursor: "reconnected" }));
+    expect(view.status()).toBe("loading");
+    expect(store.onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 
   it("loads the next page as the reader scrolls toward the top, never twice at once", async () => {

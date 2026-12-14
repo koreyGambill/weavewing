@@ -46,7 +46,10 @@ function statusOf(
   threadKey: string,
   history = { loading: false, failed: false },
 ) {
-  return threadHistoryPrefetchStatus(controller.getState(), threadKey, history);
+  return threadHistoryPrefetchStatus(controller.getState(), threadKey, {
+    hasMoreHistory: true,
+    ...history,
+  });
 }
 
 describe("ThreadHistoryPrefetchController", () => {
