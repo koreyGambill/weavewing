@@ -395,7 +395,8 @@ it("sizes a tile by what its page reports, shrinking a wide mock and naming what
   );
   expect(card.text()).toContain("Partly shown");
   await act(async () => {
-    for (const layout of harness.layouts.slice()) layout?.({ nativeEvent: { layout: { width: 220 } } });
+    for (const layout of harness.layouts.slice())
+      layout?.({ nativeEvent: { layout: { width: 220 } } });
   });
   expect(scaled()?.getAttribute("data-scale")).toBe("1");
   expect(card.text()).not.toContain("Partly shown");
