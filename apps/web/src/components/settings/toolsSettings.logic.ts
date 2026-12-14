@@ -701,6 +701,15 @@ const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
   "ledger-create-failed": "Weavewing's Bitwing could not create the ledger, so nothing changed.",
 };
 
+/** Plain words for why installing, removing or allowing Bitwing failed, whatever the failure. */
+export function bitwingFailureMessage(error: unknown, machine: string): string {
+  const reason =
+    typeof error === "object" && error !== null && "reason" in error ? error.reason : undefined;
+  return typeof reason === "string" && reason in LIFECYCLE_FAILURES
+    ? LIFECYCLE_FAILURES[reason as WingToolLifecycleReason]
+    : `Weavewing could not reach ${machine} to change Bitwing. Check the connection and try again.`;
+}
+
 /** What this connection may do to Weavewing's own copy on that machine. */
 export interface BitwingManage {
   readonly install: boolean;

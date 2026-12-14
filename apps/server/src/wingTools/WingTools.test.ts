@@ -75,6 +75,9 @@ const harness = Effect.fn("harness")(function* (input: {
   let builds = 0;
   const building = yield* Deferred.make<void>();
   let buildGate: Deferred.Deferred<void> | null = null;
+  // The run that creates a ledger can be held the same way.
+  const creating = yield* Deferred.make<void>();
+  let createGate: Deferred.Deferred<void> | null = null;
   const countingRunner = Layer.effect(
     ProcessRunner.ProcessRunner,
     Effect.gen(function* () {
@@ -82,6 +85,11 @@ const harness = Effect.fn("harness")(function* (input: {
       return {
         run: (request) =>
           Effect.gen(function* () {
+            if (request.args[0] === "ticket") {
+              yield* Deferred.succeed(creating, undefined);
+              if (createGate !== null) yield* Deferred.await(createGate);
+              return yield* runner.run(request);
+            }
             if (request.args[0] === "install") {
               builds++;
               yield* Deferred.succeed(building, undefined);
@@ -126,6 +134,11 @@ const harness = Effect.fn("harness")(function* (input: {
       return { building: Deferred.await(building), release: Deferred.succeed(held, undefined) };
     }),
     builds: () => builds,
+    holdCreate: Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      createGate = held;
+      return { creating: Deferred.await(creating), release: Deferred.succeed(held, undefined) };
+    }),
     root,
     ledger: () => ledger,
     moveLedger: (next: string) => {
@@ -571,7 +584,10 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
       expect(yield* h.reason(h.approve((yield* h.bitwing).ledger?.key ?? ""))).toBe(
         "ledger-create-failed",
       );
-      expect((yield* h.bitwing).ledger?.state).toBe("missing");
+      const bitwing = yield* h.bitwing;
+      expect(bitwing.ledger?.state).toBe("missing");
+      // The failure stays visible where the person asked.
+      expect(bitwing.install).toEqual({ state: "failed", reason: "ledger-create-failed" });
       expect(yield* h.bitwingInvocation).toBeNull();
     }).pipe(Effect.scoped),
   );
@@ -625,6 +641,55 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
       expect(yield* h.bitwingInvocation).not.toBeNull();
       yield* fs.remove(h.ledger());
       expect(yield* h.bitwingInvocation).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records no approval while the ledger it names is still being created", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true, noLedger: true });
+      yield* h.installBitwing;
+      const key = (yield* h.bitwing).ledger?.key ?? "";
+      const gate = yield* h.holdCreate;
+      const approving = yield* Effect.forkChild(h.approve(key));
+      yield* gate.creating;
+      expect(yield* h.bitwingInvocation).toBeNull();
+      // Nothing else may change Weavewing's copy meanwhile.
+      yield* h.turn(false);
+      expect(yield* h.reason(h.removeBitwing)).toBe("busy");
+      yield* h.turn(true);
+      yield* gate.release;
+      yield* Fiber.join(approving);
+      expect((yield* h.bitwing).ledger?.state).toBe("approved");
+      expect(yield* h.bitwingInvocation).not.toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a confirmation given for a missing ledger once one appears", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true, noLedger: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* h.installBitwing;
+      const createKey = (yield* h.bitwing).ledger?.key ?? "";
+      yield* fs.makeDirectory(path.dirname(h.ledger()), { recursive: true });
+      yield* fs.writeFileString(h.ledger(), "a ledger that appeared");
+      expect(yield* h.reason(h.approve(createKey))).toBe("ledger-changed");
+      expect(yield* h.bitwingInvocation).toBeNull();
+      expect(yield* h.bitwingRuns).toBe("");
+      expect(yield* fs.readFileString(h.ledger())).toBe("a ledger that appeared");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a confirmation given for an existing ledger once it is gone", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* h.installBitwing;
+      const openKey = (yield* h.bitwing).ledger?.key ?? "";
+      yield* fs.remove(h.ledger());
+      expect(yield* h.reason(h.approve(openKey))).toBe("ledger-changed");
+      expect(yield* fs.exists(h.ledger())).toBe(false);
+      expect(yield* h.bitwingRuns).toBe("");
     }).pipe(Effect.scoped),
   );
 });

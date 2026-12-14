@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -50,7 +51,8 @@ interface Role {
 }
 
 interface Operation {
-  readonly kind: "installing" | "removing";
+  /** Approving holds the same slot, so it can never interleave with an install or removal. */
+  readonly kind: "installing" | "removing" | "approving";
   readonly done: Deferred.Deferred<void, ManagedBitwingError>;
 }
 
@@ -281,12 +283,12 @@ const make = Effect.gen(function* () {
                   { lead: true, done: fresh },
                   { kind, done: fresh },
                 ]
-              : now.kind === kind
+              : now.kind === kind && kind !== "approving"
                 ? [{ lead: false, done: now.done }, now]
                 : [null, now],
         );
         if (claimed?.lead) {
-          yield* SubscriptionRef.set(activity, { state: kind });
+          if (kind !== "approving") yield* SubscriptionRef.set(activity, { state: kind });
           yield* change.pipe(
             // Detect the result before clearing progress, so status never shows it gone.
             Effect.andThen(refresh),
@@ -309,6 +311,47 @@ const make = Effect.gen(function* () {
     return yield* Deferred.await(role.done);
   });
 
+  const saving = <A>(what: string, effect: Effect.Effect<A, PlatformError.PlatformError>) =>
+    effect.pipe(
+      Effect.catchTags({
+        PlatformError: (error) =>
+          Effect.logWarning(what, { cause: error.message }).pipe(
+            Effect.andThen(new ManagedBitwingError({ reason: "build-failed" })),
+          ),
+      }),
+    );
+
+  /** Creates the missing ledger a person asked for, in one run; it records nothing itself. */
+  const createLedger = Effect.fn("WingTools.createLedger")(function* (
+    command: string,
+    gate: { readonly path: string },
+  ) {
+    yield* saving("Weavewing's Bitwing home could not be prepared", ledger.prepareHome);
+    const created = yield* processes
+      .run({
+        command,
+        args: ["ticket", "list", "-o", "json"],
+        env: ledger.environment(gate),
+        timeout: "30 seconds",
+        maxOutputBytes: 1024 * 1024,
+      })
+      .pipe(Effect.option);
+    const after = yield* ledger.inspect();
+    if (
+      Option.isNone(created) ||
+      created.value.code !== 0 ||
+      after.kind !== "ready" ||
+      !after.exists ||
+      after.path !== gate.path
+    ) {
+      yield* Effect.logWarning("Weavewing's Bitwing could not create the ledger", {
+        stderr: Option.match(created, { onNone: () => "", onSome: (r) => r.stderr.slice(-2000) }),
+      });
+      return yield* new ManagedBitwingError({ reason: "ledger-create-failed" });
+    }
+    return after;
+  });
+
   const approveBitwingLedger = Effect.fn("WingTools.approveBitwingLedger")(function* (key: string) {
     // An approval belongs to Weavewing's copy in use; with none there is nothing to allow.
     yield* refresh;
@@ -316,48 +359,23 @@ const make = Effect.gen(function* () {
     if (found.executable === null || !found.managed) {
       return yield* new ManagedBitwingError({ reason: "not-managed" });
     }
-    const gate = yield* ledger.inspect();
-    if (gate.kind === "blocked")
-      return yield* new ManagedBitwingError({ reason: "ledger-unknown" });
-    // The approval must name what the person saw; anything else changed underneath them.
-    if (gate.key !== key) return yield* new ManagedBitwingError({ reason: "ledger-changed" });
-    yield* ledger.approve(gate).pipe(
-      Effect.catchTags({
-        PlatformError: (error) =>
-          Effect.logWarning("The Bitwing ledger approval could not be saved", {
-            cause: error.message,
-          }).pipe(Effect.andThen(new ManagedBitwingError({ reason: "build-failed" }))),
+    const command = found.executable;
+    yield* run(
+      "approving",
+      Effect.gen(function* () {
+        // Checked again inside the slot no install or removal can share.
+        const gate = yield* ledger.inspect();
+        if (gate.kind === "blocked")
+          return yield* new ManagedBitwingError({ reason: "ledger-unknown" });
+        // The key names the file, the build and whether a ledger was there when the person
+        // looked; anything else changed underneath them.
+        if (gate.key !== key) return yield* new ManagedBitwingError({ reason: "ledger-changed" });
+        // The approval is written only once the ledger it names exists, so an interrupted or
+        // failed creation leaves nothing allowed.
+        const ready = gate.exists ? gate : yield* createLedger(command, gate);
+        yield* saving("The Bitwing ledger approval could not be saved", ledger.approve(ready));
       }),
     );
-    if (!gate.exists) {
-      // A new machine: the person asked for a ledger, so this one run creates it, then nothing
-      // more until it is used.
-      const created = yield* processes
-        .run({
-          command: found.executable,
-          args: ["ticket", "list", "-o", "json"],
-          env: ledger.environment(gate),
-          timeout: "30 seconds",
-          maxOutputBytes: 1024 * 1024,
-        })
-        .pipe(Effect.option);
-      const after = yield* ledger.inspect();
-      if (
-        Option.isNone(created) ||
-        created.value.code !== 0 ||
-        after.kind !== "ready" ||
-        !after.exists ||
-        after.key !== gate.key
-      ) {
-        yield* Effect.logWarning("Weavewing's Bitwing could not create the ledger", {
-          stderr: Option.match(created, { onNone: () => "", onSome: (r) => r.stderr.slice(-2000) }),
-        });
-        yield* ledger.revoke;
-        yield* refresh;
-        return yield* new ManagedBitwingError({ reason: "ledger-create-failed" });
-      }
-    }
-    yield* refresh;
   }, Effect.mapError(lifecycleError));
 
   const refuse = (reason: "not-owned" | "still-on") =>

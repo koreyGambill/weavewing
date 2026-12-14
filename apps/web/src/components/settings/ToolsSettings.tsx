@@ -11,6 +11,11 @@ import {
   type ServerSettingsPatch,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
 import { MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
@@ -53,6 +58,7 @@ import {
   type SkillRow,
   type ToolsTab,
   type BitwingAccess,
+  bitwingFailureMessage,
   bitwingRow,
   withSkillDisabled,
 } from "./toolsSettings.logic";
@@ -951,11 +957,28 @@ function BitwingSettingsRow({
     manage,
   );
   const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
-  const install = useAtomCommand(serverEnvironment.installWingTool, { label: "install Bitwing" });
-  const remove = useAtomCommand(serverEnvironment.removeWingTool, { label: "remove Bitwing" });
+  // Each change reports its own failure here, where the person asked for it.
+  const install = useAtomCommand(serverEnvironment.installWingTool, {
+    label: "install Bitwing",
+    reportFailure: false,
+  });
+  const remove = useAtomCommand(serverEnvironment.removeWingTool, {
+    label: "remove Bitwing",
+    reportFailure: false,
+  });
   const approve = useAtomCommand(serverEnvironment.approveWingToolLedger, {
     label: "allow Bitwing to open its ledger",
+    reportFailure: false,
   });
+  const [approving, setApproving] = useState(false);
+  const reportFailure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    toastManager.add({
+      type: "error",
+      title,
+      description: bitwingFailureMessage(squashAtomCommandFailure(result), machine),
+    });
+  };
   const [reviewing, setReviewing] = useState(false);
   // What was reviewed must still be what is offered; anything else closes the prompt unanswered.
   const [reviewedKey, setReviewedKey] = useState<string | null>(null);
@@ -1020,7 +1043,12 @@ function BitwingSettingsRow({
               variant="outline"
               aria-label={`Install Bitwing on ${machine}`}
               disabled={row.lifecycle === "installing"}
-              onClick={() => void install({ environmentId, input: { tool: "bitwing" } })}
+              onClick={async () =>
+                reportFailure(
+                  "Bitwing was not installed",
+                  await install({ environmentId, input: { tool: "bitwing" } }),
+                )
+              }
             >
               {row.lifecycle === "installing" ? "Installing…" : "Install"}
             </Button>
@@ -1124,13 +1152,24 @@ function BitwingSettingsRow({
             <Button
               size="xs"
               variant="default"
-              onClick={() => {
+              disabled={approving}
+              onClick={async () => {
                 const key = row.approval?.key;
+                if (!key) return;
+                setApproving(true);
+                const result = await approve({ environmentId, input: { tool: "bitwing", key } });
+                setApproving(false);
                 closeReview();
-                if (key) void approve({ environmentId, input: { tool: "bitwing", key } });
+                reportFailure("Bitwing was not allowed to use the ledger", result);
               }}
             >
-              {row.approval.create ? "Create ledger" : "Allow"}
+              {approving
+                ? row.approval.create
+                  ? "Creating…"
+                  : "Allowing…"
+                : row.approval.create
+                  ? "Create ledger"
+                  : "Allow"}
             </Button>
           </div>
         </div>
@@ -1160,9 +1199,12 @@ function BitwingSettingsRow({
             <Button
               size="xs"
               variant="destructive-outline"
-              onClick={() => {
+              onClick={async () => {
                 setConfirmingRemove(false);
-                void remove({ environmentId, input: { tool: "bitwing" } });
+                reportFailure(
+                  "Bitwing was not removed",
+                  await remove({ environmentId, input: { tool: "bitwing" } }),
+                );
               }}
             >
               Remove

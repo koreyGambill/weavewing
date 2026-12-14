@@ -85,8 +85,11 @@ export const makeBitwingLedger = Effect.fn("BitwingLedger.make")(function* (opti
       realHome && ledger.startsWith(`${realHome}${path.sep}`)
         ? `~${ledger.slice(realHome.length)}`
         : `${configured ? "BITWING_DB" : "the ledger"} (${path.basename(ledger)})`;
+    // Whether a ledger is there is part of what a person is shown, so it is part of the key: a
+    // ledger that appears or vanishes after the prompt opened invalidates the answer.
+    const exists = Option.isSome(found);
     const key = NodeCrypto.createHash("sha256")
-      .update(`${ledger}\n${PINNED_BITWING.version}`)
+      .update(`${ledger}\n${PINNED_BITWING.version}\n${exists ? "existing" : "missing"}`)
       .digest("hex")
       .slice(0, 32);
     const record = yield* fs
@@ -96,11 +99,14 @@ export const makeBitwingLedger = Effect.fn("BitwingLedger.make")(function* (opti
       kind: "ready",
       path: ledger,
       location,
-      exists: Option.isSome(found),
+      exists,
       key,
       approved: Option.isSome(record) && record.value.key === key,
     };
   });
+
+  /** Prepares Weavewing's own home, which every run of its copy uses. */
+  const prepareHome = fs.makeDirectory(options.home, { recursive: true });
 
   /** Records that a person allowed this ledger and build; the record names both. */
   const approve = Effect.fn("BitwingLedger.approve")(function* (gate: {
@@ -108,7 +114,7 @@ export const makeBitwingLedger = Effect.fn("BitwingLedger.make")(function* (opti
     readonly location: string;
   }) {
     yield* fs.makeDirectory(path.dirname(options.approvalPath), { recursive: true });
-    yield* fs.makeDirectory(options.home, { recursive: true });
+    yield* prepareHome;
     const temporary = `${options.approvalPath}.${NodeCrypto.randomUUID()}.tmp`;
     yield* fs.writeFileString(
       temporary,
@@ -138,5 +144,5 @@ export const makeBitwingLedger = Effect.fn("BitwingLedger.make")(function* (opti
     BITWING_REMOTE: "off",
   });
 
-  return { inspect, approve, revoke, environment };
+  return { inspect, approve, revoke, environment, prepareHome };
 });
