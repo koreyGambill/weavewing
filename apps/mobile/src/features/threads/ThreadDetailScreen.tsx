@@ -204,6 +204,7 @@ import {
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
+import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
@@ -2150,6 +2151,10 @@ function ThreadDetailBody(
                         policy={props.serverConfig?.managedPolicy}
                       />
                     ) : null}
+                    <ProviderSwitchConsentNotice
+                      environmentId={props.environmentId}
+                      threadKey={selectedThreadKey}
+                    />
                     {composerError !== null ? (
                       <Animated.View
                         className="shrink-0"

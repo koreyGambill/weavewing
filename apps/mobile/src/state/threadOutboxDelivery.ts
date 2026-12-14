@@ -41,6 +41,10 @@ import {
   retainAcknowledgedThreadMessage,
   forgetAcknowledgedThreadMessage,
 } from "./acknowledged-thread-messages";
+import {
+  QUEUED_SWITCH_REVIEW_MESSAGE,
+  queuedSendNeedsSwitchReview,
+} from "../features/threads/provider-switch-consent";
 import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
@@ -808,6 +812,19 @@ export function createThreadOutboxDelivery(): {
         thread.projectId,
       );
       return restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
+    }
+    if (
+      queuedSendNeedsSwitchReview({
+        serverPreviewsSwitches:
+          serverConfig.environment.capabilities.providerSwitchConsent === true,
+        messageId: queuedMessage.messageId,
+        dispatchMode: queuedMessage.dispatchMode,
+        threadHasRun: thread.latestRun != null,
+        threadProviderInstanceId: thread.providerInstanceId,
+        selectedProviderInstanceId: settings.modelSelection.instanceId,
+      })
+    ) {
+      return restoreQueuedMessage(queuedMessage, QUEUED_SWITCH_REVIEW_MESSAGE);
     }
     // The server would refuse this mode in settings sync; stop before sending it.
     const runtimeModeDenial = managedRuntimeModeDenial(
