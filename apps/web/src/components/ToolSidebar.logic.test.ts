@@ -246,6 +246,7 @@ describe("side area", () => {
       "throughput",
       "work-map",
       "thread-map",
+      "bitwing",
       "usage",
       "settings",
       "shortcut-reference",

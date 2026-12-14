@@ -80,6 +80,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+  [WS_METHODS.serverGetWingTools]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverRefreshWingTools]: AuthOrchestrationReadScope,
+  // Installing builds and runs an executable on that machine, as provider installs do.
+  [WS_METHODS.serverInstallWingTool]: AuthProvidersManageScope,
+  [WS_METHODS.serverRemoveWingTool]: AuthProvidersManageScope,
+  // Letting Weavewing's copy open, and possibly upgrade, the machine's ledger is the same authority.
+  [WS_METHODS.serverApproveWingToolLedger]: AuthProvidersManageScope,
   [WS_METHODS.serverResetKeybindings]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
@@ -92,6 +99,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.throughputSummary]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverListConnectionAttempts]: AuthDiagnosticsReadScope,
   [WS_METHODS.workMapSnapshot]: AuthOrchestrationReadScope,
+  // Reads run the server's bitwing CLI against its ledger.
+  [WS_METHODS.bitwingTickets]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingTicket]: AuthOrchestrationReadScope,
+  [WS_METHODS.bitwingGroups]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,

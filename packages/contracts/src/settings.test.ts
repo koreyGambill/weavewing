@@ -824,6 +824,20 @@ describe("Tools settings wire format", () => {
   });
 });
 
+describe("Wing tools settings", () => {
+  it("keeps a detected Bitwing on until the user turns it off", () => {
+    expect(decodeServerSettings({}).wingTools).toEqual({ bitwing: { enabled: true } });
+    expect(decodeServerSettings({ wingTools: { bitwing: { enabled: false } } }).wingTools).toEqual({
+      bitwing: { enabled: false },
+    });
+    const patch = { wingTools: { bitwing: { enabled: false } } };
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(() =>
+      decodeServerSettingsPatch({ wingTools: { bitwing: { enabled: "no" } } }),
+    ).toThrow();
+  });
+});
+
 it("defaults follow-up behavior to auto and round-trips per-provider overrides", () => {
   expect(decodeClientSettings({})).toMatchObject({
     followUpBehavior: "auto",

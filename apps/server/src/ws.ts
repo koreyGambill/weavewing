@@ -212,6 +212,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import { readCompactionReplacementPreview } from "./orchestration-v2/CompactionReplacement.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
+import * as WingTools from "./wingTools/WingTools.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
@@ -270,6 +271,7 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as Throughput from "./throughput/Throughput.ts";
+import * as Bitwing from "./bitwing/Bitwing.ts";
 import * as WorkMapService from "./workMap/WorkMapService.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
@@ -1596,6 +1598,7 @@ export const layerWsRpc = (
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
+      const wingTools = yield* WingTools.WingTools;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -1639,6 +1642,7 @@ export const layerWsRpc = (
       const triage = yield* TriageService.TriageService;
       const hostResources = yield* HostResources.HostResources;
       const throughput = yield* Throughput.Throughput;
+      const bitwing = yield* Bitwing.Bitwing;
       const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
       const workMap = yield* WorkMapService.WorkMapService;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
@@ -2468,6 +2472,9 @@ export const layerWsRpc = (
         [WS_METHODS.calendarDelete]: (input) => calendar.remove(input),
         [WS_METHODS.calendarRefresh]: (input) => calendar.refresh(input),
         [WS_METHODS.calendarAgenda]: (input) => calendar.agenda(input),
+        [WS_METHODS.bitwingTickets]: (input) => bitwing.tickets(input),
+        [WS_METHODS.bitwingTicket]: (input) => bitwing.ticket(input),
+        [WS_METHODS.bitwingGroups]: (input) => bitwing.groups(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
@@ -2848,6 +2855,11 @@ export const layerWsRpc = (
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
+        [WS_METHODS.serverGetWingTools]: () => wingTools.status,
+        [WS_METHODS.serverRefreshWingTools]: () => wingTools.refresh,
+        [WS_METHODS.serverInstallWingTool]: () => wingTools.installBitwing,
+        [WS_METHODS.serverRemoveWingTool]: () => wingTools.removeBitwing,
+        [WS_METHODS.serverApproveWingToolLedger]: ({ key }) => wingTools.approveBitwingLedger(key),
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
           peerLinks.list.pipe(Effect.map((links) => ({ links }))),

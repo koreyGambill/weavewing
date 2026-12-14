@@ -556,6 +556,15 @@ import {
   CalendarSubscriptionUpsertInput,
 } from "./calendar.ts";
 import {
+  BitwingError,
+  BitwingGroupList,
+  BitwingGroupListInput,
+  BitwingTicketDetail,
+  BitwingTicketInput,
+  BitwingTicketList,
+  BitwingTicketListInput,
+} from "./bitwing.ts";
+import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
   ProjectCloneListEvent,
@@ -620,6 +629,12 @@ import {
   DevelopmentEnvironmentStartAppInput,
   DevelopmentEnvironmentStopAppInput,
 } from "./developmentEnvironmentLifecycle.ts";
+import {
+  WingToolLedgerApprovalInput,
+  WingToolLifecycleError,
+  WingToolLifecycleInput,
+  WingToolsStatus,
+} from "./wingTools.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -801,6 +816,11 @@ export const WS_METHODS = {
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
+  serverGetWingTools: "server.getWingTools",
+  serverRefreshWingTools: "server.refreshWingTools",
+  serverInstallWingTool: "server.installWingTool",
+  serverRemoveWingTool: "server.removeWingTool",
+  serverApproveWingToolLedger: "server.approveWingToolLedger",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksLink: "peerLinks.link",
@@ -848,6 +868,9 @@ export const WS_METHODS = {
   calendarDelete: "calendar.delete",
   calendarRefresh: "calendar.refresh",
   calendarAgenda: "calendar.agenda",
+  bitwingTickets: "bitwing.tickets",
+  bitwingTicket: "bitwing.ticket",
+  bitwingGroups: "bitwing.groups",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   notificationsSubscribe: "notifications.subscribe",
   notificationsUpdate: "notifications.update",
@@ -1140,6 +1163,33 @@ const WsServerGetDatabaseStorageRpc = Rpc.make(WS_METHODS.serverGetDatabaseStora
   success: Schema.NullOr(DatabaseStorageStatus),
   stream: true,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetWingToolsRpc = Rpc.make(WS_METHODS.serverGetWingTools, {
+  payload: Schema.Struct({}),
+  success: WingToolsStatus,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerRefreshWingToolsRpc = Rpc.make(WS_METHODS.serverRefreshWingTools, {
+  payload: Schema.Struct({}),
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerInstallWingToolRpc = Rpc.make(WS_METHODS.serverInstallWingTool, {
+  payload: WingToolLifecycleInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRemoveWingToolRpc = Rpc.make(WS_METHODS.serverRemoveWingTool, {
+  payload: WingToolLifecycleInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
+});
+
+const WsServerApproveWingToolLedgerRpc = Rpc.make(WS_METHODS.serverApproveWingToolLedger, {
+  payload: WingToolLedgerApprovalInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
@@ -2887,6 +2937,22 @@ const WsCalendarAgendaRpc = Rpc.make(WS_METHODS.calendarAgenda, {
   error: Schema.Union([CalendarError, EnvironmentAuthorizationError]),
 });
 
+const WsBitwingTicketsRpc = Rpc.make(WS_METHODS.bitwingTickets, {
+  payload: BitwingTicketListInput,
+  success: BitwingTicketList,
+  error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
+});
+const WsBitwingTicketRpc = Rpc.make(WS_METHODS.bitwingTicket, {
+  payload: BitwingTicketInput,
+  success: BitwingTicketDetail,
+  error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
+});
+const WsBitwingGroupsRpc = Rpc.make(WS_METHODS.bitwingGroups, {
+  payload: BitwingGroupListInput,
+  success: BitwingGroupList,
+  error: Schema.Union([BitwingError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3022,6 +3088,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  WsServerGetWingToolsRpc,
+  WsServerRefreshWingToolsRpc,
+  WsServerInstallWingToolRpc,
+  WsServerRemoveWingToolRpc,
+  WsServerApproveWingToolLedgerRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,
@@ -3072,6 +3143,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsCalendarDeleteRpc,
   WsCalendarRefreshRpc,
   WsCalendarAgendaRpc,
+  WsBitwingTicketsRpc,
+  WsBitwingTicketRpc,
+  WsBitwingGroupsRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
