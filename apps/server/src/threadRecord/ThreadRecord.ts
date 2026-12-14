@@ -572,9 +572,12 @@ const make = Effect.gen(function* () {
       providerThreadId,
       nativeThreadId,
     }) {
+      // Before fingerprints, the ordinal is the only evidence that a conversation received
+      // a record. Keep it until the next prompt can replay or explicitly clear that record.
       yield* sql`
         UPDATE thread_record_prompt_deliveries
-        SET compaction_ordinal = NULL, channel_guidance_ordinal = NULL
+        SET compaction_ordinal = CASE WHEN record_fingerprint IS NULL THEN compaction_ordinal END,
+            channel_guidance_ordinal = NULL
         WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
       `;
     }, Effect.mapError(storage)),

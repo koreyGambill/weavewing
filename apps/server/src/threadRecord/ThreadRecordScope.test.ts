@@ -657,13 +657,21 @@ it.effect("keeps what a conversation holds through a compaction restore until it
       );
     // What the conversation's next ordinary turn sends, as turn start decides it.
     const nextTurn = Effect.fn("nextTurn")(function* (key: ReturnType<typeof conversation>) {
-      const delivered = yield* stored(key);
+      const {
+        covered,
+        latest,
+        recordFingerprint: delivered,
+      } = yield* record.promptDeliveryState({
+        ...key,
+        threadId,
+        replayCompactions: false,
+      });
       const prompt = yield* record.promptRecord(threadId, delivered);
       return recordToSend({
         ...prompt,
         fresh: false,
-        covered: 0,
-        latest: 0,
+        covered,
+        latest,
         delivered,
       })?.text;
     });
@@ -716,6 +724,10 @@ it.effect("keeps what a conversation holds through a compaction restore until it
     `;
     yield* restore(legacy);
     expect(yield* stored(legacy)).toBeNull();
+    yield* record.resetPromptDelivery(legacy);
+    expect(yield* nextTurn(legacy)).toBe(THREAD_RECORD_NONE_IN_FORCE);
+    yield* record.notePromptDelivery(legacy, 0, "");
+    expect(yield* nextTurn(legacy)).toBeUndefined();
     expect(dated.state).toBe("active");
   }).pipe(Effect.provide(layer)),
 );
