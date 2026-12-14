@@ -1059,6 +1059,7 @@ function ThreadDetailBody(
   );
   const barInset = useBarInset();
   const contentTopInset = useContentTopInset();
+  const promptOverlayHeight = useRef<number | null>(null);
   const composerOverlapHeight =
     composerHeight ??
     COMPOSER_COLLAPSED_CHROME +
@@ -1070,7 +1071,10 @@ function ThreadDetailBody(
     listRef,
     history: props.historyControls,
     pendingJumpId: jumpMessageId,
-    coveredBottom: composerOverlapHeight + Math.max(0, liveKeyboardHeight - composerKeyboardOffset),
+    coveredBottom: () =>
+      (promptOverlayHeight.current ?? composerOverlapHeight) +
+      FLOATING_WORKING_CONTROL_COVERAGE +
+      Math.max(0, liveKeyboardHeight - composerKeyboardOffset),
     coveredTop:
       props.usesAutomaticContentInsets === true && Platform.OS === "ios"
         ? barInset
@@ -1397,6 +1401,8 @@ function ThreadDetailBody(
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
+    promptOverlayHeight.current = questionInFlow ? 0 : event.nativeEvent.layout.height;
+    previousPrompt.updateViewport(isAtEnd);
     if (!questionInFlow) onComposerLayout(event);
     if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;

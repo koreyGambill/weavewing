@@ -181,7 +181,10 @@ function world(initial: Partial<World>, geometry: Geometry = ANDROID) {
   };
 }
 
-function render(model: ReturnType<typeof world>) {
+function render(
+  model: ReturnType<typeof world>,
+  coveredBottom = () => model.geometry.trailingInset,
+) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const requestJump = vi.fn((id: MessageId) => model.set({ pendingJumpId: id }));
   const announce = vi.fn();
@@ -202,7 +205,7 @@ function render(model: ReturnType<typeof world>) {
       },
       pendingJumpId: state.pendingJumpId,
       coveredTop: model.geometry.coveredTop,
-      coveredBottom: model.geometry.trailingInset,
+      coveredBottom,
       requestJump,
       announce,
     });
@@ -234,6 +237,20 @@ function render(model: ReturnType<typeof world>) {
 }
 
 describe("usePreviousPromptNavigation", () => {
+  it("finds a prompt covered by a growing composer without another scroll", () => {
+    const model = world({ feed: [...turn(1), ...turn(2, 60, 1000)] }, IOS);
+    let inset = IOS.trailingInset;
+    using view = render(model, () => inset);
+    model.scrollRowTo("u2", IOS.scrollLength - IOS.leadingInset - inset - 50);
+    act(() => view.nav().updateViewport(false));
+    expect(view.nav().hasNext).toBe(false);
+    inset += 100;
+    act(() => view.nav().updateViewport(false));
+    expect(view.nav().hasNext).toBe(true);
+    act(() => view.nav().goToNext());
+    expect(view.jumps()).toEqual(["u2"]);
+  });
+
   it.each([IOS, ANDROID])(
     "jumps to the first prompt below the visible chat, with $leadingInset top inset",
     (geometry) => {

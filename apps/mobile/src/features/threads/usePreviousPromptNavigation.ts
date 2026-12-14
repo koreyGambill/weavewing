@@ -200,8 +200,8 @@ export function usePreviousPromptNavigation(input: {
   readonly pendingJumpId: MessageId | null;
   /** Height at the top of the list that a bar covers. */
   readonly coveredTop: number;
-  /** Height hidden by the composer and keyboard. */
-  readonly coveredBottom: number;
+  /** Read the overlay's measured height without rendering on every keyboard frame. */
+  readonly coveredBottom: () => number;
   readonly requestJump: (messageId: MessageId) => void;
   readonly announce: (message: string) => void;
 }) {
@@ -285,7 +285,7 @@ export function usePreviousPromptNavigation(input: {
   const viewportBottom = (list: LegendListRef) => {
     const top = visibleTop(list, 0);
     if (top === undefined) return undefined;
-    return top + list.getState().scrollLength - input.coveredBottom;
+    return top + list.getState().scrollLength - input.coveredBottom();
   };
 
   // Scrolling only needs to check the last prompt. Find the nearest one on tap.
