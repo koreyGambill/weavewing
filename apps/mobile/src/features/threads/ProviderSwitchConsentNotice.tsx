@@ -3,6 +3,7 @@ import {
   describeProviderSwitchCoverage,
   providerSwitchOmitsHistory,
 } from "@weave/client-runtime/handoff";
+import { resolveProviderInstanceDisplayName } from "@weave/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ServerProvider } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { ScrollView, View } from "react-native";
@@ -217,6 +218,7 @@ export function ProviderSwitchConsentNotice(props: {
     >
       <ScrollView
         key={consent.preview.planId}
+        nestedScrollEnabled
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-3 px-5 py-4"
@@ -224,7 +226,7 @@ export function ProviderSwitchConsentNotice(props: {
         {selection ? (
           <View className="gap-1">
             <AppText textRole="footnote" className="text-foreground-muted">
-              {provider?.displayName ?? selection.instanceId}
+              {provider ? resolveProviderInstanceDisplayName(provider) : selection.instanceId}
             </AppText>
             <AppText className="font-weave-bold text-xl">
               Switch to {target?.name ?? formatModelSlugName(selection.model)}
