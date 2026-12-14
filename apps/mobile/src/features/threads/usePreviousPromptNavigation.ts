@@ -200,6 +200,8 @@ export function usePreviousPromptNavigation(input: {
   readonly pendingJumpId: MessageId | null;
   /** Height at the top of the list that a bar covers. */
   readonly coveredTop: number;
+  /** Height hidden by the composer and keyboard. */
+  readonly coveredBottom: number;
   readonly requestJump: (messageId: MessageId) => void;
   readonly announce: (message: string) => void;
 }) {
@@ -207,6 +209,7 @@ export function usePreviousPromptNavigation(input: {
   const [search] = useState(() => new PromptSearch());
   const searchState = useSyncExternalStore(search.subscribe, search.getState, search.getState);
   const [listOpenFor, setListOpenFor] = useState<string | null>(null);
+  const [nextFor, setNextFor] = useState<string | null>(null);
   const prompts = humanPrompts(feed);
   const hasMoreHistory = history?.hasMoreHistory === true;
   const loading = history?.loading === true;
@@ -279,6 +282,39 @@ export function usePreviousPromptNavigation(input: {
     search.start(threadKey, searchFrom, "jump");
   };
 
+  const viewportBottom = (list: LegendListRef) => {
+    const top = visibleTop(list, 0);
+    if (top === undefined) return undefined;
+    return top + list.getState().scrollLength - input.coveredBottom;
+  };
+
+  // Scrolling only needs to check the last prompt. Find the nearest one on tap.
+  const updateViewport = (atEnd: boolean) => {
+    const list = listRef.current;
+    const last = prompts.at(-1);
+    if (atEnd || !list || !last) {
+      setNextFor(null);
+      return;
+    }
+    const bottom = viewportBottom(list);
+    if (bottom === undefined) return;
+    const position = list.getState().positionByKey(last.id);
+    setNextFor(position !== undefined && position >= bottom ? threadKey : null);
+  };
+
+  const goToNext = () => {
+    const list = listRef.current;
+    if (!list || pendingJumpId !== null) return;
+    const bottom = viewportBottom(list);
+    if (bottom === undefined) return;
+    const state = list.getState();
+    const target = prompts.find((prompt) => {
+      const position = state.positionByKey(prompt.id);
+      return position !== undefined && position >= bottom;
+    });
+    if (target) jump(target.id);
+  };
+
   const listWalk = walk?.purpose === "list" ? walk : null;
   return {
     /** Shown while the person has a prompt to go back to or more history to search. */
@@ -287,6 +323,9 @@ export function usePreviousPromptNavigation(input: {
     /** True while this search owns history loading, so prefetch waits. */
     searching: isActive(walk),
     goToPrevious,
+    updateViewport,
+    hasNext: nextFor === threadKey,
+    goToNext,
     /** The person's loaded prompts, newest first. */
     prompts: [...prompts].reverse() as ReadonlyArray<HumanPrompt>,
     listOpen: listOpenFor === threadKey,

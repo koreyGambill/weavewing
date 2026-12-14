@@ -1059,12 +1059,18 @@ function ThreadDetailBody(
   );
   const barInset = useBarInset();
   const contentTopInset = useContentTopInset();
+  const composerOverlapHeight =
+    composerHeight ??
+    COMPOSER_COLLAPSED_CHROME +
+      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
+      composerBottomInset;
   const previousPrompt = usePreviousPromptNavigation({
     threadKey: selectedThreadKey,
     feed: displayedThreadFeed,
     listRef,
     history: props.historyControls,
     pendingJumpId: jumpMessageId,
+    coveredBottom: composerOverlapHeight + Math.max(0, liveKeyboardHeight - composerKeyboardOffset),
     coveredTop:
       props.usesAutomaticContentInsets === true && Platform.OS === "ios"
         ? barInset
@@ -1259,11 +1265,6 @@ function ThreadDetailBody(
           },
         }
       : null;
-  const composerOverlapHeight =
-    composerHeight ??
-    COMPOSER_COLLAPSED_CHROME +
-      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
-      composerBottomInset;
   const composerContext = props.composerContext ? (
     <AppText className="pt-1 text-center text-xs text-foreground-muted" numberOfLines={1}>
       {props.composerContext}
@@ -1887,7 +1888,10 @@ function ThreadDetailBody(
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}
                   onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                  onIsAtEndChange={setIsAtEnd}
+                  onIsAtEndChange={(atEnd) => {
+                    setIsAtEnd(atEnd);
+                    previousPrompt.updateViewport(atEnd);
+                  }}
                   skills={selectedProviderSkills}
                   onUseArtifactTemplate={handleUseArtifactTemplate}
                   {...(props.onOpenQuestion === undefined
@@ -1996,6 +2000,7 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
                     previousPrompt={
                       previousPrompt.available
                         ? {

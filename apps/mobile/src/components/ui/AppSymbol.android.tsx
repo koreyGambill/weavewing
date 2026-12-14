@@ -34,6 +34,7 @@ import IconChartBar from "@tabler/icons-react-native/IconChartBar";
 import IconCheck from "@tabler/icons-react-native/IconCheck";
 import IconCloud from "@tabler/icons-react-native/IconCloud";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
+import IconChevronsDown from "@tabler/icons-react-native/IconChevronsDown";
 import IconChevronLeft from "@tabler/icons-react-native/IconChevronLeft";
 import IconChevronRight from "@tabler/icons-react-native/IconChevronRight";
 import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
@@ -203,6 +204,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   cloud: IconCloud,
   cube: IconBox,
   "chevron.down": IconChevronDown,
+  "chevron.down.2": IconChevronsDown,
   "chevron.left": IconChevronLeft,
   "chevron.left.forwardslash.chevron.right": IconCode,
   "chevron.right": IconChevronRight,

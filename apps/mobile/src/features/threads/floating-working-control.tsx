@@ -77,6 +77,7 @@ export function FloatingWorkingControl(props: {
   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
+  readonly onNextPrompt?: (() => void) | null;
   /** Steps back through the person's prompts, beside scroll to end while it shows. */
   readonly previousPrompt?: PreviousPromptControlProps | null;
   readonly agents: SubagentPillSegment | null;
@@ -107,10 +108,14 @@ export function FloatingWorkingControl(props: {
   const agents = props.agents;
   const hasAgents = agents !== null;
   const previousPrompt = props.showScrollToEnd ? (props.previousPrompt ?? null) : null;
+  const nextPrompt = props.showScrollToEnd ? props.onNextPrompt : null;
   const [previousPromptWidth, setPreviousPromptWidth] = useState(CONTROL_HEIGHT);
   // Only reserve the scroll buttons' slots while they are visible.
   const reservedWidth = props.showScrollToEnd
-    ? CONTROL_HEIGHT + 32 + (previousPrompt !== null ? previousPromptWidth + 16 : 0)
+    ? CONTROL_HEIGHT +
+      32 +
+      (previousPrompt !== null ? previousPromptWidth + 16 : 0) +
+      (nextPrompt ? CONTROL_HEIGHT + CONTROL_ROW_GAP : 0)
     : 16;
   const measurePreviousPrompt = (event: LayoutChangeEvent) =>
     setPreviousPromptWidth(settleWidth(event.nativeEvent.layout.width));
@@ -159,6 +164,32 @@ export function FloatingWorkingControl(props: {
   };
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
+  const glassArrows = hasCapsule ? useGlass : NATIVE_LIQUID_GLASS_SUPPORTED;
+  const nextButton = nextPrompt ? (
+    <ControlPill
+      accessibilityLabel="Next prompt"
+      className={
+        glassArrows
+          ? "h-11 w-11 bg-transparent"
+          : "h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+      }
+      icon="chevron.down"
+      onPress={nextPrompt}
+    />
+  ) : null;
+  const nextControl =
+    nextButton && glassArrows ? (
+      <UniwindGlassView
+        colorScheme={props.colorScheme}
+        glassEffectStyle="regular"
+        isInteractive
+        className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
+      >
+        {nextButton}
+      </UniwindGlassView>
+    ) : (
+      nextButton
+    );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
   useEffect(() => {
     if (!hasStatus) {
@@ -350,6 +381,7 @@ export function FloatingWorkingControl(props: {
               <PreviousPromptButton {...previousPrompt} onGlass />
             </AnimatedGlassView>
           ) : null}
+          {nextControl}
           <AnimatedGlassView
             colorScheme={props.colorScheme}
             glassEffectStyle={{ style: props.showScrollToEnd ? "regular" : "none", animate: true }}
@@ -383,6 +415,7 @@ export function FloatingWorkingControl(props: {
               <PreviousPromptButton {...previousPrompt} />
             </Animated.View>
           ) : null}
+          {nextControl}
           <Animated.View
             pointerEvents={props.showScrollToEnd ? "auto" : "none"}
             accessibilityElementsHidden={!props.showScrollToEnd}
@@ -394,7 +427,7 @@ export function FloatingWorkingControl(props: {
               activateOnPressIn
               className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
               disabled={!props.showScrollToEnd}
-              icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
+              icon="chevron.down.2"
               onPress={props.onScrollToEnd}
             />
           </Animated.View>
@@ -415,6 +448,7 @@ export function FloatingWorkingControl(props: {
               <PreviousPromptButton {...previousPrompt} onGlass />
             </UniwindGlassView>
           ) : null}
+          {nextControl}
           <UniwindGlassView
             colorScheme={props.colorScheme}
             glassEffectStyle="regular"
@@ -427,11 +461,12 @@ export function FloatingWorkingControl(props: {
       ) : (
         <View pointerEvents="box-none" className="flex-row items-center gap-4">
           {previousPrompt !== null ? <PreviousPromptButton {...previousPrompt} /> : null}
+          {nextControl}
           <ControlPill
             accessibilityLabel="Scroll to end"
             activateOnPressIn
             className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
-            icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
+            icon="chevron.down.2"
             onPress={props.onScrollToEnd}
           />
         </View>
@@ -731,7 +766,7 @@ function ScrollToEndButton(props: { readonly disabled?: boolean; readonly onPres
       activateOnPressIn
       className="h-11 w-11 bg-transparent"
       disabled={props.disabled}
-      icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
+      icon="chevron.down.2"
       onPress={props.onPress}
     />
   );

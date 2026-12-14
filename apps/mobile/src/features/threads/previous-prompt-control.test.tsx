@@ -88,8 +88,13 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../components/ui/ControlPill", () => ({
-  ControlPill: (props: { accessibilityLabel?: string; onPress?: () => void }) => (
-    <button type="button" aria-label={props.accessibilityLabel} onClick={props.onPress} />
+  ControlPill: (props: { accessibilityLabel?: string; onPress?: () => void; icon?: string }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      data-icon={props.icon}
+      onClick={props.onPress}
+    />
   ),
 }));
 vi.mock("../../components/ui/Sheet", () => ({
@@ -248,6 +253,28 @@ describe("FloatingWorkingControl previous prompt", () => {
       <FloatingWorkingControl {...base} showScrollToEnd previousPrompt={previousPrompt} />,
     );
     expect(view.labels()).toEqual(["Previous prompt", "Scroll to end"]);
+    expect(view.button("Scroll to end")?.dataset.icon).toBe("chevron.down.2");
+    const next = vi.fn();
+    const bottom = vi.fn();
+    for (const queuedCount of [0, 2]) {
+      view.rerender(
+        <FloatingWorkingControl
+          {...base}
+          queuedCount={queuedCount}
+          showScrollToEnd
+          previousPrompt={previousPrompt}
+          onNextPrompt={next}
+          onScrollToEnd={bottom}
+        />,
+      );
+      expect(view.labels().slice(-3)).toEqual(["Previous prompt", "Next prompt", "Scroll to end"]);
+      expect(view.button("Next prompt")?.dataset.icon).toBe("chevron.down");
+      expect(view.button("Scroll to end")?.dataset.icon).toBe("chevron.down.2");
+      act(() => view.button("Next prompt")!.click());
+      act(() => view.button("Scroll to end")!.click());
+    }
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(bottom).toHaveBeenCalledTimes(2);
 
     view.rerender(
       <FloatingWorkingControl
