@@ -163,10 +163,8 @@ const FLEET_SHELL_RESUME_BUDGET = {
   rows: 0,
 };
 
-// About 7% above the observed 245 KB of 300 rows. The window holds the working run only: 2 nodes,
-// 2 subagents, 1 plan, 1 provider turn and the last finished turn's checkpoint. Finished runs
-// riding along make it 740 KB, and the working run's ready handoff ships without its 256 KB
-// history.
+// About 7% above the observed 245 KB for 300 rows. Including finished runs or the ready
+// handoff's 256 KB of history would exceed this limit.
 const STALE_TODO_BUDGET = {
   decodedBytes: 262_000,
   rows: 300,

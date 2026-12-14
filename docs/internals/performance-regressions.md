@@ -14,11 +14,11 @@ The v2 checks pin these invariants:
 
 - Cold opens and history pages stop at about 1 MiB of encoded rows. A window that holds a user
   turn also stops at 10 user turns (20 on older pages) or 500 rows, so ordinary turns stay whole.
-  Any other window, including the inside of one turn longer than 500 rows, stops at 75 rows. The
-  snapshot query applies the same rule before it decodes payloads. Clients can opt into deferring
-  large work groups until expansion. Messages and items outside those groups remain in normal
-  history paging. Required control records and
-  the at-least-one-row rule can exceed the byte target; it is not a hard cap.
+  Other windows, including those inside a turn longer than 500 rows, stop at 300 rows. The
+  snapshot query applies the same rule before it decodes payloads. Clients can defer large work
+  groups until expansion. Expanding a group loads up to 75 rows per page. Messages and items
+  outside the group keep their normal history limits. Required control records and the first
+  row of a page can exceed the byte target.
 - The bounded snapshot does not retain the full duplicate conversation-message table. Messages of
   a run that is still in progress are the exception: all of them accompany the window.
 - Older activity is fetched in bounded HTTP pages and merged without disturbing the live scroll
