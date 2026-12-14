@@ -9,7 +9,7 @@ import {
   type ScopedThreadRef,
   type ThreadRecordEntry,
 } from "@weave/contracts";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -34,6 +34,8 @@ export function WaitingDecisions(props: {
   readonly threadRef: ScopedThreadRef;
   /** Instruction and decision drafts in the thread record, from the thread's summary. */
   readonly recordDrafts: number;
+  /** Decisions awaiting confirmation, from the thread's summary. */
+  readonly pendingDecisions: number;
 }) {
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -41,11 +43,32 @@ export function WaitingDecisions(props: {
     canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
   const record = useRecordProposals(props.threadRef, canRead && props.recordDrafts > 0);
+  // The summary streams; when its counts move, reread now so a new or resolved item shows at once.
+  const counted = useRef({ drafts: props.recordDrafts, decisions: props.pendingDecisions });
+  const rereadChanged = useEffectEvent((drafts: number, pending: number) => {
+    const previous = counted.current;
+    counted.current = { drafts, decisions: pending };
+    if (previous.drafts !== drafts) record.refresh();
+    if (previous.decisions !== pending) decisions.refresh();
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- rereads the record and decisions when the streamed summary counts change, since neither query polls for them
+  useEffect(() => {
+    rereadChanged(props.recordDrafts, props.pendingDecisions);
+  }, [props.recordDrafts, props.pendingDecisions]);
   const awaiting = decisions.data?.decisions.filter(({ state }) => state === "awaiting") ?? [];
   const drafts = record.proposals;
   const unloaded = record.hasMore ? Math.max(0, props.recordDrafts - drafts.length) : 0;
   const error = decisions.error ?? record.error;
-  if (!canRead || (awaiting.length === 0 && props.recordDrafts === 0 && error === null)) {
+  const loadingDecisions =
+    decisions.isPending && awaiting.length === 0 && props.pendingDecisions > 0;
+  const loadingDrafts = record.isPending && drafts.length === 0 && props.recordDrafts > 0;
+  if (
+    !canRead ||
+    (awaiting.length === 0 &&
+      props.recordDrafts === 0 &&
+      props.pendingDecisions === 0 &&
+      error === null)
+  ) {
     return null;
   }
   return (
@@ -86,7 +109,7 @@ export function WaitingDecisions(props: {
           onChanged={record.refresh}
         />
       ))}
-      {record.isPending && drafts.length === 0 ? (
+      {loadingDecisions || loadingDrafts ? (
         <Text className="px-2 font-sans text-sm text-foreground-secondary">Loading…</Text>
       ) : null}
       {unloaded > 0 ? (

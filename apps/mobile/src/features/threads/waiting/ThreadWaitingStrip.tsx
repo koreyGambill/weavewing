@@ -340,7 +340,11 @@ function WaitingSheet(
             })}
           </View>
         ))}
-        <WaitingDecisions threadRef={props.threadRef} recordDrafts={props.recordDrafts} />
+        <WaitingDecisions
+          threadRef={props.threadRef}
+          recordDrafts={props.recordDrafts}
+          pendingDecisions={props.pendingDecisions}
+        />
         {answers.length === 0 && answersRead.error === null ? null : (
           <View className="gap-1">
             <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>
