@@ -6366,6 +6366,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     switchPlanning: {
       injectsHistory: false,
       cachedModelContextWindow: (selection) => {
+        if (selection.instanceId !== adapterOptions.instanceId) return Effect.undefined;
         const tokens = claudeContextWindow(selection);
         return Effect.succeed(tokens === null ? undefined : { tokens, provisional: false });
       },

@@ -203,6 +203,23 @@ export const cancelPendingProviderSwitch = Effect.fn("PendingProviderSwitch.canc
   return rows.length > 0;
 });
 
+/**
+ * Consumes an approved proposal in the transaction that accepts its send, so a failed or replanned
+ * commit leaves it awaiting consent rather than half claimed.
+ */
+export const consumeApprovedProviderSwitch = Effect.fn("PendingProviderSwitch.consumeApproved")(
+  function* (identity: SwitchIdentity) {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly plan_id: string }>`
+      DELETE FROM pending_provider_switches
+      WHERE thread_id = ${identity.threadId} AND plan_id = ${identity.planId}
+        AND status = 'awaiting_consent'
+      RETURNING plan_id
+    `;
+    return rows.length > 0;
+  },
+);
+
 /** Requires confirmed completion or definitive proof that the attempt can be abandoned. */
 export const finishPendingProviderSwitch = Effect.fn("PendingProviderSwitch.finish")(function* (
   identity: SwitchIdentity & { readonly outcome: "completed" | "definitively_abandoned" },

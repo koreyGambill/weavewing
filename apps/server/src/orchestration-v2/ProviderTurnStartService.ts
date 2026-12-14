@@ -2878,12 +2878,15 @@ export const layer: Layer.Layer<
         ) =>
         (proposal: ContextHandoffProposal, payload: ContextHandoffRenderedPayload) =>
           Effect.gen(function* () {
-            const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
-              handoff.history?.messages === undefined
-                ? readSources(handoff.history?.sources ?? [])
-                : Effect.succeed(handoff.history.messages),
+            const sources = yield* Effect.forEach(allHandoffs, (handoff, index) =>
+              Effect.gen(function* () {
+                const messages =
+                  handoff.history?.messages ?? (yield* readSources(handoff.history?.sources ?? []));
+                // A retry copy gets a new ID each time it is prepared, so position and kind frame it.
+                return { handoff: `${index}:${handoff.strategy}`, messages };
+              }),
             );
-            const sourceDigest = yield* fingerprintHandoffSources(sources.flat());
+            const sourceDigest = yield* fingerprintHandoffSources(sources);
             const payloadDigest = yield* fingerprintHandoffPayload(
               {
                 planId: approved.planId,
@@ -3747,12 +3750,16 @@ export const layer: Layer.Layer<
           return [{ route, outcome: "ready" as const, proposal, payloadDigest }];
         }),
       ).pipe(Effect.mapError(failPlan));
-      const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
-        handoff.history?.messages === undefined
-          ? planning.readSources(handoff.history?.sources ?? [])
-          : Effect.succeed(handoff.history.messages),
+      const sources = yield* Effect.forEach(allHandoffs, (handoff, index) =>
+        Effect.gen(function* () {
+          const messages =
+            handoff.history?.messages ??
+            (yield* planning.readSources(handoff.history?.sources ?? []));
+          // A retry copy gets a new ID each time it is prepared, so position and kind frame it.
+          return { handoff: `${index}:${handoff.strategy}`, messages };
+        }),
       ).pipe(Effect.mapError(failPlan));
-      const sourceDigest = yield* fingerprintHandoffSources(sources.flat()).pipe(
+      const sourceDigest = yield* fingerprintHandoffSources(sources).pipe(
         Effect.provide(Digest.layerWebCrypto),
         Effect.mapError(failPlan),
       );

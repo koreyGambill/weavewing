@@ -88,7 +88,7 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderTurnStart from "../ProviderTurnStartService.ts";
 import * as ProviderSwitchConsent from "../ProviderSwitchConsent.ts";
-import { claimPendingProviderSwitch, readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
+import { readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
 import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -1104,7 +1104,14 @@ describe("context carry on a provider switch", () => {
     /** The first switch's text, such as a goal command that defers history. */
     readonly firstSwitchText?: string;
     /** Send the first switch through consent; `drift` lowers the window after approval. */
-    readonly consent?: "approve" | "drift" | "tamper";
+    readonly consent?:
+      | "approve"
+      | "drift"
+      | "tamper"
+      | "replay"
+      | "changed_draft"
+      | "changed_draft_and_history"
+      | "revision_not_saved";
     /** Attach a pending upload to the consented switch. */
     readonly consentUpload?: boolean;
     /** Codex's first injection fails without saying whether it landed. */
@@ -1357,18 +1364,18 @@ describe("context carry on a provider switch", () => {
             ...sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch),
             attachments: upload,
           };
-          const draft = {
-            text: command.text,
-            attachments: upload,
-            target: CODEX_MODEL_SELECTION,
-            carry: firstSwitch ?? { mode: "whole" as const },
-          };
           const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
             command,
-            draft,
             planId: "consent-a",
           });
-          if (input.consent === "drift") {
+          const changesDraft =
+            input.consent === "changed_draft" || input.consent === "changed_draft_and_history";
+          const sent = changesDraft ? { ...command, text: "Switch 1, edited" } : command;
+          if (
+            input.consent === "drift" ||
+            input.consent === "changed_draft_and_history" ||
+            input.consent === "revision_not_saved"
+          ) {
             yield* orchestrator.dispatch({
               type: "thread.metadata.update",
               commandId: CommandId.make("context-carry-consent-drift"),
@@ -1387,34 +1394,25 @@ describe("context carry on a provider switch", () => {
             verify: () =>
               Effect.gen(function* () {
                 const saved = (yield* readPendingProviderSwitch(carryThreadId))!;
-                yield* claimPendingProviderSwitch({
-                  threadId: carryThreadId,
-                  planId: "consent-a",
-                  draft,
-                  historyRevision: saved.historyRevision,
-                });
                 return {
                   planId: "consent-a",
                   carriedItemIds: saved.proposal.carriedItemIds,
                   sourceDigest: saved.historyRevision,
                   payloadDigest: "tampered",
                 };
-              }).pipe(
-                Effect.provideService(SqlClient.SqlClient, sql),
-                services,
-                Effect.provide(Digest.layerWebCrypto),
-                Effect.orDie,
-              ),
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), services, Effect.orDie),
+          });
+          const approved = ProviderSwitchConsent.dispatchApprovedProviderSwitch({
+            command: sent,
+            planId: "consent-a",
+            revisedPlanId: input.consent === "revision_not_saved" ? "consent-a" : "consent-b",
           });
           const approval = yield* Effect.exit(
             (input.consent === "tamper"
               ? tampered
-              : ProviderSwitchConsent.dispatchApprovedProviderSwitch({
-                  command,
-                  draft,
-                  planId: "consent-a",
-                  revisedPlanId: "consent-b",
-                })
+              : input.consent === "replay"
+                ? Effect.andThen(approved, approved)
+                : approved
             ).pipe(
               Effect.provideService(ServerConfig.ServerConfig, serverConfig),
               Effect.provide(
@@ -1802,6 +1800,46 @@ describe("context carry on a provider switch", () => {
         { pending: consent.pendingUploads, claimed: consent.claimedUploads },
         { pending: 1, claimed: 0 },
       );
+    }),
+  );
+
+  it.live.each([
+    { consent: "changed_draft", label: "a changed send" },
+    { consent: "changed_draft_and_history", label: "a changed send and changed coverage" },
+    { consent: "revision_not_saved", label: "a revision that could not be saved" },
+  ] as const)("refuses an approval for $label without sending or overwriting it", ({ consent }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `consent-${consent}`,
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent,
+      });
+      const outcome = result.consent!;
+      assert.isTrue(Exit.isFailure(outcome.approval));
+      assert.include(JSON.stringify(outcome.approval), "ProviderSwitchConsentStaleError");
+      assert.include(
+        JSON.stringify(outcome.approval),
+        consent === "revision_not_saved" ? "revision_not_saved" : '"draft"',
+      );
+      assert.isFalse(outcome.wroteEvents);
+      assert.lengthOf(result.codexTurns, 0);
+      // The original approval stays exactly as the user gave it.
+      assert.deepInclude(outcome.pending, { planId: "consent-a", status: "awaiting_consent" });
+    }),
+  );
+
+  it.live("sends a replayed approved switch once", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-replay",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        consent: "replay",
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      assert.lengthOf(result.codexTurns, 1);
+      assert.isNull(result.consent!.pending);
     }),
   );
 

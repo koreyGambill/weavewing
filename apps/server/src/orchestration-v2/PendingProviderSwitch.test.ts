@@ -222,7 +222,7 @@ it.effect("retires only the exact settled sending reservation", () =>
   }).pipe(Effect.provide(memoryServices)),
 );
 
-it.effect("commits switch adoption and retires its exact reservation together", () =>
+it.effect("commits an approved switch and consumes its exact approval together", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -257,20 +257,14 @@ it.effect("commits switch adoption and retires its exact reservation together", 
       pendingProviderSwitchPlanId: plan.planId,
     };
     assert.instanceOf(
-      yield* sink.commitCommand(adoption).pipe(Effect.flip),
+      yield* sink
+        .commitCommand({ ...adoption, pendingProviderSwitchPlanId: "stale-plan" })
+        .pipe(Effect.flip),
       EventSink.EventSinkProviderSwitchStaleError,
     );
     assert.equal((yield* projections.getThread(threadId)).providerInstanceId, sourceProvider);
-    assert.isTrue(yield* claimPendingProviderSwitch({ ...plan, draft }));
-    assert.isTrue(
-      Result.isFailure(
-        yield* sink
-          .commitCommand({ ...adoption, pendingProviderSwitchPlanId: "stale-plan" })
-          .pipe(Effect.result),
-      ),
-    );
-    assert.equal((yield* projections.getThread(threadId)).providerInstanceId, sourceProvider);
-    assert.equal((yield* readPendingProviderSwitch(threadId))?.status, "sending");
+    // A refused commit leaves the approval as it was, ready for the next attempt.
+    assert.equal((yield* readPendingProviderSwitch(threadId))?.status, "awaiting_consent");
 
     const accepted = yield* sink.commitCommand(adoption);
     assert.isTrue(accepted.committed);

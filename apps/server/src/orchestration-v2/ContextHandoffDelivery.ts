@@ -68,13 +68,25 @@ export const fingerprintHandoffPayload = Effect.fn("orchestrationV2.fingerprintH
 );
 
 const encodeHandoffSources = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Array(OrchestrationV2HistoricalMessage)),
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        handoff: Schema.String,
+        messages: Schema.Array(OrchestrationV2HistoricalMessage),
+      }),
+    ),
+  ),
 );
 
-/** Digest of the ordered source items a switch covers, as they read now. */
+/** Digest of each pending handoff's ordered source items, as they read now. */
 export const fingerprintHandoffSources = Effect.fn("orchestrationV2.fingerprintHandoffSources")(
-  function* (messages: ReadonlyArray<OrchestrationV2HistoricalMessage>) {
-    const encoded = yield* encodeHandoffSources(messages).pipe(
+  function* (
+    handoffs: ReadonlyArray<{
+      readonly handoff: string;
+      readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
+    }>,
+  ) {
+    const encoded = yield* encodeHandoffSources(handoffs).pipe(
       Effect.mapError(() => new ContextHandoffFingerprintError()),
     );
     const digest = yield* Digest.Digest;

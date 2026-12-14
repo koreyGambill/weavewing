@@ -18975,6 +18975,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return yield* cause;
           }
           // Resolving a turn's policy refuses the same way, from inside the decision.
+          // An approved switch records nothing until its approval verifies.
+          if (approvedSwitch !== undefined) return yield* cause;
           const ceiling = runtimePolicyCeilingCause(cause);
           if (ceiling !== undefined) {
             const { threadId, runtimeMode, maxRuntimeMode, organization } = ceiling;
@@ -19933,16 +19935,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (event) => event.type === "run.created" && event.payload.status !== "queued",
       );
       if (run?.type !== "run.created") return null;
-      // A switch record this send creates, or one an earlier /compact or /goal turn deferred.
-      const carriesSwitch = [
-        ...planned.contextHandoffs,
-        ...planned.events.flatMap((event) =>
-          event.type === "context-handoff.updated" ? [event.payload] : [],
-        ),
-      ].some(
+      // A switch record this send creates, or one an earlier /compact or /goal turn deferred to
+      // the same provider thread; turn start's own inputs decide what it actually delivers.
+      const handoffs = new Map(planned.contextHandoffs.map((handoff) => [handoff.id, handoff]));
+      for (const event of planned.events) {
+        if (event.type === "context-handoff.updated") handoffs.set(event.payload.id, event.payload);
+      }
+      const carriesSwitch = [...handoffs.values()].some(
         (handoff) =>
           handoff.history?.carry !== undefined &&
           handoff.status === "ready" &&
+          handoff.toProviderThreadId === run.payload.providerThreadId &&
           (handoff.targetRunId === run.payload.id ||
             handoff.delivery === undefined ||
             handoff.delivery.status === "pending"),

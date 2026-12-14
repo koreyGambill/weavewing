@@ -2186,8 +2186,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       cachedModelContextWindow: Effect.fn("CodexAdapterV2.cachedModelContextWindow")(
         function* (selection, threadCompaction) {
           if (selection.instanceId !== adapterOptions.instanceId) return undefined;
+          // The connection's own compaction setting reaches Codex as launch config.
+          const autoCompaction = adapterOptions.settings.autoCompaction;
+          const launchConfig =
+            autoCompaction === undefined
+              ? {}
+              : {
+                  model_auto_compact_token_limit: autoCompaction.limit,
+                  model_auto_compact_token_limit_scope: autoCompaction.scope,
+                };
           const baseUrl = adapterOptions.environment.OPENAI_BASE_URL?.trim();
-          if (baseUrl && !routesToNativeOpenai({ openai_base_url: baseUrl })) return undefined;
+          if (baseUrl && !routesToNativeOpenai({ openai_base_url: baseUrl })) {
+            const tokens = codexHandoffWindow(
+              undefined,
+              selection.model,
+              launchConfig,
+              threadCompaction,
+            );
+            return tokens === undefined ? undefined : { tokens, provisional: true };
+          }
           const home = yield* resolveCodexHomeLayout(
             withEnvironmentCodexHome(adapterOptions.settings, adapterOptions.environment),
           );
@@ -2196,7 +2213,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               path.join(home.effectiveHomePath ?? home.sharedHomePath, "models_cache.json"),
             )
             .pipe(Effect.orElseSucceed(() => undefined));
-          const tokens = codexHandoffWindow(catalog, selection.model, {}, threadCompaction);
+          const tokens = codexHandoffWindow(
+            catalog,
+            selection.model,
+            launchConfig,
+            threadCompaction,
+          );
           return tokens === undefined ? undefined : { tokens, provisional: true };
         },
         (effect) =>
