@@ -26,7 +26,6 @@ export function useDecisionScopeChoice(
 ) {
   const initialKey = decisionScopeKey(initial);
   const [key, setKey] = useState(initialKey);
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<Readonly<Record<string, number>>>({});
   const optionFor = (value: string) =>
     options.find(({ scope }) => decisionScopeKey(scope) === value);
@@ -48,36 +47,27 @@ export function useDecisionScopeChoice(
       start,
     );
   const chosen = holds(wanted) ? wanted : fallback;
-  const pendingAt = pendingKey ?? (holds(wanted) ? null : decisionScopeKey(wanted.scope));
-  const pending = pendingAt === null ? undefined : optionFor(pendingAt);
+  const pending = holds(wanted) ? undefined : wanted;
   const chosenKey = decisionScopeKey(chosen.scope);
   return {
     options,
     chosen,
     pending,
-    selectedKey: pendingAt ?? chosenKey,
+    selectedKey: decisionScopeKey(wanted.scope),
     /** The thread count the user accepted for the chosen scope, while it still holds. */
     wideningCount: decisionScopeWidens(initial, chosen.scope) ? accepted[chosenKey] : undefined,
     select(value: string) {
-      const next = optionFor(value);
-      if (next === undefined) return;
-      if (holds(next)) {
-        setKey(value);
-        setPendingKey(null);
-      } else {
-        setKey(chosenKey);
-        setPendingKey(value);
-      }
+      if (optionFor(value)) setKey(value);
     },
     accept() {
-      if (pending === undefined || pendingAt === null) return;
-      setAccepted((current) => ({ ...current, [pendingAt]: pending.threadCount }));
-      setKey(pendingAt);
-      setPendingKey(null);
+      if (!pending) return;
+      setAccepted((current) => ({
+        ...current,
+        [decisionScopeKey(pending.scope)]: pending.threadCount,
+      }));
     },
     keep() {
       setKey(chosenKey);
-      setPendingKey(null);
     },
     /** The server refused the chosen scope's reach as out of date: ask the user again. */
     reconfirm() {
