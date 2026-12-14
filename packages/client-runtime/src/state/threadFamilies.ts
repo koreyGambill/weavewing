@@ -15,12 +15,17 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import { arrayElementsEqual } from "./entities.ts";
-import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  environmentConnectionAtom,
+  selectEnvironmentQueryData,
+} from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
 // Below the server's four database readers, so an open thread's read never waits behind them.
+// Open threads' reads are not limited and do not count here.
 const BACKGROUND_READS = 2;
 
 interface MountedRows {
@@ -166,6 +171,20 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ),
   );
 
+  const cover = (
+    previous: FamilyCover | null,
+    generation: number,
+    started: ReadonlyMap<ThreadId, number>,
+    families: ReadonlyArray<OrchestrationV2ThreadFamily>,
+  ): FamilyCover => ({
+    generation,
+    started,
+    families:
+      previous !== null && arrayElementsEqual(previous.families, families)
+        ? previous.families
+        : families,
+  });
+
   const familyMountsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(EMPTY_FAMILY_MOUNTS).pipe(
       Atom.keepAlive,
@@ -195,29 +214,42 @@ export function createThreadFamilyAtoms<R, ER, E>(
         threadId: ThreadId,
         result: AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>,
       ) => {
+        const read = threadFamilyRead(result);
+        const open = (threads.get(threadId)?.open ?? 0) > 0;
+        if (read === "pending" && !open) reading += 1;
+        if (!threads.has(threadId)) return;
         const family = selectEnvironmentQueryData(result);
         if (family !== null) {
           families.push(family);
           for (const thread of family.threads) covered.add(thread.id);
-          if ((threads.get(threadId)?.open ?? 0) === 0) backgroundFamilies += 1;
-        } else if (threadFamilyRead(result) === "failed") failed.add(threadId);
-        else reading += 1;
+          if (!open) backgroundFamilies += 1;
+        } else if (read === "failed") failed.add(threadId);
       };
       for (const threadId of started.keys()) {
         const result = get(queryFor(environmentId, threadId, generation));
         if (threads.has(threadId) || threadFamilyRead(result) === "pending") take(threadId, result);
         else started.delete(threadId);
       }
+      // A read started without a session fails at once, and every failed read reruns together
+      // when the connection returns, so new reads wait for it instead.
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      if (connection?.[0].phase !== "connected" || Option.isNone(connection[1])) {
+        return cover(previous, generation, started, families);
+      }
       const start = (threadId: ThreadId, mountedAt: number) => {
         const query = queryFor(environmentId, threadId, generation);
-        const retry = started.has(threadId);
         started.set(threadId, mountedAt);
-        const result = get(query);
-        // A read that failed before this mount is read again.
-        if (!retry && threadFamilyRead(result) !== "failed") return take(threadId, result);
-        failed.delete(threadId);
-        get.refresh(query);
-        reading += 1;
+        if (!failed.delete(threadId)) return take(threadId, get(query));
+        // A read that failed before this mount is read again. Refreshing during this build would
+        // rebuild this atom inside itself, before it records the retry.
+        const registry = get.registry;
+        registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
+          if (threadFamilyRead(registry.get(query)) === "failed") registry.refresh(query);
+        }, 0);
+        if (threads.get(threadId)!.open === 0) reading += 1;
       };
       const due = (threadId: ThreadId, mount: FamilyMount) =>
         !covered.has(threadId) &&
@@ -230,14 +262,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         if (reading >= (backgroundFamilies === 0 ? 1 : BACKGROUND_READS)) break;
         if (due(threadId, mount)) start(threadId, mount.mountedAt);
       }
-      return {
-        generation,
-        started,
-        families:
-          previous !== null && arrayElementsEqual(previous.families, families)
-            ? previous.families
-            : families,
-      };
+      return cover(previous, generation, started, families);
     }).pipe(Atom.withLabel(`environment-thread-family-cover:${environmentId}`)),
   );
 

@@ -84,11 +84,22 @@ const SECOND_TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://second.example.test",
 });
 
+const CONNECTED: SupervisorConnectionState = {
+  ...AVAILABLE_CONNECTION_STATE,
+  desired: true,
+  network: "online",
+  phase: "connected",
+  attempt: 1,
+  generation: 1,
+};
+const OFFLINE: SupervisorConnectionState = { ...CONNECTED, network: "offline", phase: "offline" };
+
 const familyRuntime = (
   getThreadFamily: (
     environmentId: EnvironmentId,
     input: { readonly threadId: ThreadId },
   ) => Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>,
+  connections?: Map<EnvironmentId, SubscriptionRef.SubscriptionRef<SupervisorConnectionState>>,
 ) =>
   Effect.gen(function* () {
     const supervisors = new Map<
@@ -107,18 +118,13 @@ const familyRuntime = (
         probe: Effect.void,
         closed: Effect.never,
       } as unknown as RpcSession.RpcSession;
+      const state = yield* SubscriptionRef.make<SupervisorConnectionState>(CONNECTED);
+      connections?.set(target.environmentId, state);
       supervisors.set(
         target.environmentId,
         EnvironmentSupervisor.EnvironmentSupervisor.of({
           target,
-          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-            ...AVAILABLE_CONNECTION_STATE,
-            desired: true,
-            network: "online",
-            phase: "connected",
-            attempt: 1,
-            generation: 1,
-          }),
+          state,
           session: yield* SubscriptionRef.make(Option.some(session)),
           prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
           connect: Effect.void,
@@ -181,21 +187,38 @@ const liveShell = (generation: number): AsyncResult.AsyncResult<EnvironmentShell
   });
 
 /** Family reads the test answers by hand; `outstanding` counts reads the server still holds. */
+// Retries wait for the registry's task scheduler; as microtasks, a test's yields run them.
+const makeRegistry = () => AtomRegistry.make({ scheduleTask: (task) => queueMicrotask(task) });
+
 const familyHarness = Effect.gen(function* () {
   const requests = yield* Queue.unbounded<FamilyRequest>();
-  const load = { outstanding: 0, peak: 0 };
-  const runtime = yield* familyRuntime((environmentId, { threadId }) =>
-    Effect.gen(function* () {
-      const reply = yield* Deferred.make<
-        OrchestrationV2ThreadFamily,
-        OrchestrationV2GetShellSnapshotError
-      >();
-      load.outstanding += 1;
-      load.peak = Math.max(load.peak, load.outstanding);
-      yield* Queue.offer(requests, { environmentId, threadId, reply });
-      return yield* Deferred.await(reply);
-    }),
+  const load = { outstanding: 0, peak: 0, requests: 0 };
+  const connections = new Map<
+    EnvironmentId,
+    SubscriptionRef.SubscriptionRef<SupervisorConnectionState>
+  >();
+  const runtime = yield* familyRuntime(
+    (environmentId, { threadId }) =>
+      Effect.gen(function* () {
+        // A retry loop would grow this without bound; the test fails instead of spinning.
+        load.requests += 1;
+        if (load.requests > 50) return yield* Effect.die("unbounded family reads");
+        const reply = yield* Deferred.make<
+          OrchestrationV2ThreadFamily,
+          OrchestrationV2GetShellSnapshotError
+        >();
+        load.outstanding += 1;
+        load.peak = Math.max(load.peak, load.outstanding);
+        yield* Queue.offer(requests, { environmentId, threadId, reply });
+        return yield* Deferred.await(reply);
+      }),
+    connections,
   );
+  const connect = (state: SupervisorConnectionState, environmentId = TARGET.environmentId) =>
+    SubscriptionRef.set(connections.get(environmentId)!, state).pipe(
+      Effect.andThen(Effect.yieldNow),
+      Effect.andThen(Effect.yieldNow),
+    );
   const shells = new Map(
     [TARGET, SECOND_TARGET].map((target) => [
       target.environmentId,
@@ -203,7 +226,7 @@ const familyHarness = Effect.gen(function* () {
     ]),
   );
   const families = createThreadFamilyAtoms(runtime, (environmentId) => shells.get(environmentId)!);
-  const newRegistry = Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+  const newRegistry = Effect.acquireRelease(Effect.sync(makeRegistry), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
   const next = Effect.gen(function* () {
@@ -233,7 +256,7 @@ const familyHarness = Effect.gen(function* () {
     return () =>
       registry.get(families.snapshotAtom(environmentId))?.threads.map(({ id }) => id as string);
   };
-  return { families, shells, load, newRegistry, next, waiting, answer, fail, watch };
+  return { families, shells, load, newRegistry, next, waiting, answer, fail, watch, connect };
 });
 
 const ids = (...values: string[]) => values.map((value) => ThreadId.make(value));
@@ -308,7 +331,7 @@ describe("createThreadFamilyAtoms", () => {
         AsyncResult.success(shellAt(0)),
       );
       const families = createThreadFamilyAtoms(runtime, () => shellState);
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+      const registry = yield* Effect.acquireRelease(Effect.sync(makeRegistry), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
       const family = families.familyAtom(TARGET.environmentId, parent.id);
@@ -349,6 +372,7 @@ describe("createThreadFamilyAtoms", () => {
         parent.id,
         parent.id,
       ]);
+      yield* Effect.yieldNow;
       expect(threadFamilyRead(registry.get(family))).toBe("pending");
       yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 5, threads: [child] }));
       yield* settle;
@@ -581,6 +605,83 @@ describe("createThreadFamilyAtoms", () => {
       for (const read of reads) if (read !== other) yield* harness.answer(read, ["shared"]);
       expect(mergedFirst()).toEqual(["lead", "shared"]);
       expect(mergedSecond()).toEqual(["lead", "shared"]);
+    }),
+  );
+
+  it.effect("a disconnect fails queued reads once each, without retrying them in a loop", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      harness.families.mountMany(registry, environmentId, ids("d-1", "d-2", "d-3"));
+      const first = yield* harness.next;
+      expect(first.threadId).toBe("d-1");
+
+      // Reads started offline would fail inside the build that starts them; none start.
+      yield* harness.connect(OFFLINE);
+      harness.families.mountMany(registry, environmentId, ids("d-4"));
+      harness.families.mount(registry, environmentId, ThreadId.make("d-open"));
+      yield* harness.waiting;
+      expect(harness.load.requests).toBe(1);
+      expect(merged()).toEqual(["lead"]);
+
+      // The read the server still held fails after the disconnect; nothing else starts.
+      yield* harness.fail(first);
+      yield* harness.waiting;
+      expect(harness.load.requests).toBe(1);
+
+      // When the connection returns, the read that was in flight reruns, the open thread is read,
+      // and one more background read starts: two background reads, not every mounted thread.
+      yield* harness.connect(CONNECTED);
+      const resumed = [yield* harness.next, yield* harness.next, yield* harness.next];
+      expect(resumed.map(({ threadId }) => threadId).toSorted()).toEqual(["d-1", "d-2", "d-open"]);
+      expect(yield* harness.waiting).toBe(0);
+
+      // A new snapshot reads every mounted thread again, the open one at once.
+      registry.set(harness.shells.get(environmentId)!, liveShell(2));
+      const reads = [yield* harness.next, yield* harness.next];
+      expect(reads.map(({ threadId }) => threadId)).toEqual(["d-open", "d-1"]);
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(reads[1]!, ["d-1", "d-2", "d-3", "d-4"]);
+      yield* harness.answer(reads[0]!, ["d-open"]);
+      expect(yield* harness.waiting).toBe(0);
+      expect(harness.load.requests).toBe(6);
+      expect(merged()?.toSorted()).toEqual(["d-1", "d-2", "d-3", "d-4", "d-open", "lead"]);
+    }),
+  );
+
+  it.effect("a thread that keeps failing while mounted is retried once per mount", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      harness.families.mountMany(registry, environmentId, ids("y-held", "b-1"));
+      yield* harness.fail(yield* harness.next);
+      const b1 = yield* harness.next;
+      expect(b1.threadId).toBe("b-1");
+
+      // Mounted again while b-1 holds the only slot, then b-1 answers outside any batch.
+      harness.families.mountMany(registry, environmentId, ids("y-held"));
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(b1, ["b-1"]);
+      const retry = yield* harness.next;
+      expect(retry.threadId).toBe("y-held");
+      yield* harness.fail(retry);
+      expect(yield* harness.waiting).toBe(0);
+      expect(harness.load.requests).toBe(3);
+
+      // A refresh with an answer already shown counts as a read in flight.
+      harness.families.refresh(registry, environmentId, ThreadId.make("b-1"));
+      const releaseOther = harness.families.mountMany(registry, environmentId, ids("c-1", "c-2"));
+      const [refreshed, c1] = [yield* harness.next, yield* harness.next];
+      expect([refreshed.threadId, c1.threadId]).toEqual(["b-1", "c-1"]);
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(refreshed, ["b-1"]);
+      yield* harness.answer(c1, ["c-1"]);
+      yield* harness.answer(yield* harness.next, ["c-2"]);
+      releaseOther();
     }),
   );
 });
