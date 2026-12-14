@@ -102,6 +102,8 @@ export function HtmlRenderWebView(props: {
   readonly onLoadError?: () => void;
   /** A nested page's layout size, each time it changes. */
   readonly onContentSize?: (size: HtmlRenderContentSize) => void;
+  /** False for a page shown only as a picture, which never scrolls or takes drags. */
+  readonly interactive?: boolean;
 }) {
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
@@ -129,7 +131,8 @@ export function HtmlRenderWebView(props: {
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
-  const scrollable = !props.nested || overflow.x || overflow.y;
+  const interactive = props.interactive !== false;
+  const scrollable = interactive && (!props.nested || overflow.x || overflow.y);
   return (
     <View
       style={
@@ -157,7 +160,7 @@ export function HtmlRenderWebView(props: {
         decelerationRate={webViewDecelerationRate}
         // Android's patched WebView always keeps horizontal drags. Only pages
         // with vertical overflow hold vertical drags until they reach an edge.
-        nestedScrollEnabled={props.nested && overflow.y}
+        nestedScrollEnabled={interactive && props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         onShouldStartLoadWithRequest={(request) =>
           request.isTopFrame === false ||
@@ -182,7 +185,11 @@ export function HtmlRenderWebView(props: {
               onMessage: (event: WebViewMessageEvent) => {
                 const next = readHtmlRenderLayoutMessage(event.nativeEvent.data);
                 if (next === null) return;
-                setOverflow(next.overflow);
+                setOverflow((current) =>
+                  current.x === next.overflow.x && current.y === next.overflow.y
+                    ? current
+                    : next.overflow,
+                );
                 if (next.size !== null) props.onContentSize?.(next.size);
               },
             }
@@ -206,9 +213,9 @@ interface HtmlRenderPageOptions {
 }
 
 /**
- * Loads an HTML render page from the thread's attachments. `available` says whether it has a URL
- * to show; `render` gives its WebView once it does, a spinner until then, and a tap-to-reload
- * message when the page cannot load.
+ * Loads an HTML render page from the thread's attachments. `status` says whether it has a URL to
+ * show; `render` gives its WebView once it does, a spinner until then, and a tap-to-reload message
+ * when the page cannot load. `reload` tries a failed page again.
  */
 export function useHtmlRenderPage(
   environmentId: EnvironmentId,
@@ -242,6 +249,12 @@ export function useHtmlRenderPage(
       else setAttempt((value) => value + 1);
     });
   };
+  const reload = () => {
+    retried.current = false;
+    setFailed(false);
+    if (uri === null) void refresh().then((next) => next !== null && setUri(next));
+    else setAttempt((value) => value + 1);
+  };
   const render = (options: HtmlRenderPageOptions) => {
     if (uri !== null && !failed)
       return (
@@ -251,6 +264,7 @@ export function useHtmlRenderPage(
             uri={uri}
             title={title}
             nested={options.nested}
+            interactive={options.pageTouches !== false}
             onLoadError={handleLoadError}
             {...(options.onContentSize === undefined
               ? {}
@@ -259,16 +273,17 @@ export function useHtmlRenderPage(
         </View>
       );
     if (failed || asset._tag === "Failure")
-      return (
+      // A picture-only page leaves retrying to its owner, so a tap on it still reaches its parent.
+      return options.pageTouches === false ? (
+        <View className="flex-1 items-center justify-center">
+          <Text className="text-sm text-foreground-muted">Preview unavailable</Text>
+        </View>
+      ) : (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Reload ${title}`}
           className="flex-1 items-center justify-center"
-          onPress={() => {
-            retried.current = false;
-            setFailed(false);
-            if (uri === null) void refresh().then((next) => next !== null && setUri(next));
-          }}
+          onPress={reload}
         >
           <Text className="text-sm text-foreground-muted">Page unavailable</Text>
         </Pressable>
@@ -279,7 +294,9 @@ export function useHtmlRenderPage(
       </View>
     );
   };
-  return { available: uri !== null && !failed, render };
+  const status: "loading" | "ready" | "failed" =
+    uri !== null && !failed ? "ready" : failed || asset._tag === "Failure" ? "failed" : "loading";
+  return { available: status === "ready", status, reload, render };
 }
 
 export function ThreadHtmlRender(props: {
