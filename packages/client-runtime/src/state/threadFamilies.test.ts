@@ -93,6 +93,7 @@ const CONNECTED: SupervisorConnectionState = {
   generation: 1,
 };
 const OFFLINE: SupervisorConnectionState = { ...CONNECTED, network: "offline", phase: "offline" };
+const RECONNECTED: SupervisorConnectionState = { ...CONNECTED, attempt: 2, generation: 2 };
 
 const familyRuntime = (
   getThreadFamily: (
@@ -186,21 +187,29 @@ const liveShell = (generation: number): AsyncResult.AsyncResult<EnvironmentShell
     } as OrchestrationV2ShellSnapshot),
   });
 
-/** Family reads the test answers by hand; `outstanding` counts reads the server still holds. */
-// Retries wait for the registry's task scheduler; as microtasks, a test's yields run them.
-const makeRegistry = () =>
+/**
+ * Runs the registry's scheduled tasks as microtasks, so a test's yields run them, or holds them
+ * while `held` is set, so a test decides when they run.
+ */
+interface TaskGate {
+  held: Array<() => void> | null;
+}
+const makeRegistry = (gate: TaskGate = { held: null }) =>
   AtomRegistry.make({
     scheduleTask: (task) => {
       let cancelled = false;
-      queueMicrotask(() => {
+      const run = () => {
         if (!cancelled) task();
-      });
+      };
+      if (gate.held === null) queueMicrotask(run);
+      else gate.held.push(run);
       return () => {
         cancelled = true;
       };
     },
   });
 
+/** Family reads the test answers by hand; `outstanding` counts reads the server still holds. */
 const familyHarness = Effect.gen(function* () {
   const requests = yield* Queue.unbounded<FamilyRequest>();
   const load = { outstanding: 0, peak: 0, requests: 0 };
@@ -237,8 +246,18 @@ const familyHarness = Effect.gen(function* () {
     ]),
   );
   const families = createThreadFamilyAtoms(runtime, (environmentId) => shells.get(environmentId)!);
-  const newRegistry = Effect.acquireRelease(Effect.sync(makeRegistry), (registry) =>
-    Effect.sync(() => registry.dispose()),
+  const gate: TaskGate = { held: null };
+  const holdTasks = () => {
+    gate.held = [];
+  };
+  const runHeldTasks = () => {
+    const tasks = gate.held ?? [];
+    gate.held = null;
+    for (const task of tasks) task();
+  };
+  const newRegistry = Effect.acquireRelease(
+    Effect.sync(() => makeRegistry(gate)),
+    (registry) => Effect.sync(() => registry.dispose()),
   );
   const next = Effect.gen(function* () {
     yield* Effect.yieldNow;
@@ -267,7 +286,20 @@ const familyHarness = Effect.gen(function* () {
     return () =>
       registry.get(families.snapshotAtom(environmentId))?.threads.map(({ id }) => id as string);
   };
-  return { families, shells, load, newRegistry, next, waiting, answer, fail, watch, connect };
+  return {
+    families,
+    shells,
+    load,
+    newRegistry,
+    next,
+    waiting,
+    answer,
+    fail,
+    watch,
+    connect,
+    holdTasks,
+    runHeldTasks,
+  };
 });
 
 const ids = (...values: string[]) => values.map((value) => ThreadId.make(value));
@@ -342,8 +374,9 @@ describe("createThreadFamilyAtoms", () => {
         AsyncResult.success(shellAt(0)),
       );
       const families = createThreadFamilyAtoms(runtime, () => shellState);
-      const registry = yield* Effect.acquireRelease(Effect.sync(makeRegistry), (registry) =>
-        Effect.sync(() => registry.dispose()),
+      const registry = yield* Effect.acquireRelease(
+        Effect.sync(() => makeRegistry()),
+        (registry) => Effect.sync(() => registry.dispose()),
       );
       const family = families.familyAtom(TARGET.environmentId, parent.id);
       const mergedIds = () =>
@@ -553,7 +586,7 @@ describe("createThreadFamilyAtoms", () => {
       const retry = yield* harness.next;
       expect(retry.threadId).toBe("z-failed");
       yield* harness.answer(retry, ["z-failed"]);
-      expect(merged()).toEqual(["lead", "a-leader", "z-failed"]);
+      expect(merged()?.toSorted()).toEqual(["a-leader", "lead", "z-failed"]);
     }),
   );
 
@@ -642,11 +675,11 @@ describe("createThreadFamilyAtoms", () => {
       yield* harness.waiting;
       expect(harness.load.requests).toBe(1);
 
-      // When the connection returns, the read that was in flight reruns, the open thread is read,
-      // and one more background read starts: two background reads, not every mounted thread.
-      yield* harness.connect(CONNECTED);
-      const resumed = [yield* harness.next, yield* harness.next, yield* harness.next];
-      expect(resumed.map(({ threadId }) => threadId).toSorted()).toEqual(["d-1", "d-2", "d-open"]);
+      // A new connection reads the open thread and retries the failed read, one background read
+      // at a time, not every mounted thread.
+      yield* harness.connect(RECONNECTED);
+      const resumed = [yield* harness.next, yield* harness.next];
+      expect(resumed.map(({ threadId }) => threadId).toSorted()).toEqual(["d-1", "d-open"]);
       expect(yield* harness.waiting).toBe(0);
 
       // A new snapshot reads every mounted thread again, the open one at once.
@@ -657,7 +690,7 @@ describe("createThreadFamilyAtoms", () => {
       yield* harness.answer(reads[1]!, ["d-1", "d-2", "d-3", "d-4"]);
       yield* harness.answer(reads[0]!, ["d-open"]);
       expect(yield* harness.waiting).toBe(0);
-      expect(harness.load.requests).toBe(6);
+      expect(harness.load.requests).toBe(5);
       expect(merged()?.toSorted()).toEqual(["d-1", "d-2", "d-3", "d-4", "d-open", "lead"]);
     }),
   );
@@ -693,6 +726,89 @@ describe("createThreadFamilyAtoms", () => {
       yield* harness.answer(c1, ["c-1"]);
       yield* harness.answer(yield* harness.next, ["c-2"]);
       releaseOther();
+    }),
+  );
+
+  it.effect("a retry starts with its mount and leaves no work after release or disposal", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const environmentId = TARGET.environmentId;
+      const retryHeld = (registry: AtomRegistry.AtomRegistry, threadId: string) =>
+        Effect.gen(function* () {
+          const first = harness.families.mountMany(registry, environmentId, ids(threadId));
+          yield* harness.fail(yield* harness.next);
+          harness.holdTasks();
+          const again = harness.families.mountMany(registry, environmentId, ids(threadId));
+          const retry = yield* harness.next;
+          expect(retry.threadId).toBe(threadId);
+          return { first, again, retry };
+        });
+
+      const released = yield* harness.newRegistry;
+      harness.watch(released);
+      const mounts = yield* retryHeld(released, "r-released");
+      mounts.first();
+      mounts.again();
+      harness.runHeldTasks();
+      yield* harness.fail(mounts.retry);
+      expect(yield* harness.waiting).toBe(0);
+
+      const superseded = yield* harness.newRegistry;
+      const merged = harness.watch(superseded);
+      const stale = yield* retryHeld(superseded, "r-superseded");
+      superseded.set(harness.shells.get(environmentId)!, liveShell(2));
+      harness.runHeldTasks();
+      const fresh = yield* harness.next;
+      expect(fresh.threadId).toBe("r-superseded");
+      expect(yield* harness.waiting).toBe(0);
+      yield* harness.answer(stale.retry, ["r-superseded", "stale-only"]);
+      yield* harness.answer(fresh, ["r-superseded"]);
+      expect(merged()).toEqual(["lead", "r-superseded"]);
+
+      const disposed = makeRegistry();
+      harness.watch(disposed);
+      const held = yield* retryHeld(disposed, "r-disposed");
+      disposed.dispose();
+      expect(() => harness.runHeldTasks()).not.toThrow();
+      yield* harness.fail(held.retry);
+      expect(yield* harness.waiting).toBe(0);
+    }),
+  );
+
+  it.effect("a failed thread mounted again after release is read again", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      const merged = harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      const release = harness.families.mount(registry, environmentId, ThreadId.make("reopened"));
+      yield* harness.fail(yield* harness.next);
+      release();
+      harness.families.mount(registry, environmentId, ThreadId.make("reopened"));
+      const retry = yield* harness.next;
+      expect(retry.threadId).toBe("reopened");
+      yield* harness.answer(retry, ["reopened"]);
+      expect(merged()).toEqual(["lead", "reopened"]);
+    }),
+  );
+
+  it.effect("reconnecting keeps background reads at two", () =>
+    Effect.gen(function* () {
+      const harness = yield* familyHarness;
+      const registry = yield* harness.newRegistry;
+      harness.watch(registry);
+      const environmentId = TARGET.environmentId;
+      harness.families.mountMany(registry, environmentId, ids("s-1", "f-1", "f-2", "f-3", "f-4"));
+      yield* harness.answer(yield* harness.next, ["s-1"]);
+      const inFlight = [yield* harness.next, yield* harness.next];
+      expect(inFlight.map(({ threadId }) => threadId)).toEqual(["f-1", "f-2"]);
+      yield* harness.connect(OFFLINE);
+      for (const request of inFlight) yield* harness.fail(request);
+      const before = harness.load.requests;
+
+      yield* harness.connect(RECONNECTED);
+      yield* harness.waiting;
+      expect(harness.load.requests - before).toBeLessThanOrEqual(2);
     }),
   );
 });

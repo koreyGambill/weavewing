@@ -46,13 +46,20 @@ const EMPTY_FAMILY_MOUNTS: {
   readonly threads: ReadonlyMap<ThreadId, FamilyMount>;
 } = { sequence: 0, threads: new Map() };
 
+/** One thread's read in the current generation. A retry reads a new attempt's query. */
+interface FamilyRead {
+  readonly attempt: number;
+  /** The mount sequence and connection the attempt started for; a newer one retries a failure. */
+  readonly mountedAt: number;
+  readonly connection: number;
+  readonly failed: boolean;
+}
 interface FamilyCover {
   readonly generation: number;
-  /** Threads whose read this generation started, with the mount sequence it started for. */
-  readonly started: ReadonlyMap<ThreadId, number>;
+  readonly reads: ReadonlyMap<ThreadId, FamilyRead>;
   readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
 }
-const EMPTY_COVER: FamilyCover = { generation: 0, started: new Map(), families: [] };
+const EMPTY_COVER: FamilyCover = { generation: 0, reads: new Map(), families: [] };
 // Generation 0 is the cached shell from before this session's first authoritative snapshot. A read
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
@@ -139,30 +146,17 @@ export function createThreadFamilyAtoms<R, ER, E>(
       });
     }),
   });
-  const queryFor = (environmentId: EnvironmentId, threadId: ThreadId, generation: number) =>
-    familyQueryAtom({ environmentId, input: { threadId, generation } });
-
-  const familyAtom = Atom.family((key: string) => {
-    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-    return Atom.make((get) => {
-      const generation = get(generationAtom(environmentId));
-      return generation === 0
-        ? AWAITING_AUTHORITATIVE_SHELL
-        : get(queryFor(environmentId, threadId, generation));
-    }).pipe(Atom.withLabel(`environment-thread-family:${key}`));
-  });
-  const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
-    JSON.stringify([environmentId, threadId]);
-
-  /** Reads the current generation's family again, so a failed read does not last the session. */
-  const refresh = (
-    registry: AtomRegistry.AtomRegistry,
+  // Attempt 0 keeps the plain key, so a cover read and a `familyAtom` reader share it.
+  const queryFor = (
     environmentId: EnvironmentId,
     threadId: ThreadId,
-  ) => {
-    const generation = registry.get(generationAtom(environmentId));
-    if (generation !== 0) registry.refresh(queryFor(environmentId, threadId, generation));
-  };
+    generation: number,
+    attempt: number,
+  ) =>
+    familyQueryAtom({
+      environmentId,
+      input: attempt === 0 ? { threadId, generation } : { threadId, generation, attempt },
+    });
 
   const mountsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(EMPTY_MOUNTS).pipe(
@@ -171,20 +165,6 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ),
   );
 
-  const cover = (
-    previous: FamilyCover | null,
-    generation: number,
-    started: ReadonlyMap<ThreadId, number>,
-    families: ReadonlyArray<OrchestrationV2ThreadFamily>,
-  ): FamilyCover => ({
-    generation,
-    started,
-    families:
-      previous !== null && arrayElementsEqual(previous.families, families)
-        ? previous.families
-        : families,
-  });
-
   const familyMountsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(EMPTY_FAMILY_MOUNTS).pipe(
       Atom.keepAlive,
@@ -192,10 +172,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ),
   );
 
-  // Every family mount in an environment shares one plan. An open thread is read at once.
-  // Background threads are read one at a time until a family arrives, then two at a time, and a
-  // thread found in any current family is not read. A read stays counted until it answers, even
-  // once released or made redundant, because it still holds a server reader.
+  // One plan per environment. Open threads read at once; background threads one at a time until a
+  // family arrives, then two, skipping threads a current family holds. A read counts until it
+  // answers, since it holds a server reader. A failed attempt is dropped, so a reconnect cannot
+  // rerun it, and retried as a new attempt on a later mount or connection.
   const coverAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): FamilyCover => {
       const generation = get(generationAtom(environmentId));
@@ -203,68 +183,129 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (generation === 0) return { ...EMPTY_COVER, generation };
       const previous = Option.getOrNull(get.self<FamilyCover>());
       // A new generation usually means a new session; the old session's reads never answer.
-      const started = new Map(previous?.generation === generation ? previous.started : []);
+      const reads = new Map(previous?.generation === generation ? previous.reads : []);
       const families: OrchestrationV2ThreadFamily[] = [];
       const covered = new Set<ThreadId>();
-      const failed = new Set<ThreadId>();
       let reading = 0;
       // Only a background thread's family hints at the others, so only it lets two reads run.
       let backgroundFamilies = 0;
-      const take = (
-        threadId: ThreadId,
-        result: AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>,
-      ) => {
+      const take = (threadId: ThreadId, entry: FamilyRead) => {
+        const result = get(queryFor(environmentId, threadId, generation, entry.attempt));
         const read = threadFamilyRead(result);
         const open = (threads.get(threadId)?.open ?? 0) > 0;
+        reads.set(threadId, { ...entry, failed: read === "failed" });
+        if (read === "failed") return;
         if (read === "pending" && !open) reading += 1;
-        if (!threads.has(threadId)) return;
         const family = selectEnvironmentQueryData(result);
-        if (family !== null) {
+        if (!threads.has(threadId)) {
+          if (read === "settled") reads.delete(threadId);
+        } else if (family !== null) {
           families.push(family);
           for (const thread of family.threads) covered.add(thread.id);
           if (!open) backgroundFamilies += 1;
-        } else if (read === "failed") failed.add(threadId);
+        }
       };
-      for (const threadId of started.keys()) {
-        const result = get(queryFor(environmentId, threadId, generation));
-        if (threads.has(threadId) || threadFamilyRead(result) === "pending") take(threadId, result);
-        else started.delete(threadId);
-      }
-      // A read started without a session fails at once, and every failed read reruns together
-      // when the connection returns, so new reads wait for it instead.
+      for (const [threadId, entry] of reads) if (!entry.failed) take(threadId, entry);
+      // A read started without a session fails at once, so new reads wait for the connection.
       const connection = AsyncResult.getOrElse(
         get(environmentConnectionAtom(runtime, environmentId)),
         () => null,
       );
-      if (connection?.[0].phase !== "connected" || Option.isNone(connection[1])) {
-        return cover(previous, generation, started, families);
+      if (connection?.[0].phase === "connected" && Option.isSome(connection[1])) {
+        const connectionGeneration = connection[0].generation;
+        const due = (threadId: ThreadId, mount: FamilyMount) => {
+          if (covered.has(threadId)) return false;
+          const entry = reads.get(threadId);
+          return (
+            entry === undefined ||
+            (entry.failed &&
+              (entry.mountedAt < mount.mountedAt || entry.connection !== connectionGeneration))
+          );
+        };
+        const start = (threadId: ThreadId, mount: FamilyMount) => {
+          const attempt = (reads.get(threadId)?.attempt ?? -1) + 1;
+          const entry = { attempt, mountedAt: mount.mountedAt, connection: connectionGeneration };
+          // A first attempt another reader already failed counts as that attempt.
+          const cached = threadFamilyRead(
+            get(queryFor(environmentId, threadId, generation, attempt)),
+          );
+          take(threadId, {
+            ...entry,
+            attempt: cached === "failed" ? attempt + 1 : attempt,
+            failed: false,
+          });
+        };
+        for (const [threadId, mount] of threads) {
+          if (mount.open > 0 && due(threadId, mount)) start(threadId, mount);
+        }
+        for (const [threadId, mount] of threads) {
+          if (reading >= (backgroundFamilies === 0 ? 1 : BACKGROUND_READS)) break;
+          if (mount.open === 0 && due(threadId, mount)) start(threadId, mount);
+        }
       }
-      const start = (threadId: ThreadId, mountedAt: number) => {
-        const query = queryFor(environmentId, threadId, generation);
-        started.set(threadId, mountedAt);
-        if (!failed.delete(threadId)) return take(threadId, get(query));
-        // A read that failed before this mount is read again. Refreshing during this build would
-        // rebuild this atom inside itself, before it records the retry.
-        const registry = get.registry;
-        registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-          if (threadFamilyRead(registry.get(query)) === "failed") registry.refresh(query);
-        }, 0);
-        if (threads.get(threadId)!.open === 0) reading += 1;
+      return {
+        generation,
+        reads,
+        families:
+          previous !== null && arrayElementsEqual(previous.families, families)
+            ? previous.families
+            : families,
       };
-      const due = (threadId: ThreadId, mount: FamilyMount) =>
-        !covered.has(threadId) &&
-        (!started.has(threadId) ||
-          (failed.has(threadId) && started.get(threadId)! < mount.mountedAt));
-      for (const [threadId, mount] of threads) {
-        if (mount.open > 0 && due(threadId, mount)) start(threadId, mount.mountedAt);
-      }
-      for (const [threadId, mount] of threads) {
-        if (reading >= (backgroundFamilies === 0 ? 1 : BACKGROUND_READS)) break;
-        if (due(threadId, mount)) start(threadId, mount.mountedAt);
-      }
-      return cover(previous, generation, started, families);
     }).pipe(Atom.withLabel(`environment-thread-family-cover:${environmentId}`)),
   );
+
+  const currentRead = (cover: FamilyCover, generation: number, threadId: ThreadId) =>
+    cover.generation === generation ? cover.reads.get(threadId) : undefined;
+
+  const familyAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get) => {
+      const generation = get(generationAtom(environmentId));
+      if (generation === 0) return AWAITING_AUTHORITATIVE_SHELL;
+      const attempt = currentRead(get(coverAtom(environmentId)), generation, threadId)?.attempt;
+      return get(queryFor(environmentId, threadId, generation, attempt ?? 0));
+    }).pipe(Atom.withLabel(`environment-thread-family:${key}`));
+  });
+  const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
+    JSON.stringify([environmentId, threadId]);
+
+  const updateMounts = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadIds: ReadonlyArray<ThreadId>,
+    change: (mount: FamilyMount | undefined, sequence: number) => FamilyMount | null,
+  ) => {
+    const atom = familyMountsAtom(environmentId);
+    const current = registry.get(atom);
+    const threads = new Map(current.threads);
+    const sequence = current.sequence + 1;
+    for (const threadId of threadIds) {
+      const next = change(threads.get(threadId), sequence);
+      if (next === null) threads.delete(threadId);
+      else threads.set(threadId, next);
+    }
+    // The quiet shell list reads the snapshot through several atoms that must settle together.
+    Atom.batch(() => registry.set(atom, { sequence, threads }));
+  };
+
+  /** Reads the current generation's family again, so a failed read does not last the session. */
+  const refresh = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => {
+    const generation = registry.get(generationAtom(environmentId));
+    if (generation === 0) return;
+    const read = currentRead(registry.get(coverAtom(environmentId)), generation, threadId);
+    // A mounted thread's failure is the cover's to retry, as when the thread is mounted again.
+    if (read?.failed && registry.get(familyMountsAtom(environmentId)).threads.has(threadId)) {
+      updateMounts(registry, environmentId, [threadId], (mount, mountedAt) =>
+        mount === undefined ? null : { ...mount, mountedAt },
+      );
+    } else {
+      registry.refresh(queryFor(environmentId, threadId, generation, read?.attempt ?? 0));
+    }
+  };
 
   const mountFamilies = (
     registry: AtomRegistry.AtomRegistry,
@@ -274,21 +315,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
   ): (() => void) => {
     const unique = [...new Set(threadIds)];
     if (unique.length === 0) return () => {};
-    const atom = familyMountsAtom(environmentId);
-    const update = (change: (mount: FamilyMount | undefined, at: number) => FamilyMount | null) => {
-      const current = registry.get(atom);
-      const threads = new Map(current.threads);
-      const sequence = current.sequence + 1;
-      for (const threadId of unique) {
-        const next = change(threads.get(threadId), sequence);
-        if (next === null) threads.delete(threadId);
-        else threads.set(threadId, next);
-      }
-      // The quiet shell list reads the snapshot through several atoms that must settle together.
-      Atom.batch(() => registry.set(atom, { sequence, threads }));
-    };
     const step = open ? { open: 1, background: 0 } : { open: 0, background: 1 };
-    update((mount, mountedAt) => ({
+    updateMounts(registry, environmentId, unique, (mount, mountedAt) => ({
       open: (mount?.open ?? 0) + step.open,
       background: (mount?.background ?? 0) + step.background,
       mountedAt,
@@ -297,7 +325,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     return () => {
       if (released) return;
       released = true;
-      update((mount) => {
+      updateMounts(registry, environmentId, unique, (mount) => {
         if (mount === undefined) return null;
         const next = {
           ...mount,
