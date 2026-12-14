@@ -26,6 +26,15 @@ export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoff
   }
 }
 
+export class ContextHandoffApprovalMismatchError extends Schema.TaggedError<ContextHandoffApprovalMismatchError>()(
+  "ContextHandoffApprovalMismatchError",
+  {},
+) {
+  override get message() {
+    return "The history this switch would carry no longer matches what you approved, so nothing was sent. Preview the switch again.";
+  }
+}
+
 export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<ContextHandoffBackgroundWorkError>()(
   "ContextHandoffBackgroundWorkError",
   {},
@@ -110,6 +119,11 @@ function curatedCauseMessages(cause: unknown): {
       switch (tag) {
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
+        case "ContextHandoffApprovalMismatchError":
+          return {
+            known: new ContextHandoffApprovalMismatchError().message,
+            category: categoryMessage(),
+          };
         case "ContextHandoffBackgroundWorkError":
           return {
             known: new ContextHandoffBackgroundWorkError().message,

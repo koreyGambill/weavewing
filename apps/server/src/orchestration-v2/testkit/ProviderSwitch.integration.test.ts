@@ -11,6 +11,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   type ChatAttachment,
+  ChatAttachmentId,
   EventId,
   MessageId,
   type ModelSelection,
@@ -87,8 +88,11 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderTurnStart from "../ProviderTurnStartService.ts";
 import * as ProviderSwitchConsent from "../ProviderSwitchConsent.ts";
-import { readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
+import { claimPendingProviderSwitch, readPendingProviderSwitch } from "../PendingProviderSwitch.ts";
+import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
+import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
@@ -1100,7 +1104,9 @@ describe("context carry on a provider switch", () => {
     /** The first switch's text, such as a goal command that defers history. */
     readonly firstSwitchText?: string;
     /** Send the first switch through consent; `drift` lowers the window after approval. */
-    readonly consent?: "approve" | "drift";
+    readonly consent?: "approve" | "drift" | "tamper";
+    /** Attach a pending upload to the consented switch. */
+    readonly consentUpload?: boolean;
     /** Codex's first injection fails without saying whether it landed. */
     readonly failFirstInjection?: boolean;
   }) {
@@ -1269,6 +1275,9 @@ describe("context carry on a provider switch", () => {
             readonly approval: Exit.Exit<unknown, unknown>;
             readonly wroteEvents: boolean;
             readonly pending: Effect.Success<ReturnType<typeof readPendingProviderSwitch>>;
+            readonly pendingUploads: number;
+            readonly claimedUploads: number;
+            readonly lastTurnStart: string;
           }
         | undefined;
       yield* orchestrator.dispatch({
@@ -1318,16 +1327,42 @@ describe("context carry on a provider switch", () => {
         if (input.consent === undefined) {
           yield* dispatch(input.firstSwitchText ?? "Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
         } else {
-          const command = sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch);
-          const draft = {
-            text: command.text,
-            attachments: [],
-            target: CODEX_MODEL_SELECTION,
-            carry: firstSwitch ?? { mode: "whole" as const },
-          };
           const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
             `context-carry-${input.name}-consent`,
           ).pipe(Effect.provide(NodeServices.layer), Effect.orDie);
+          const fs = yield* Effect.service(FileSystem.FileSystem).pipe(
+            Effect.provide(NodeServices.layer),
+          );
+          const upload: ReadonlyArray<ChatAttachment> =
+            input.consentUpload === true
+              ? yield* Effect.gen(function* () {
+                  const id = createPendingAttachmentId()!;
+                  yield* fs.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
+                  yield* fs.writeFile(
+                    `${serverConfig.attachmentsDir}/${id}.png`,
+                    new Uint8Array([1, 2, 3]),
+                  );
+                  return [
+                    {
+                      type: "image" as const,
+                      id: ChatAttachmentId.make(id),
+                      name: "upload.png",
+                      mimeType: "image/png",
+                      sizeBytes: 3,
+                    },
+                  ];
+                })
+              : [];
+          const command = {
+            ...sendCommand("Switch 1", CODEX_MODEL_SELECTION, firstSwitch),
+            attachments: upload,
+          };
+          const draft = {
+            text: command.text,
+            attachments: upload,
+            target: CODEX_MODEL_SELECTION,
+            carry: firstSwitch ?? { mode: "whole" as const },
+          };
           const proposed = yield* ProviderSwitchConsent.proposeProviderSwitch({
             command,
             draft,
@@ -1345,19 +1380,68 @@ describe("context carry on a provider switch", () => {
             });
           }
           const sequenceBefore = yield* eventSink.latestSequence();
+          const services = Effect.provideService(ServerConfig.ServerConfig, serverConfig);
+          // Stands in for history that changed after the commit, as a restart could find it.
+          const tampered = orchestrator.dispatchApprovedProviderSwitch(command, {
+            planId: "consent-a",
+            verify: () =>
+              Effect.gen(function* () {
+                const saved = (yield* readPendingProviderSwitch(carryThreadId))!;
+                yield* claimPendingProviderSwitch({
+                  threadId: carryThreadId,
+                  planId: "consent-a",
+                  draft,
+                  historyRevision: saved.historyRevision,
+                });
+                return {
+                  planId: "consent-a",
+                  carriedItemIds: saved.proposal.carriedItemIds,
+                  sourceDigest: saved.historyRevision,
+                  payloadDigest: "tampered",
+                };
+              }).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+                services,
+                Effect.provide(Digest.layerWebCrypto),
+                Effect.orDie,
+              ),
+          });
           const approval = yield* Effect.exit(
-            ProviderSwitchConsent.dispatchApprovedProviderSwitch({
-              command,
-              draft,
-              planId: "consent-a",
-              revisedPlanId: "consent-b",
-            }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig)),
+            (input.consent === "tamper"
+              ? tampered
+              : ProviderSwitchConsent.dispatchApprovedProviderSwitch({
+                  command,
+                  draft,
+                  planId: "consent-a",
+                  revisedPlanId: "consent-b",
+                })
+            ).pipe(
+              Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+              Effect.provide(
+                Layer.mergeAll(
+                  DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+                  NodeServices.layer,
+                  Layer.mock(ThreadWorkspace)({}),
+                ),
+              ),
+            ),
           );
+          yield* settle;
+          const stored = yield* fs
+            .readDirectory(serverConfig.attachmentsDir)
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+          const [outbox] = yield* sql<{ readonly payload_json: string }>`
+            SELECT payload_json FROM orchestration_v2_effect_outbox
+            WHERE effect_type = 'provider-turn.start' ORDER BY created_at DESC LIMIT 1
+          `;
           consent = {
             proposed,
             approval,
             wroteEvents: (yield* eventSink.latestSequence()) !== sequenceBefore,
             pending: yield* readPendingProviderSwitch(carryThreadId),
+            pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
+            claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
+            lastTurnStart: outbox?.payload_json ?? "",
           };
         }
       }
@@ -1668,11 +1752,20 @@ describe("context carry on a provider switch", () => {
           codexWindow: 32_000,
           sends: [{ mode: "whole" }],
           consent: "approve",
+          consentUpload: true,
         });
         const consent = result.consent!;
         assert.equal(consent.proposed.type, "awaiting_consent");
         assert.isTrue(Exit.isSuccess(consent.approval));
         assert.isNull(consent.pending);
+        // The turn start a restart would replay carries the approval, not the history.
+        assert.include(consent.lastTurnStart, '"approvedSwitch"');
+        assert.include(consent.lastTurnStart, '"consent-a"');
+        assert.notInclude(consent.lastTurnStart, "ANSWER-");
+        assert.deepEqual(
+          { pending: consent.pendingUploads, claimed: consent.claimedUploads },
+          { pending: 1, claimed: 1 },
+        );
         const plan =
           consent.proposed.type === "awaiting_consent" ? consent.proposed.plan : undefined;
         const [first] = plan?.routes ?? [];
@@ -1695,6 +1788,7 @@ describe("context carry on a provider switch", () => {
         codexWindow: 32_000,
         sends: [{ mode: "whole" }],
         consent: "drift",
+        consentUpload: true,
       });
       const consent = result.consent!;
       assert.equal(consent.proposed.type, "awaiting_consent");
@@ -1703,7 +1797,42 @@ describe("context carry on a provider switch", () => {
       assert.isFalse(consent.wroteEvents);
       assert.deepInclude(consent.pending, { planId: "consent-b", status: "awaiting_consent" });
       assert.lengthOf(result.codexTurns, 0);
+      // The draft's upload stays for the next attempt; the refused claim's copy does not.
+      assert.deepEqual(
+        { pending: consent.pendingUploads, claimed: consent.claimedUploads },
+        { pending: 1, claimed: 0 },
+      );
     }),
+  );
+
+  it.live(
+    "refuses at turn start when the approved payload no longer matches, without sending",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "consent-tampered",
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          consent: "tamper",
+        });
+        const consent = result.consent!;
+        assert.isTrue(Exit.isSuccess(consent.approval));
+        assert.lengthOf(result.codexTurns, 0);
+        const switched = latestRunOf(result.projection);
+        assert.equal(switched.status, "failed");
+        const error = result.projection.turnItems.find(
+          (item) => item.runId === switched.id && item.type === "error",
+        );
+        assert.include(
+          error?.type === "error" ? error.failure.message : "",
+          "no longer matches what you approved",
+        );
+        const [record] = result.projection.contextHandoffs.filter(
+          (handoff) => handoff.history?.carry !== undefined,
+        );
+        // Still pending, so a fresh approval can deliver it.
+        assert.isUndefined(record?.delivery);
+      }),
   );
 
   it.live("plans a summary switch without substituting messages first", () =>

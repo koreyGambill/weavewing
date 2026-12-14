@@ -505,10 +505,11 @@ export interface OrchestratorV2DispatchResult {
 
 export interface ApprovedProviderSwitch {
   readonly planId: string;
+  /** Returns what the run's turn start must find again before it sends. */
   readonly verify: (planned: {
     readonly runId: RunId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
-  }) => Effect.Effect<void, OrchestratorDispatchError>;
+  }) => Effect.Effect<EffectOutbox.ApprovedSwitchBinding, OrchestratorDispatchError>;
 }
 
 export interface OrchestratorV2Shape {
@@ -18917,7 +18918,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    let plan = yield* dispatchOnce(command, sideChatIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.tap((planned) =>
         limit === undefined
@@ -19031,7 +19032,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // Under this thread's lock and before any write, so nothing commits on a stale approval.
-      yield* approvedSwitch.verify({ runId: run.payload.id, events: plan.events });
+      const binding = yield* approvedSwitch.verify({ runId: run.payload.id, events: plan.events });
+      plan = {
+        ...plan,
+        effects: plan.effects.map((effect) =>
+          effect.request.type === "provider-turn.start" && effect.request.runId === run.payload.id
+            ? { ...effect, request: { ...effect.request, approvedSwitch: binding } }
+            : effect,
+        ),
+      };
     }
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
       // A settle that ended nothing still records its receipt: a replayed Stop

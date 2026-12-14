@@ -13,6 +13,7 @@ import {
 } from "./PendingProviderSwitch.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
 type SwitchCommand = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
 type SwitchDraft = Parameters<typeof fingerprintProviderSwitchDraft>[0];
@@ -40,6 +41,7 @@ export class ProviderSwitchConsentRevisedError extends Schema.TaggedError<Provid
 const isStale = Schema.is(ProviderSwitchConsentStaleError);
 const isRevised = Schema.is(ProviderSwitchConsentRevisedError);
 const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
+const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
 
 const planFor = Effect.fn("ProviderSwitchConsent.planFor")(function* (
   command: SwitchCommand,
@@ -166,6 +168,12 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           historyRevision: plan.sourceDigest,
         });
         if (!claimed) return yield* fail(new ProviderSwitchConsentStaleError({ reason: "draft" }));
+        return {
+          planId: input.planId,
+          carriedItemIds: saved.proposal.carriedItemIds,
+          sourceDigest: plan.sourceDigest,
+          payloadDigest: saved.proposal.payloadDigest,
+        };
       },
       (effect) =>
         effect.pipe(
@@ -183,22 +191,34 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           ),
         ),
     );
-    return yield* orchestrator
-      .dispatchApprovedProviderSwitch(command, { planId: input.planId, verify })
-      .pipe(
-        Effect.catchTags({
-          OrchestratorDispatchError: (
-            error,
-          ): Effect.Effect<
-            never,
-            | ProviderSwitchConsentStaleError
-            | ProviderSwitchConsentRevisedError
-            | Orchestrator.OrchestratorDispatchError
-          > =>
-            isStale(error.cause) || isRevised(error.cause)
-              ? Effect.fail(error.cause)
-              : Effect.fail(error),
-        }),
-      );
+    // Uploads are claimed as any send claims them; a refused approval releases the copies only.
+    return yield* ThreadMessageIntake.dispatchClaimingUploads(
+      command,
+      (claimed) =>
+        orchestrator
+          .dispatchApprovedProviderSwitch(claimed.type === "message.dispatch" ? claimed : command, {
+            planId: input.planId,
+            verify,
+          })
+          .pipe(
+            Effect.catchTags({
+              OrchestratorDispatchError: (
+                error,
+              ): Effect.Effect<
+                never,
+                | ProviderSwitchConsentStaleError
+                | ProviderSwitchConsentRevisedError
+                | Orchestrator.OrchestratorDispatchError
+              > =>
+                isStale(error.cause) || isRevised(error.cause)
+                  ? Effect.fail(error.cause)
+                  : Effect.fail(error),
+            }),
+          ),
+      (error) =>
+        isStale(error) ||
+        isRevised(error) ||
+        (isOrchestratorError(error) && ThreadMessageIntake.dispatchWasNotAccepted(error)),
+    );
   },
 );

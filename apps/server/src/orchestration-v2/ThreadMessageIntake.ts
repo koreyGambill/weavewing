@@ -342,12 +342,34 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
       }
     }
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: command.threadId,
-    attachments: command.attachments ?? [],
-  });
-  return yield* threads
-    .dispatch({
+  return yield* dispatchClaimingUploads(command, threads.dispatch, (error) =>
+    isOrchestratorError(error) || isThreadManagementError(error)
+      ? dispatchWasNotAccepted(error)
+      : false,
+  );
+});
+
+type ClaimingSend = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" | "queued-run.edit" }
+>;
+
+/**
+ * Sends a message with its pending uploads claimed, the way every user send does: copies the
+ * send does not keep are released, and all of them when it was not accepted. Discussed and
+ * tracked notes are recorded once it is.
+ */
+export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchClaimingUploads")(
+  function* <E, R>(
+    command: ClaimingSend,
+    send: (claimed: ClaimingSend) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E, R>,
+    notAccepted: (error: E | Orchestrator.OrchestratorDispatchError) => boolean,
+  ) {
+    const claimed = yield* AttachmentClaims.claimPendingAttachments({
+      threadId: command.threadId,
+      attachments: command.attachments ?? [],
+    });
+    return yield* send({
       ...command,
       attachments: claimed.attachments,
       ...(command.context
@@ -359,8 +381,7 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
             ),
           }
         : {}),
-    })
-    .pipe(
+    }).pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -391,12 +412,13 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
         ),
       ),
       Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
+        notAccepted(error)
           ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
           : Effect.void,
       ),
     );
-});
+  },
+);
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   request: ThreadManagement.ThreadManagementSendInput,

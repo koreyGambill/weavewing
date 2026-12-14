@@ -1,4 +1,5 @@
 import {
+  TurnItemId,
   CheckpointId,
   CheckpointScopeId,
   CommandId,
@@ -35,6 +36,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 
+/**
+ * What the user approved for a provider switch: its plan, the ordered items it carries and the
+ * digests of its source history and exact payload. Turn start checks them before it sends.
+ */
+export const ApprovedSwitchBinding = Schema.Struct({
+  planId: Schema.String,
+  carriedItemIds: Schema.Array(TurnItemId),
+  sourceDigest: Schema.String,
+  payloadDigest: Schema.String,
+});
+export type ApprovedSwitchBinding = typeof ApprovedSwitchBinding.Type;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
@@ -60,6 +73,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
+    approvedSwitch: Schema.optionalKey(ApprovedSwitchBinding),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),

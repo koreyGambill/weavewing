@@ -71,6 +71,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -89,6 +90,7 @@ import {
 } from "@weave/provider-core/server/handoffBudget";
 import {
   type ContextHandoffProposal,
+  type ContextHandoffRenderedPayload,
   deliverContextHandoffs,
   fingerprintHandoffPayload,
   fingerprintHandoffSources,
@@ -103,6 +105,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
+  ContextHandoffApprovalMismatchError,
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
@@ -414,6 +417,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
+    /** Sends only the history the user approved; anything else fails before the provider sees it. */
+    readonly approvedSwitch?: EffectOutbox.ApprovedSwitchBinding;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1348,6 +1353,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        readonly approvedSwitch?: EffectOutbox.ApprovedSwitchBinding;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
@@ -2864,6 +2870,43 @@ export const layer: Layer.Layer<
             );
         },
       );
+      // Runs before delivery persists, injects or prompts, and compares digests only.
+      const authorizeApprovedSwitch =
+        (
+          approved: EffectOutbox.ApprovedSwitchBinding,
+          allHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+        ) =>
+        (proposal: ContextHandoffProposal, payload: ContextHandoffRenderedPayload) =>
+          Effect.gen(function* () {
+            const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
+              handoff.history?.messages === undefined
+                ? readSources(handoff.history?.sources ?? [])
+                : Effect.succeed(handoff.history.messages),
+            );
+            const sourceDigest = yield* fingerprintHandoffSources(sources.flat());
+            const payloadDigest = yield* fingerprintHandoffPayload(
+              {
+                planId: approved.planId,
+                threadId: projection.thread.id,
+                target: run.modelSelection,
+              },
+              proposal.carriedItemIds,
+              payload,
+            );
+            if (
+              sourceDigest !== approved.sourceDigest ||
+              payloadDigest !== approved.payloadDigest ||
+              proposal.carriedItemIds.length !== approved.carriedItemIds.length ||
+              proposal.carriedItemIds.some((id, index) => id !== approved.carriedItemIds[index])
+            ) {
+              return yield* new ContextHandoffApprovalMismatchError();
+            }
+          }).pipe(
+            Effect.provide(Digest.layerWebCrypto),
+            Effect.catchTags({
+              ContextHandoffFingerprintError: () => new ContextHandoffApprovalMismatchError(),
+            }),
+          );
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const allHandoffs = [...effectiveHandoffs, ...retryHandoff];
@@ -2906,6 +2949,9 @@ export const layer: Layer.Layer<
                       }),
                   }),
               persist: persistHandoff,
+              ...(input.approvedSwitch === undefined
+                ? {}
+                : { authorize: authorizeApprovedSwitch(input.approvedSwitch, allHandoffs) }),
             });
             if (!(yield* isCurrentAttemptInStatus("running"))) {
               yield* settleRunningHandoffItems(allHandoffs, "failed");
