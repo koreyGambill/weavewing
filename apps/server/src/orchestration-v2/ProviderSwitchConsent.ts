@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { planAttachmentClaim } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
+  AttachmentClaimError,
   attachmentIsPendingUpload,
   claimedAttachment,
   withClaimedAttachments,
@@ -17,6 +18,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import {
   fingerprintProviderSwitchDraft,
   readPendingProviderSwitch,
+  revisePendingProviderSwitch,
   savePendingProviderSwitch,
 } from "./PendingProviderSwitch.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -95,18 +97,23 @@ export const asClaimed = Effect.fn("ProviderSwitchConsent.asClaimed")(function* 
   command: SwitchCommand,
 ) {
   const config = yield* ServerConfig.ServerConfig;
-  return withClaimedAttachments(
-    command,
-    command.attachments.map((attachment) => {
-      if (!attachmentIsPendingUpload(attachment)) return attachment;
-      const claim = planAttachmentClaim({
-        attachmentsDir: config.attachmentsDir,
-        threadId: command.threadId,
-        attachmentId: attachment.id,
-      });
-      return claim.ok ? claimedAttachment(attachment, claim.finalId) : attachment;
-    }),
-  );
+  // A missing or expired upload refuses the send here, before any destination is prepared.
+  const attachments = yield* Effect.forEach(command.attachments, (attachment) => {
+    if (!attachmentIsPendingUpload(attachment)) return Effect.succeed(attachment);
+    const claim = planAttachmentClaim({
+      attachmentsDir: config.attachmentsDir,
+      threadId: command.threadId,
+      attachmentId: attachment.id,
+    });
+    return claim.ok
+      ? Effect.succeed(claimedAttachment(attachment, claim.finalId))
+      : Effect.fail(
+          new AttachmentClaimError({
+            message: `Attachment '${attachment.name}' cannot be sent: ${claim.reason}.`,
+          }),
+        );
+  });
+  return withClaimedAttachments(command, attachments);
 });
 
 const planFor = Effect.fn("ProviderSwitchConsent.planFor")(function* (
@@ -241,7 +248,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
         if (revised === null || revisedFirst?.outcome !== "ready") {
           return yield* stale("not_approvable");
         }
-        const savedRevision = yield* savePendingProviderSwitch({
+        const savedRevision = yield* revisePendingProviderSwitch(input.planId, {
           threadId: command.threadId,
           planId: input.revisedPlanId,
           draftFingerprint: saved.draftFingerprint,
@@ -320,6 +327,13 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
               Effect.provideService(ProviderAdapterRegistry.ProviderAdapterRegistryV2, registry),
             );
       const [first] = plan?.routes ?? [];
+      // Nothing opens a destination for a draft other than the one approved.
+      if (
+        planned !== null &&
+        (yield* draftFingerprint(command, planned)) !== saved.draftFingerprint
+      ) {
+        return yield* new ProviderSwitchConsentStaleError({ reason: "draft" });
+      }
       // A native approval is never sent without the destination it was approved for.
       if (
         planned === null ||
@@ -376,7 +390,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
             if (revised === null || revisedFirst?.outcome !== "ready") {
               return yield* new ProviderSwitchConsentStaleError({ reason: "not_approvable" });
             }
-            const savedRevision = yield* savePendingProviderSwitch({
+            const savedRevision = yield* revisePendingProviderSwitch(input.planId, {
               threadId: command.threadId,
               planId: input.revisedPlanId,
               draftFingerprint: saved.draftFingerprint,

@@ -563,6 +563,8 @@ describe("context carry on a provider switch", () => {
       | "changed_runtime_mode"
       | "busy"
       | "replay_behind_queue";
+    /** A newer draft is proposed while the approved destination is being prepared. */
+    readonly reproposeWhilePreparing?: boolean;
     /** The consented switch's upload is gone by the time it is approved. */
     readonly consentUploadMissing?: boolean;
     /** Codex cannot open a session for the first switch, leaving its history undelivered. */
@@ -584,6 +586,7 @@ describe("context carry on a provider switch", () => {
     const preparedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
     const codexOpenFails = yield* Ref.make(input.codexFailsFirstOpen === true);
     const codexClosedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
+    const whilePreparing = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -620,6 +623,7 @@ describe("context carry on a provider switch", () => {
         ...(input.codexPrepares === true ? { preparedThreads } : {}),
         failSessionOpen: codexOpenFails,
         closedSessions: codexClosedSessions,
+        whilePreparing,
         ...(input.planKnowsWindow === false
           ? {}
           : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
@@ -825,6 +829,27 @@ describe("context carry on a provider switch", () => {
           command,
           planId: "consent-a",
         }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
+        if (input.reproposeWhilePreparing === true) {
+          const services =
+            yield* Effect.context<
+              Exclude<
+                Effect.Services<ReturnType<typeof ProviderSwitchConsent.proposeProviderSwitch>>,
+                ServerConfig.ServerConfig
+              >
+            >();
+          yield* Ref.set(
+            whilePreparing,
+            ProviderSwitchConsent.proposeProviderSwitch({
+              command: { ...command, text: `${text}, newer` },
+              planId: "consent-newer",
+            }).pipe(
+              Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+              Effect.provideContext(services),
+              Effect.orDie,
+              Effect.asVoid,
+            ),
+          );
+        }
         if (input.consentUploadMissing === true) {
           // The pending upload expires after the user approved the send.
           for (const attachment of upload) {
@@ -1539,6 +1564,48 @@ describe("context carry on a provider switch", () => {
       assert.lengthOf(result.codexTurns, 0);
       // A session opened only to prepare the destination was closed again.
       if (result.prepared.length > 0) assert.isNotEmpty(result.codexClosedSessions);
+    }),
+  );
+
+  it.live("opens no destination for an approved send whose upload is gone", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-upload-gone-early",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentUpload: true,
+        consentUploadMissing: true,
+      });
+      assert.include(JSON.stringify(result.consent!.approval), "cannot be sent");
+      assert.lengthOf(result.prepared, 0);
+      assert.deepInclude(result.consent!.pending, {
+        planId: "consent-a",
+        status: "awaiting_consent",
+      });
+    }),
+  );
+
+  it.live("keeps a newer proposal when the destination refuses an older approved send", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-refused-race",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        codexDeclinesInjection: true,
+        consent: "approve",
+        reproposeWhilePreparing: true,
+      });
+      assert.isTrue(Exit.isFailure(result.consent!.approval));
+      // The refusal's inline revision does not replace what the user previewed since.
+      assert.deepInclude(result.consent!.pending, {
+        planId: "consent-newer",
+        status: "awaiting_consent",
+      });
     }),
   );
 

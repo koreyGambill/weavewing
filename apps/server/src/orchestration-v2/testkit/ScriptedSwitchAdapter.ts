@@ -67,6 +67,8 @@ export function makeTestAdapter(input: {
   readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
   /** Offers detached destinations and records each one prepared. */
   readonly preparedThreads?: Ref.Ref<ReadonlyArray<string>>;
+  /** Runs while a detached destination is being prepared. */
+  readonly whilePreparing?: Ref.Ref<Effect.Effect<void>>;
   readonly failStartOnce?: Ref.Ref<boolean>;
   readonly releaseRunningStartFailure?: Deferred.Deferred<void>;
   readonly refuseStarts?: Ref.Ref<number>;
@@ -236,6 +238,9 @@ export function makeTestAdapter(input: {
                 prepareDetachedHandoffThread: (threadInput: { readonly threadId: ThreadId }) =>
                   Effect.gen(function* () {
                     const prepared = input.preparedThreads!;
+                    if (input.whilePreparing !== undefined) {
+                      yield* Effect.flatten(Ref.get(input.whilePreparing));
+                    }
                     const count = (yield* Ref.get(prepared)).length;
                     const nativeThreadId = `${input.driver}:${threadInput.threadId}:prepared:${count}`;
                     yield* Ref.update(prepared, (ids) => [...ids, nativeThreadId]);

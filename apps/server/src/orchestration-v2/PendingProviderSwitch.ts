@@ -127,6 +127,34 @@ export const savePendingProviderSwitch = Effect.fn("PendingProviderSwitch.save")
   return rows.length > 0;
 });
 
+/**
+ * Replaces the approved plan with its revision, only while that approval still awaits consent for
+ * the same draft; a newer preview is never overwritten.
+ */
+export const revisePendingProviderSwitch = Effect.fn("PendingProviderSwitch.revise")(function* (
+  approvedPlanId: string,
+  revised: SwitchPlan,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const proposal = yield* encodeProposal(revised.proposal);
+  const rows = yield* sql<{ readonly plan_id: string }>`
+    UPDATE pending_provider_switches SET
+      plan_id = ${revised.planId},
+      history_revision = ${revised.historyRevision},
+      proposal_json = ${proposal}
+    WHERE thread_id = ${revised.threadId} AND plan_id = ${approvedPlanId}
+      AND plan_id <> ${revised.planId}
+      AND draft_fingerprint = ${revised.draftFingerprint}
+      AND status = 'awaiting_consent'
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${revised.threadId} AND deleted_at IS NULL
+      )
+    RETURNING plan_id
+  `;
+  return rows.length > 0;
+});
+
 /** The caller reads the current history under the thread's dispatch lock. */
 export const claimPendingProviderSwitch = Effect.fn("PendingProviderSwitch.claim")(function* (
   input: SwitchIdentity & {
