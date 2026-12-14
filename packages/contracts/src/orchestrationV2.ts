@@ -785,6 +785,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   trackedAsks: Schema.optional(Schema.Array(TrackedAsk)),
   /** Agent proposals the thread record holds for the user to confirm. Absent until the first. */
   recordDraftCount: Schema.optional(NonNegativeInt),
+  /** Decisions of any kind this thread proposed that await the user's confirmation. Absent until the first. */
+  pendingDecisionCount: Schema.optional(NonNegativeInt),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -824,8 +826,8 @@ export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
 
 /**
  * A thread copied from another, without the mirror of the source's own questions, QA, tracked
- * answers and record proposals. Those stay in the source's stores, and nothing would ever rebuild
- * the copy's mirror, so a fork or subagent would wait on the user for items it cannot show.
+ * answers, record proposals and pending decisions. Those stay in the source's stores, and nothing
+ * would ever rebuild the copy's mirror, so a fork or subagent would wait on the user for items it cannot show.
  */
 export function withoutWaitingMirror<T extends OrchestrationV2AppThread>(
   thread: T,
@@ -837,6 +839,7 @@ export function withoutWaitingMirror<T extends OrchestrationV2AppThread>(
   | "trackedAnswersRevision"
   | "trackedAsks"
   | "recordDraftCount"
+  | "pendingDecisionCount"
 > {
   const {
     waiting: _waiting,
@@ -845,6 +848,7 @@ export function withoutWaitingMirror<T extends OrchestrationV2AppThread>(
     trackedAnswersRevision: _trackedAnswersRevision,
     trackedAsks: _trackedAsks,
     recordDraftCount: _recordDraftCount,
+    pendingDecisionCount: _pendingDecisionCount,
     ...rest
   } = thread;
   return rest;
@@ -2813,6 +2817,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   waitingAnswers: Schema.optional(Schema.Array(TrackedAnswerWaitingRow)),
   /** Agent proposals in the thread record waiting for the user. Absent when none and from older servers. */
   recordDraftCount: Schema.optional(NonNegativeInt),
+  /** Decisions this thread proposed that await the user. Absent when none and from older servers. */
+  pendingDecisionCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
@@ -4334,6 +4340,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
   /** Replaces the thread's count of record proposals with what the record holds now. */
   Schema.Struct({
     type: Schema.Literal("thread.record-drafts.sync"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    count: NonNegativeInt,
+  }),
+  /** Replaces the thread's count of decisions awaiting the user with what the decisions hold now. */
+  Schema.Struct({
+    type: Schema.Literal("thread.pending-decisions.sync"),
     commandId: CommandId,
     threadId: ThreadId,
     count: NonNegativeInt,

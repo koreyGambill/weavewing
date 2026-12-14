@@ -29,7 +29,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
@@ -97,6 +99,12 @@ export class Decisions extends Context.Service<
     ) => Effect.Effect<void, DecisionError>;
     /** A completed compact command clears what this native conversation was given. */
     readonly resetPromptDelivery: (key: PromptDeliveryKey) => Effect.Effect<void, DecisionError>;
+    /** The source thread of each committed write that can change what awaits the user. */
+    readonly changes: Stream.Stream<ThreadId>;
+    /** How many decisions the thread proposed still await the user. */
+    readonly awaitingCount: (threadId: ThreadId) => Effect.Effect<number, DecisionError>;
+    /** Threads with a decision awaiting the user. */
+    readonly awaitingThreads: Effect.Effect<ReadonlyArray<ThreadId>, DecisionError>;
   }
 >()("weave/decisions/Decisions") {}
 
@@ -134,6 +142,11 @@ const stateAt = (decision: Decision, nowMs: number): Decision => {
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const awaitingChanged = yield* PubSub.unbounded<ThreadId>();
+  const announce = <E, R>(effect: Effect.Effect<Decision, E, R>) =>
+    effect.pipe(
+      Effect.tap((decision) => PubSub.publish(awaitingChanged, decision.source.threadId)),
+    );
 
   const decodeRows = (rows: ReadonlyArray<Row>, nowMs: number) =>
     Effect.forEach(rows, (row) =>
@@ -303,7 +316,7 @@ const make = Effect.gen(function* () {
       if (state === "confirmed") yield* retireReplaced(settled, nowMs, now);
       return settled;
     },
-    (effect) => transaction(effect),
+    (effect) => transaction(effect).pipe(announce),
   );
 
   const inForce = Effect.fn("Decisions.inForce")(function* (threadId: ThreadId) {
@@ -381,7 +394,7 @@ const make = Effect.gen(function* () {
           now,
         );
       },
-      (effect) => transaction(effect),
+      (effect) => transaction(effect).pipe(announce),
     ),
     confirm: Effect.fn("Decisions.confirm")((input) => settle(input, "confirmed")),
     correct: Effect.fn("Decisions.correct")(({ text, condition, ...choice }) =>
@@ -620,6 +633,25 @@ const make = Effect.gen(function* () {
         WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
       `.pipe(Effect.mapError(storage));
     }),
+    changes: Stream.fromPubSub(awaitingChanged),
+    awaitingCount: Effect.fn("Decisions.awaitingCount")(function* (threadId) {
+      const [row] = yield* sql<{ count: number }>`
+        SELECT count(*) AS count FROM decisions
+        WHERE source_thread_id = ${threadId} AND state = 'awaiting'
+      `.pipe(Effect.mapError(storage));
+      return row?.count ?? 0;
+    }),
+    // Threads still showing a count are included, so a count whose decisions are gone clears.
+    awaitingThreads: sql<{ thread_id: ThreadId }>`
+      SELECT DISTINCT source_thread_id AS thread_id FROM decisions WHERE state = 'awaiting'
+      UNION
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND json_extract(payload_json, '$.pendingDecisionCount') > 0
+    `.pipe(
+      Effect.map((rows) => rows.map((row) => row.thread_id)),
+      Effect.mapError(storage),
+      Effect.withSpan("Decisions.awaitingThreads"),
+    ),
   });
 });
 

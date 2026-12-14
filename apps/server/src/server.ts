@@ -132,6 +132,7 @@ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.t
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
 import * as Decisions from "./decisions/Decisions.ts";
+import * as PendingDecisionCounts from "./decisions/PendingDecisionCounts.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
@@ -1149,7 +1150,9 @@ const layerMakeServer = Layer.unwrap(
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
     }).pipe(
-      Layer.provideMerge(Layer.merge(WaitingItems.layer, ThreadRecordDrafts.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(WaitingItems.layer, ThreadRecordDrafts.layer, PendingDecisionCounts.layer),
+      ),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );
