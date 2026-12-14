@@ -459,6 +459,8 @@ const make = Effect.gen(function* () {
     for (const key of fingerprintKeys(delivered ?? "")) {
       if (current.has(keyOf(key))) continue;
       const [source, id, revision] = key;
+      // A compacted conversation may have seen several revisions of the same rule.
+      if (ended.some((entry) => entry.threadId === source && entry.id === id)) continue;
       const [row] = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM thread_record_revisions
         WHERE thread_id = ${source} AND entry_id = ${id} AND is_current = 1

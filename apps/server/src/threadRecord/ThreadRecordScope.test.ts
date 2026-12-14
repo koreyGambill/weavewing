@@ -635,9 +635,20 @@ it.effect("names an entry that ends after only its scope changed", () =>
       "user",
     );
 
+    const key = { providerThreadId: ProviderThreadId.make("rescoped"), nativeThreadId: "native" };
+    yield* record.notePromptDelivery(key, 0, delivered);
+    const restore = yield* record.compactionRestore(threadId, { check: false });
+    yield* record.noteRestoreDelivery(key, restore.fingerprint);
+    const afterCompact = yield* record.promptDeliveryState({
+      ...key,
+      threadId,
+      replayCompactions: false,
+    });
     yield* TestClock.adjust("10 seconds");
 
     expect((yield* record.promptRecord(threadId, delivered)).expired).toContain('"Use Opus" ended');
+    const notice = (yield* record.promptRecord(threadId, afterCompact.recordFingerprint)).expired;
+    expect(notice.match(/"Use Opus" ended/g)).toHaveLength(1);
   }).pipe(Effect.provide(layer)),
 );
 
