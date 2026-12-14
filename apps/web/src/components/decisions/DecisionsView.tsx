@@ -291,7 +291,6 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             ]}
           />
         }
-        summary={tab === "record" ? record.summary : null}
         search={tab === "record" ? record.search : null}
         filter={tab === "record" ? record.filter : null}
         actions={

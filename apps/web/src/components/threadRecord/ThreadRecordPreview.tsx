@@ -29,8 +29,8 @@ export function RecordPreview({ preview }: { preview: ThreadRecordPreview }) {
   return (
     <>
       <p className="px-2 py-1.5 text-xs text-muted-foreground">
-        After the next compaction and at the start of a same-project fork that inherits this record.
-        Only confirmed entries in force are included.
+        From the agent’s next turn: every confirmed entry in force for this thread, including
+        entries other threads apply to it, in full.
       </p>
       {preview.entries.length === 0 ? (
         <SideToolEmpty>The agent receives no thread record.</SideToolEmpty>

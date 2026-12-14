@@ -113,7 +113,14 @@ function useRecordWrites(threadRef: ScopedThreadRef, onChanged: () => void) {
 }
 
 /** The kind, label and full wording every record entry shows. */
-function RecordEntryText({ entry }: { readonly entry: ThreadRecordEntry }) {
+function RecordEntryText({
+  entry,
+  state,
+}: {
+  readonly entry: ThreadRecordEntry;
+  /** How it left force, for History. */
+  readonly state?: string;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -124,6 +131,11 @@ function RecordEntryText({ entry }: { readonly entry: ThreadRecordEntry }) {
         <span className="min-w-0 font-medium wrap-anywhere">
           {withoutInvisibleCharacters(entry.label)}
         </span>
+        {state === undefined ? null : (
+          <Badge variant="outline" size="sm">
+            {state}
+          </Badge>
+        )}
       </div>
       <p className="ml-5.5 text-sm wrap-anywhere whitespace-pre-wrap">
         {withoutInvisibleCharacters(entry.text)}
@@ -616,14 +628,7 @@ export function RecordHistory({
               aria-label={`${recordKindLabel(entry)} ${name}, ${state}`}
               className="border-b px-2.5 py-2 text-muted-foreground"
             >
-              <div className="flex min-w-0 items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <RecordEntryText entry={entry} />
-                </div>
-                <Badge variant="outline" size="sm">
-                  {state}
-                </Badge>
-              </div>
+              <RecordEntryText entry={entry} state={state} />
               <RecordEntryMeta entry={entry} threadRef={threadRef} sources={[]} />
               {!restorable ? null : ended ? (
                 <p className="mt-1 ml-5.5">Can’t restore: its end date has passed.</p>

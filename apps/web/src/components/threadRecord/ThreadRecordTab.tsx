@@ -60,7 +60,6 @@ const headings = {
 /** What the Decisions panel's strip and body show while its Thread record tab is open. */
 export interface ThreadRecordTab {
   readonly count: number;
-  readonly summary: ReactNode;
   readonly search: SideToolSearchProps;
   readonly filter: ReactNode;
   readonly actions: ReactNode;
@@ -176,11 +175,11 @@ export function useThreadRecordTab({
   ) : (
     <div className="text-xs">
       <p className="border-b px-2.5 py-1.5 text-muted-foreground">
-        Entries written before standing instructions joined Decisions. Agents receive the ones in
-        force after compaction and in same-project forks.
+        Every thread record entry, including expired and retired ones. Agents receive the ones in
+        force whole, from their next turn.
       </p>
       {preview.data ? (
-        <div className="border-b px-2.5 py-1 @min-[520px]/side-tool:hidden">
+        <div className="border-b px-2.5 py-1">
           <RecordBudget budget={preview.data.budget} />
         </div>
       ) : null}
@@ -392,11 +391,6 @@ export function useThreadRecordTab({
 
   return {
     count: entries.length,
-    summary: preview.data ? (
-      <div className="hidden @min-[520px]/side-tool:block">
-        <RecordBudget budget={preview.data.budget} />
-      </div>
-    ) : null,
     search: {
       label: "Search record entries",
       value: search,
