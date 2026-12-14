@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
 import * as Decisions from "./Decisions.ts";
 import * as PendingDecisionCounts from "./PendingDecisionCounts.ts";
 
@@ -26,7 +27,9 @@ const harness = Effect.fn("test.pendingDecisionCountsHarness")(function* () {
   });
   const context = yield* Layer.build(
     PendingDecisionCounts.layer.pipe(
-      Layer.provideMerge(Decisions.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+      Layer.provideMerge(Decisions.layer),
+      Layer.provideMerge(ThreadRecord.layer),
+      Layer.provideMerge(Sqlite.layerMemory),
       Layer.provide(Layer.merge(orchestrator, NodeCrypto.layer)),
     ),
   );
