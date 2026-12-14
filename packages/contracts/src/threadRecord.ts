@@ -3,8 +3,12 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, MessageId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { DecisionScope, DecisionWidening } from "./decisionScope.ts";
 
-/** Confirmed entries delivered to the model, and the estimated tokens they may use together. */
+/** Confirmed entries a thread's own record holds; each reaches the model whole. */
 export const THREAD_RECORD_MAX_ENTRIES = 24;
+/**
+ * The estimated tokens servers before full delivery let confirmed entries use. Current servers
+ * no longer enforce it; previews still report it because older clients require the field.
+ */
 export const THREAD_RECORD_MAX_TOKENS = 2_000;
 /**
  * Proposals waiting for the user. They never reach the model's context, so they have no shared
@@ -150,7 +154,7 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       "restore",
       "storage",
     ]),
-    /** Which limit a `limit` failure hit. */
+    /** Which limit a `limit` failure hit. Only older servers report the two token limits. */
     limit: Schema.optionalKey(
       Schema.Literals(["proposals", "confirmed-entries", "confirmed-tokens", "entry-tokens"]),
     ),
@@ -176,7 +180,7 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
           case "entry-tokens":
             return `One entry can use at most ${THREAD_RECORD_MAX_TOKENS} estimated tokens, the budget all confirmed entries share. Shorten this entry.`;
           case undefined:
-            return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries using ${THREAD_RECORD_MAX_TOKENS} estimated tokens together, and ${THREAD_RECORD_MAX_PROPOSALS} proposals. Shorten or retire entries before adding more.`;
+            return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries and ${THREAD_RECORD_MAX_PROPOSALS} proposals. Retire entries before adding more.`;
         }
       case "invalid":
         return "Enter a valid expiration timestamp in the future.";

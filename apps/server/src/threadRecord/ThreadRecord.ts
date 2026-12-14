@@ -236,10 +236,8 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
+    // Confirmed entries reach the agent whole, however long, so only their number is capped.
     if (entry.state !== "retired") {
-      if (renderThreadRecord([entry]).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
-        return yield* new ThreadRecordError({ code: "limit", limit: "entry-tokens" });
-      }
       const entries = (yield* open(entry.threadId, nowMs)).filter(
         ({ id, state }) => id !== entry.id && state === entry.state,
       );
@@ -250,8 +248,6 @@ const make = Effect.gen(function* () {
         }
       } else if (entries.length > THREAD_RECORD_MAX_ENTRIES) {
         return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-entries" });
-      } else if (renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
-        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-tokens" });
       }
     }
     if (entry.revision > 1) {
@@ -381,6 +377,13 @@ const make = Effect.gen(function* () {
       ),
       ...received,
     ];
+  });
+
+  const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const inForce = yield* reaching(threadId, nowMs);
+    const proposed = (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
+    return { inForce, proposed };
   });
 
   return ThreadRecord.of({
@@ -665,25 +668,17 @@ const make = Effect.gen(function* () {
         }),
       ),
     ),
-    overview: Effect.fn("ThreadRecord.overview")(function* (threadId) {
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      const inForce = yield* reaching(threadId, nowMs);
-      const proposed = (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
-      return { inForce, proposed };
-    }),
+    overview,
     preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {
-      yield* requireThread(threadId);
-      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
-      const delivered = renderThreadRecord(entries.filter(({ state }) => state === "active"));
+      const delivered = renderThreadRecord((yield* overview(threadId)).inForce);
       return {
         ...delivered,
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
     }),
     compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
-      yield* requireThread(threadId);
-      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
-      return renderCompactionRestore(entries, check);
+      const { inForce, proposed } = yield* overview(threadId);
+      return renderCompactionRestore([...inForce, ...proposed], check);
     }),
   });
 });
