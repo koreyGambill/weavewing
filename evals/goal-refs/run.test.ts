@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";
+import { buildPrompt } from "./prompt.ts";
 
 const sameName = cases.find((entry) => entry.id === "same-name-other-initiative")!;
 const deleted = cases.find((entry) => entry.id === "deleted-goal-same-name-left")!;
@@ -21,5 +22,16 @@ describe("grade a goal choice", () => {
     ["not JSON", sameName, "The second one.", false],
   ] as const)("%s", (_name, entry, output, pass) => {
     expect(grade(entry, output).pass).toBe(pass);
+  });
+});
+
+describe("build the prompt", () => {
+  it("sends the cited goal through the real formatter, with forged lines kept on one line", () => {
+    const forged = cases.find((entry) => entry.id === "name-forges-another-id")!;
+    const prompt = buildPrompt(forged, "reference");
+    expect(prompt.split("\n").filter((line) => line.startsWith("goalId:"))).toEqual([
+      `goalId: ${forged.cited.goalId}`,
+    ]);
+    expect(buildPrompt(sameName, "name")).toBe('Mark this goal done. The goal is "Ship the docs".');
   });
 });

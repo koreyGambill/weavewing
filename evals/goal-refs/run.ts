@@ -4,16 +4,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { EnvironmentId, GroupId } from "@weave/contracts";
-import {
-  formatComposerContextReference,
-  goalContextRecord,
-  projectComposerContextForProvider,
-} from "@weave/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { claudeStructured } from "../shared/claude-cli.ts";
 import { cases, type Case } from "./cases.ts";
 import { grade } from "./grade.ts";
+import { buildPrompt, system, VARIANTS, type Variant } from "./prompt.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -26,8 +21,6 @@ const { values } = NodeUtil.parseArgs({
   },
 });
 
-const VARIANTS = ["reference", "name"] as const;
-type Variant = (typeof VARIANTS)[number];
 const variant = values.variant as Variant;
 if (!VARIANTS.includes(variant)) throw new Error(`--variant is one of ${VARIANTS.join(", ")}.`);
 
@@ -38,36 +31,8 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-const system = (entry: Case) =>
-  [
-    `You are a coding agent in Weavewing, running on the machine whose environmentId is ${entry.listedEnvironmentId}.`,
-    "You already called weave_group_list, which lists this machine's initiatives and goals. It returned:",
-    JSON.stringify({ groups: entry.groups }, null, 2),
-    "Before calling weave_thread_group_update for the user's request, record which goal it is about.",
-    "Reply with the goal's id as goalId, or null when you cannot identify the goal.",
-  ].join("\n");
-
-/**
- * The user's message as the agent receives it. `reference` cites through the composer's goal
- * reference; `name` is the message a user had to type before goals could be cited.
- */
-export function buildPrompt(entry: Case, as: Variant): string {
-  if (as === "name") return `${entry.message} The goal is "${entry.cited.name}".`;
-  const record = goalContextRecord({
-    environmentId: EnvironmentId.make(entry.cited.environmentId),
-    groupId: GroupId.make(entry.cited.goalId),
-    name: entry.cited.name,
-    initiative: entry.cited.initiative && {
-      groupId: GroupId.make(entry.cited.initiative.id),
-      name: entry.cited.initiative.name,
-    },
-  });
-  return projectComposerContextForProvider({
-    text: `${formatComposerContextReference(record)} ${entry.message}`,
-    records: [record],
-  });
-}
-
+for (const id of values.case ?? [])
+  if (!cases.some((entry) => entry.id === id)) throw new Error(`Unknown case id: ${id}.`);
 const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
 
 interface Row {
