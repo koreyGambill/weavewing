@@ -450,9 +450,8 @@ function DecisionThreads({
                       {row.threadTitle}
                     </ThreadTitle>
                   </span>
-                  <span className="flex min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
-                    <span className="shrink-0">{counts.join(" · ")}</span>
-                    {place ? <span className="min-w-0 truncate">· {place}</span> : null}
+                  <span className="min-w-0 truncate ps-5 text-xs text-muted-foreground">
+                    {[...counts, place].filter(Boolean).join(" · ")}
                   </span>
                 </button>
               </li>
