@@ -9,6 +9,7 @@ import {
   ProjectId,
   ThreadId,
 } from "@weave/contracts";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -809,6 +810,26 @@ it("sends History's Review to the awaiting card in In force", async () => {
   await expect
     .element(page.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
     .toBeVisible();
+});
+
+it("keeps Waiting's focus request through a strict mount while the overview loads", async () => {
+  setup(null);
+  openDecisionInPanel(threadRef, "D-24");
+  await using screen = await render(
+    <StrictMode>
+      <DecisionsView threadRef={threadRef} />
+    </StrictMode>,
+  );
+  await screen.rerender(
+    <StrictMode>
+      <DecisionsView threadRef={{ ...threadRef }} />
+    </StrictMode>,
+  );
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await act(() => deliver(fullOverview()));
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).toBe(card.element().parentElement);
 });
 
 it("opens on a decision another surface asks for, focusing its awaiting card", async () => {
