@@ -998,10 +998,11 @@ describe("context carry on a provider switch", () => {
         if (input.planLastSwitch === true && index === laterSwitches.length - 1) {
           planned = yield* planSwitch(sendCommand(`Switch ${index + 2}`, to, carry));
         }
+        const text = `Switch ${index + 2}`;
         if (input.consent !== undefined && input.consentOnSwitch === index + 2) {
-          yield* approveSwitch(`Switch ${index + 2}`, to, carry);
+          yield* approveSwitch(text, to, carry);
         } else {
-          yield* dispatch(`Switch ${index + 2}`, to, carry);
+          yield* dispatch(text, to, carry);
         }
         yield* settle;
       }
@@ -1424,24 +1425,51 @@ describe("context carry on a provider switch", () => {
     }),
   );
 
-  it.live("refuses an approved goal switch whose native history Codex declines", () =>
-    Effect.gen(function* () {
-      const result = yield* runCarry({
-        name: "consent-goal-declined",
-        codexWindow: 32_000,
-        sends: [{ mode: "whole" }],
-        firstSwitchText: "/goal finish the request",
-        codexInjects: true,
-        codexDeclinesInjection: true,
-        consent: "approve",
-      });
-      const consent = result.consent!;
-      assert.equal(consent.proposed.type, "awaiting_consent");
-      assert.isTrue(Exit.isSuccess(consent.approval));
-      assert.lengthOf(result.codexTurns, 0);
-      const switched = latestRunOf(result.projection);
-      assert.equal(switched.status, "failed");
-    }),
+  it.live.each(["/goal finish the request", "/compact"])(
+    "records nothing when Codex declines an approved %s switch's native history",
+    (text) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `consent-${text.slice(1, 5)}-declined`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          firstSwitchText: text,
+          codexInjects: true,
+          codexPrepares: true,
+          codexDeclinesInjection: true,
+          consent: "approve",
+        });
+        const consent = result.consent!;
+        assert.equal(consent.proposed.type, "awaiting_consent");
+        // Only inline delivery defers on such a turn; native history is prepared before the send.
+        assert.lengthOf(result.prepared, 1);
+        assert.isTrue(Exit.isFailure(consent.approval));
+        // Inline would only defer this turn's history, so nothing is offered in its place.
+        assert.include(JSON.stringify(consent.approval), "not_approvable");
+        assert.isFalse(result.projection.messages.some((message) => message.text === text));
+        assert.lengthOf(result.codexTurns, 0);
+      }),
+  );
+
+  it.live.each(["/goal finish the request", "/compact"])(
+    "prepares an approved %s switch's native history before the send",
+    (text) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `consent-${text.slice(1, 5)}-prepared`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          firstSwitchText: text,
+          codexInjects: true,
+          codexPrepares: true,
+          consent: "approve",
+        });
+        assert.isTrue(Exit.isSuccess(result.consent!.approval));
+        assert.lengthOf(result.prepared, 1);
+        const { record } = handoffOf(result.projection);
+        assert.equal(record.delivery?.status, "injected");
+        assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }),
   );
 
   it.live("lets a follow-up deliver history that an approved switch elsewhere never carried", () =>
