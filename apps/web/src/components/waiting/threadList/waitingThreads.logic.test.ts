@@ -5,6 +5,7 @@ import {
   machineLabels,
   selectWaitingThreads,
   waitingShortcutAction,
+  withArchivedCurrent,
   type WaitingThreadSource,
 } from "./waitingThreads.logic";
 
@@ -164,17 +165,39 @@ describe("selectWaitingThreads", () => {
   });
 });
 
-describe("machineLabels", () => {
-  it("names machines only while more than one is connected", () => {
-    const machine = (environmentId: EnvironmentId, connected: boolean) => ({
-      environmentId,
-      label: `Machine ${environmentId}`,
-      connected,
+describe("withArchivedCurrent", () => {
+  it("lists an archived current thread first, as the strip counts it", () => {
+    const others = selectWaitingThreads([thread("other", 2, counts({ task: 1 }))], [ENV]);
+    const archived = thread("here", 1, undefined, {
+      archivedAt: "2026-01-01T00:00:00.000Z",
+      pendingDecisionCount: 1,
     });
-    expect(machineLabels([machine(ENV, true), machine(OTHER_ENV, false)])).toBeNull();
-    expect(machineLabels([machine(ENV, true), machine(OTHER_ENV, true)])?.get(OTHER_ENV)).toBe(
-      "Machine env-b",
-    );
+    expect(ids(withArchivedCurrent(others, archived, [ENV]).waiting)).toEqual(["here", "other"]);
+    // An unarchived current thread is already in the list; nothing is added twice.
+    const listed = selectWaitingThreads([archived, thread("other", 2, counts({ task: 1 }))], [ENV]);
+    expect(withArchivedCurrent(listed, { ...archived, archivedAt: null }, [ENV])).toBe(listed);
+  });
+});
+
+describe("machineLabels", () => {
+  const machine = (environmentId: EnvironmentId, enabled: boolean, connected: boolean) => ({
+    environmentId,
+    label: `Machine ${environmentId}`,
+    enabled,
+    connected,
+  });
+
+  it("names machines only while more than one is enabled", () => {
+    expect(machineLabels([machine(ENV, true, true), machine(OTHER_ENV, false, false)])).toBeNull();
+    expect(
+      machineLabels([machine(ENV, true, true), machine(OTHER_ENV, true, true)])?.get(OTHER_ENV),
+    ).toBe("Machine env-b");
+  });
+
+  it("keeps naming an offline machine whose threads still list, and says it is offline", () => {
+    const labels = machineLabels([machine(ENV, true, true), machine(OTHER_ENV, true, false)]);
+    expect(labels?.get(ENV)).toBe("Machine env-a");
+    expect(labels?.get(OTHER_ENV)).toBe("Machine env-b (offline)");
   });
 });
 

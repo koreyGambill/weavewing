@@ -22,7 +22,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
@@ -145,4 +145,28 @@ it("stays with zero here while other threads still wait", async () => {
     .toBeVisible();
   await here.click();
   await expect.element(page.getByText("Nothing in this thread waits on you.")).toBeVisible();
+});
+
+it("opens record proposals in Decisions, from this thread's list and from every thread's", async () => {
+  const proposing: FakeThread = {
+    ...current,
+    shell: { ...current.shell, recordDraftCount: 1 },
+  };
+  using _environment = installFakeEnvironment([proposing, busy, deciding]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountStrip();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+
+  await page.getByRole("button", { name: /^Show Waiting in this thread/ }).click();
+  await page.getByRole("button", { name: "1 record proposal to review in Decisions" }).click();
+  await expect.element(panel.getByRole("heading", { name: "Decisions" })).toBeVisible();
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  await page.getByRole("button", { name: /^Show Waiting in all threads/ }).click();
+  await page
+    .getByRole("button", {
+      name: "Deciding thread: 1 decision to confirm, 1 record proposal to review",
+    })
+    .click();
+  await expect.element(panel.getByRole("heading", { name: "Decisions" })).toBeVisible();
 });

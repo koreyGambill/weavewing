@@ -32,7 +32,7 @@ import { WaitingThreadsList } from "./threadList/WaitingOnYouRow";
 import {
   useOfflineMachines,
   useWaitingAttention,
-  useWaitingOnYou,
+  useWaitingThreadsFrom,
 } from "./threadList/waitingOnYou";
 import {
   NOTHING_WAITING,
@@ -41,6 +41,8 @@ import {
   groupWaitingItems,
   proposalCountLabel,
   trackedAnswerCountLabel,
+  nothingToListHere,
+  waitingStripCounts,
   waitingStripSummary,
 } from "./waitingStrip.logic";
 import { openWaitingTile } from "../questions/openThreadQuestions";
@@ -114,12 +116,17 @@ export function useWaitingOnYouStrip(input: {
     removeWaitingItemDiscusses(threadRef);
   }, [threadRef, cardsEnabled]);
   if (threadRef === null) return null;
-  // An older server sends no decision count, so the rows it lists stand in for it.
-  const decisionCount = Math.max(input.pendingDecisionCount ?? 0, decisions.length);
-  const unmirrored = decisionCount - (input.pendingDecisionCount ?? 0);
+  const {
+    decisions: decisionCount,
+    thisThread,
+    allThreads,
+    threads: threadsWaiting,
+  } = waitingStripCounts({
+    attention,
+    pendingDecisionCount: input.pendingDecisionCount,
+    listedDecisions: decisions.length,
+  });
   const proposals = input.recordDraftCount ?? 0;
-  const thisThread = attention.thisThread + unmirrored;
-  const allThreads = attention.allThreads + unmirrored;
   const summary =
     (enabled
       ? waitingStripSummary(input.waiting, input.waitingCounts, input.waitingAnswers?.length)
@@ -147,17 +154,18 @@ export function useWaitingOnYouStrip(input: {
     });
     setAdding(false);
   };
-  const spoken = [
-    ...summary.counts.map(
-      ({ kind, count }) =>
-        `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
-    ),
-    ...(decisionCount > 0 ? [decisionCountLabel(decisionCount)] : []),
-    ...(proposals > 0 ? [proposalCountLabel(proposals)] : []),
-    ...(summary.answersToRead ? [trackedAnswerCountLabel(summary.answersToRead, "to read")] : []),
-    ...(summary.owedAnswers ? [trackedAnswerCountLabel(summary.owedAnswers, "owed")] : []),
-    ...(summary.discussing > 0 ? [`${summary.discussing} discussing`] : []),
-  ].join(", ");
+  const spoken =
+    [
+      ...summary.counts.map(
+        ({ kind, count }) =>
+          `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
+      ),
+      ...(decisionCount > 0 ? [decisionCountLabel(decisionCount)] : []),
+      ...(proposals > 0 ? [proposalCountLabel(proposals)] : []),
+      ...(summary.answersToRead ? [trackedAnswerCountLabel(summary.answersToRead, "to read")] : []),
+      ...(summary.owedAnswers ? [trackedAnswerCountLabel(summary.owedAnswers, "owed")] : []),
+      ...(summary.discussing > 0 ? [`${summary.discussing} discussing`] : []),
+    ].join(", ") || "nothing waiting";
   return {
     id: "thread-waiting",
     variant: "default",
@@ -176,7 +184,7 @@ export function useWaitingOnYouStrip(input: {
         <AllThreadsToggle
           toggleRef={allToggle}
           count={allThreads}
-          threads={attention.threads}
+          threads={threadsWaiting}
           open={open === "all"}
           onToggle={() => toggleList("all")}
         />
@@ -215,29 +223,31 @@ export function useWaitingOnYouStrip(input: {
               ) : null}
             </>
           ),
-          children:
-            thisThread === 0 && summary.total === 0 && summary.discussing === 0 ? (
-              <p className="px-2 pb-1 text-xs text-muted-foreground">
-                Nothing in this thread waits on you.
-              </p>
-            ) : (
-              <WaitingItemsList
-                threadRef={threadRef}
-                groups={enabled ? groupWaitingItems(input.waiting) : []}
-                workspace={workspace ?? null}
-                unlisted={summary.unlisted}
-                hasQuestions={summary.hasQuestions}
-                answerRows={enabled ? input.waitingAnswers : undefined}
-                decisions={decisions}
-                decisionCount={decisionCount}
-                proposals={proposals}
-              />
-            ),
+          children: nothingToListHere(thisThread, summary) ? (
+            <p className="px-2 pb-1 text-xs text-muted-foreground">
+              Nothing in this thread waits on you.
+            </p>
+          ) : (
+            <WaitingItemsList
+              threadRef={threadRef}
+              groups={enabled ? groupWaitingItems(input.waiting) : []}
+              workspace={workspace ?? null}
+              unlisted={summary.unlisted}
+              hasQuestions={summary.hasQuestions}
+              answerRows={enabled ? input.waitingAnswers : undefined}
+              decisions={decisions}
+              decisionCount={decisionCount}
+              proposals={proposals}
+            />
+          ),
           // Escape from a row or a header control closes the list and returns to the toggle.
           onEscape: close,
         }
       : open === "all"
-        ? { children: <AllWaitingThreads onDone={() => setOpenList(null)} />, onEscape: close }
+        ? {
+            children: <AllWaitingThreads threadRef={threadRef} onDone={() => setOpenList(null)} />,
+            onEscape: close,
+          }
         : {}),
   };
 }
@@ -329,8 +339,14 @@ function useStaleCountNote(): string | null {
   return offline.length === 0 ? null : `Last known counts from ${offline.join(", ")}, offline now`;
 }
 
-function AllWaitingThreads({ onDone }: { readonly onDone: () => void }): ReactNode {
-  const { threads } = useWaitingOnYou();
+function AllWaitingThreads({
+  threadRef,
+  onDone,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onDone: () => void;
+}): ReactNode {
+  const threads = useWaitingThreadsFrom(threadRef);
   const stale = useStaleCountNote();
   return (
     <div className="max-h-[min(18rem,40vh)] overflow-y-auto">

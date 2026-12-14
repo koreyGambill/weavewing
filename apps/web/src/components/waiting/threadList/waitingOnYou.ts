@@ -10,7 +10,13 @@ import { Atom } from "effect/reactivity";
 import { useEnvironments } from "../../../state/environments";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/threadQuestions";
 import { environmentThreadShells } from "../../../state/threads";
-import { machineLabels, selectWaitingThreads, sameWaitingThreads } from "./waitingThreads.logic";
+import {
+  machineLabels,
+  selectWaitingThreads,
+  sameWaitingThreads,
+  withArchivedCurrent,
+  type WaitingThreads,
+} from "./waitingThreads.logic";
 
 /**
  * Threads waiting on the user, from the shells the thread list already streams. It reads the
@@ -52,6 +58,24 @@ export function useWaitingAttention(threadRef: ScopedThreadRef | null): WaitingA
   return useAtomValue(waitingAttentionAtom(threadRef === null ? "" : scopedThreadKey(threadRef)));
 }
 
+/** Every thread's waiting list as the strip of one current thread opens it. */
+const waitingThreadsFromAtom = Atom.family((currentKey: string) =>
+  Atom.make((get) => {
+    const threads = get(waitingThreadsAtom);
+    const current = currentKey === "" ? null : parseScopedThreadKey(currentKey);
+    if (current === null) return threads;
+    return withArchivedCurrent(
+      threads,
+      get(environmentThreadShells.quietThreadShellAtom(current)),
+      get(waitingCardsEnvironmentIdsAtom),
+    );
+  }).pipe(Atom.withLabel("web-waiting-threads-from")),
+);
+
+export function useWaitingThreadsFrom(threadRef: ScopedThreadRef | null): WaitingThreads {
+  return useAtomValue(waitingThreadsFromAtom(threadRef === null ? "" : scopedThreadKey(threadRef)));
+}
+
 /** What the "Waiting on you" row shows, and whether it and its palette entry show at all. */
 export function useWaitingOnYou() {
   const threads = useAtomValue(waitingThreadsAtom);
@@ -64,22 +88,28 @@ export function useWaitingOnYou() {
   };
 }
 
-/** Labels connected environments in the waiting thread list. */
+/** Labels enabled environments in the waiting thread list. */
 export function useWaitingMachines() {
   const { environments } = useEnvironments();
   return machineLabels(
     environments.map((environment) => ({
       environmentId: environment.environmentId,
       label: environment.label,
+      enabled: environment.entry.enabled,
       connected: environment.connection.phase === "connected",
     })),
   );
 }
 
-/** Names of machines whose threads count from their last known shells while they are offline. */
+/**
+ * Names of enabled machines that are offline, whose threads count from their last known shells.
+ * A disabled machine's threads are not listed or counted at all, so it is not named.
+ */
 export function useOfflineMachines(): ReadonlyArray<string> {
   const { environments } = useEnvironments();
   return environments
-    .filter((environment) => environment.connection.phase !== "connected")
+    .filter(
+      (environment) => environment.entry.enabled && environment.connection.phase !== "connected",
+    )
     .map((environment) => environment.label);
 }

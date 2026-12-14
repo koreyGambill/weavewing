@@ -184,8 +184,8 @@ export function WaitingThreadsList({
 
 /**
  * Opens a waiting thread on what it waits for: its Questions view for a question, its Checklist's
- * answers for a tracked answer to read, its Checklist for a task, its Decisions for a decision to
- * confirm, or its record for a proposal.
+ * answers for a tracked answer to read, its Checklist for a task, or its Decisions for a decision
+ * or record proposal to confirm.
  */
 function useOpenWaitingThread(onDone?: () => void) {
   const navigate = useNavigate();
@@ -205,16 +205,14 @@ function useOpenWaitingThread(onDone?: () => void) {
             ? "answer"
             : waits("task")
               ? "task"
-              : thread.decisions > 0
+              : thread.decisions > 0 || thread.proposals > 0
                 ? "decision"
-                : thread.proposals > 0
-                  ? "proposal"
-                  : null;
+                : null;
     if (target === "question") openThreadQuestions(thread.ref, true);
     else if (target === "decision")
-      useThreadContextSidebarStore.getState().show("decisions", { thread: thread.ref });
-    else if (target === "proposal")
-      useThreadContextSidebarStore.getState().show("thread-record", { thread: thread.ref });
+      useThreadContextSidebarStore
+        .getState()
+        .show("decisions", { thread: thread.ref, arriving: true });
     else if (target !== null)
       useThreadContextSidebarStore.getState().show("checklist", {
         thread: thread.ref,
