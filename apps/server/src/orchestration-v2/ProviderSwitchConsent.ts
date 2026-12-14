@@ -1,4 +1,4 @@
-import { ChatAttachmentId, type CommandId, type OrchestrationV2Command } from "@weave/contracts";
+import type { CommandId, OrchestrationV2Command } from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
