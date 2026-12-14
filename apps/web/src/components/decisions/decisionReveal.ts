@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { DecisionId, ScopedThreadRef } from "@weave/contracts";
+import { useEffect } from "react";
 import { create } from "zustand";
 
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
@@ -52,7 +53,10 @@ export function useRecordEntryFocusRequest(threadRef: ScopedThreadRef): string |
 }
 
 export function clearRecordEntryFocusRequest(threadRef: ScopedThreadRef) {
-  const key = scopedThreadKey(threadRef);
+  clearEntryRequest(scopedThreadKey(threadRef));
+}
+
+function clearEntryRequest(key: string) {
   useDecisionFocusStore.setState(({ entries }) => {
     if (!(key in entries)) return { entries };
     const { [key]: _cleared, ...rest } = entries;
@@ -67,14 +71,43 @@ export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId) {
   }));
 }
 
+const mountedPanels = new Map<string, number>();
+
 /** The decision the thread's Decisions panel was asked to show, until the panel clears it. */
 export function useDecisionFocusRequest(threadRef: ScopedThreadRef): DecisionFocusRequest | null {
   const key = scopedThreadKey(threadRef);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- release the shared request only after the last view closes, allowing StrictMode to replay its mount
+  useEffect(() => {
+    mountedPanels.set(key, (mountedPanels.get(key) ?? 0) + 1);
+    return () => {
+      const remaining = (mountedPanels.get(key) ?? 1) - 1;
+      if (remaining > 0) {
+        mountedPanels.set(key, remaining);
+        return;
+      }
+      mountedPanels.delete(key);
+      const entry = useDecisionFocusStore.getState().entries[key];
+      if (entry !== undefined)
+        queueMicrotask(() => {
+          if (!mountedPanels.has(key) && useDecisionFocusStore.getState().entries[key] === entry)
+            clearEntryRequest(key);
+        });
+      const request = useDecisionFocusStore.getState().requests[key];
+      if (!request) return;
+      queueMicrotask(() => {
+        if (!mountedPanels.has(key) && useDecisionFocusStore.getState().requests[key] === request)
+          clearRequest(key);
+      });
+    };
+  }, [key]);
   return useDecisionFocusStore((state) => state.requests[key] ?? null);
 }
 
 export function clearDecisionFocusRequest(threadRef: ScopedThreadRef) {
-  const key = scopedThreadKey(threadRef);
+  clearRequest(scopedThreadKey(threadRef));
+}
+
+function clearRequest(key: string) {
   useDecisionFocusStore.setState(({ requests }) => {
     if (!(key in requests)) return { requests };
     const { [key]: _cleared, ...rest } = requests;

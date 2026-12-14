@@ -173,14 +173,6 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     refreshList,
     threadRef,
   ]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a request this panel leaves behind as it closes would otherwise focus a card the next time it opens
-  useEffect(
-    () => () => {
-      clearDecisionFocusRequest(threadRef);
-      clearRecordEntryFocusRequest(threadRef);
-    },
-    [threadRef],
-  );
   const [changes, setChanges] = useState<Readonly<Record<string, ViewChange>>>({});
   const [expanded, setExpanded] = useState<ReadonlyArray<string>>([]);
   const [busy, setBusy] = useState<string | null>(null);
