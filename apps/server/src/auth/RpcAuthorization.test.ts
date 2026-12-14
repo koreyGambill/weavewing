@@ -95,6 +95,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadRecordAdd,
       WS_METHODS.threadRecordRevise,
       WS_METHODS.threadRecordRetire,
+      WS_METHODS.threadRecordRestore,
+      WS_METHODS.threadRecordRescope,
       WS_METHODS.decisionsConfirm,
       WS_METHODS.decisionsCorrect,
       WS_METHODS.decisionsDiscard,

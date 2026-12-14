@@ -3233,7 +3233,8 @@ it.effect.each(["completed", "cancelled"] as const)(
       assert.strictEqual(yield* decisionReceipts, status === "completed" ? 0 : 1);
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(ThreadRecord.layer, Decisions.layer).pipe(
+        Decisions.layer.pipe(
+          Layer.provideMerge(ThreadRecord.layer),
           Layer.provideMerge(SqlitePersistence.layerMemory),
         ),
       ),

@@ -226,6 +226,8 @@ describe("command permissions", () => {
     { method: WS_METHODS.threadRecordAdd, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRevise, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRetire, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.threadRecordRestore, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.threadRecordRescope, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.decisionsConfirm, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.decisionsCorrect, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.decisionsDiscard, scope: AuthOrchestrationOperateScope },
