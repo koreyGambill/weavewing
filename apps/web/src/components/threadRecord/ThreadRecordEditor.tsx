@@ -9,6 +9,10 @@ import { Textarea } from "../ui/textarea";
 
 const decodeDraft = Schema.decodeUnknownOption(ThreadRecordDraft);
 
+// A stable callback runs once when the field mounts, so later edits elsewhere in the form keep
+// their focus.
+const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
+
 export function entryDraft(entry: ThreadRecordEntry): ThreadRecordDraft {
   const { kind, label, text, appliesTo, until, source } = entry;
   return {
@@ -110,7 +114,7 @@ export function ThreadRecordEditor({
       <label className="grid gap-1">
         Label
         <Input
-          ref={(node) => node?.focus()}
+          ref={focusOnMount}
           name="label"
           defaultValue={entry?.label}
           maxLength={120}

@@ -7,6 +7,7 @@ import {
   WS_METHODS,
   type ThreadRecordAddInput,
   type ThreadRecordEntry,
+  ThreadRecordError,
   type ThreadRecordReadInput,
   type ThreadRecordRescopeInput,
   type ThreadRecordRetireInput,
@@ -32,6 +33,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import { openRecordEntryInPanel } from "./decisionReveal";
 
 vi.mock(
@@ -420,4 +422,213 @@ it("points to the Thread record tab when an older server sends no record entries
   await expect.element(panel.getByText("1 thread record draft awaits you")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   await expect.element(panel.getByRole("row", { name: /Exact wording/ })).toBeVisible();
+});
+
+async function startAddingInstruction(panel: ReturnType<typeof page.getByRole>) {
+  const direct = panel.getByRole("button", { name: "Add instruction", exact: true });
+  if (direct.query()) await direct.click();
+  else {
+    await panel.getByRole("button", { name: "Decisions actions" }).click();
+    await page.getByRole("menuitem", { name: "Add standing instruction" }).click();
+  }
+  return panel.getByRole("region", { name: "Add standing instruction" });
+}
+
+it("keeps focus on the end date and scope while the user changes them", async () => {
+  const { thread, overview } = fixture("record-focus");
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.succeed(overview({ inForce: [], proposed: [] })),
+  );
+  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null }),
+  );
+  const { stack, rail, panel } = await mount(thread);
+  await using _app = stack;
+  await rail.click();
+  const form = await startAddingInstruction(panel);
+  const label = form.getByLabelText("Label", { exact: true });
+  await expect.poll(() => document.activeElement).toBe(label.element());
+  await form.getByRole("combobox", { name: "Until" }).click();
+  await page.getByRole("option", { name: "Through a date…" }).click();
+  const lastDay = form.getByLabelText("Last day");
+  await lastDay.fill("2030-06-12");
+  await expect.element(form.getByText(/^Applies through/)).toBeVisible();
+  expect(document.activeElement).toBe(lastDay.element());
+  const scope = form.getByRole("combobox", { name: "Applies to" });
+  await scope.click();
+  await page.getByRole("option", { name: /^Project Checkout/ }).click();
+  await expect
+    .element(form.getByRole("button", { name: "Widen to Project Checkout" }))
+    .toBeVisible();
+  expect(document.activeElement).not.toBe(label.element());
+});
+
+it("refreshes In force and the Thread record tab at once after a write in either", async () => {
+  const { thread, proposal, overview } = fixture("record-refresh");
+  let entry = proposal;
+  let overviews = 0;
+  let reads = 0;
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.sync(() => {
+      overviews++;
+      return overview(
+        entry.state === "proposed"
+          ? { inForce: [], proposed: [entry] }
+          : { inForce: [entry], proposed: [] },
+      );
+    }),
+  );
+  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.sync(() => {
+      reads++;
+      return { entries: [entry], next: null };
+    }),
+  );
+  using _revise = answerRpc(WS_METHODS.threadRecordRevise, (input: ThreadRecordReviseInput) =>
+    Effect.sync(() => {
+      entry = { ...entry, ...input.entry, revision: entry.revision + 1, state: "active" };
+      return entry;
+    }),
+  );
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, () =>
+    Effect.sync(() => {
+      entry = { ...entry, revision: entry.revision + 1, state: "retired", retiredAs: "withdrawn" };
+      return entry;
+    }),
+  );
+  const { stack, rail, panel } = await mount(thread);
+  await using _app = stack;
+  await rail.click();
+  const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
+  await expect.element(card).toBeVisible();
+  const readsBefore = reads;
+  await card.getByRole("button", { name: "Confirm", exact: true }).click();
+  // Both views poll every 5 seconds; a write must not wait for the next poll.
+  await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBefore), { timeout: 2_000 });
+
+  await panel.getByRole("button", { name: /^Decisions views:/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Thread record/ }).click();
+  const overviewsBefore = overviews;
+  await panel
+    .getByRole("row", { name: /Exact wording/ })
+    .getByRole("button", { name: "Retire", exact: true })
+    .click();
+  await vi.waitFor(() => expect(overviews).toBeGreaterThan(overviewsBefore), { timeout: 2_000 });
+});
+
+it("says once that an added instruction stayed at this thread when widening it fails", async () => {
+  const { thread, instruction, overview } = fixture("record-add-widen-refused");
+  let inForce: ThreadRecordEntry[] = [];
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.sync(() => overview({ inForce, proposed: [] })),
+  );
+  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null }),
+  );
+  using _add = answerRpc(WS_METHODS.threadRecordAdd, (input: ThreadRecordAddInput) =>
+    Effect.sync(() => {
+      const entry = { ...instruction, ...input.entry };
+      inForce = [entry];
+      return entry;
+    }),
+  );
+  using _rescope = answerRpc(WS_METHODS.threadRecordRescope, () =>
+    Effect.fail(new ThreadRecordError({ code: "widen" })),
+  );
+  const { stack, rail, panel } = await mount(thread);
+  await using _app = stack;
+  const toasts = vi.spyOn(toastManager, "add");
+  using _toasts = { [Symbol.dispose]: () => toasts.mockRestore() };
+  await rail.click();
+  const form = await startAddingInstruction(panel);
+  await form.getByLabelText("Label", { exact: true }).fill("Widened");
+  await form.getByLabelText("Entry text", { exact: true }).fill("Ask before deploying.");
+  await form.getByLabelText("Covers", { exact: true }).fill("Deploys");
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout/ }).click();
+  await form.getByRole("button", { name: "Widen to Project Checkout" }).click();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(toasts.mock.calls.map(([toast]) => [toast.type, toast.title])).toEqual([
+      ["warning", "Widened added for this thread only"],
+    ]),
+  );
+  await expect
+    .element(
+      panel
+        .getByRole("region", { name: "This thread" })
+        .getByRole("listitem", { name: /Widened, in force/ }),
+    )
+    .toBeVisible();
+});
+
+it("keeps a withdrawn received instruction in place with Undo, restoring it in its own thread", async () => {
+  const { thread, instruction, overview } = fixture("record-received-withdraw");
+  const other = "thread-elsewhere" as typeof thread.id;
+  let received: ThreadRecordEntry = {
+    ...instruction,
+    threadId: other,
+    label: "Shared rule",
+    scope: project,
+  };
+  const retired: ThreadRecordRetireInput[] = [];
+  const restored: unknown[] = [];
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.sync(() => ({
+      ...overview({ inForce: received.state === "active" ? [received] : [], proposed: [] }),
+      sources: [{ threadId: other, title: "Elsewhere", archived: false }],
+    })),
+  );
+  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null }),
+  );
+  using _retire = answerRpc(WS_METHODS.threadRecordRetire, (input: ThreadRecordRetireInput) =>
+    Effect.sync(() => {
+      retired.push(input);
+      received = { ...received, revision: 2, state: "retired", retiredAs: "withdrawn" };
+      return received;
+    }),
+  );
+  using _restore = answerRpc(WS_METHODS.threadRecordRestore, (input: unknown) =>
+    Effect.sync(() => {
+      restored.push(input);
+      received = { ...received, revision: 3, state: "active" };
+      delete (received as { retiredAs?: string }).retiredAs;
+      return received;
+    }),
+  );
+  const { stack, rail, panel } = await mount(thread);
+  await using _app = stack;
+  await rail.click();
+  const group = panel.getByRole("region", { name: "Project Checkout" });
+  await group
+    .getByRole("listitem", { name: /Shared rule, in force/ })
+    .getByRole("button", { name: "Withdraw", exact: true })
+    .click();
+  expect(retired).toEqual([{ threadId: other, id: instruction.id, expectedRevision: 1 }]);
+  const withdrawn = group.getByRole("listitem", { name: /Shared rule, withdrawn/ });
+  await expect.element(withdrawn).toBeVisible();
+  await withdrawn.getByRole("button", { name: "Undo", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(restored).toEqual([{ threadId: other, id: instruction.id, expectedRevision: 2 }]),
+  );
+  await expect
+    .element(group.getByRole("listitem", { name: /Shared rule, in force/ }))
+    .toBeVisible();
+});
+
+it("counts decisions and record proposals awaiting the user on the Decisions rail", async () => {
+  const { thread, overview } = fixture("record-rail-count");
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.succeed(overview({ inForce: [], proposed: [] })),
+  );
+  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null }),
+  );
+  const { stack, rail } = await mount({
+    ...thread,
+    shell: { recordDraftCount: 1, pendingDecisionCount: 2 },
+  });
+  await using _app = stack;
+  await expect.element(rail.getByText("3", { exact: true })).toBeVisible();
 });
