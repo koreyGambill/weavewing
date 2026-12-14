@@ -720,8 +720,11 @@ export interface ProjectionStoreV2Shape {
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
-    /** For a run not yet recorded: when its message would be, so earlier messages read as before. */
-    planned?: { readonly plannedMessageAt: DateTime.Utc },
+    /**
+     * For a run not yet recorded: the run and when its message would be, so its inputs and
+     * earlier messages read as they will once it is.
+     */
+    planned?: { readonly plannedMessageAt: DateTime.Utc; readonly run: OrchestrationV2Run },
   ) => Effect.Effect<
     Pick<
       OrchestrationV2ThreadProjection,
@@ -5683,7 +5686,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE bindings.thread_id = ${threadId}
               ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
-            const run = runs.find((source) => source.id === runId);
+            const run = planned?.run ?? runs.find((source) => source.id === runId);
             const unsentSource = unsentManualContinuationSource(run, {
               runs,
               attempts,
@@ -5718,18 +5721,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               (item) => item.userChangedAt !== undefined,
             );
             const previousUserMessage =
-              planned !== undefined && tracksUserChanges
+              messageIds.length > 0 && tracksUserChanges
                 ? yield* sql<{ at: string | null }>`
-                    SELECT MAX(created_at) AS at FROM orchestration_v2_projection_messages
-                    WHERE thread_id = ${threadId} AND role = 'user'
-                      AND json_extract(payload_json, '$.createdBy') = 'user'
-                      AND COALESCE(json_extract(payload_json, '$.origin.kind'), 'user') = 'user'
-                      AND lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) <> '/compact'
-                      AND trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) NOT GLOB '/goal*'
-                      AND created_at < ${DateTime.formatIso(planned.plannedMessageAt)}
-                  `
-                : messageIds.length > 0 && tracksUserChanges
-                  ? yield* sql<{ at: string | null }>`
                     SELECT MAX(created_at) AS at FROM orchestration_v2_projection_messages
                     WHERE thread_id = ${threadId} AND role = 'user'
                       AND json_extract(payload_json, '$.createdBy') = 'user'
@@ -5738,12 +5731,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       AND lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) <> '/compact'
                       AND trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) NOT GLOB '/goal*'
                       AND message_id NOT IN ${sql.in(messageIds)}
-                      AND created_at < (
-                        SELECT MIN(created_at) FROM orchestration_v2_projection_messages
-                        WHERE thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+                      -- A planned run's own message is not stored yet; its time stands in.
+                      AND created_at < COALESCE(
+                        (
+                          SELECT MIN(created_at) FROM orchestration_v2_projection_messages
+                          WHERE thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+                        ),
+                        ${planned === undefined ? null : DateTime.formatIso(planned.plannedMessageAt)}
                       )
                   `
-                  : [];
+                : [];
             const previousUserMessageAt = previousUserMessage[0]?.at ?? null;
             return {
               previousUserMessageAt:

@@ -246,6 +246,14 @@ describe("provider switch consent for a manual resume", () => {
       stop: "accepted",
       recordText: record,
     },
+    {
+      name: "accepted-existing-native-record",
+      label: "back in a nearly full native conversation, stopped mid-turn with a thread record",
+      stop: "accepted",
+      codexResumesTurns: true,
+      codexFirstUsedTokens: 4_000,
+      recordText: `Standing rule ${"r".repeat(40_000)}`,
+    },
   ] as const)(
     "previews a resume that switches provider for a run $label, then sends it once",
     ({ name, stop, ...options }) =>
@@ -255,6 +263,7 @@ describe("provider switch consent for a manual resume", () => {
           Effect.gen(function* () {
             const command = resume(h.stoppedRunId!, CODEX_MODEL_SELECTION);
             const runsBefore = (yield* h.projection).runs.length;
+            const earlierCodex = yield* h.codexTurns;
             const preview = yield* h.provide(h.consent.preview({ command, planId: "resume-a" }));
             assert.equal(preview.type, "awaiting_consent");
             assert.deepInclude(yield* h.pending, {
@@ -263,7 +272,7 @@ describe("provider switch consent for a manual resume", () => {
             });
             // Previewing starts nothing.
             assert.lengthOf((yield* h.projection).runs, runsBefore);
-            assert.lengthOf(yield* h.codexTurns, 0);
+            assert.lengthOf(yield* h.codexTurns, earlierCodex.length);
 
             const sent = yield* h.provide(
               h.consent.send({ command, planId: "resume-a", revisedPlanId: "resume-b" }),
@@ -297,9 +306,13 @@ describe("provider switch consent for a manual resume", () => {
               providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
             });
             assert.equal(resumed[0]!.approvedSwitch?.planId, "resume-a");
-            const codexTurns = yield* h.codexTurns;
+            const codexTurns = (yield* h.codexTurns).slice(earlierCodex.length);
             assert.lengthOf(codexTurns, 1);
             assert.include(codexTurns[0]!.text, "ANSWER-5 ");
+            if (earlierCodex.length > 0) {
+              // The resume joins the native conversation Codex already had.
+              assert.equal(codexTurns[0]!.nativeThreadId, earlierCodex.at(-1)!.nativeThreadId);
+            }
             if (stop === "unsent") {
               // The stopped prompt never reached Claude, so the resume sends it.
               assert.isTrue(codexTurns[0]!.text.endsWith(options.lastRequestText ?? "Request 6"));
