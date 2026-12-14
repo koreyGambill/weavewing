@@ -18,10 +18,14 @@ import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
 import {
   goalFinished,
+  goalInitiative,
   goalLinkedThreads,
   goalStatusCounts,
+  initiativeGoalTree,
   initiativeGoals,
   sameThread,
+  siblingOrders,
+  visibleGoalRows,
   type InitiativeGoalRow,
 } from "./goals";
 import {
@@ -57,9 +61,8 @@ export function GoalsStrip({
     !thread.lineage.sideChat &&
     thread.lineage.parentThreadId == null
   ) {
-    const goals = data.groups.filter(
-      (group) =>
-        group.kind === "goal" && initiatives.some((initiative) => initiative.id === group.parentId),
+    const goals = initiatives.flatMap((initiative) =>
+      initiativeGoalTree(data.groups, initiative).map(({ goal }) => goal),
     );
     if (goals.length === 0) return null;
     const selectedGoal = goals.find((goal) => goal.id === focusedGoal)?.id;
@@ -85,7 +88,7 @@ export function GoalsStrip({
           link.groupId === group.id && link.relation === "member" && sameThread(link.thread, ref),
       ),
   );
-  const parent = goal && data.groups.find((group) => group.id === goal.parentId);
+  const parent = goal && goalInitiative(data.groups, goal);
   if (!goal || !parent?.leadThread) return null;
   return (
     <p className="px-3 py-1 text-xs text-muted-foreground">
@@ -143,6 +146,7 @@ function LeadGoalsStrip({
   );
   const [open, setOpen] = useState(focusedGoal !== undefined);
   const counts = goalStatusCounts(goals.filter((goal) => !goalFinished(goal.status)));
+  const focused = goals.find((goal) => goal.id === focusedGoal);
   return (
     <section aria-label="Initiative goals" className="@container shrink-0 border-t border-border">
       {open && (
@@ -179,11 +183,7 @@ function LeadGoalsStrip({
         </button>
         <WorkmapButton
           environmentId={environmentId}
-          initiative={
-            initiatives.find((initiative) =>
-              goals.some((goal) => goal.id === focusedGoal && goal.parentId === initiative.id),
-            ) ?? initiatives[0]!
-          }
+          initiative={(focused && goalInitiative(projection.groups, focused)) ?? initiatives[0]!}
         />
       </div>
     </section>
@@ -208,7 +208,8 @@ function InitiativeGoals({
   const [showFinished, setShowFinished] = useState(
     finished.some((row) => row.goal.id === focusedGoal),
   );
-  const shown = showFinished ? rows : rows.filter((row) => !goalFinished(row.goal.status));
+  const visible = visibleGoalRows(rows, showFinished);
+  const shown = visible.map(({ row }) => row);
   const [history, setHistory] = useState(false);
   const [adding, setAdding] = useState(false);
   const canEdit = useCanEditGoals(environmentId);
@@ -261,12 +262,11 @@ function InitiativeGoals({
       ) : (
         <>
           <ul className="m-0 p-0">
-            {shown.map((row, index) => (
+            {visible.map(({ row, context }) => (
               <GoalRow
                 key={row.goal.id}
-                {...{ row, initiative, environmentId, threads }}
-                previousOrder={shown[index - 1]?.goal.order}
-                nextOrder={shown[index + 1]?.goal.order}
+                {...{ row, initiative, environmentId, threads, context }}
+                {...siblingOrders(shown, row)}
                 line={{
                   expanded: expanded === row.goal.id,
                   onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
@@ -326,17 +326,13 @@ export function GoalList({
       {rows.length === 0 && (
         <p className="px-3 py-2 text-sm text-muted-foreground">No goals to show.</p>
       )}
-      {rows.map((row) => {
-        const index = allRows.indexOf(row);
-        return (
-          <GoalRow
-            key={row.goal.id}
-            {...{ row, initiative, environmentId, threads }}
-            previousOrder={allRows[index - 1]?.goal.order}
-            nextOrder={allRows[index + 1]?.goal.order}
-          />
-        );
-      })}
+      {rows.map((row) => (
+        <GoalRow
+          key={row.goal.id}
+          {...{ row, initiative, environmentId, threads }}
+          {...siblingOrders(allRows, row)}
+        />
+      ))}
     </>
   );
 }

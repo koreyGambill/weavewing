@@ -1573,3 +1573,145 @@ it.effect("reports whether each ticket linked to an initiative or its goals is d
     ]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "nests goals inside goals of one initiative without finishing, orphaning or crossing parents",
+  () =>
+    Effect.gen(function* () {
+      yield* createProject(projectId);
+      yield* createThread(parentThread);
+      yield* (yield* OrchestrationEffectWorkerV2).drain();
+      const groups = yield* Groups.GroupService;
+      const subgoal = GroupId.make("00000000-0000-4000-8000-000000000008");
+      const leaf = GroupId.make("00000000-0000-4000-8000-000000000009");
+      const otherGoal = GroupId.make("00000000-0000-4000-8000-00000000000a");
+      const plainChild = GroupId.make("00000000-0000-4000-8000-00000000000b");
+      const run = (commandId: string, commands: GroupCommand[]) =>
+        groups.dispatch({ commandId: CommandId.make(commandId), commands });
+      const reject = (commandId: string, commands: GroupCommand[]) =>
+        Effect.flip(run(commandId, commands)).pipe(Effect.map((error) => error.reason));
+      const byId = Effect.map(
+        groups.list(),
+        ({ groups }) => new Map(groups.map((group) => [group.id, group])),
+      );
+      yield* run("setup-nested", [
+        {
+          type: "group.create",
+          groupId: first,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Reliability",
+        },
+        {
+          type: "group.create",
+          groupId: fourth,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Second initiative",
+        },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        { type: "membership.add", groupId: fourth, threadId: parentThread },
+        { type: "group.set-lead", groupId: fourth, threadId: parentThread },
+        { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Trace" },
+        { type: "group.create", groupId: subgoal, parentId: goalId, kind: "goal", name: "Spans" },
+        { type: "group.create", groupId: leaf, parentId: subgoal, kind: "goal", name: "Ids" },
+        { type: "group.create", groupId: second, parentId: first, kind: "goal", name: "Alerts" },
+        { type: "group.create", groupId: otherGoal, parentId: fourth, kind: "goal", name: "Docs" },
+        {
+          type: "group.add-tracker-link",
+          groupId: leaf,
+          link: { id: trackerLink, tracker: "bitwing", target: "ticket", key: "BW-1" },
+        },
+      ]);
+      const nested = yield* byId;
+      assert.deepInclude(nested.get(leaf), { parentId: subgoal, kind: "goal", status: null });
+      assert.deepEqual(nested.get(leaf)?.homeProject, { environmentId, projectId });
+      assert.deepEqual(
+        (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.name),
+        ["Trace", "Spans", "Ids", "Alerts", "Docs"],
+      );
+      assert.deepEqual(yield* groups.ticketStates(first), [{ linkId: trackerLink, done: true }]);
+      const history = yield* groups.history({ initiativeId: first, limit: 1 });
+      assert.isTrue(
+        history.entries[0]?.changes.some(
+          (change) => change.entity === "group" && change.after?.id === leaf,
+        ),
+      );
+
+      assert.equal(
+        yield* reject("goal-under-group", [
+          { type: "group.create", groupId: third, homeProjectId: projectId, name: "Plain" },
+          { type: "group.create", groupId: plainChild, parentId: third, kind: "goal", name: "x" },
+        ]),
+        "goal-requires-initiative",
+      );
+      assert.equal(
+        yield* reject("cross-initiative-parent", [
+          { type: "group.move", groupId: second, parentId: otherGoal, order: 0 },
+        ]),
+        "goal-requires-initiative",
+      );
+      assert.equal(
+        yield* reject("goal-inside-own-subgoal", [
+          { type: "group.move", groupId: goalId, parentId: leaf, order: 0 },
+        ]),
+        "cycle",
+      );
+      assert.equal(
+        yield* reject("demote-goal-with-subgoals", [
+          { type: "group.set-kind", groupId: subgoal, kind: "group" },
+        ]),
+        "goal-requires-initiative",
+      );
+
+      yield* run("finish-leaf-and-subgoal", [
+        { type: "group.set-status", groupId: leaf, status: "done" },
+        { type: "group.set-status", groupId: subgoal, status: "done" },
+      ]);
+      const finished = yield* byId;
+      assert.equal(finished.get(goalId)?.status, null);
+      const notifications = yield* Notifications.NotificationService;
+      const progress = (yield* notifications.listChannels()).find(
+        (channel) => channel.slug === "progress",
+      )!;
+      assert.deepEqual(
+        (yield* notifications.pageChannel({ channelId: progress.id })).posts.map(
+          ({ title, event }) => [title, event?.threadId],
+        ),
+        [
+          ["Ids", parentThread],
+          ["Spans", parentThread],
+        ],
+      );
+      assert.deepEqual(
+        (yield* groups.openGoals(parentThread)).map(({ goal }) => goal.name),
+        ["Trace", "Alerts", "Docs"],
+      );
+
+      yield* run("move-subtree-within-initiative", [
+        { type: "group.move", groupId: subgoal, parentId: second, order: 0 },
+      ]);
+      assert.equal((yield* byId).get(subgoal)?.parentId, second);
+      yield* run("move-to-other-initiative-top", [
+        { type: "group.move", groupId: subgoal, parentId: fourth, order: 0 },
+      ]);
+      const moved = yield* byId;
+      assert.equal(moved.get(subgoal)?.parentId, fourth);
+      assert.equal(moved.get(leaf)?.parentId, subgoal);
+      yield* run("move-back", [
+        { type: "group.move", groupId: subgoal, parentId: first, order: 0 },
+        { type: "group.move", groupId: subgoal, parentId: goalId, order: 0 },
+      ]);
+
+      yield* run("delete-middle-goal", [{ type: "group.delete", groupId: subgoal }]);
+      assert.deepInclude((yield* byId).get(leaf), { parentId: goalId, kind: "goal" });
+
+      yield* run("delete-initiative", [{ type: "group.delete", groupId: first }]);
+      const afterDelete = yield* byId;
+      for (const id of [goalId, leaf, second]) {
+        assert.deepInclude(afterDelete.get(id), { kind: "group", parentId: null, status: null });
+      }
+      assert.deepInclude(afterDelete.get(otherGoal), { kind: "goal", parentId: fourth });
+    }).pipe(Effect.provide(layer)),
+);

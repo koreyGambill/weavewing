@@ -377,7 +377,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "invalid-status-reason":
         return "Paused and blocked goals need a reason. Other statuses take none.";
       case "goal-requires-initiative":
-        return "A goal must belong directly to an initiative.";
+        return "A goal must belong to an initiative or to a goal in the same initiative.";
       case "command-id-conflict":
         return "This command id has already been used for a different group change.";
       case "storage":
