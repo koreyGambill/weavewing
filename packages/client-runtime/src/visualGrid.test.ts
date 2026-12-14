@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { gridColumns, gridDrawingUrl } from "./visualGrid.logic";
+import { gridColumns, gridDrawingUrl } from "./visualGrid";
 
 const svgOf = (url: string | null) => {
   expect(url).not.toBeNull();

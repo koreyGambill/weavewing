@@ -127,6 +127,10 @@
       "types": "./src/designGroups.ts",
       "default": "./src/designGroups.ts"
     },
+    "./visual-grid": {
+      "types": "./src/visualGrid.ts",
+      "default": "./src/visualGrid.ts"
+    },
     "./automations": {
       "types": "./src/automations.ts",
       "default": "./src/automations.ts"

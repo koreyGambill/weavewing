@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  designOptions,
-  designStep,
-  type DesignOptionView,
-} from "@weave/client-runtime/design-groups";
+import { designOptions, type DesignOptionView } from "@weave/client-runtime/design-groups";
 import {
   closedQuestionShownAnswer,
   questionNoteDiscussBlock,
@@ -59,6 +55,7 @@ import {
 } from "./questionComposer";
 import { holdQuestionDraft, questionDraft, questionDraftRefusal } from "./questionDrafts";
 import { QuestionSentNotes } from "./QuestionSentNotes";
+import { VisualGridOptions, VisualQuestionOptions } from "./VisualQuestionOptions";
 import {
   addWaitingItemDiscuss,
   removeWaitingItemDiscuss,
@@ -66,7 +63,6 @@ import {
 } from "../waiting/waitingItemDiscuss";
 
 const NOTE_SAVE_DELAY_MS = 600;
-const GRID_PAGE_SIZE = 8;
 
 export interface ThreadQuestionCardProps {
   readonly threadRef: QuestionThreadRef;
@@ -232,7 +228,7 @@ export function OptionRow(props: {
   );
 }
 
-/** What a design option adds to its row: marks, cost and why, and whether it has a mock. */
+/** What a design option without a mock adds to its row: marks, cost and why. */
 function DesignOptionDetails({ option }: { readonly option: DesignOptionView }) {
   return (
     <View className="gap-0.5 pt-1">
@@ -257,11 +253,6 @@ function DesignOptionDetails({ option }: { readonly option: DesignOptionView }) 
           {option.why}
         </Text>
       ) : null}
-      {option.mockAttachmentId === null ? null : (
-        <Text className="font-sans text-xs text-foreground-muted">
-          Mock available on desktop and web
-        </Text>
-      )}
     </View>
   );
 }
@@ -326,15 +317,17 @@ function QuestionCard(props: {
   );
   const carriedNote = replacedQuestionNote(question, notes, props.replaces);
   const designs = question.design === undefined ? null : designOptions(question);
-  // Phones show a grid question's options as rows of titles, a page at a time.
-  const grid = question.visual?.grid === true;
-  const [gridPage, setGridPage] = useState(0);
-  const gridStep = designStep(Math.ceil(question.options.length / GRID_PAGE_SIZE), gridPage);
-  const listedOptions = grid
-    ? question.options.slice(gridStep.index * GRID_PAGE_SIZE, (gridStep.index + 1) * GRID_PAGE_SIZE)
-    : question.options;
+  // A design choice asked before visual questions existed shows as tiles when it has mocks.
+  const pictured =
+    question.visual !== undefined ||
+    (designs?.some((option) => option.mockAttachmentId !== null) ?? false);
   const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
 
+  const toggle = (optionId: string) => {
+    const next = toggleQuestionOption(question, chosenOptionIds, optionId);
+    setPendingChoice(next);
+    edit({ chosenOptionIds: next });
+  };
   const edit = (change: Partial<QuestionDraft>, delayMs?: number) =>
     void draft
       .edit(
@@ -497,12 +490,28 @@ function QuestionCard(props: {
           preserveSoftBreaks
         />
       ) : null}
-      {question.options.length > 0 ? (
+      {question.options.length > 0 && question.visual?.grid === true ? (
+        <VisualGridOptions
+          environmentId={threadRef.environmentId}
+          question={question}
+          chosenOptionIds={chosenOptionIds}
+          disabled={!usable}
+          onToggle={toggle}
+        />
+      ) : question.options.length > 0 && pictured ? (
+        <VisualQuestionOptions
+          environmentId={threadRef.environmentId}
+          question={question}
+          chosenOptionIds={chosenOptionIds}
+          disabled={!usable}
+          onToggle={toggle}
+        />
+      ) : question.options.length > 0 ? (
         <View accessibilityRole={question.multiSelect ? undefined : "radiogroup"} className="gap-2">
           {question.multiSelect ? (
             <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
           ) : null}
-          {listedOptions.map((option) => {
+          {question.options.map((option) => {
             const design = designs?.find((entry) => entry.id === option.id);
             return (
               <OptionRow
@@ -513,45 +522,12 @@ function QuestionCard(props: {
                 selected={chosenOptionIds.includes(option.id)}
                 multiSelect={question.multiSelect}
                 disabled={!usable}
-                onPress={() => {
-                  const next = toggleQuestionOption(question, chosenOptionIds, option.id);
-                  setPendingChoice(next);
-                  edit({ chosenOptionIds: next });
-                }}
+                onPress={() => toggle(option.id)}
               >
                 {design === undefined ? null : <DesignOptionDetails option={design} />}
               </OptionRow>
             );
           })}
-          {grid && question.options.length > GRID_PAGE_SIZE ? (
-            <View className="flex-row items-center gap-2">
-              <Button
-                label="Previous"
-                size="compact"
-                accessibilityLabel="Previous page"
-                disabled={gridStep.previous === null}
-                onPress={() => gridStep.previous !== null && setGridPage(gridStep.previous)}
-              />
-              <Text
-                accessibilityLiveRegion="polite"
-                className="flex-1 text-center font-sans text-sm tabular-nums text-foreground-muted"
-              >
-                Page {gridStep.label} · {chosenOptionIds.length} picked
-              </Text>
-              <Button
-                label="Next"
-                size="compact"
-                accessibilityLabel="Next page"
-                disabled={gridStep.next === null}
-                onPress={() => gridStep.next !== null && setGridPage(gridStep.next)}
-              />
-            </View>
-          ) : null}
-          {grid ? (
-            <Text className="font-sans text-xs text-foreground-muted">
-              Pictures show on desktop and web
-            </Text>
-          ) : null}
         </View>
       ) : null}
       {agentWithdrew ? (
