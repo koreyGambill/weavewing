@@ -76,7 +76,7 @@ import { showWaitingDecisions } from "../../test/waitingDecisions";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { readSelectedThreadRef } from "~/threadContextSidebar";
 import { ThreadReviewsButton } from "./reviews/ThreadReviewsButton";
 import { WaitingItemsList } from "./waiting/WaitingItemsList";
@@ -2105,9 +2105,14 @@ it("copies a Feed report and opens its link and source thread", async () => {
   await confirmation.getByRole("button", { name: "Open" }).click();
   expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
   await action("Open thread");
-  await vi.waitFor(() =>
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel-source`),
-  );
+  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("channel"));
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
+  ).toMatchObject({
+    kind: "related-thread",
+    threadRef: scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("channel-source")),
+  });
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel`);
 });
 
 it("snoozes, dismisses, restores, and deletes a Feed alert", async () => {

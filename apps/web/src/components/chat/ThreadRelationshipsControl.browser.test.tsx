@@ -61,7 +61,11 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ScrollArea } from "../ui/scroll-area";
@@ -159,11 +163,18 @@ it.each([
   await runAction();
 
   await expect.element(page.getByText(title, { exact: true })).not.toBeInTheDocument();
-  await vi.waitFor(() => {
-    expect(screen.router?.state.location.pathname).toBe(
-      action === "merge" ? "/environment/source" : "/environment/fork",
-    );
-  });
+  expect(screen.router?.state.location.pathname).toBe("/environment/fork");
+  if (action === "merge") {
+    expect(
+      selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        scopeThreadRef(environmentId, threadId),
+      ),
+    ).toMatchObject({
+      kind: "related-thread",
+      threadRef: scopeThreadRef(environmentId, ThreadId.make("source")),
+    });
+  }
   if (action === "disconnect") {
     await expect.element(screen.getByRole("button", { name: "More thread actions" })).toBeEnabled();
   }
