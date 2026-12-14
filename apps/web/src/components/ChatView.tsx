@@ -141,6 +141,7 @@ import {
 } from "@weave/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { ContextCarryMenu } from "./chat/ContextCarryMenu";
+import { ProviderSwitchConsentPanel } from "./chat/ProviderSwitchConsentPanel";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -3426,6 +3427,12 @@ export default function ChatView(props: ChatViewProps) {
               endpoints={pendingHandoff}
               providers={providerStatuses}
               pending
+              caption={
+                <ProviderSwitchConsentPanel
+                  environmentId={environmentId}
+                  routeThreadKey={routeThreadKey}
+                />
+              }
               control={
                 // A queued message's edit keeps the carry it was queued with.
                 contextCarryAvailable && !queuedRunEdit.isEditing ? (

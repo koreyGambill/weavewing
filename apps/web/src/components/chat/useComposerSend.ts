@@ -126,6 +126,12 @@ import {
   referencedThreadContexts,
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
+import { providerSwitchNotApprovableMessage } from "@weave/client-runtime/handoff";
+import {
+  consentFromPreview,
+  providerSwitchConsentAtom,
+  sendNeedsSwitchPreview,
+} from "./providerSwitchConsent";
 import { type ComposerDispatchMode } from "@weave/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -414,6 +420,12 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
+    reportFailure: false,
+  });
+  const prepareTurnCommand = useAtomCommand(threadEnvironment.prepareTurnCommand, {
+    reportFailure: false,
+  });
+  const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
     reportFailure: false,
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -1507,6 +1519,101 @@ export function useComposerSend(input: ComposerSendInput) {
           });
         }
         return;
+      }
+    }
+    // A send that switches providers waits for the user's choice of history; the draft stays.
+    const switchProjection = appAtomRegistry.get(
+      environmentThreadDetails.quietThreadAtom({ environmentId, threadId: threadIdForSend }),
+    )?.projection;
+    if (
+      sendNeedsSwitchPreview({
+        serverPreviewsSwitches:
+          readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+            .providerSwitchConsent === true,
+        isServerThread: isServerThread && !isLocalDraftThread,
+        startsWorktree: Boolean(baseBranchForWorktree),
+        multipleModels: multipleModelSelections !== null,
+        queuesBehindActiveRun: shouldQueueBehindActiveRun,
+        dispatchMode: turnDispatchMode,
+        lastRunProviderInstanceId: switchProjection?.runs.at(-1)?.providerInstanceId,
+        selectedProviderInstanceId: ctxSelectedModelSelection.instanceId,
+      })
+    ) {
+      const holdForSwitch = async (error: string | null) => {
+        sendInFlightRef.current = false;
+        if (error !== null) setThreadError(threadIdForSend, error);
+        setDockedDraftHeroThreadKey((currentThreadKey) =>
+          currentThreadKey === activeThreadKey ? null : currentThreadKey,
+        );
+      };
+      const failureText = (result: {
+        readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
+      }) => {
+        const cause = squashAtomCommandFailure(result);
+        return cause instanceof Error ? cause.message : "Could not preview the provider switch.";
+      };
+      const draftAtPreview = draftBeforePreparation;
+      const attachmentsResult = await settlePromise(() =>
+        prepareTurnAttachments({
+          environmentId,
+          attachments: composerAttachmentsSnapshot,
+          usesAttachmentUploads: turnUsesAttachmentUploads,
+          draftTarget: composerDraftTarget,
+        }),
+      );
+      if (attachmentsResult._tag === "Failure")
+        return holdForSwitch(failureText(attachmentsResult));
+      if (draftChangedDuringPreparation()) {
+        return holdForSwitch(
+          "Draft changed while preparing this message. Review it and send again.",
+        );
+      }
+      const prepared = await prepareTurnCommand({
+        environmentId,
+        input: {
+          threadId: threadIdForSend,
+          message: {
+            messageId: messageIdForSend,
+            origin: { kind: "user" as const },
+            role: "user",
+            attachments: attachmentsResult.value,
+            ...withMessageContext({
+              text: outgoingMessageText,
+              context: buildOutgoingMessageContext(
+                boundAttachmentIds(attachmentsResult.value, composerAttachmentsSnapshot),
+              ),
+            }),
+          },
+          modelSelection: ctxSelectedModelSelection,
+          titleSeed: deriveThreadTitleSeed({
+            text: messageTextForSend,
+            attachments: composerAttachmentsSnapshot,
+            fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
+          }),
+          runtimeMode,
+          ...readRuntimeModeChange(composerDraftTarget, activeThread.runtimeMode),
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: turnDispatchMode,
+          ...(freshArm === undefined ? {} : { freshContext: true }),
+          ...(contextCarry === undefined ? {} : { contextCarry }),
+          ...(refreshArm === undefined ? {} : { refreshSideChatContext: true }),
+        },
+      });
+      if (prepared._tag === "Failure") return holdForSwitch(failureText(prepared));
+      const previewed = await previewProviderSwitch({
+        environmentId,
+        input: { command: prepared.value, planId: randomUUID() },
+      });
+      if (previewed._tag === "Failure") return holdForSwitch(failureText(previewed));
+      const consent = consentFromPreview(previewed.value, {
+        command: prepared.value,
+        draftTarget: composerDraftTarget,
+        draft: draftAtPreview,
+        notApprovableMessage: providerSwitchNotApprovableMessage,
+      });
+      if (consent !== null) {
+        appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), consent);
+        return holdForSwitch(null);
       }
     }
     const pendingTurn =
