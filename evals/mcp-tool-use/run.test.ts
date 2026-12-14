@@ -18,6 +18,7 @@ import {
   ProjectId,
   ThreadId,
   THREAD_QUESTIONS_REFRESH_REQUEST,
+  THREAD_RECORD_MAX_PROPOSALS,
 } from "@weave/contracts";
 import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
 
@@ -808,7 +809,10 @@ it("restores the record after compaction with the check only for a top-level thr
       .flatMap((message) => message.content.map((block) => String(block.text ?? "")))
       .find((text) => text.includes("SessionStart hook additional context")) ?? "";
   assert.include(reminder(fullQueue), "<weave_record_check>");
-  assert.include(reminder(fullQueue), "its limit of 6 unconfirmed proposals");
+  assert.include(
+    reminder(fullQueue),
+    `its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals`,
+  );
   assert.notInclude(reminder(fullQueue), "Propose it with");
   assert.notInclude(
     reminder({
