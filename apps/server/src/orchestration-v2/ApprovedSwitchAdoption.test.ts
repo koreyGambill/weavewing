@@ -69,6 +69,7 @@ const match = (input: {
   readonly planned: ReadonlyArray<OrchestrationV2ContextHandoff>;
   readonly adopted: ReadonlyArray<OrchestrationV2ContextHandoff>;
   readonly createdByPreparation?: ReadonlyArray<string>;
+  readonly existing?: ReadonlyArray<OrchestrationV2ContextHandoff>;
 }) =>
   matchAdoptedHandoffs({
     runId,
@@ -82,6 +83,7 @@ const match = (input: {
     ),
     adopted: input.adopted,
     createdByPreparation: new Set(input.createdByPreparation ?? []),
+    existing: new Map((input.existing ?? []).map((handoff) => [handoff.id, handoff] as const)),
   });
 
 describe("matchAdoptedHandoffs", () => {
@@ -98,12 +100,13 @@ describe("matchAdoptedHandoffs", () => {
   });
 
   it("keeps earlier runs' records and preparation's own records under their IDs", () => {
-    const earlier = switchRecord("earlier", true);
+    const earlier = { ...switchRecord("earlier"), targetRunId: RunId.make("run:earlier") };
     const retry = record("retry", { strategy: "delta_since_target_last_seen", delivery: injected });
     const result = match({
       planned: [],
-      adopted: [{ ...earlier, targetRunId: RunId.make("run:earlier") }, retry],
+      adopted: [{ ...earlier, delivery: injected }, retry],
       createdByPreparation: ["retry"],
+      existing: [earlier],
     });
     expect(result.type).toBe("matched");
     if (result.type !== "matched") return;
@@ -148,5 +151,34 @@ describe("matchAdoptedHandoffs", () => {
       },
     });
     expect(match({ planned: [forkRecord("fork-2")], adopted: [other] }).type).toBe("refused");
+  });
+
+  it.each([
+    { label: "the thread no longer holds", existing: [] },
+    {
+      label: "the thread already delivered",
+      existing: [
+        {
+          ...switchRecord("earlier"),
+          targetRunId: RunId.make("run:earlier"),
+          delivery: { ...injected, nativeThreadId: "codex:elsewhere" },
+        },
+      ],
+    },
+  ])("refuses an earlier run's record $label", ({ existing }) => {
+    const earlier = { ...switchRecord("earlier", true), targetRunId: RunId.make("run:earlier") };
+    expect(match({ planned: [], adopted: [earlier], existing }).type).toBe("refused");
+  });
+
+  it("refuses a record preparation claims to have created that already exists", () => {
+    const retry = record("retry", { strategy: "delta_since_target_last_seen", delivery: injected });
+    expect(
+      match({
+        planned: [],
+        adopted: [retry],
+        createdByPreparation: ["retry"],
+        existing: [record("retry", { strategy: "delta_since_target_last_seen" })],
+      }).type,
+    ).toBe("refused");
   });
 });

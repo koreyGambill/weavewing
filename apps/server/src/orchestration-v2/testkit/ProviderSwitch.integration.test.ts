@@ -517,6 +517,13 @@ it.live.each(["inline", "injected", "window", "attachments"] as const)(
     }),
 );
 
+interface RefusedAttempt {
+  readonly approval: Exit.Exit<unknown, unknown>;
+  readonly messages: ReadonlyArray<string>;
+  readonly pending: unknown;
+  readonly codexClosedSessions: ReadonlyArray<string>;
+}
+
 describe("context carry on a provider switch", () => {
   const carryThreadId = ThreadId.make("thread:context-carry");
   const answers = Object.fromEntries(
@@ -574,6 +581,11 @@ describe("context carry on a provider switch", () => {
      * fork resolves, so the switch also carries the fork's history.
      */
     readonly consentOnFork?: boolean;
+    /**
+     * While the destination is prepared, another send claims the run the approval planned and is
+     * then cancelled; the approval is tried again afterwards.
+     */
+    readonly racePreparedRun?: boolean;
     /** A newer draft is proposed while the approved destination is being prepared. */
     readonly reproposeWhilePreparing?: boolean;
     /** The consented switch's upload is gone by the time it is approved. */
@@ -771,6 +783,7 @@ describe("context carry on a provider switch", () => {
             readonly pendingUploads: number;
             readonly claimedUploads: number;
             readonly lastTurnStart: string;
+            readonly refusedFirst?: RefusedAttempt;
           }
         | undefined;
       yield* orchestrator.dispatch({
@@ -846,6 +859,32 @@ describe("context carry on a provider switch", () => {
           command,
           planId: "consent-a",
         }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
+        if (input.racePreparedRun === true) {
+          const services = yield* Effect.context<Orchestrator.OrchestratorV2>();
+          yield* Ref.set(
+            whilePreparing,
+            Effect.gen(function* () {
+              yield* Ref.set(whilePreparing, Effect.void);
+              yield* orchestrator.dispatch({
+                ...sendCommand("Started elsewhere", to),
+                commandId: CommandId.make("context-carry-race-deferred"),
+                messageId: MessageId.make("context-carry-race-deferred"),
+                threadId: switchThreadId,
+                dispatchMode: { type: "defer_start" },
+              });
+              yield* orchestrator.dispatch({
+                type: "thread.archive",
+                commandId: CommandId.make("context-carry-race-archive"),
+                threadId: switchThreadId,
+              });
+              yield* orchestrator.dispatch({
+                type: "thread.unarchive",
+                commandId: CommandId.make("context-carry-race-unarchive"),
+                threadId: switchThreadId,
+              });
+            }).pipe(Effect.provideContext(services), Effect.orDie),
+          );
+        }
         if (input.reproposeWhilePreparing === true) {
           const services =
             yield* Effect.context<
@@ -926,7 +965,18 @@ describe("context carry on a provider switch", () => {
           planId: "consent-a",
           revisedPlanId: input.consent === "revision_not_saved" ? "consent-a" : "consent-b",
         });
-        const approval = yield* Effect.exit(
+        const provideApproval = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+            Effect.provide(
+              Layer.mergeAll(
+                DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+                NodeServices.layer,
+                Layer.mock(ThreadWorkspace)({}),
+              ),
+            ),
+          );
+        let approval: Exit.Exit<unknown, unknown> = yield* Effect.exit(
           (input.consent === "tamper"
             ? tampered
             : input.consent === "replay"
@@ -950,6 +1000,20 @@ describe("context carry on a provider switch", () => {
             ),
           ),
         );
+        // A refused attempt leaves the approval to try again once the race is over.
+        let refusedFirst: RefusedAttempt | undefined;
+        if (input.racePreparedRun === true) {
+          yield* settle;
+          refusedFirst = {
+            approval,
+            messages: (yield* orchestrator.getThreadProjection(switchThreadId)).messages.map(
+              (message) => message.text,
+            ),
+            pending: yield* readPendingProviderSwitch(switchThreadId),
+            codexClosedSessions: yield* Ref.get(codexClosedSessions),
+          };
+          approval = yield* Effect.exit(provideApproval(approved));
+        }
         yield* settle;
         const stored = yield* fs
           .readDirectory(serverConfig.attachmentsDir)
@@ -966,6 +1030,7 @@ describe("context carry on a provider switch", () => {
           pendingUploads: stored.filter((name) => name.startsWith("pending-")).length,
           claimedUploads: stored.filter((name) => !name.startsWith("pending-")).length,
           lastTurnStart: outbox?.payload_json ?? "",
+          ...(refusedFirst === undefined ? {} : { refusedFirst }),
         };
       });
       const forkThreadId = ThreadId.make("thread:context-carry-fork");
@@ -1752,6 +1817,37 @@ describe("context carry on a provider switch", () => {
       for (const record of carried) {
         assert.equal(record.delivery?.status, "injected");
         assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
+      }
+    }),
+  );
+
+  it.live("refuses a destination prepared for a run another send took, then sends once", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-stale-run",
+        codexWindow: 128_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        racePreparedRun: true,
+      });
+      const refused = result.consent!.refusedFirst!;
+      // The stale destination is refused before anything of the send is recorded.
+      assert.isTrue(Exit.isFailure(refused.approval));
+      assert.notInclude(refused.messages, "Switch 1");
+      assert.deepInclude(refused.pending, { planId: "consent-a", status: "awaiting_consent" });
+      assert.isNotEmpty(refused.codexClosedSessions);
+      // Approving again prepares afresh and sends once.
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      const sent = result.codexTurns.filter((turn) => turn.text.includes("Switch 1"));
+      assert.lengthOf(sent, 1);
+      const switched = latestRunOf(result.projection);
+      assert.equal(switched.status, "completed");
+      for (const record of result.projection.contextHandoffs.filter(
+        (handoff) => handoff.targetRunId === switched.id,
+      )) {
+        assert.equal(record.delivery?.status, "injected");
       }
     }),
   );
