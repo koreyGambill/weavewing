@@ -9,7 +9,12 @@ import "~/index.css";
 
 // Two machines: laptop may change settings, desk may only read them.
 const state = vi.hoisted(() => ({
-  recheck: vi.fn(),
+  // Every command succeeds unless a test says otherwise.
+  recheck: vi.fn(async (_input: unknown): Promise<unknown> => ({
+    _tag: "Success",
+    value: undefined,
+  })),
+  toast: vi.fn(),
   writers: new Set(["env-a"]),
   scope: "all" as "all" | "project",
   views: {} as Record<string, Atom.Writable<WingToolsView>>,
@@ -54,6 +59,10 @@ vi.mock(import("../../state/server"), async (original) => {
       },
     },
   };
+});
+vi.mock(import("../ui/toast"), async (original) => {
+  const actual = await original();
+  return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -290,4 +299,36 @@ it("asks before Weavewing's copy opens the ledger, and Cancel leaves it untouche
     environmentId: "env-a",
     input: { tool: "bitwing", key: "k2" },
   });
+});
+
+it("says why creating a ledger failed instead of closing silently", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, {
+    state: "on",
+    version: "v0.0.0",
+    managed: "in-use",
+    ledger: { state: "missing", location: "~/.bitwing/bitwing.db", exists: false, key: "k3" },
+  });
+  const { AsyncResult } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
+  const { WingToolLifecycleError } = await import("@weave/contracts");
+  state.toast.mockClear();
+  state.recheck.mockResolvedValueOnce(
+    AsyncResult.failure(
+      Cause.fail(new WingToolLifecycleError({ reason: "ledger-create-failed", message: "" })),
+    ),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Review Bitwing ledger use on laptop" }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Create ledger" }));
+  await vi.waitFor(() =>
+    expect(state.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description: "Weavewing's Bitwing could not create the ledger, so nothing changed.",
+      }),
+    ),
+  );
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  bitwingFailureMessage,
   bitwingRow,
   validateToolsSearch,
   mcpServerDraftFrom,
@@ -659,5 +660,14 @@ describe("Wing tools", () => {
     );
     expect(blocked.approval).toBeNull();
     expect(blocked.description).toContain("cannot tell which Bitwing ledger");
+  });
+
+  it("explains a failed change in plain words, typed or not", () => {
+    expect(bitwingFailureMessage({ reason: "ledger-changed" }, "laptop")).toContain(
+      "changed since it was shown",
+    );
+    expect(bitwingFailureMessage(new Error("socket closed"), "laptop")).toContain(
+      "could not reach laptop",
+    );
   });
 });
