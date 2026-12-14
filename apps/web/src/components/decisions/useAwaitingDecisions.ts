@@ -15,7 +15,10 @@ export function useAwaitingDecisions(threadRef: ScopedThreadRef | null): Readonl
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
     threadRef !== null && canRead
-      ? decisionsList({ environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } })
+      ? decisionsList({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
       : null,
   );
   const decisions = query.data?.decisions;

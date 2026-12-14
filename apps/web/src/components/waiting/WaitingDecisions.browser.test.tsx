@@ -94,7 +94,9 @@ it("lists a decision awaiting confirmation and opens it in the Decisions panel",
     })
     .click();
   expect(show).toHaveBeenCalledWith("decisions", { thread: threadRef });
-  await expect.element(screen.getByRole("status", { name: "Focus request" })).toHaveTextContent("D-3");
+  await expect
+    .element(screen.getByRole("status", { name: "Focus request" }))
+    .toHaveTextContent("D-3");
 
   // Confirmed elsewhere: the list stops reporting it as awaiting, so the strip leaves.
   server.list = listWith([
