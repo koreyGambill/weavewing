@@ -6,6 +6,7 @@ import {
 } from "@weave/client-runtime/state/thread-questions";
 import {
   threadDesignGroup,
+  type Decision,
   type ScopedThreadRef,
   type ThreadWorkspace,
   type TrackedAnswerWaitingRow,
@@ -14,6 +15,7 @@ import {
 } from "@weave/contracts";
 import { useState } from "react";
 import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
+import { WaitingDecisionRows } from "./WaitingDecisionRows";
 
 import { cn } from "~/lib/utils";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
@@ -67,6 +69,7 @@ export function WaitingItemsList({
   unlisted,
   hasQuestions,
   answerRows,
+  decisions = [],
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly groups: ReadonlyArray<{
@@ -78,6 +81,8 @@ export function WaitingItemsList({
   readonly unlisted: number;
   readonly hasQuestions: boolean;
   readonly answerRows?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+  /** Decisions awaiting confirmation, which the Decisions panel settles. */
+  readonly decisions?: ReadonlyArray<Decision>;
 }) {
   const sidebar = useThreadContextSidebarStore.getState;
   return (
@@ -105,6 +110,7 @@ export function WaitingItemsList({
           </ul>
         </section>
       ))}
+      <WaitingDecisionRows threadRef={threadRef} decisions={decisions} />
       {answerRows?.length ? <WaitingAnswerRows threadRef={threadRef} rows={answerRows} /> : null}
       {unlisted > 0 ? (
         <p className="flex flex-wrap items-center gap-x-1 px-2 pb-1 text-xs text-muted-foreground">
