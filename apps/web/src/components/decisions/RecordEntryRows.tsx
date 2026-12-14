@@ -69,17 +69,18 @@ function useRecordWrites(threadRef: ScopedThreadRef, onChanged: () => void) {
   const retire = useAtomCommand(threadRecordRetire);
   const [busy, setBusy] = useState(false);
 
-  async function run<A>(
-    write: () => Promise<AtomCommandResult<A, unknown>>,
+  /** Runs a write and returns the entry it wrote, or null when it failed. */
+  async function run(
+    write: () => Promise<AtomCommandResult<ThreadRecordEntry, unknown>>,
     success: string,
-  ): Promise<boolean> {
-    if (busy) return false;
+  ): Promise<ThreadRecordEntry | null> {
+    if (busy) return null;
     setBusy(true);
     const result = await write();
     setBusy(false);
     toastResult(result, success);
     onChanged();
-    return result._tag === "Success";
+    return result._tag === "Success" ? result.value : null;
   }
 
   return {
@@ -224,6 +225,7 @@ export function RecordInForceRow({
   focused,
   onFocused,
   onChanged,
+  onWithdrawn,
   onReachChanged,
 }: {
   readonly entry: ThreadRecordEntry;
@@ -234,6 +236,8 @@ export function RecordInForceRow({
   readonly focused: boolean;
   readonly onFocused: () => void;
   readonly onChanged: () => void;
+  /** The entry as withdrawn, so its row can stay in place with Undo. */
+  readonly onWithdrawn: (entry: ThreadRecordEntry) => void;
   readonly onReachChanged: () => void;
 }) {
   const writes = useRecordWrites(threadRef, onChanged);
@@ -295,12 +299,16 @@ export function RecordInForceRow({
           <HelpButton
             help={
               writes.canRetire
-                ? `Stop applying it ${scope.kind === "thread" ? "in this thread" : `for ${decisionScopeLabel(scope)}`} from the next turn. History can restore it.`
+                ? `Stop applying it ${scope.kind === "thread" ? "in this thread" : `for ${decisionScopeLabel(scope)}`} from the next turn. Undo shows in its place; later, ${own ? "this thread's History" : "the History of the thread it came from"} can restore it.`
                 : READ_ONLY_HELP
             }
             variant="ghost-muted"
             disabled={!writes.canRetire || writes.busy}
-            onClick={() => void writes.retire(entry, `${name} withdrawn`)}
+            onClick={() =>
+              void writes.retire(entry, `${name} withdrawn`).then((retired) => {
+                if (retired !== null) onWithdrawn(retired);
+              })
+            }
           >
             Withdraw
           </HelpButton>
@@ -313,7 +321,7 @@ export function RecordInForceRow({
           canSave={writes.canRevise}
           onSave={(draft) =>
             void writes.save(entry, draft, `${name} saved`).then((saved) => {
-              if (saved) setMode(null);
+              if (saved !== null) setMode(null);
             })
           }
           onCancel={() => setMode(null)}
@@ -403,7 +411,7 @@ export function RecordProposalCard({
           canSave={writes.canRevise}
           onSave={(draft) =>
             void writes.save(entry, draft, `${name} confirmed`).then((saved) => {
-              if (saved) setEditing(false);
+              if (saved !== null) setEditing(false);
             })
           }
           onCancel={() => setEditing(false)}
@@ -453,7 +461,8 @@ export function AddInstructionForm({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
-  readonly onAdded: (entry: ThreadRecordEntry) => void;
+  /** `stayedHere` when the entry was added but the server refused its wider scope. */
+  readonly onAdded: (entry: ThreadRecordEntry, outcome: { readonly stayedHere: boolean }) => void;
   readonly onReachChanged: () => void;
   readonly onCancel: () => void;
 }) {
@@ -478,7 +487,7 @@ export function AddInstructionForm({
     }
     if (!wider) {
       setBusy(false);
-      return onAdded(added.value);
+      return onAdded(added.value, { stayedHere: false });
     }
     const moved = await rescope({
       environmentId,
@@ -493,7 +502,7 @@ export function AddInstructionForm({
       },
     });
     setBusy(false);
-    if (moved._tag === "Success") return onAdded(moved.value);
+    if (moved._tag === "Success") return onAdded(moved.value, { stayedHere: false });
     // The entry exists for this thread; say so, so the user can change its scope from In force.
     toastManager.add(
       stackedThreadToast({
@@ -503,7 +512,7 @@ export function AddInstructionForm({
       }),
     );
     onReachChanged();
-    onAdded(added.value);
+    onAdded(added.value, { stayedHere: true });
   }
 
   return (
@@ -659,5 +668,67 @@ export function RecordHistory({
         })}
       </ul>
     </section>
+  );
+}
+
+/**
+ * A record entry withdrawn in this panel: one muted line in its old place with Undo, which puts
+ * it back in force in the thread it belongs to.
+ */
+export function WithdrawnRecordRow({
+  entry,
+  threadRef,
+  onRestored,
+}: {
+  readonly entry: ThreadRecordEntry;
+  readonly threadRef: ScopedThreadRef;
+  readonly onRestored: (entry: ThreadRecordEntry) => void;
+}) {
+  const { environmentId } = threadRef;
+  const canRestore = useAtomValue(threadRecordRestore.permissionAtom(environmentId));
+  const restore = useAtomCommand(threadRecordRestore);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const name = withoutInvisibleCharacters(entry.label);
+
+  async function undo() {
+    if (busy || !canRestore) return;
+    setBusy(true);
+    const result = await restore({
+      environmentId,
+      input: { threadId: entry.threadId, id: entry.id, expectedRevision: entry.revision },
+    });
+    setBusy(false);
+    if (result._tag === "Success") onRestored(result.value);
+    else setRefusal(formatEnvironmentQueryError(result.cause));
+  }
+
+  return (
+    <li
+      aria-label={`${recordKindLabel(entry)} ${name}, withdrawn`}
+      className="border-b px-2.5 py-1 text-muted-foreground"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <NotebookPenIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
+        <Badge variant="outline" size="sm">
+          Withdrawn
+        </Badge>
+        <HelpButton
+          help={canRestore ? "Put it back in force, as it was." : READ_ONLY_HELP}
+          variant="outline"
+          disabled={!canRestore || busy}
+          onClick={() => void undo()}
+        >
+          <Undo2Icon />
+          Undo
+        </HelpButton>
+      </div>
+      {refusal === null ? null : (
+        <p role="alert" className="mt-1 text-destructive-foreground wrap-anywhere">
+          {refusal}
+        </p>
+      )}
+    </li>
   );
 }

@@ -29,7 +29,7 @@ import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
-import { ThreadRecordCount } from "../components/threadRecord/ThreadRecordCount";
+import { DecisionsCount } from "../components/decisions/DecisionsCount";
 import { ArtifactsCount, ChecklistCount, LinksCount, WaitingCount } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
 import { viewSupportsHost } from "./viewPage.logic";
@@ -182,7 +182,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   decisions: threadView(
     "decisions",
     "Standing instructions and decisions for this thread: what applies from its next turn, grouped by how far each reaches, with agent proposals for you to confirm; their history; and what this thread and a new thread in its project receive.",
-    ThreadRecordCount,
+    DecisionsCount,
   ),
   artifacts: threadView(
     "artifacts",

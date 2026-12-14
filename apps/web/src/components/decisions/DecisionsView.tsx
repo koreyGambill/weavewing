@@ -53,6 +53,7 @@ import {
   RecordHistory,
   RecordInForceRow,
   RecordProposalCard,
+  WithdrawnRecordRow,
 } from "./RecordEntryRows";
 import { threadRecordAdd } from "../threadRecord/threadRecordState";
 import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
@@ -164,7 +165,16 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     threadRef,
     focusEntryId: entryTab === "record" ? entryFocusId : null,
     onFocused: () => clearRecordEntryFocusRequest(threadRef),
+    onChanged: query.refresh,
   });
+  // Record entries withdrawn here keep their row, with Undo, until the panel closes.
+  const [recordWithdrawn, setRecordWithdrawn] = useState<
+    Readonly<Record<string, ThreadRecordEntry>>
+  >({});
+  const refreshRecord = () => {
+    query.refresh();
+    record.refresh();
+  };
   const recordDrafts = useThreadShell(threadRef)?.recordDraftCount ?? 0;
   const overviewData = query.data;
   const overviewRead = { at: query.dataUpdatedAt, busy: query.isPending || query.error !== null };
@@ -244,7 +254,12 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     ? reconcileInForce(overview.inForce, changes)
     : { rows: [], withdrawn: new Set<string>() };
   const groups = overview
-    ? groupByReach(reconciled.rows, overview.scopes, overview.record?.inForce)
+    ? groupByReach(reconciled.rows, overview.scopes, [
+        ...(overview.record?.inForce ?? []),
+        ...Object.values(recordWithdrawn).filter(
+          ({ id }) => !overview.record?.inForce.some((entry) => entry.id === id),
+        ),
+      ])
     : [];
   const applying = reconciled.rows.filter(({ id }) => !reconciled.withdrawn.has(id));
   const sources = [
@@ -398,9 +413,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                     <AddInstructionForm
                       threadRef={threadRef}
                       scopes={overview.scopes}
-                      onAdded={(entry) => {
+                      onAdded={(entry, { stayedHere }) => {
                         setAdding(null);
-                        settled(`${withoutInvisibleCharacters(entry.label)} added`);
+                        // A scope the server refused has its own warning; the entry is in force here.
+                        if (stayedHere) refreshRecord();
+                        else settled(`${withoutInvisibleCharacters(entry.label)} added`);
                       }}
                       onReachChanged={query.refresh}
                       onCancel={() => setAdding(null)}
@@ -444,7 +461,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                       threadRef={threadRef}
                       onChanged={() => {
                         list.refresh();
-                        query.refresh();
+                        refreshRecord();
                       }}
                     />
                   )}
@@ -475,7 +492,14 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               }
               entryFocusId={entryTab === "in-force" ? entryFocusId : null}
               onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
-              onRecordChanged={query.refresh}
+              onRecordChanged={refreshRecord}
+              onRecordWithdrawn={(entry) =>
+                setRecordWithdrawn((current) => ({ ...current, [entry.id]: entry }))
+              }
+              onRecordRestored={(entry) => {
+                setRecordWithdrawn(({ [entry.id]: _restored, ...rest }) => rest);
+                refreshRecord();
+              }}
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
@@ -604,6 +628,8 @@ function InForce({
   entryFocusId,
   onEntryFocused,
   onRecordChanged,
+  onRecordWithdrawn,
+  onRecordRestored,
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
@@ -629,6 +655,8 @@ function InForce({
   readonly entryFocusId: string | null;
   readonly onEntryFocused: () => void;
   readonly onRecordChanged: () => void;
+  readonly onRecordWithdrawn: (entry: ThreadRecordEntry) => void;
+  readonly onRecordRestored: (entry: ThreadRecordEntry) => void;
 }) {
   if (groups.length === 0)
     return (
@@ -657,7 +685,7 @@ function InForce({
               {group.label}{" "}
               <span className="tabular-nums opacity-75">
                 {group.decisions.filter(({ id }) => !withdrawn.has(id)).length +
-                  group.entries.length}
+                  group.entries.filter(({ state }) => state !== "retired").length}
               </span>
             </span>
             <span className="shrink-0 font-normal">{group.reach}</span>
@@ -730,19 +758,29 @@ function InForce({
                 </li>
               ),
             )}
-            {group.entries.map((entry) => (
-              <RecordInForceRow
-                key={`${entry.id}:${entry.revision}`}
-                entry={entry}
-                threadRef={threadRef}
-                scopes={overview.scopes}
-                sources={sources}
-                focused={entry.id === entryFocusId}
-                onFocused={onEntryFocused}
-                onChanged={onRecordChanged}
-                onReachChanged={onReachChanged}
-              />
-            ))}
+            {group.entries.map((entry) =>
+              entry.state === "retired" ? (
+                <WithdrawnRecordRow
+                  key={`${entry.id}:${entry.revision}`}
+                  entry={entry}
+                  threadRef={threadRef}
+                  onRestored={onRecordRestored}
+                />
+              ) : (
+                <RecordInForceRow
+                  key={`${entry.id}:${entry.revision}`}
+                  entry={entry}
+                  threadRef={threadRef}
+                  scopes={overview.scopes}
+                  sources={sources}
+                  focused={entry.id === entryFocusId}
+                  onFocused={onEntryFocused}
+                  onChanged={onRecordChanged}
+                  onWithdrawn={onRecordWithdrawn}
+                  onReachChanged={onReachChanged}
+                />
+              ),
+            )}
           </ul>
         </section>
       ))}

@@ -60,6 +60,8 @@ const headings = {
 /** What the Decisions panel's strip and body show while its Thread record tab is open. */
 export interface ThreadRecordTab {
   readonly count: number;
+  /** Reads the record's entries again after a write elsewhere in the panel. */
+  readonly refresh: () => void;
   readonly search: SideToolSearchProps;
   readonly filter: ReactNode;
   readonly actions: ReactNode;
@@ -75,11 +77,14 @@ export function useThreadRecordTab({
   threadRef,
   focusEntryId,
   onFocused,
+  onChanged,
 }: {
   readonly threadRef: ScopedThreadRef;
   /** The entry another surface asked to show: scrolled to and focused once. */
   readonly focusEntryId: string | null;
   readonly onFocused: () => void;
+  /** A write here changed the record, so views beside it read it again. */
+  readonly onChanged: () => void;
 }): ThreadRecordTab {
   const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
@@ -130,6 +135,7 @@ export function useThreadRecordTab({
   function finishWrite(result: AtomCommandResult<ThreadRecordEntry, unknown>, title: string) {
     setBusy(false);
     query.refresh();
+    onChanged();
     if (result._tag === "Success") {
       setEditor(null);
       toastManager.add(stackedThreadToast({ type: "success", title }));
@@ -391,6 +397,7 @@ export function useThreadRecordTab({
 
   return {
     count: entries.length,
+    refresh: query.refresh,
     search: {
       label: "Search record entries",
       value: search,
