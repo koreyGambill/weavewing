@@ -79,7 +79,7 @@ export function WorkTabs({
   children,
 }: {
   /** The selected tab; the page that shows it keeps it enabled while access is still loading. */
-  tab: WorkTab | undefined;
+  tab: WorkTab;
   thread: ScopedThreadRef | null;
   onSelect: (tab: WorkTab) => void;
   fill: boolean;
@@ -88,7 +88,7 @@ export function WorkTabs({
   const allowed = useWorkTabAccess(thread);
   return (
     <Tabs.Root
-      value={tab ?? null}
+      value={tab}
       onValueChange={(value) => {
         const next = workTab(value);
         if (next && next !== tab) onSelect(next);
@@ -101,7 +101,7 @@ export function WorkTabs({
           data-work-tabs={fill ? "fill" : "page"}
           className={cn(
             "flex gap-0.5 rounded-lg bg-input/40 p-0.5",
-            fill ? "w-full *:flex-1" : "w-fit",
+            fill ? "w-full *:flex-auto" : "w-fit",
           )}
         >
           {WORK_TABS.map((id) => (
@@ -117,16 +117,12 @@ export function WorkTabs({
           ))}
         </Tabs.List>
       </div>
-      {tab ? (
-        <Tabs.Panel
-          value={tab}
-          className="flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {children}
-        </Tabs.Panel>
-      ) : (
-        children
-      )}
+      <Tabs.Panel
+        value={tab}
+        className="flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {children}
+      </Tabs.Panel>
     </Tabs.Root>
   );
 }
@@ -136,8 +132,8 @@ function WorkTabLabel({ full, short }: { full: string; short?: string }) {
   if (!short) return full;
   return (
     <>
-      <span className="@max-[21rem]/work-tabs:sr-only">{full}</span>
-      <span aria-hidden className="hidden @max-[21rem]/work-tabs:inline">
+      <span className="@max-[23rem]/work-tabs:sr-only">{full}</span>
+      <span aria-hidden className="hidden @max-[23rem]/work-tabs:inline">
         {short}
       </span>
     </>
@@ -182,7 +178,7 @@ export function WorkView({
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
   const thread = target.threadRef;
   const allowed = useWorkTabAccess(thread);
-  const tab = allowed[preferredTab] ? preferredTab : WORK_TABS.find((id) => allowed[id]);
+  const tab = allowed[preferredTab] ? preferredTab : "work-map:workmap";
 
   function selectTab(value: WorkTab) {
     if (host === "panel")
@@ -206,11 +202,6 @@ export function WorkView({
           <Suspense fallback={<PullRequestListGhost rows={7} caption="Loading pull requests…" />}>
             <PullRequestsTool />
           </Suspense>
-        ) : null}
-        {tab === undefined ? (
-          <p className="p-3 text-sm text-muted-foreground">
-            Work is unavailable on this connection.
-          </p>
         ) : null}
       </WorkTabs>
     </section>

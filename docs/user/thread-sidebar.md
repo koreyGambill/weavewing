@@ -149,6 +149,8 @@ conversation and names it. **Automations** opened from a thread lists that threa
 automations; remove the **This thread** chip to list them all. Drag the panel's left edge to resize it; double-click the edge to
 reset it. On narrow screens the panel opens over the conversation.
 
+The default strip groups workspace tools above a divider and utilities such as Calendar and Usage below it. Your custom groups stay in place.
+
 Choose **Show view names** at the bottom of the strip to label each icon; the
 strip widens and remembers it. **Hide view names** returns to icons.
 Open **Side panel settings** at the bottom of the strip to open any view.
@@ -181,9 +183,9 @@ locked to another thread is left out.
 Automations, Calendar, Throughput and Work also open as full pages beside the thread list. Work's
 **Pull requests** tab opens full size on the Pull requests page at `/pull-requests`.
 **Maximize side panel** expands any view below the title bar. Calendar also has an
-**Open as page** button, and the command palette offers **Open Calendar as a page** and
-**Open Pull requests as a page**. The palette's **Work**, **Activity** and **Pull requests**
-entries open those tabs in the side panel. On the Calendar page, **Open in side panel** moves the view back
+**Open as page** button, and the command palette offers **Open Calendar as a page**,
+**Open Workmap as a page** and **Open Pull requests as a page**. **Work** opens the side panel.
+**Workmap**, **Activity** and **Pull requests** open their respective tabs there. On the Calendar page, **Open in side panel** moves the view back
 into the panel and returns you to where you were.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
@@ -284,12 +286,15 @@ restored tile says the view is not available.
 
 ### Work
 
-**Work** has three tabs: **Map**, **Activity** and **Pull requests**. The side panel and
+**Work** brings together **Workmap**, **Environments**, **Activity** and **Pull requests**. The side panel and
 each Work tile remember their own tab, and a Work tile is named for its tab. **Open as
 tile** opens the side panel's tab as its own tile beside any other Work tiles, or selects
 the tile already showing it. A tab this connection may not read is disabled.
 
-The **Map** tab tracks every piece of work in flight across connected environments by its
+The **Workmap** tab groups threads by initiative and goal. Choose **Open in Workmap**
+from a thread to locate it on the canvas.
+
+The **Environments** tab tracks every piece of work in flight across connected environments by its
 Xwing environment, repository, and branch (with a fallback to native Git worktrees and
 feature branches when Xwing is not installed). Stages (**Briefed**, **Implementing**,
 **In review**, **Fixing**, **Ready to land**, **Batch and verify**, and **Landed**) are

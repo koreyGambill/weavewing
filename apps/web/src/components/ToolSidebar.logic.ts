@@ -52,12 +52,44 @@ function normalizeGroupMark(mark: string): string {
   return [...mark.replace(/\s+/g, "").toUpperCase()].slice(0, TOOL_GROUP_MARK_LENGTH).join("");
 }
 
-// A new install gets unlabelled dividers between Feed, the thread views and the rest.
+const utilities: ReadonlyArray<ViewId> = ["calendar", "automations", "throughput", "usage"];
+const workspaceFirst: ReadonlyArray<ViewId> = ["inbox", "questions", "work-map"];
 const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = [
-  DEFAULT_TOOL_ORDER.filter((id) => id === "inbox"),
-  DEFAULT_TOOL_ORDER.filter((id) => isThreadViewId(id)),
-  DEFAULT_TOOL_ORDER.filter((id) => id !== "inbox" && !isThreadViewId(id)),
+  [
+    ...workspaceFirst,
+    ...DEFAULT_TOOL_ORDER.filter((id) => !workspaceFirst.includes(id) && !utilities.includes(id)),
+  ],
+  utilities,
 ].map((tools, index) => ({ id: `g${index + 1}`, label: "", mark: "", tools }));
+
+// Compare before retired tools move, so a custom order never looks like the old default.
+function isPreviousDefault(groups: ReadonlyArray<StoredToolGroup>) {
+  if (groups.length !== 1 && groups.length !== 3) return false;
+  if (groups.some((group, i) => group.id !== `g${i + 1}` || group.label || group.mark))
+    return false;
+  const previous = [
+    ["inbox"],
+    ["checklist", "initiative", "decisions", "artifacts", "links", "details"],
+    [
+      "questions",
+      "automations",
+      "calendar",
+      "throughput",
+      "work-map",
+      "thread-map",
+      "bitwing",
+      "usage",
+    ],
+  ];
+  const actual = groups.map((group) => group.tools);
+  const expected = groups.length === 1 ? [previous.flat()] : previous;
+  return expected.every((tools, i) => {
+    const ids = tools.filter(
+      (id) => (id !== "decisions" && id !== "thread-map") || actual[i]!.includes(id),
+    );
+    return ids.length === actual[i]!.length && ids.every((id, index) => actual[i]![index] === id);
+  });
+}
 
 /** The rail's tools in order, across groups. */
 export function toolOrderOf(groups: ReadonlyArray<ToolGroup>): ReadonlyArray<ViewId> {
@@ -127,10 +159,13 @@ export function restoreToolGroups(groups: unknown, order: unknown): ReadonlyArra
         },
       ];
     });
-    if (stored.length > 0) return settleToolGroups(stored);
+    if (stored.length > 0)
+      return isPreviousDefault(stored) ? DEFAULT_TOOL_GROUPS : settleToolGroups(stored);
   }
-  if (Array.isArray(order))
-    return settleToolGroups([{ id: "g1", label: "", mark: "", tools: order }]);
+  if (Array.isArray(order)) {
+    const flat = [{ id: "g1", label: "", mark: "", tools: order }];
+    return isPreviousDefault(flat) ? DEFAULT_TOOL_GROUPS : settleToolGroups(flat);
+  }
   return DEFAULT_TOOL_GROUPS;
 }
 

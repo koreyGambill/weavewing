@@ -1178,10 +1178,8 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{ArrowDown}");
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
-    expect(useToolSidebarStore.getState().toolGroups[1]!.tools.slice(0, 2)).toEqual([
-      "initiative",
-      "checklist",
-    ]);
+    const order = toolOrderOf(useToolSidebarStore.getState().toolGroups);
+    expect(order.indexOf("checklist")).toBe(order.indexOf("initiative") + 1);
   });
 });
 
@@ -1197,9 +1195,12 @@ const railGroups = (): ReadonlyArray<ToolGroup> => {
       id: "g5",
       label: "",
       mark: "",
-      tools: order.filter(
-        (id) => !["inbox", "checklist", "details", "usage", ...work].includes(id),
-      ),
+      tools: [
+        "initiative",
+        ...order.filter(
+          (id) => !["inbox", "checklist", "details", "usage", "initiative", ...work].includes(id),
+        ),
+      ],
     },
   ];
 };
@@ -1323,17 +1324,17 @@ it("arranges groups in Tool settings by keyboard and menus, with Undo for a dele
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => {
     const groups = useToolSidebarStore.getState().toolGroups;
-    expect(groups.map((group) => group.label)).toEqual(["", "", "Review", ""]);
+    expect(groups.map((group) => group.label)).toEqual(["", "Review", ""]);
   });
 
   // Deleting hands the tools to the group above, and Undo brings the group back.
   await panel.getByRole("button", { name: "Actions for Review" }).click();
   await page.getByRole("menuitem", { name: "Delete group" }).click();
   await expect.element(rail.getByRole("separator", { name: "Review" })).not.toBeInTheDocument();
-  expect(useToolSidebarStore.getState().toolGroups[1]!.tools.at(-1)).toBe("calendar");
+  expect(useToolSidebarStore.getState().toolGroups[0]!.tools.at(-1)).toBe("calendar");
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.element(rail.getByRole("separator", { name: "Review" })).toBeVisible();
-  expect(useToolSidebarStore.getState().toolGroups[2]).toMatchObject({
+  expect(useToolSidebarStore.getState().toolGroups[1]).toMatchObject({
     label: "Review",
     tools: ["calendar"],
   });

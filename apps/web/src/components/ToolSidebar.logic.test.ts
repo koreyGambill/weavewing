@@ -775,16 +775,35 @@ describe("tool groups", () => {
     group("g3", ["calendar"]),
   ];
 
-  it("starts a new install with unlabelled dividers around the thread views", () => {
+  it("separates workspace tools from utilities on new and unchanged rails", () => {
     const groups = defaultToolGroups();
-    expect(groups.map((entry) => [entry.label, entry.mark])).toEqual([
-      ["", ""],
-      ["", ""],
-      ["", ""],
-    ]);
-    expect(groups[0]!.tools).toEqual(["inbox"]);
-    expect(groups[1]!.tools).toContain("details");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]!.tools.slice(0, 3)).toEqual(["inbox", "questions", "work-map"]);
+    expect(groups[1]!.tools).toEqual(["calendar", "automations", "throughput", "usage"]);
     expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
+    const previous = [
+      group("g1", ["inbox"]),
+      group("g2", ["checklist", "initiative", "artifacts", "links", "details"]),
+      group("g3", [
+        "questions",
+        "automations",
+        "calendar",
+        "throughput",
+        "work-map",
+        "bitwing",
+        "usage",
+      ]),
+    ];
+    expect(restoreToolGroups(previous, undefined)).toEqual(groups);
+    expect(restoreToolGroups(undefined, toolOrderOf(previous))).toEqual(groups);
+    const custom = [group("g1", ["inbox"], "Feed"), ...previous.slice(1)];
+    expect(restoreToolGroups(custom, undefined)).toEqual(custom);
+    const reordered = [
+      group("g1", ["inbox"]),
+      group("g2", ["initiative", "checklist", "artifacts", "links", "details"]),
+      previous[2]!,
+    ];
+    expect(restoreToolGroups(reordered, undefined)).toEqual(reordered);
   });
 
   it("restores stored groups, upper-cases marks, drops unknown tools and adds new ones last", () => {
@@ -839,8 +858,8 @@ describe("tool groups", () => {
     const last = groups.at(-1)!.tools.at(-1)!;
     expect(last).toBe("usage");
     expect(stepTool(groups, last, 1)).toBe(groups);
-    const crossed = stepTool(groups, groups[1]!.tools.at(-1)!, 1);
-    expect(crossed[2]!.tools[0]).toBe(groups[1]!.tools.at(-1));
+    const crossed = stepTool(groups, groups[0]!.tools.at(-1)!, 1);
+    expect(crossed[1]!.tools[0]).toBe(groups[0]!.tools.at(-1));
   });
 
   it("restores a flat order from before Waiting and Automations with both in their groups", () => {
@@ -848,7 +867,7 @@ describe("tool groups", () => {
     expect(toolOrderOf(restored)).toEqual(expect.arrayContaining(["questions", "automations"]));
     const groups = defaultToolGroups();
     expect(groups[1]!.tools).not.toContain("questions");
-    expect(groups[2]!.tools.slice(0, 2)).toEqual(["questions", "automations"]);
+    expect(groups[0]!.tools).toContain("questions");
   });
 
   it("steps tools and groups by one place without drag", () => {

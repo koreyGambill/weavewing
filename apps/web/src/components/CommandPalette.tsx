@@ -2154,6 +2154,20 @@ function OpenCommandPaletteDialog(props: {
         .dispatch({ type: "show", view: "work-map", section: "work-map:workmap" });
     },
   });
+  actionItems.push({
+    kind: "action",
+    value: "action:workmap-page",
+    title: "Open Workmap as a page",
+    searchTerms: ["workmap", "initiatives", "canvas", "page", "full", "expand"],
+    icon: <work.icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({
+        to: "/view/$viewId",
+        params: { viewId: "work-map" },
+        search: { tab: "work-map:workmap" },
+      });
+    },
+  });
   if (activeThread && canOpenThreadInWorkmap(activeThread)) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
