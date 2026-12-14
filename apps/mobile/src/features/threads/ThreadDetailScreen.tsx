@@ -2155,6 +2155,7 @@ function ThreadDetailBody(
                     ) : null}
                     <ProviderSwitchConsentNotice
                       environmentId={props.environmentId}
+                      providers={props.serverConfig?.providers ?? []}
                       threadKey={selectedThreadKey}
                       threadBusy={props.activeThreadBusy}
                       onReview={() => void composerSendRef.current?.send()}

@@ -4,7 +4,7 @@ import type {
   ThreadId,
 } from "@weave/contracts";
 import { useState } from "react";
-import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
@@ -37,7 +37,6 @@ export function ProviderSwitchSourceReview(props: {
     readonly itemId: string;
   } | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const { height } = useWindowDimensions();
   const rows = sourceSampleRows(preview, props.threadId);
   const selected = expanded ? selectedSource(selection, preview, props.threadId) : null;
   const query = useEnvironmentQuery(
@@ -81,22 +80,17 @@ export function ProviderSwitchSourceReview(props: {
             </AppText>
           </Pressable>
           {expanded ? (
-            // Bounded so the send and stay controls below stay on screen.
-            <ScrollView
-              nestedScrollEnabled
-              style={{ maxHeight: Math.min(280, Math.round(height * 0.3)) }}
-              contentContainerClassName="gap-1"
-            >
+            <View className="gap-1">
               <AppText textRole="footnote" className="text-foreground-muted">
-                A sample in conversation order; the counts above are the totals.
+                These examples appear in conversation order.
               </AppText>
-              {rows.map((row) => {
+              {rows.map((row, index) => {
                 const isSelected = selected === row.source;
                 return (
                   <View key={`${row.source.threadId}:${row.source.itemId}`} className="gap-1">
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${row.label}, ${row.disposition}`}
+                      accessibilityLabel={`${index + 1}. ${row.label}, ${row.disposition}`}
                       accessibilityHint={
                         row.openable ? "Shows this item's text" : "This item is in another thread"
                       }
@@ -114,7 +108,7 @@ export function ProviderSwitchSourceReview(props: {
                       )}
                     >
                       <AppText textRole="footnote" className="text-foreground">
-                        {row.label}
+                        {index + 1}. {row.label}
                         {row.openable ? "" : " (another thread)"}
                       </AppText>
                       <AppText
@@ -166,7 +160,7 @@ export function ProviderSwitchSourceReview(props: {
                   </View>
                 );
               })}
-            </ScrollView>
+            </View>
           ) : null}
         </>
       )}

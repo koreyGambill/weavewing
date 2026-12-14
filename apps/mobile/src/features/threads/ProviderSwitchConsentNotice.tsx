@@ -3,9 +3,12 @@ import {
   describeProviderSwitchCoverage,
   providerSwitchOmitsHistory,
 } from "@weave/client-runtime/handoff";
-import type { EnvironmentId } from "@weave/contracts";
+import type { EnvironmentId, ServerProvider } from "@weave/contracts";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { formatModelSlugName } from "@weave/shared/model";
+import { Sheet } from "../../components/ui/Sheet";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -88,11 +91,13 @@ function ConsentCard(props: { readonly children: ReactNode }) {
  */
 export function ProviderSwitchConsentNotice(props: {
   readonly environmentId: EnvironmentId;
+  readonly providers: ReadonlyArray<ServerProvider>;
   readonly threadKey: string;
   readonly threadBusy: boolean;
   /** Sends the composer again, which previews the switch once the thread is idle. */
   readonly onReview: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const consentAtom = providerSwitchConsentAtom(props.threadKey);
   const consent = useAtomValue(consentAtom);
   const canSend = useAtomValue(
@@ -198,39 +203,67 @@ export function ProviderSwitchConsentNotice(props: {
   const omits = providerSwitchOmitsHistory(consent.preview);
   const sizing = switchWindowLine(consent);
   const sendsDraft = consent.afterSend === "clear_draft";
+  const selection = consent.command.modelSelection;
+  const provider = props.providers.find((entry) => entry.instanceId === selection?.instanceId);
+  const target = provider?.models.find((model) => model.slug === selection?.model);
   return (
-    <ConsentCard>
-      {consent.revised ? (
-        <AppText textRole="footnote" className="text-warning-foreground">
-          Delivery would carry different history than you approved. Review the revised coverage.
-        </AppText>
-      ) : null}
-      <AppText
-        selectable
-        textRole="footnote"
-        className={omits ? "text-warning-foreground" : "text-foreground"}
-      >
-        {describeProviderSwitchCoverage(consent.preview).join(" · ")}
-        {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
-      </AppText>
-      {sizing === null ? null : (
-        <AppText selectable textRole="footnote" className="text-foreground-muted">
-          {sizing}
-        </AppText>
-      )}
-      <ProviderSwitchSourceReview
+    <Sheet
+      title="Review switch"
+      fullHeight
+      dismissDisabled={consent.sending}
+      onClose={() => {
+        if (appAtomRegistry.get(consentAtom) === consent) dismiss();
+      }}
+    >
+      <ScrollView
         key={consent.preview.planId}
-        environmentId={consent.environmentId}
-        threadId={consent.command.threadId}
-        preview={consent.preview}
-      />
-      {omits ? (
-        <AppText textRole="footnote" className="text-foreground-muted">
-          To carry messages first or other history, change it under Context handoff pending, then
-          try again.
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-3 px-5 py-4"
+      >
+        {selection ? (
+          <View className="gap-1">
+            <AppText textRole="footnote" className="text-foreground-muted">
+              {provider?.displayName ?? selection.instanceId}
+            </AppText>
+            <AppText className="font-weave-bold text-xl">
+              Switch to {target?.name ?? formatModelSlugName(selection.model)}
+            </AppText>
+          </View>
+        ) : null}
+        {consent.revised ? (
+          <AppText textRole="footnote" className="text-warning-foreground">
+            Delivery would carry different history than you approved. Review the revised coverage.
+          </AppText>
+        ) : null}
+        <AppText
+          selectable
+          textRole="footnote"
+          className={omits ? "text-warning-foreground" : "text-foreground"}
+        >
+          {describeProviderSwitchCoverage(consent.preview).join(" · ")}
+          {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
         </AppText>
-      ) : null}
-      <View className="flex-row flex-wrap gap-2 pt-1">
+        {sizing === null ? null : (
+          <AppText selectable textRole="footnote" className="text-foreground-muted">
+            {sizing}
+          </AppText>
+        )}
+        <ProviderSwitchSourceReview
+          environmentId={consent.environmentId}
+          threadId={consent.command.threadId}
+          preview={consent.preview}
+        />
+        {omits ? (
+          <AppText textRole="footnote" className="text-foreground-muted">
+            To change the history, cancel and choose what to carry under Context handoff pending.
+          </AppText>
+        ) : null}
+      </ScrollView>
+      <View
+        className="gap-2 border-t border-border px-4 pt-3"
+        style={{ paddingBottom: Math.max(12, insets.bottom) }}
+      >
         <Button
           label={
             omits
@@ -242,20 +275,22 @@ export function ProviderSwitchConsentNotice(props: {
                 : "Continue"
           }
           tone="primary"
-          size="compact"
+          fullWidth
           loading={consent.sending}
           disabled={!canSend}
           onPress={() => void approve()}
         />
-        {stayButton}
-        <Button
-          label="Cancel"
-          accessibilityHint="Keeps your message and the model pick without sending"
-          size="compact"
-          disabled={consent.sending}
-          onPress={dismiss}
-        />
+        <View className="flex-row flex-wrap justify-center gap-2">
+          {stayButton}
+          <Button
+            label="Cancel"
+            accessibilityHint="Keeps your message and the model pick without sending"
+            size="compact"
+            disabled={consent.sending}
+            onPress={dismiss}
+          />
+        </View>
       </View>
-    </ConsentCard>
+    </Sheet>
   );
 }
