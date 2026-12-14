@@ -327,6 +327,16 @@ function InlineSideChatConversation(props: {
   });
 
   const [sending, setSending] = useState(false);
+  // A command failure can leave no error in history state; keyed so it never follows another chat.
+  const [historyLoadFailedFor, setHistoryLoadFailedFor] = useState<ThreadId | null>(null);
+  const historyFailed = threadState.history.error !== null || historyLoadFailedFor === child.id;
+  const loadEarlierSideChatHistory = async () => {
+    setHistoryLoadFailedFor(null);
+    const result = await loadEarlierHistory({ environmentId, input: { threadId: child.id } });
+    if (result._tag === "Failure" || result.value._tag === "error") {
+      setHistoryLoadFailedFor(child.id);
+    }
+  };
   const composerErrorEntry = useAtomValue(threadComposerErrorsAtom)[childThreadKey] ?? null;
   const composerError = composerErrorEntry?.message ?? null;
 
@@ -627,23 +637,12 @@ function InlineSideChatConversation(props: {
         )
       ) : (
         <View className="gap-2">
-          {threadState.history.hasMoreHistory || threadState.history.error !== null ? (
+          {threadState.history.hasMoreHistory || historyFailed ? (
             <ThreadHistoryStatusRow
               align="start"
               subject={child.title}
-              status={
-                threadState.history.error !== null
-                  ? "failed"
-                  : threadState.history.loading
-                    ? "loading"
-                    : "paused"
-              }
-              onLoad={() =>
-                void loadEarlierHistory({
-                  environmentId,
-                  input: { threadId: child.id },
-                })
-              }
+              status={threadState.history.loading ? "loading" : historyFailed ? "failed" : "paused"}
+              onLoad={() => void loadEarlierSideChatHistory()}
             />
           ) : null}
 

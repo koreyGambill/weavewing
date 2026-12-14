@@ -804,6 +804,30 @@ describe("InlineSideChat", () => {
     });
   });
 
+  it("shows retry when loading earlier messages fails without a history error", async () => {
+    const child = makeShell("side-1", { title: "Explain caching" });
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some(
+        makeProjection("side-1", [projectedMessage("u-1", "user", "Why memoize here?")]),
+      ),
+      error: Option.none(),
+      history: { hasMoreHistory: true, loading: false, error: null },
+    });
+    harness.loadEarlierHistory.mockClear();
+    harness.loadEarlierHistory.mockResolvedValueOnce({
+      _tag: "Failure",
+    } as unknown as Awaited<ReturnType<typeof harness.loadEarlierHistory>>);
+
+    using view = renderHarness([child]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Explain caching"));
+    expect(view.text()).not.toContain("Couldn't load earlier messages.");
+    await view.click(view.byAriaLabel("Load earlier messages in Explain caching"));
+
+    expect(view.text()).toContain("Couldn't load earlier messages.");
+    expect(view.byAriaLabel("Retry loading earlier messages in Explain caching")).not.toBeNull();
+  });
+
   it("renders nested child side chats both collapsed and expanded", async () => {
     const parentSideChat = makeShell("side-1", { title: "Outer branch" });
     const anchoredGrandchild = makeShell("side-2", {
