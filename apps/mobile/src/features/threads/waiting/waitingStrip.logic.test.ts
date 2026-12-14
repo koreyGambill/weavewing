@@ -16,7 +16,8 @@ import {
   waitingSummary,
   withQuestionRows,
   waitingThreadRows,
-  uncountedEnvironmentLabels,
+  offlineEnvironmentLabels,
+  waitingMachineLabels,
 } from "./waitingStrip.logic";
 
 const row = (overrides: Partial<WaitingItemSummary> & Pick<WaitingItemSummary, "kind" | "ref">) =>
@@ -187,7 +188,7 @@ describe("waitingScopeStrip", () => {
         thisThread: attention({}),
         allThreads: 0,
         threads: 0,
-        incomplete: false,
+        offline: [],
         summary: null,
       }),
     ).toBeNull();
@@ -199,7 +200,7 @@ describe("waitingScopeStrip", () => {
         thisThread: attention({ questions: 1, decisions: 1 }),
         allThreads: 7,
         threads: 3,
-        incomplete: false,
+        offline: [],
         summary: null,
       }),
     ).toEqual({
@@ -212,6 +213,7 @@ describe("waitingScopeStrip", () => {
         label: "All threads: 7 waiting on you in 3 threads, including this one",
       },
       notes: [],
+      stale: null,
     });
   });
 
@@ -220,7 +222,7 @@ describe("waitingScopeStrip", () => {
       thisThread: attention({}),
       allThreads: 7,
       threads: 2,
-      incomplete: false,
+      offline: [],
       summary: null,
     });
     expect(strip?.thisThread).toEqual({
@@ -233,19 +235,31 @@ describe("waitingScopeStrip", () => {
     });
   });
 
-  it("marks the all-threads count as a floor when a machine is not counted", () => {
+  it("says the all-threads count is last known while a machine is offline", () => {
     const strip = waitingScopeStrip({
       thisThread: attention({ tasks: 1 }),
-      allThreads: 1,
-      threads: 1,
-      incomplete: true,
+      allThreads: 3,
+      threads: 2,
+      offline: ["Desktop", "Laptop"],
       summary: null,
     });
     expect(strip?.allThreads).toEqual({
-      count: "1+",
+      count: "3",
       label:
-        "All threads: at least 1 waiting on you in 1 thread, including this one; some machines are not counted",
+        "All threads: 3 waiting on you in 2 threads, including this one. Last known counts from Desktop, Laptop, offline now",
     });
+    expect(strip?.stale).toBe("Last known counts from Desktop, Laptop, offline now");
+  });
+
+  it("hides while nothing waits, even with a machine offline", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({}),
+      allThreads: 0,
+      threads: 0,
+      offline: ["Desktop"],
+      summary: null,
+    });
+    expect(strip).toBeNull();
   });
 
   it("never shows fewer for all threads than for this thread", () => {
@@ -253,7 +267,7 @@ describe("waitingScopeStrip", () => {
       thisThread: attention({ questions: 3 }),
       allThreads: 1,
       threads: 0,
-      incomplete: false,
+      offline: [],
       summary: null,
     });
     expect(strip?.allThreads.count).toBe("3");
@@ -264,7 +278,7 @@ describe("waitingScopeStrip", () => {
       thisThread: attention({}),
       allThreads: 0,
       threads: 0,
-      incomplete: false,
+      offline: [],
       summary: { counts: [], discussing: 2, owedAnswers: 1, total: 0, unlisted: 0 },
     });
     expect(strip?.notes).toEqual(["1 answer owed", "2 discussing"]);
@@ -317,14 +331,47 @@ describe("waitingThreadRows", () => {
   });
 });
 
-describe("uncountedEnvironmentLabels", () => {
-  it("names enabled machines that are not connected", () => {
+describe("offlineEnvironmentLabels", () => {
+  it("names enabled machines that are not connected, never disabled ones", () => {
     expect(
-      uncountedEnvironmentLabels([
+      offlineEnvironmentLabels([
         { environmentLabel: "Laptop", isEnabled: true, connectionState: "connected" },
         { environmentLabel: "Desktop", isEnabled: true, connectionState: "connecting" },
         { environmentLabel: "Old box", isEnabled: false, connectionState: "disconnected" },
       ]),
     ).toEqual(["Desktop"]);
+  });
+});
+
+describe("waitingMachineLabels", () => {
+  const environment = (id: string, isEnabled: boolean, connectionState: string) => ({
+    environmentId: EnvironmentId.make(id),
+    environmentLabel: `Machine ${id}`,
+    isEnabled,
+    connectionState,
+  });
+
+  it("labels every enabled machine, offline ones included, once there are two", () => {
+    expect(
+      waitingMachineLabels([
+        environment("a", true, "connected"),
+        environment("b", true, "connecting"),
+        environment("c", false, "disconnected"),
+      ]),
+    ).toEqual(
+      new Map([
+        [EnvironmentId.make("a"), "Machine a"],
+        [EnvironmentId.make("b"), "Machine b"],
+      ]),
+    );
+  });
+
+  it("labels nothing with one enabled machine, however many are disabled", () => {
+    expect(
+      waitingMachineLabels([
+        environment("a", true, "connected"),
+        environment("c", false, "disconnected"),
+      ]),
+    ).toBeNull();
   });
 });

@@ -10,6 +10,8 @@ import type { RecordPage } from "./recordProposals.logic";
 const harness = vi.hoisted(() => ({
   registry: null as unknown as import("effect/reactivity").AtomRegistry.AtomRegistry,
   decisions: null as { decisions: ReadonlyArray<Partial<Decision>> } | null,
+  decisionsPending: false,
+  refreshDecisions: vi.fn(),
   /** Each page by its `after` cursor; "fail" fails it, absent leaves it loading. */
   pages: new Map<number, RecordPage | "fail">(),
   pageAtoms: new Map<number, unknown>(),
@@ -59,8 +61,8 @@ vi.mock("../../../state/query", () => ({
         ? { scopes: [], replaced: [], ...harness.decisions }
         : null,
     error: null,
-    isPending: false,
-    refresh: () => {},
+    isPending: atom === "decisions" && harness.decisionsPending,
+    refresh: atom === "decisions" ? harness.refreshDecisions : () => {},
   }),
 }));
 vi.mock("../../../state/thread-record", async () => {
@@ -118,17 +120,23 @@ const entry = (position: number, state: ThreadRecordEntry["state"]): ThreadRecor
 const range = (from: number, to: number, state: ThreadRecordEntry["state"]) =>
   Array.from({ length: to - from + 1 }, (_, index) => entry(from + index, state));
 
-async function render(recordDrafts: number) {
+async function render(recordDrafts: number, pendingDecisions = 0) {
   const container = document.createElement("div");
   const root = createRoot(container);
-  await act(async () => {
-    root.render(
-      <RegistryContext.Provider value={harness.registry}>
-        <WaitingDecisions threadRef={threadRef} recordDrafts={recordDrafts} />
-      </RegistryContext.Provider>,
-    );
-  });
-  return { container, unmount: () => act(async () => root.unmount()) };
+  const draw = (drafts: number, decisions: number) =>
+    act(async () => {
+      root.render(
+        <RegistryContext.Provider value={harness.registry}>
+          <WaitingDecisions
+            threadRef={threadRef}
+            recordDrafts={drafts}
+            pendingDecisions={decisions}
+          />
+        </RegistryContext.Provider>,
+      );
+    });
+  await draw(recordDrafts, pendingDecisions);
+  return { container, rerender: draw, unmount: () => act(async () => root.unmount()) };
 }
 
 const button = (container: HTMLElement, text: string, index = 0) =>
@@ -151,6 +159,8 @@ afterEach(() => {
   harness.reads.length = 0;
   harness.revise.mockClear();
   harness.retire.mockClear();
+  harness.decisionsPending = false;
+  harness.refreshDecisions.mockClear();
 });
 
 it("lists awaiting decisions and drafts together, leaving settled ones out", async () => {
@@ -328,4 +338,60 @@ it("shows Loading while the first page is read", async () => {
   } finally {
     await unmount();
   }
+});
+
+describe("live updates", () => {
+  it("shows Loading while counted decisions are read", async () => {
+    harness.decisionsPending = true;
+    const { container, unmount } = await render(0, 2);
+    try {
+      expect(container.textContent).toContain("Decisions and instructions");
+      expect(container.textContent).toContain("Loading…");
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("lists a proposal that arrives while the sheet is open, with every page already read", async () => {
+    harness.decisions = { decisions: [] };
+    harness.pages.set(0, { entries: [entry(1, "proposed")], next: null });
+    const { container, rerender, unmount } = await render(1);
+    try {
+      expect(shownLabels(container)).toEqual(["Entry 1"]);
+      harness.pages.set(0, { entries: [entry(1, "proposed"), entry(2, "proposed")], next: null });
+      await rerender(2, 0);
+      expect(shownLabels(container)).toEqual(["Entry 1", "Entry 2"]);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("offers the next page when a new proposal lands past the pages read", async () => {
+    harness.decisions = { decisions: [] };
+    harness.pages.set(0, { entries: range(1, 24, "proposed"), next: null });
+    const { container, rerender, unmount } = await render(24);
+    try {
+      expect(button(container, "Load more")).toBeUndefined();
+      harness.pages.set(0, { entries: range(1, 24, "proposed"), next: 24 });
+      harness.pages.set(24, { entries: [entry(25, "proposed")], next: null });
+      await rerender(25, 0);
+      await act(async () => button(container, "Load more")?.click());
+      expect(shownLabels(container)).toHaveLength(25);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("rereads decisions when the pending count changes, not on every render", async () => {
+    harness.decisions = { decisions: [{ id: "D-1", state: "awaiting", updatedAt: "a" }] };
+    const { rerender, unmount } = await render(0, 1);
+    try {
+      await rerender(0, 1);
+      expect(harness.refreshDecisions).not.toHaveBeenCalled();
+      await rerender(0, 2);
+      expect(harness.refreshDecisions).toHaveBeenCalledOnce();
+    } finally {
+      await unmount();
+    }
+  });
 });
