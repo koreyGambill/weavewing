@@ -15,7 +15,11 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
 import { arrayElementsEqual } from "./entities.ts";
-import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  environmentConnectionAtom,
+  selectEnvironmentQueryData,
+} from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
@@ -26,6 +30,23 @@ interface MountedRows {
   readonly count: number;
 }
 const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
+// Below the server's four database readers, so an open thread's read never waits behind them.
+const BACKGROUND_READS = 2;
+
+interface BackgroundCover {
+  readonly generation: number;
+  /** Background threads whose read this generation started. */
+  readonly started: ReadonlySet<ThreadId>;
+  readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
+  /** Mounted background threads whose read failed, for a later mount to retry. */
+  readonly failed: ReadonlyArray<ThreadId>;
+}
+const EMPTY_COVER: BackgroundCover = {
+  generation: 0,
+  started: new Set(),
+  families: [],
+  failed: [],
+};
 // Generation 0 is the cached shell from before this session's first authoritative snapshot. A read
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
@@ -194,35 +215,124 @@ export function createThreadFamilyAtoms<R, ER, E>(
     rows: MountedRows["rows"],
   ) => mountEntries(registry, environmentId, [[key, rows]]);
 
-  /** Publishes family row registrations together so shell subscribers see one update. */
+  /** Keeps a thread's family in the merged rows, read at once, until the returned release runs. */
+  const mount = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ): (() => void) => {
+    const key = familyKey(environmentId, threadId);
+    const release = mountRows(registry, environmentId, `family:${key}`, familyRowsAtom(key));
+    // Mounting again after a failure retries instead of keeping the failure until reconnect.
+    if (threadFamilyRead(registry.get(familyAtom(key))) === "failed") {
+      refresh(registry, environmentId, threadId);
+    }
+    return release;
+  };
+
+  const backgroundAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyMap<ThreadId, number>>(new Map()).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-thread-family-background:${environmentId}`),
+    ),
+  );
+
+  // Background threads of every view in an environment share one plan: reads start one at a time
+  // until a family arrives, then two at a time, only while connected, skipping threads a family
+  // already holds. A read counts until it answers, even once released, since it holds a server
+  // reader. The cover only starts reads; mounting again retries a failure.
+  const coverAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): BackgroundCover => {
+      const generation = get(generationAtom(environmentId));
+      const mounted = get(backgroundAtom(environmentId));
+      if (generation === 0) return { ...EMPTY_COVER, generation };
+      const previous = Option.getOrNull(get.self<BackgroundCover>());
+      const started = new Set(previous?.generation === generation ? previous.started : []);
+      const families: OrchestrationV2ThreadFamily[] = [];
+      const covered = new Set<ThreadId>();
+      const failed: ThreadId[] = [];
+      let reading = 0;
+      const take = (threadId: ThreadId) => {
+        const query = queryFor(environmentId, threadId, generation);
+        const direct = mounted.has(threadId);
+        const result = direct ? get(query) : get.once(query);
+        const read = threadFamilyRead(result);
+        // A failed refresh keeps the last family it read, so going offline keeps its rows.
+        const family = selectEnvironmentQueryData(result);
+        if (read === "pending") reading += 1;
+        if (!direct) {
+          // Another view may still need this answer even after the original view closes.
+          if (!family?.threads.some((thread) => mounted.has(thread.id))) {
+            if (read === "pending") get(query);
+            else started.delete(threadId);
+            return;
+          }
+          get(query);
+        }
+        if (family !== null) {
+          families.push(family);
+          for (const thread of family.threads) covered.add(thread.id);
+        }
+        if (read === "failed") failed.push(threadId);
+      };
+      for (const threadId of started) take(threadId);
+      // A read started without a session fails at once, so new reads wait for the connection.
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      if (connection?.[0].phase === "connected" && Option.isSome(connection[1])) {
+        for (const threadId of mounted.keys()) {
+          if (reading >= (families.length === 0 ? 1 : BACKGROUND_READS)) break;
+          if (started.has(threadId) || covered.has(threadId)) continue;
+          started.add(threadId);
+          take(threadId);
+        }
+      }
+      return {
+        generation,
+        started,
+        failed,
+        families:
+          previous !== null && arrayElementsEqual(previous.families, families)
+            ? previous.families
+            : families,
+      };
+    }).pipe(Atom.withLabel(`environment-thread-family-cover:${environmentId}`)),
+  );
+
+  /** Keeps these threads' families in the merged rows, read in the background, until released. */
   const mountMany = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     threadIds: ReadonlyArray<ThreadId>,
   ): (() => void) => {
-    const keys = threadIds.map((threadId) => familyKey(environmentId, threadId));
-    const release = mountEntries(
-      registry,
-      environmentId,
-      keys.map((key) => [`family:${key}`, familyRowsAtom(key)]),
-    );
-    // Mounting again after a failure retries instead of keeping the failure until reconnect.
-    for (const threadId of new Set(threadIds)) {
-      if (
-        threadFamilyRead(registry.get(familyAtom(familyKey(environmentId, threadId)))) === "failed"
-      ) {
-        refresh(registry, environmentId, threadId);
+    const unique = [...new Set(threadIds)];
+    if (unique.length === 0) return () => {};
+    const atom = backgroundAtom(environmentId);
+    const update = (step: number) => {
+      const next = new Map(registry.get(atom));
+      for (const threadId of unique) {
+        const count = (next.get(threadId) ?? 0) + step;
+        if (count > 0) next.set(threadId, count);
+        else next.delete(threadId);
       }
+      // The quiet shell list reads the snapshot through several atoms that must settle together.
+      Atom.batch(() => registry.set(atom, next));
+    };
+    update(1);
+    // Mounting again after a failure retries instead of keeping the failure until reconnect.
+    const failed = new Set(registry.get(coverAtom(environmentId)).failed);
+    for (const threadId of unique) {
+      if (failed.has(threadId)) refresh(registry, environmentId, threadId);
     }
-    return release;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      update(-1);
+    };
   };
-
-  /** Keeps a thread's family in the merged rows until the returned release runs. */
-  const mount = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-  ) => mountMany(registry, environmentId, [threadId]);
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: {
@@ -235,13 +345,19 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       const snapshot = state === null ? null : Option.getOrNull(state.snapshot);
       const mounts = get(mountsAtom(environmentId));
-      if (snapshot === null || state === null || mounts.size === 0) return snapshot;
+      const cover = get(coverAtom(environmentId));
+      // While a new generation propagates, the cover can still hold the previous one's reads.
+      const background = cover.generation === state?.generation ? cover.families : EMPTY_READS;
+      if (snapshot === null || state === null || (mounts.size === 0 && background.length === 0)) {
+        return snapshot;
+      }
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
-      const families = [...mounts.values()].flatMap(({ rows }) =>
-        get(rows).filter((read) => read.snapshotSequence >= cut),
-      );
+      const families = [
+        ...background,
+        ...[...mounts.values()].flatMap(({ rows }) => get(rows)),
+      ].filter((read) => read.snapshotSequence >= cut);
       // Most shell updates move only the cursor. With the same rows, removals and families, keep
       // the merged rows so thread lists skip their rebuild.
       const unchanged =
