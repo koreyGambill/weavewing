@@ -12,6 +12,7 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { useWaitingToolStore } from "~/components/questions/waitingToolState";
 import { openThreadInWorkmap } from "~/views/workmap/openInWorkmap";
 
 import {
@@ -39,12 +40,38 @@ vi.mock(
 it("maps shared initiative leads and goal memberships, with finished goals and project filtering", async () => {
   await page.viewport(1280, 900);
   const lead = { ...threadWithHistory("shared", 8), title: "Release coordinator" };
+  const buildArtifacts = GroupId.make("00000000-0000-4000-8000-000000000010");
   const helper = {
     ...threadWithHistory("helper", 1),
     title: "Artifact helper",
     subagentOf: lead.id,
   };
-  const remote = { ...threadWithHistory("other", 1), projectId: ProjectId.make("other") };
+  // A tag puts a question on its goal even from a thread the goal does not link; the untagged
+  // question stays in Waiting alone.
+  const remote = {
+    ...threadWithHistory("other", 1),
+    projectId: ProjectId.make("other"),
+    shell: {
+      waiting: [
+        {
+          kind: "question" as const,
+          ref: "Q1",
+          key: "key-Q1",
+          title: "Which runner builds the artifacts?",
+          state: "open" as const,
+          targetGroupId: buildArtifacts,
+        },
+        {
+          kind: "question" as const,
+          ref: "Q2",
+          key: "key-Q2",
+          title: "An untagged question",
+          state: "open" as const,
+        },
+      ],
+      waitingCounts: { question: 2, task: 0 },
+    },
+  };
   const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
   const at = "2026-01-01T00:00:00.000Z";
   const group = (id: number, fields: Partial<Group>): Group => ({
@@ -172,8 +199,16 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   expect(release.getByRole("link", { name: "Release coordinator lead" }).elements()).toHaveLength(
     2,
   );
-  const needsYou = goal("Ship test channel").getByRole("img", { name: "needs you" });
-  await expect.element(needsYou).toHaveClass("bg-warning");
+  // A needs-you mark with no tagged question is drawn hollow and says so.
+  const marked = goal("Ship test channel").getByRole("img", {
+    name: "marked needs you, no question tagged",
+  });
+  await expect.element(marked).toHaveClass("border-warning");
+  const tagged = goal("Build artifacts");
+  await expect
+    .element(tagged.getByRole("img", { name: "1 question on you" }))
+    .toHaveClass("bg-warning");
+  expect(release.getByText(/An untagged question/).elements()).toHaveLength(0);
   expect(goal("Verify upgrade").getByRole("img").elements()).toHaveLength(0);
   expect(override.getByText(/Leftover note/).elements()).toHaveLength(0);
   const blocked = canvas.getByRole("region", { name: "Trace startup" });
@@ -234,6 +269,20 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       scroller.getBoundingClientRect().bottom,
     );
   });
+
+  // The tagged question opens its own row in its thread's Waiting.
+  const artifacts = screen.getByRole("region", { name: "Build artifacts" });
+  await artifacts.getByRole("button", { name: "Q1 Which runner builds the artifacts?" }).click();
+  await vi.waitFor(() =>
+    expect(useWaitingToolStore.getState()).toMatchObject({
+      tab: "questions",
+      openKey: `${ENVIRONMENT_ID}:${remote.id}:questions:key-Q1`,
+      openChoice: { questionId: "key-Q1" },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${remote.id}`),
+  );
 });
 
 it("opens a thread in the Workmap panel from the thread menu, sidebar and palette", async () => {

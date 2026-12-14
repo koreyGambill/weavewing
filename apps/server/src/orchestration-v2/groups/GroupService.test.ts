@@ -40,6 +40,7 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import * as Groups from "./GroupService.ts";
+import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
@@ -1788,6 +1789,73 @@ it.effect("reports whether each ticket linked to an initiative or its goals is d
       { linkId: anotherLink, done: false },
     ]);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("accepts only an open initiative or goal here as a question's target", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const groups = yield* Groups.GroupService;
+    const pausedInitiative = fourth;
+    const closedInitiative = GroupId.make("00000000-0000-4000-8000-000000000008");
+    const orphanedGoal = GroupId.make("00000000-0000-4000-8000-000000000009");
+    const grandchild = GroupId.make("00000000-0000-4000-8000-00000000000a");
+    yield* groups.dispatch({
+      commandId: CommandId.make("seed-question-targets"),
+      commands: [
+        {
+          type: "group.create",
+          groupId: first,
+          name: "Initiative",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
+        { type: "group.create", groupId: goalId, kind: "goal", parentId: first, name: "Open" },
+        { type: "group.create", groupId: second, kind: "goal", parentId: first, name: "Done" },
+        {
+          type: "group.create",
+          groupId: grandchild,
+          kind: "goal",
+          parentId: second,
+          name: "Still open",
+        },
+        { type: "group.set-status", groupId: second, status: "done" },
+        { type: "group.create", groupId: third, name: "Folder", homeProjectId: projectId },
+        {
+          type: "group.create",
+          groupId: pausedInitiative,
+          name: "Paused",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
+        { type: "group.set-status", groupId: pausedInitiative, status: "paused" },
+        {
+          type: "group.create",
+          groupId: closedInitiative,
+          name: "Shipped",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
+        {
+          type: "group.create",
+          groupId: orphanedGoal,
+          kind: "goal",
+          parentId: closedInitiative,
+          name: "Left open",
+        },
+        { type: "group.set-status", groupId: closedInitiative, status: "done" },
+      ],
+    });
+    const targets = yield* QuestionTargets.QuestionTargets;
+    // A finished parent goal leaves its open child taggable; only the initiative closes it.
+    for (const open of [first, goalId, pausedInitiative, grandchild]) yield* targets.require(open);
+    const missing = GroupId.make("00000000-0000-4000-8000-0000000000ff");
+    // An open goal of a finished initiative asks nothing more of anyone.
+    for (const refused of [second, third, missing, closedInitiative, orphanedGoal]) {
+      const error = yield* Effect.flip(targets.require(refused));
+      // One reason for a closed, plain or missing group, so a refusal tells nothing about which.
+      assert.propertyVal(error, "reason", "group-not-found");
+    }
+  }).pipe(Effect.provide(Layer.merge(layer, QuestionTargets.layer.pipe(Layer.provide(database))))),
 );
 
 it.effect(

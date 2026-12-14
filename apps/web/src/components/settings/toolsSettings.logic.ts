@@ -8,16 +8,18 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderSkill,
+  type WingToolLifecycleReason,
 } from "@weave/contracts";
+import type { WingToolsView } from "@weave/client-runtime/state/server";
 import {
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
 } from "@weave/client-runtime/providerSkills";
 
-export type ToolsTab = "skills" | "mcp";
+export type ToolsTab = "skills" | "mcp" | "wing";
 
 export function validateToolsSearch(raw: Record<string, unknown>): { tab?: ToolsTab } {
-  return raw.tab === "mcp" || raw.tab === "skills" ? { tab: raw.tab } : {};
+  return raw.tab === "mcp" || raw.tab === "skills" || raw.tab === "wing" ? { tab: raw.tab } : {};
 }
 
 /** Where a skill lives, the groups the Skills tab shows in order. */
@@ -655,5 +657,185 @@ export function parseMcpServerJson(text: string): McpServerDraft | null {
     command,
     args: formatArgs([...commandArgs, ...args]),
     env: toVariables(server.env ?? server.environment),
+  };
+}
+
+export interface BitwingRow {
+  readonly badge: string | null;
+  readonly description: string;
+  readonly checked: boolean;
+  readonly switchable: boolean;
+  /** Whether "Check again" can run: the server serves wing tools and this connection may read them. */
+  readonly recheckable: boolean;
+  /** `install`: offer to build Weavewing's own copy. `remove`: offer to delete that copy. */
+  readonly lifecycle: "install" | "installing" | "remove" | "removing" | null;
+  /**
+   * Asks before Weavewing's own copy first opens the ledger, or creates one where there is none;
+   * `key` names what is shown.
+   */
+  readonly approval: {
+    readonly key: string;
+    readonly create: boolean;
+    readonly prompt: string;
+  } | null;
+}
+
+/** `project`: a project or checkout is selected, and this switch covers the whole machine. */
+export type BitwingAccess = "write" | "read" | "project";
+
+const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
+  "go-missing": "Weavewing could not install Bitwing because Go is not installed there.",
+  "go-too-old": "Weavewing could not install Bitwing because it needs Go 1.25 or later there.",
+  offline: "Weavewing could not reach the Go module proxy to download Bitwing.",
+  provenance:
+    "The downloaded Bitwing source did not match the reviewed build, so nothing was installed.",
+  "build-failed": "Go could not build Bitwing, so nothing was installed.",
+  "not-owned": "Weavewing cannot prove it installed this Bitwing, so it left it as it is.",
+  busy: "Another Bitwing change is in progress. Try again when it finishes.",
+  "still-on": "Turn Bitwing off before removing the copy Weavewing installed.",
+  "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
+  "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
+  "ledger-unknown":
+    "Weavewing cannot tell which Bitwing ledger its copy would open, so it will not open one.",
+  "ledger-missing": "No Bitwing ledger exists there, and Weavewing's copy never creates one.",
+  "ledger-create-failed": "Weavewing's Bitwing could not create the ledger, so nothing changed.",
+  "ledger-approval-failed": "Weavewing could not save approval to use this ledger.",
+};
+
+/** Plain words for why installing, removing or allowing Bitwing failed, whatever the failure. */
+export function bitwingFailureMessage(error: unknown, machine: string): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "EnvironmentAuthorizationError"
+  ) {
+    return `You don't have permission to change Bitwing on ${machine}.`;
+  }
+  const reason =
+    typeof error === "object" && error !== null && "reason" in error ? error.reason : undefined;
+  return typeof reason === "string" && Object.hasOwn(LIFECYCLE_FAILURES, reason)
+    ? LIFECYCLE_FAILURES[reason as WingToolLifecycleReason]
+    : `Weavewing could not reach ${machine} to change Bitwing. Check the connection and try again.`;
+}
+
+/** What this connection may do to Weavewing's own copy on that machine. */
+export interface BitwingManage {
+  readonly install: boolean;
+  readonly remove: boolean;
+  /** May allow Weavewing's own copy to open the machine's ledger. */
+  readonly approve?: boolean;
+}
+
+/** What the Wing tools tab shows for Bitwing on one machine. */
+export function bitwingRow(
+  view: WingToolsView,
+  machine: string,
+  access: BitwingAccess,
+  manage: BitwingManage = { install: false, remove: false },
+): BitwingRow {
+  const row = {
+    badge: null,
+    checked: false,
+    switchable: false,
+    recheckable: false,
+    lifecycle: null,
+    approval: null,
+  };
+  switch (view.kind) {
+    case "loading":
+      return { ...row, description: `Checking ${machine} for Bitwing…` };
+    case "unsupported":
+      return { ...row, description: `Update ${machine} to manage wing tools there.` };
+    case "denied":
+      return {
+        ...row,
+        description: `This connection lacks permission to read wing tools on ${machine}.`,
+      };
+    case "unreachable":
+      return {
+        ...row,
+        description: `Could not get Bitwing's status from ${machine}. Reconnect it, then check again.`,
+        recheckable: true,
+      };
+  }
+  const { state, version, managed, install } = view.status.bitwing;
+  // Installing and removing change the whole machine, like the switch, so a project scope cannot.
+  const machineWide = view.installs && access !== "project";
+  const canInstall = machineWide && manage.install;
+  const canRemove = machineWide && manage.remove;
+  const scopeNote =
+    access === "project" ? ` This covers all of ${machine}; choose All projects to change it.` : "";
+  const failure =
+    install?.state === "failed" && install.reason ? ` ${LIFECYCLE_FAILURES[install.reason]}` : "";
+  if (state === "missing") {
+    const installing = install?.state === "installing";
+    // A directory Weavewing cannot prove it made blocks the install until someone clears it.
+    const blocked = install?.state === "failed" && install.reason === "not-owned";
+    return {
+      ...row,
+      badge: "Not found",
+      recheckable: !installing,
+      lifecycle: installing ? "installing" : canInstall && !blocked ? "install" : null,
+      description: installing
+        ? `Weavewing is building its own copy of Bitwing on ${machine} with that machine's Go.`
+        : canInstall && !blocked
+          ? `Bitwing is not on ${machine}'s PATH. Weavewing can build its own copy there with that machine's Go, separate from any Bitwing you install yourself. That copy uses the same Bitwing ledger as any other Bitwing there.${failure}`
+          : `Bitwing is not on ${machine}'s PATH. Install it there with Bitwing's own installer, then check again.${scopeNote}${failure}`,
+    };
+  }
+  const readOnly =
+    access === "write"
+      ? ""
+      : access === "project"
+        ? ` This switch covers all of ${machine}; choose All projects to change it.`
+        : ` This connection lacks permission to change it.`;
+  const removing = install?.state === "removing";
+  const origin =
+    managed === "in-use"
+      ? "Weavewing installed this copy and can remove it while Bitwing is off."
+      : managed === "unused"
+        ? "It was installed outside Weavewing. Weavewing's own copy is also there but unused, and can be removed."
+        : "It was installed outside Weavewing, so Weavewing never updates or removes it.";
+  const removable = managed === "unused" || (managed === "in-use" && state === "off");
+  const { ledger } = view.status.bitwing;
+  // Weavewing's own copy waits for a person before it first opens the ledger.
+  const ledgerNote =
+    ledger?.state === "blocked"
+      ? " Weavewing cannot tell which Bitwing ledger it would open, so it stays unused."
+      : ledger?.state === "missing"
+        ? ` No Bitwing ledger exists at ${ledger.location} yet. Weavewing's copy creates one only when you ask, so it stays unused until then.`
+        : ledger?.state === "needs-approval"
+          ? ` It stays unused until you allow it to open the Bitwing ledger at ${ledger.location}.`
+          : "";
+  // What a person allows: one named file, nothing else of theirs, and no remote.
+  const isolation =
+    "Weavewing runs its copy against only that file, never a remote ledger your Bitwing may be set to use, and with a home folder of its own, so your Bitwing settings and other Bitwing files are not read or changed. Any Bitwing you installed yourself is not changed.";
+  const approval =
+    (ledger?.state === "needs-approval" || ledger?.state === "missing") &&
+    ledger.key &&
+    ledger.location &&
+    manage.approve &&
+    machineWide
+      ? {
+          key: ledger.key,
+          create: ledger.state === "missing",
+          prompt:
+            ledger.state === "missing"
+              ? `Weavewing's Bitwing${version ? ` ${version}` : ""} will create a new, empty Bitwing ledger at ${ledger.location} and use it from then on. ${isolation}`
+              : `Weavewing's Bitwing${version ? ` ${version}` : ""} will open the existing Bitwing ledger at ${ledger.location}. This build may upgrade that ledger to its own format, and an older Bitwing may not read it afterwards. ${isolation}`,
+        }
+      : null;
+  return {
+    badge: version ?? null,
+    checked: state === "on",
+    switchable: access === "write" && !removing,
+    recheckable: !removing,
+    lifecycle: removing ? "removing" : removable && canRemove ? "remove" : null,
+    approval,
+    description:
+      state === "on"
+        ? `Weavewing asks the Bitwing CLI on ${machine} for the status of tickets linked to threads and groups. ${origin}${ledgerNote}${readOnly}${failure}`
+        : `Bitwing is installed on ${machine} and turned off, so Weavewing does not ask it about tickets. Your tickets and links are kept.${managed ? ` ${origin}` : ""}${ledgerNote}${readOnly}${failure}`,
   };
 }

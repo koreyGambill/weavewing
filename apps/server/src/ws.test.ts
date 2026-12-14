@@ -125,6 +125,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as Throughput from "./throughput/Throughput.ts";
+import * as Bitwing from "./bitwing/Bitwing.ts";
 import * as WorkMapService from "./workMap/WorkMapService.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -171,6 +172,7 @@ import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as SourceControlFileLinks from "./sourceControl/SourceControlFileLinks.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
+import * as WingTools from "./wingTools/WingTools.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
@@ -992,6 +994,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(Throughput.Throughput)({}),
+  Layer.mock(Bitwing.Bitwing)({}),
   Layer.mock(WorkMapService.WorkMapService)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(ThreadMcpServers.ThreadMcpServers)({}),
@@ -1037,6 +1040,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SourceControlFileLinks.SourceControlFileLinks)({}),
   Layer.mock(StorageCleanup.StorageCleanup)({}),
   Layer.mock(DatabaseStorage.DatabaseStorage)({}),
+  Layer.mock(WingTools.WingTools)({}),
   Layer.mock(TerminalManager.TerminalManager)({}),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadManagement.ThreadManagementService)({}),

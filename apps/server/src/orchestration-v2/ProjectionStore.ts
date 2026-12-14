@@ -136,6 +136,7 @@ import {
   selectHistoryPageFromCursor,
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_WORK_PAGE_POLICY,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
   type SelectTimelinePageResult,
@@ -8286,7 +8287,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const { indexed, selection, olderUserTurn, interruptRequests } =
               window ?? (yield* whole);
             const { page } = selection;
-            const policy = workMode === "work" ? THREAD_HISTORY_PAGE_POLICY : selection.policy;
+            const policy = workMode === "work" ? THREAD_HISTORY_WORK_PAGE_POLICY : selection.policy;
             const end = (page.items.at(-1)?.canonicalPosition ?? -1) + 1;
             const hasUserTurns =
               conversationOnly === true &&

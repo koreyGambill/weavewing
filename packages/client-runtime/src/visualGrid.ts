@@ -20,12 +20,12 @@ const escapeXml = (value: string): string =>
     .replaceAll("'", "&#39;");
 
 /**
- * A grid option's drawing as an image URL, with theme variables resolved and `currentColor` set to
- * the theme's text color, or null when the drawing does not start with `<svg>`. An SVG shown as an
- * image runs no script and loads nothing, so the agent's markup needs no sanitizing; it only needs
- * the namespace an image requires.
+ * A grid option's drawing as SVG markup, with theme variables resolved and `currentColor` set to
+ * the theme's text color, or null when the drawing does not start with `<svg>`. Shown as an image,
+ * it runs no script and loads nothing, so the agent's markup needs no sanitizing; it only needs the
+ * namespace an image requires.
  */
-export function gridDrawingUrl(
+export function gridDrawingSvg(
   template: string | undefined,
   drawing: string,
   variables: Readonly<Record<string, string>>,
@@ -37,14 +37,20 @@ export function gridDrawingUrl(
     return value === undefined ? match : escapeXml(value);
   });
   const ink = Object.hasOwn(variables, "--foreground") ? variables["--foreground"] : undefined;
-  const svg = themed.replace(
-    SVG_ROOT,
-    (_root, open: string, attributes: string, selfClose: string) => {
-      const namespace = /\sxmlns\s*=/.test(attributes) ? "" : ' xmlns="http://www.w3.org/2000/svg"';
-      if (selfClose === "/") return `${open}${namespace}${attributes}/>`;
-      const style = ink === undefined ? "" : `<style>:root{color:${escapeXml(ink)}}</style>`;
-      return `${open}${namespace}${attributes}>${style}`;
-    },
-  );
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  return themed.replace(SVG_ROOT, (_root, open: string, attributes: string, selfClose: string) => {
+    const namespace = /\sxmlns\s*=/.test(attributes) ? "" : ' xmlns="http://www.w3.org/2000/svg"';
+    if (selfClose === "/") return `${open}${namespace}${attributes}/>`;
+    const style = ink === undefined ? "" : `<style>:root{color:${escapeXml(ink)}}</style>`;
+    return `${open}${namespace}${attributes}>${style}`;
+  });
+}
+
+/** `gridDrawingSvg` as an image URL. */
+export function gridDrawingUrl(
+  template: string | undefined,
+  drawing: string,
+  variables: Readonly<Record<string, string>>,
+): string | null {
+  const svg = gridDrawingSvg(template, drawing, variables);
+  return svg === null ? null : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

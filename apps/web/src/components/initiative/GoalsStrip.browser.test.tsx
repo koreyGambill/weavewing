@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  EnvironmentId,
   GroupId,
   GroupMembershipId,
   ThreadId,
@@ -15,13 +16,13 @@ import {
   type GroupProjection,
   type GroupTrackerLink,
   GroupTrackerLinkId,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom } from "effect/reactivity";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -49,7 +50,9 @@ import {
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { useToolSidebarStore } from "../../toolSidebarStore";
-import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { goalContextRecord } from "@weave/shared/composerContextReferences";
+import { useWaitingToolStore } from "../questions/waitingToolState";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -58,20 +61,6 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-// The page's Needs you reads the Waiting tool's rows; a writable atom stands in for them.
-const waitingRows = vi.hoisted(() => ({
-  atom: null as unknown as Atom.Writable<WaitingToolLists>,
-}));
-vi.mock(import("../questions/waitingToolState"), async (original) => {
-  const [actual, { NO_WAITING_ROWS }] = await Promise.all([
-    original(),
-    import("../questions/waitingTool.logic"),
-  ]);
-  const { Atom: Atoms } = await import("effect/reactivity");
-  waitingRows.atom = Atoms.make<WaitingToolLists>(NO_WAITING_ROWS).pipe(Atoms.keepAlive);
-  return { ...actual, waitingToolListsAtom: waitingRows.atom };
 });
 
 // The page's New thread goes through the shared handler; this records what it asks for.
@@ -116,6 +105,11 @@ const setup = Effect.fnUntraced(function* (
     secondLead?: boolean;
     /** Leaves the initiative without goals. */
     bare?: boolean;
+    /**
+     * Links the helper to First goal (recorded active) with a question and a task waiting, gives
+     * the lead its own question, and marks Other goal needs you with nothing linked waiting.
+     */
+    requests?: boolean;
     /** Gives First goal a done subgoal, Sub A, and an open one, Sub B. */
     nested?: boolean;
     /** Finishes First goal and nests five subgoals under it, finished except the deepest. */
@@ -130,11 +124,50 @@ const setup = Effect.fnUntraced(function* (
     initiativesEnabled: options.enabled ?? true,
     onboardingCompletedAt: timestamp,
   });
-  const lead = { ...threadWithHistory("lead", 1), title: "Lead thread" };
-  const helper = { ...threadWithHistory("helper", 1), title: "Helper thread" };
   const initiativeId = GroupId.make(randomUUID());
   const firstId = GroupId.make(randomUUID());
   const otherId = GroupId.make(randomUUID());
+  const tagged = (ref: string, title: string, tag?: GroupId): WaitingItemSummary => ({
+    kind: "question",
+    ref,
+    key: `key-${ref}`,
+    title,
+    state: "open",
+    since: timestamp,
+    ...(tag ? { targetGroupId: tag } : {}),
+  });
+  const waitingOn = (...items: WaitingItemSummary[]) => ({
+    shell: {
+      waiting: items,
+      waitingCounts: {
+        question: items.filter((item) => item.kind === "question").length,
+        task: items.filter((item) => item.kind === "task").length,
+      },
+    },
+  });
+  const lead = {
+    ...threadWithHistory("lead", 1),
+    title: "Lead thread",
+    ...(options.requests ? waitingOn(tagged("Q7", "Which release train?", initiativeId)) : {}),
+  };
+  const helper = {
+    ...threadWithHistory("helper", 1),
+    title: "Helper thread",
+    ...(options.requests
+      ? waitingOn(
+          tagged("Q1", "Which callback host?", firstId),
+          tagged("Q2", "An untagged question"),
+          {
+            kind: "task",
+            ref: "T1",
+            key: "key-T1",
+            title: "Revoke the old token",
+            state: "open",
+            since: timestamp,
+          },
+        )
+      : {}),
+  };
   const group = (id: GroupId, name: string): Group => ({
     id,
     name,
@@ -166,11 +199,12 @@ const setup = Effect.fnUntraced(function* (
         ...group(firstId, "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
-        ...(options.active ? { status: "active" as const } : {}),
+        ...(options.active || options.requests ? { status: "active" as const } : {}),
       },
       {
         ...group(otherId, "Other goal"),
         order: 1,
+        ...(options.requests ? { status: "needs_you" as const, statusChangedAt: timestamp } : {}),
         ...(options.confirmed
           ? {
               confirmed: {
@@ -194,6 +228,12 @@ const setup = Effect.fnUntraced(function* (
       }),
     ),
   };
+  if (options.requests)
+    initial.memberships.push({
+      ...initial.memberships[1]!,
+      id: GroupMembershipId.make(randomUUID()),
+      groupId: firstId,
+    });
   if (options.wider) {
     const relatedId = GroupId.make(randomUUID());
     initial.groups.push({
@@ -376,6 +416,7 @@ const setup = Effect.fnUntraced(function* (
   return {
     initiativeId,
     firstId,
+    otherId,
     subgoalIds,
     doneTickets,
     ticketStates,
@@ -438,6 +479,13 @@ function goalLine(name: string) {
     .getByRole("button", { name: new RegExp(`^${name}\\b`) });
 }
 
+/** The whole one-line row around a goal's chevron: name, summary, progress and badges. */
+async function goalRow(name: string) {
+  const line = goalLine(name);
+  await expect.element(line).toBeVisible();
+  return page.elementLocator(line.element().parentElement!);
+}
+
 it.effect(
   "shares one stream and sends goal edits, closure, link and unlink through the client",
   () =>
@@ -463,7 +511,8 @@ it.effect(
         await finished.click();
         await vi.waitFor(() =>
           expect(
-            goalLine("First goal").element().querySelector('[data-slot="badge"]')?.textContent,
+            goalLine("First goal").element().parentElement!.querySelector('[data-slot="badge"]')
+              ?.textContent,
           ).toBe("done"),
         );
         await goalAction("First goal", "Reopen");
@@ -528,11 +577,11 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       await expect.element(navigation.getByRole("button", { name: /^First goal/ })).toBeVisible();
       await expect.element(navigation.getByRole("button", { name: /^Other goal/ })).toBeVisible();
       await expect.element(related.getByRole("button", { name: /^Third goal/ })).toBeVisible();
-      const first = goalLine("First goal").element();
+      const first = goalLine("First goal").element().parentElement!;
       expect(first.getBoundingClientRect().height).toBeLessThanOrEqual(32);
       expect(first.querySelector('[data-slot="badge"]')?.textContent).toBe("active");
       const other = goalLine("Other goal");
-      expect(other.element().querySelector('[data-slot="badge"]')).toBeNull();
+      expect(other.element().parentElement!.querySelector('[data-slot="badge"]')).toBeNull();
       await expect.element(strip.getByText("No notes yet.")).not.toBeInTheDocument();
       await other.click();
       await expect.element(other).toHaveAttribute("aria-expanded", "true");
@@ -544,6 +593,129 @@ it.effect("lists each led initiative's goals one line each and opens a goal's no
       expect(fixture.commands).toEqual([{ type: "group.confirm", groupId: expect.anything() }]);
       await other.click();
       await expect.element(strip.getByText("No notes yet.")).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("selects a goal's name without toggling its line and copies the name from its menu", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true, active: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await strip.getByRole("button", { name: /^Goals/ }).click();
+      const line = goalLine("First goal");
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
+      const name = [...line.element().parentElement!.querySelectorAll("span")].find(
+        (span) => span.firstChild instanceof Text && span.firstChild.textContent === "First goal",
+      )!;
+      expect(name.closest("button")).toBeNull();
+      expect(getComputedStyle(name).userSelect).toBe("text");
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      const { width, height } = range.getBoundingClientRect();
+      await userEvent.dragAndDrop(name, name, {
+        sourcePosition: { x: 1, y: height / 2 },
+        targetPosition: { x: width - 1, y: height / 2 },
+      });
+      expect(window.getSelection()?.toString().trim()).toBe("First goal");
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
+      window.getSelection()?.removeAllRanges();
+      await userEvent.click(name);
+      await expect.element(line).toHaveAttribute("aria-expanded", "true");
+      await strip.getByRole("button", { name: "Actions for First goal" }).click();
+      await page.getByRole("menuitem", { name: "Copy name", exact: true }).click();
+      await expect.element(page.getByText("Copied goal name")).toBeVisible();
+      expect(writeText).toHaveBeenCalledWith("First goal");
+      await line.click();
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    });
+  }),
+);
+
+it.effect(
+  "cites a goal into the thread's draft by keyboard without sending or losing the draft",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ secondLead: true, active: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+        const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+        act(() => useComposerDraftStore.getState().setPrompt(thread, "Please check "));
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        await strip.getByRole("button", { name: /^Goals/ }).click();
+        await goalLine("First goal").click();
+        const cite = async () => {
+          await strip.getByRole("button", { name: "Actions for First goal" }).click();
+          const item = page.getByRole("menuitem", { name: "Cite in chat", exact: true });
+          await expect.element(item).toBeVisible();
+          item.element().focus();
+          await userEvent.keyboard("{Enter}");
+        };
+        await cite();
+        await expect.element(page.getByRole("button", { name: "Goal, First goal" })).toBeVisible();
+        await vi.waitFor(() =>
+          expect(document.activeElement?.closest('[data-testid="composer-editor"]')).not.toBeNull(),
+        );
+        const draft = () => useComposerDraftStore.getState().getComposerDraft(thread);
+        expect(draft()?.prompt).toMatch(/^Please check .*weave-context:\/\/v1\/goal\//);
+        expect(draft()?.goals.map((goal) => [goal.groupId, goal.initiative?.name])).toEqual([
+          [fixture.firstId, "Improve navigation"],
+        ]);
+        await cite();
+        expect(draft()?.goals).toHaveLength(1);
+        expect(fixture.commands).toEqual([]);
+
+        await goalAction("First goal", "Edit");
+        const dialog = page.getByRole("dialog", { name: "Edit goal" });
+        await dialog.getByLabelText("Name").fill("Renamed goal");
+        await dialog.getByRole("button", { name: "Save" }).click();
+        await expect
+          .element(page.getByRole("button", { name: "Goal, Renamed goal" }))
+          .toBeVisible();
+        expect(draft()?.goals[0]?.title).toBe("First goal");
+      });
+    }),
+);
+
+it.effect("refuses to send a goal cited from another machine and keeps the draft", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true, active: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+      const foreign = goalContextRecord({
+        environmentId: EnvironmentId.make("environment-elsewhere"),
+        groupId: GroupId.make(randomUUID()),
+        name: "Elsewhere goal",
+      });
+      act(() => {
+        useComposerDraftStore.getState().setPrompt(thread, "Is this done? ");
+        useComposerDraftStore.getState().setGoals(thread, [foreign]);
+      });
+      await expect.element(page.getByLabelText("Goal, Elsewhere goal")).toBeVisible();
+      page.getByTestId("composer-editor").element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByText("Cited goal is on another machine")).toBeVisible();
+      const draft = useComposerDraftStore.getState().getComposerDraft(thread);
+      expect(draft?.prompt).toMatch(/^Is this done\? /);
+      expect(draft?.goals).toEqual([foreign]);
+    });
+  }),
+);
+
+it.effect("offers Cite in chat only once a thread is open", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      const item = page.getByRole("menuitem", { name: /^Cite in chat/ });
+      await expect
+        .element(item)
+        .toHaveAccessibleName("Cite in chat Open a thread to cite this goal");
+      await expect.element(item).toHaveAttribute("aria-disabled", "true");
     });
   }),
 );
@@ -705,6 +877,12 @@ it.effect("renders read-only initiative history with the shared UTC preference a
         .element(page.getByRole("textbox", { name: "Objective" }))
         .not.toBeInTheDocument();
       await expect.element(page.getByText("No objective yet.")).toBeVisible();
+      using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+      await page.getByRole("menuitem", { name: "Copy name", exact: true }).click();
+      await expect.element(page.getByText("Copied goal name")).toBeVisible();
+      expect(writeText).toHaveBeenCalledWith("First goal");
       await expect
         .element(page.getByRole("combobox", { name: "Initiative status" }))
         .not.toBeInTheDocument();
@@ -771,34 +949,9 @@ it.effect(
     }),
 );
 
-function waitOnQuestions(fixture: { helper: { id: ThreadId } }): Disposable {
-  const question = (threadId: ThreadId, title: string) => ({
-    key: `${threadId}:q`,
-    tab: "questions" as const,
-    thread: { environmentId: ENVIRONMENT_ID, threadId },
-    threadKey: `${ENVIRONMENT_ID}:${threadId}`,
-    threadTitle: `Thread ${threadId}`,
-    projectId: PROJECT_ID,
-    ref: "Q1",
-    itemKey: "q",
-    title,
-    since: null,
-    blocksThread: true,
-  });
-  appAtomRegistry.set(waitingRows.atom, {
-    ...NO_WAITING_ROWS,
-    questions: [
-      question(fixture.helper.id, "Ship the narrow layout?"),
-      question(ThreadId.make("stranger"), "A question from elsewhere"),
-    ],
-  });
-  return { [Symbol.dispose]: () => appAtomRegistry.set(waitingRows.atom, NO_WAITING_ROWS) };
-}
-
 it.effect("shows threads, the lead, questions waiting on you and related initiatives", () =>
   Effect.gen(function* () {
-    using fixture = yield* setup({ wider: true });
-    using _questions = waitOnQuestions(fixture);
+    using fixture = yield* setup({ wider: true, requests: true });
     yield* Effect.promise(async () => {
       await using app = await openApp(fixture.pageUrl);
       const threads = page.getByRole("region", { name: "Threads" });
@@ -817,12 +970,13 @@ it.effect("shows threads, the lead, questions waiting on you and related initiat
       await expect.element(related.getByText("shares 1 thread")).toBeVisible();
 
       const needsYou = page.getByRole("region", { name: "Needs you" });
-      await expect.element(needsYou.getByText("Ship the narrow layout?")).toBeVisible();
-      await expect.element(needsYou.getByText("A question from elsewhere")).not.toBeInTheDocument();
+      await expect.element(needsYou.getByText("Q1 Which callback host?")).toBeVisible();
+      await expect.element(needsYou.getByText("Q7 Which release train?")).toBeVisible();
+      await expect.element(needsYou.getByText(/An untagged question/)).not.toBeInTheDocument();
       using _closePanel = {
         [Symbol.dispose]: () => useToolSidebarStore.getState().dispatch({ type: "close" }),
       };
-      await needsYou.getByRole("button", { name: /Ship the narrow layout\?/ }).click();
+      await needsYou.getByRole("button", { name: /Which callback host\?/ }).click();
       await expect
         .poll(() => app.appRouter.state.location.pathname)
         .toBe(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
@@ -834,13 +988,12 @@ it.effect(
   "lays the initiative out in two columns when wide and one reading column when narrow",
   () =>
     Effect.gen(function* () {
-      using fixture = yield* setup({ wider: true });
-      using _questions = waitOnQuestions(fixture);
+      using fixture = yield* setup({ wider: true, requests: true });
       yield* Effect.promise(async () => {
         await using _app = await openApp(fixture.pageUrl);
         await expect
           .element(
-            page.getByRole("region", { name: "Needs you" }).getByText("Ship the narrow layout?"),
+            page.getByRole("region", { name: "Needs you" }).getByText("Q1 Which callback host?"),
           )
           .toBeVisible();
         const box = (name: string) =>
@@ -968,6 +1121,96 @@ it.effect(
     }),
 );
 
+it.effect("keeps a tagged goal's name selectable apart from its summary on a narrow strip", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await page.viewport(420, 800);
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await strip.getByRole("button", { name: /^Goals/ }).click();
+      const line = goalLine("First goal");
+      await expect.element(line).toHaveAccessibleName(/^First goal, 1 question on you$/);
+      const row = await goalRow("First goal");
+      const summary = row.getByText("Q1 Which callback host?", { exact: true });
+      await expect.element(summary).toBeVisible();
+      const name = [...row.element().querySelectorAll("span")].find(
+        (span) => span.firstChild instanceof Text && span.firstChild.textContent === "First goal",
+      )!;
+      const rowBox = row.element().getBoundingClientRect();
+      expect(rowBox.height).toBeLessThanOrEqual(32);
+      expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+        summary.element().getBoundingClientRect().left,
+      );
+      expect(line.element().getBoundingClientRect().right).toBeLessThanOrEqual(rowBox.right);
+      const { height } = name.getBoundingClientRect();
+      await userEvent.dragAndDrop(name, summary.element(), {
+        sourcePosition: { x: 1, y: height / 2 },
+        targetPosition: { x: 4, y: height / 2 },
+      });
+      expect(window.getSelection()?.toString().trim()).toBe("First goal");
+      await expect.element(line).toHaveAttribute("aria-expanded", "false");
+      window.getSelection()?.removeAllRanges();
+    });
+  }),
+);
+
+it.effect("names each goal's tagged questions and opens that exact Waiting row", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    using _closePanel = {
+      [Symbol.dispose]: () => useToolSidebarStore.getState().dispatch({ type: "close" }),
+    };
+    yield* Effect.promise(async () => {
+      await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      const summary = strip.getByRole("button", { name: /^Goals/ });
+      await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
+      await expect.element(summary.getByText("1 marked", { exact: true })).toBeVisible();
+      await summary.click();
+
+      const first = await goalRow("First goal");
+      await expect
+        .element(first.getByText("Q1 Which callback host?", { exact: true }))
+        .toBeVisible();
+      expect(first.element().textContent).not.toContain("more");
+      const other = await goalRow("Other goal");
+      await expect
+        .element(other.getByText("Marked needs you · no question tagged", { exact: true }))
+        .toBeVisible();
+      expect(other.element().querySelector('[data-slot="badge"]')).toBeNull();
+      await expect.element(strip.getByText(/Which release train/)).not.toBeInTheDocument();
+      await expect.element(strip.getByText(/An untagged question/)).not.toBeInTheDocument();
+      await expect.element(strip.getByText(/Revoke the old token/)).not.toBeInTheDocument();
+
+      await other.click();
+      await expect.element(strip.getByText(/No question is tagged with this goal/)).toBeVisible();
+      await strip.getByRole("button", { name: "Clear the needs-you mark on Other goal" }).click();
+      expect(fixture.commands).toContainEqual({
+        type: "group.set-status",
+        groupId: fixture.otherId,
+        status: null,
+      });
+
+      await first.click();
+      const waiting = strip.getByRole("list", { name: "Waiting on you" });
+      await waiting.getByRole("button", { name: /Q1 Which callback host\?/ }).click();
+      await expect
+        .poll(() => app.appRouter.state.location.pathname)
+        .toBe(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
+      const key = `${ENVIRONMENT_ID}:${fixture.helper.id}:questions:key-Q1`;
+      expect(useWaitingToolStore.getState()).toMatchObject({ tab: "questions", openKey: key });
+      await expect
+        .poll(() =>
+          [...document.querySelectorAll('[data-waiting-row][aria-expanded="true"]')].map((row) =>
+            row.getAttribute("data-waiting-row"),
+          ),
+        )
+        .toEqual([key]);
+    });
+  }),
+);
+
 async function stripGoalAction(name: string, action: string) {
   const line = goalLine(name);
   if (line.element().getAttribute("aria-expanded") !== "true") await line.click();
@@ -1081,12 +1324,12 @@ it.effect(
           .element(strip.getByRole("button", { name: "Goals 2 open", exact: true }))
           .toBeVisible();
         // Progress counts every level beneath a goal, so the open deepest subgoal still shows.
-        await expect.element(goalLine("First goal").getByText("4/5 done")).toBeVisible();
-        await expect.element(goalLine("Level 1").getByText("3/4 done")).toBeVisible();
+        await expect.element((await goalRow("First goal")).getByText("4/5 done")).toBeVisible();
+        await expect.element((await goalRow("Level 1")).getByText("3/4 done")).toBeVisible();
         await expect.element(strip.getByRole("status")).not.toBeInTheDocument();
         const stripBox = strip.element().getBoundingClientRect();
-        const rowBox = deepest.element().getBoundingClientRect();
-        const level4 = goalLine("Level 4").element().getBoundingClientRect();
+        const rowBox = (await goalRow("Deepest open subgoal")).element().getBoundingClientRect();
+        const level4 = (await goalRow("Level 4")).element().getBoundingClientRect();
         expect(rowBox.right).toBeLessThanOrEqual(stripBox.right);
         // Indent stops growing past four levels, so the deepest row keeps its name readable.
         expect(rowBox.left).toBe(level4.left);

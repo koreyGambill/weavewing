@@ -40,6 +40,7 @@ import {
   type EnvironmentContextRecord,
   type WaitingItemContextRecord,
   type PageAnswerContextRecord,
+  type GoalContextRecord,
   type ArtifactAnswerContextRecord,
   type ResponseContextRecord,
   type ThreadId,
@@ -708,6 +709,7 @@ export function composerElementContextCount(draft: {
   readonly environmentContexts: ReadonlyArray<unknown>;
   readonly waitingItems: ReadonlyArray<unknown>;
   readonly pageAnswers: ReadonlyArray<unknown>;
+  readonly goals: ReadonlyArray<unknown>;
   readonly artifactAnswers: ReadonlyArray<unknown>;
 }): number {
   return (
@@ -717,6 +719,7 @@ export function composerElementContextCount(draft: {
     draft.environmentContexts.length +
     draft.waitingItems.length +
     draft.pageAnswers.length +
+    draft.goals.length +
     draft.artifactAnswers.length
   );
 }
@@ -1275,6 +1278,7 @@ export interface ComposerSendContents {
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly waitingItems: ReadonlyArray<WaitingItemContextRecord>;
   readonly pageAnswers: ReadonlyArray<PageAnswerContextRecord>;
+  readonly goals: ReadonlyArray<GoalContextRecord>;
   readonly artifactAnswers: ReadonlyArray<ArtifactAnswerContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
@@ -1308,6 +1312,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     environmentContexts: [...contents.environmentContexts],
     waitingItems: [...contents.waitingItems],
     pageAnswers: [...contents.pageAnswers],
+    goals: [...contents.goals],
     artifactAnswers: [...contents.artifactAnswers],
     replyTo: contents.replyTo,
     messageText,

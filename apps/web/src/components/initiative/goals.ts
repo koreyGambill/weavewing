@@ -11,52 +11,40 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@weave/client-runtime/state/models";
+import {
+  distinctRequests,
+  goalRequestIndex,
+  goalUnavailableLinks,
+  groupRequests,
+  questionsReadable,
+  type GoalRequest,
+  type GoalRequestScope,
+  type GoalRequestThread,
+} from "./goalRequests";
 
-export type GoalThread = Pick<
-  EnvironmentThreadShell,
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "waiting"
-  | "waitingCounts"
-  | "runtime"
-  | "updatedAt"
->;
+export type GoalThread = Pick<EnvironmentThreadShell, "runtime" | "updatedAt">;
 
 export function sameThread(a: ScopedThreadRef | null | undefined, b: ScopedThreadRef) {
   return a?.environmentId === b.environmentId && a.threadId === b.threadId;
 }
 
-function needsUser(thread: GoalThread | undefined) {
-  return Boolean(
-    thread?.hasPendingApprovals ||
-    thread?.hasPendingUserInput ||
-    (thread?.waitingCounts?.question ??
-      thread?.waiting?.some(
-        (item) => item.kind === "question" && item.state === "open" && !item.sent,
-      )),
-  );
-}
-
 /**
- * Derives a goal's status from its linked threads. A link whose `shell` is `undefined` has no
- * current data (not loaded yet, or its environment is not live), so it never counts as finished:
- * the goal reads "unknown" unless known threads already show it needs the user, is working, or failed.
+ * A goal's status: tagged questions outrank a recorded `active`, and `needs_you` with none reads
+ * "marked". Links only say whether helpers work, failed or finished, never what waits on the user.
+ * A link with no current `shell` never counts as finished, so the goal reads "unknown" instead.
  */
 export function goalStatus(
   goal: Pick<Group, "status">,
-  lead: GoalThread | undefined,
   links: ReadonlyArray<{ relation: GroupMembership["relation"]; shell: GoalThread | undefined }>,
+  requests: readonly GoalRequest[],
 ) {
   if (goal.status === "done" || goal.status === "dropped") return { kind: goal.status, count: 0 };
+  if (requests.length) return { kind: "on you" as const, count: requests.length };
+  if (goal.status === "needs_you") return { kind: "marked" as const, count: 0 };
   if (goal.status === "active") return { kind: "active" as const, count: 0 };
-  if (goal.status === "needs_you") return { kind: "on you" as const, count: 0 };
   const helpers = links.filter((link) => link.relation === "member").map((link) => link.shell);
-  if (needsUser(lead) || helpers.some(needsUser)) return { kind: "on you" as const, count: 0 };
-  if (links.some((link) => link.relation === "watches" && needsUser(link.shell))) {
-    return { kind: "blocked" as const, count: 0 };
-  }
-  const count = helpers.filter((thread) => threadRuntimeIsActive(thread?.runtime)).length;
-  if (count) return { kind: "working" as const, count };
+  const working = helpers.filter((thread) => threadRuntimeIsActive(thread?.runtime)).length;
+  if (working) return { kind: "working" as const, count: working };
   if (helpers.some((thread) => thread?.runtime?.status === "failed"))
     return { kind: "failed" as const, count: 0 };
   if (links.some((link) => link.shell === undefined)) return { kind: "unknown" as const, count: 0 };
@@ -138,7 +126,7 @@ export function goalStale(
 }
 
 /** A group's parents, nearest first. Stops at a repeated id, so malformed data cannot loop. */
-function groupAncestors(groups: readonly Group[], group: Pick<Group, "parentId">) {
+export function groupAncestors(groups: readonly Group[], group: Pick<Group, "parentId">) {
   const ancestors: Group[] = [];
   const seen = new Set<string>();
   for (
@@ -239,23 +227,34 @@ export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
   );
 }
 
-/** Every thread linked to one of the initiative's goals, for loading their data. */
+/** The lead and every thread linked to the initiative or one of its goals, for loading their data. */
 export function goalLinkedThreads(projection: GroupProjection, initiative: Group) {
-  const goals = new Set(
-    initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal.id),
-  );
-  return projection.memberships
-    .filter((link) => goals.has(link.groupId))
-    .map((link) => link.thread);
+  const groups = new Set([
+    initiative.id,
+    ...initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal.id),
+  ]);
+  return [
+    ...(initiative.leadThread ? [initiative.leadThread] : []),
+    ...projection.memberships.filter((link) => groups.has(link.groupId)).map((link) => link.thread),
+  ];
 }
 
-export function initiativeGoals<
-  T extends GoalThread & Pick<EnvironmentThreadShell, "environmentId" | "id">,
->(
+/**
+ * Why no tagged question of an environment's groups can be read: it is offline, or agent questions
+ * are off there. Tags are checked against the question's own environment, so a group's questions all
+ * live in the environment that holds the group.
+ */
+function unreadableReason(scope: GoalRequestScope, environmentId: EnvironmentId) {
+  if (!scope.live.has(environmentId)) return "offline" as const;
+  return questionsReadable(scope, environmentId) ? null : ("questions off" as const);
+}
+
+export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
   projection: GroupProjection,
+  environmentId: EnvironmentId,
   initiative: Group,
   threads: readonly T[],
-  liveEnvironments: ReadonlySet<EnvironmentId>,
+  scope: GoalRequestScope,
 ) {
   const lookup = (ref: ScopedThreadRef | null) =>
     ref
@@ -265,13 +264,16 @@ export function initiativeGoals<
       : undefined;
   // A shell from an environment that is not live may be a stale cache, so status ignores it.
   const current = (ref: ScopedThreadRef | null) =>
-    ref && liveEnvironments.has(ref.environmentId) ? lookup(ref) : undefined;
-  const lead = current(initiative.leadThread);
+    ref && scope.live.has(ref.environmentId) ? lookup(ref) : undefined;
+  const index = goalRequestIndex(threads, scope);
+  const unreadable = unreadableReason(scope, environmentId);
+  // A finished initiative's goals ask nothing more of the user, whatever their own status.
+  const initiativeClosed = goalFinished(initiative.status);
   const tree = initiativeGoalTree(projection.groups, initiative);
-  const scope = new Set([initiative.id, ...tree.map(({ goal }) => goal.id)]);
+  const ids = new Set([initiative.id, ...tree.map(({ goal }) => goal.id)]);
   const activityAt =
     projection.memberships
-      .filter((link) => scope.has(link.groupId))
+      .filter((link) => ids.has(link.groupId))
       .map((link) => lookup(link.thread)?.updatedAt)
       .filter((time) => time !== undefined)
       .toSorted((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
@@ -280,17 +282,38 @@ export function initiativeGoals<
       .filter((link) => link.groupId === goal.id)
       .toSorted((a, b) => a.order - b.order)
       .map((link) => ({ link, relation: link.relation, shell: lookup(link.thread) }));
-    const status = goalStatus(
-      goal,
-      lead,
-      links.map(({ link, relation }) => ({ relation, shell: current(link.thread) })),
+    const currentLinks = links.map(({ link, relation }) => ({
+      thread: link.thread,
+      relation,
+      shell: current(link.thread),
+    }));
+    // A tag on a finished goal is stale. An open goal under a finished parent goal still asks.
+    const requests =
+      initiativeClosed || goalFinished(goal.status)
+        ? []
+        : groupRequests(index, environmentId, goal.id);
+    const unavailable = goalUnavailableLinks(
+      currentLinks.map(({ thread, shell }) => ({ thread, loaded: shell !== undefined })),
+      scope,
+      index,
     );
+    const status = goalStatus(goal, currentLinks, requests);
     const subgoals = tree
       .filter((entry) =>
         groupAncestors(projection.groups, entry.goal).some((parent) => parent.id === goal.id),
       )
       .map((entry) => entry.goal);
-    return { goal, depth, subgoals, links, activityAt, status };
+    return {
+      goal,
+      depth,
+      subgoals,
+      links,
+      activityAt,
+      status,
+      requests,
+      unavailable,
+      unreadable,
+    };
   });
 }
 
@@ -307,7 +330,66 @@ export function siblingOrders(
   };
 }
 
+/**
+ * Open questions tagged with the initiative itself or any of its open goals, each once. A question
+ * tagged only with the initiative stays here and never reaches a goal line. `incomplete` says some
+ * of them may be missing: the environment cannot be read, or a lead or linked thread cannot.
+ */
+export function initiativeRequests(
+  projection: GroupProjection,
+  environmentId: EnvironmentId,
+  initiative: Group,
+  threads: ReadonlyArray<GoalRequestThread>,
+  scope: GoalRequestScope,
+) {
+  const index = goalRequestIndex(threads, scope);
+  const goals = initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal);
+  const linked = goalLinkedThreads(projection, initiative);
+  const incomplete =
+    unreadableReason(scope, environmentId) !== null ||
+    goalUnavailableLinks(
+      linked.map((thread) => ({
+        thread,
+        loaded: threads.some((shell) =>
+          sameThread(thread, { environmentId: shell.environmentId, threadId: shell.id }),
+        ),
+      })),
+      scope,
+      index,
+    ).length > 0;
+  if (goalFinished(initiative.status)) return { requests: [], incomplete: false };
+  const open = [
+    initiative.id,
+    ...goals.filter((goal) => !goalFinished(goal.status)).map((goal) => goal.id),
+  ];
+  return {
+    requests: distinctRequests(open.map((id) => groupRequests(index, environmentId, id))),
+    incomplete,
+  };
+}
+
 export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];
+
+/**
+ * The goals strip's summary of open goals. `onYou` counts distinct tagged questions; `incomplete`
+ * says a linked thread or the environment could not be read, so `onYou` may be short. Goals marked needs you with nothing tagged count apart as
+ * `marked`, and the other recorded statuses count as before.
+ */
+export function goalStripCounts(
+  rows: ReadonlyArray<
+    Pick<InitiativeGoalRow, "goal" | "status" | "requests" | "unavailable" | "unreadable">
+  >,
+) {
+  const open = rows.filter((row) => !goalFinished(row.goal.status));
+  return {
+    onYou: distinctRequests(open.map((row) => row.requests)).length,
+    incomplete: open.some((row) => row.unavailable.length > 0 || row.unreadable !== null),
+    marked: open.filter((row) => row.status.kind === "marked").length,
+    recorded: goalStatusCounts(
+      open.filter((row) => row.goal.status !== "needs_you").map((row) => row.goal),
+    ),
+  };
+}
 
 const initiativesByThreadCache = new WeakMap<
   GroupProjection,

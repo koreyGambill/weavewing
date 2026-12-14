@@ -1,6 +1,8 @@
 import {
   Decision,
   DecisionError,
+  decisionScopeWidens,
+  type DecisionAuthorInput,
   type DecisionConfirmInput,
   type DecisionCorrectInput,
   type DecisionCreateInput,
@@ -13,9 +15,11 @@ import {
   type DecisionListInput,
   type DecisionOverview,
   type DecisionOverviewInput,
+  type DecisionRescopeInput,
   type DecisionRestoreInput,
   type DecisionScope,
   type DecisionScopeOption,
+  type DecisionWidening,
   type DecisionWithdrawInput,
   type ProjectId,
   type ProviderThreadId,
@@ -48,6 +52,10 @@ export class Decisions extends Context.Service<
     readonly withdraw: (input: DecisionWithdrawInput) => Effect.Effect<Decision, DecisionError>;
     /** Undo a withdraw: the decision applies again with its scope and expiry unchanged. */
     readonly restore: (input: DecisionRestoreInput) => Effect.Effect<Decision, DecisionError>;
+    /** The user's own decision, in force at once. */
+    readonly author: (input: DecisionAuthorInput) => Effect.Effect<Decision, DecisionError>;
+    /** Replace a decision in force with the same decision at another scope. */
+    readonly rescope: (input: DecisionRescopeInput) => Effect.Effect<Decision, DecisionError>;
     /**
      * What applies to a thread now, with the decisions block a new thread in its project would
      * receive, rendered as its first turn renders it.
@@ -176,6 +184,23 @@ const make = Effect.gen(function* () {
   ) {
     const option = (yield* scopeOptions(threadId)).find((entry) => sameScope(entry.scope, scope));
     if (option === undefined) return yield* failure("scope");
+    return option.scope;
+  });
+
+  /**
+   * A scope the source thread can give its decision. One reaching further than `from` must carry
+   * the reach the user accepted, which still has to match.
+   */
+  const chosenScope = Effect.fn("Decisions.chosenScope")(function* (
+    threadId: ThreadId,
+    from: DecisionScope,
+    scope: DecisionScope,
+    widening: DecisionWidening | undefined,
+  ) {
+    const option = (yield* scopeOptions(threadId)).find((entry) => sameScope(entry.scope, scope));
+    if (option === undefined) return yield* failure("scope");
+    if (decisionScopeWidens(from, scope) && widening?.threadCount !== option.threadCount)
+      return yield* failure("widen");
     return option.scope;
   });
 
@@ -394,6 +419,61 @@ const make = Effect.gen(function* () {
         const restored = yield* write({ ...current, state: "confirmed", updatedAt: now });
         yield* retireReplaced(restored, nowMs, now);
         return restored;
+      },
+      (effect) => transaction(effect),
+    ),
+    author: Effect.fn("Decisions.author")(
+      function* (input) {
+        const { nowMs, now } = yield* clock;
+        yield* requireThread(input.threadId);
+        yield* requireFutureExpiry(input.expiry, nowMs);
+        const scope = yield* chosenScope(
+          input.threadId,
+          { kind: "thread" },
+          input.scope,
+          input.widening,
+        );
+        return yield* insert(
+          {
+            text: input.text,
+            ...(input.condition === undefined ? {} : { condition: input.condition }),
+            scope,
+            expiry: input.expiry,
+            source: { threadId: input.threadId },
+            state: "confirmed",
+          },
+          now,
+        );
+      },
+      (effect) => transaction(effect),
+    ),
+    rescope: Effect.fn("Decisions.rescope")(
+      function* (input) {
+        const { nowMs, now } = yield* clock;
+        const current = yield* load(input.id, nowMs);
+        if (current.state !== "confirmed" || !sameScope(current.scope, input.from))
+          return yield* failure("state");
+        if (sameScope(current.scope, input.scope)) return yield* failure("scope");
+        const scope = yield* chosenScope(
+          current.source.threadId,
+          current.scope,
+          input.scope,
+          input.widening,
+        );
+        const replacement = yield* insert(
+          {
+            text: current.text,
+            ...(current.condition === undefined ? {} : { condition: current.condition }),
+            scope,
+            expiry: current.expiry,
+            source: { threadId: current.source.threadId },
+            state: "confirmed",
+            replaces: current.id,
+          },
+          now,
+        );
+        yield* retireReplaced(replacement, nowMs, now);
+        return replacement;
       },
       (effect) => transaction(effect),
     ),

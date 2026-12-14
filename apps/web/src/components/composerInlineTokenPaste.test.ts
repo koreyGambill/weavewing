@@ -3,13 +3,14 @@ import {
   ComposerContextId,
   type ComposerContextClipboardFragment,
   EnvironmentId,
+  GroupId,
   ThreadId,
 } from "@weave/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
 } from "@weave/shared/composerContextClipboard";
-import { threadContextRecord } from "@weave/shared/composerContextReferences";
+import { goalContextRecord, threadContextRecord } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { importPastedComposerText } from "./composerInlineTokenPaste";
@@ -77,6 +78,26 @@ describe("importPastedComposerText", () => {
       () => new Map(),
     );
     expect(text).toBe("Use  please");
+  });
+
+  it("drops a refused goal's chip and keeps the words around it", () => {
+    const goal = goalContextRecord({
+      environmentId: EnvironmentId.make("env-other"),
+      groupId: GroupId.make("8f14e45f-ceea-4e67-a6b1-1b5c7c6a9d01"),
+      name: "Ship the docs",
+    });
+    const pasted = clipboard({
+      "text/plain": `Is [Ship the docs](weave-context://v1/goal/${goal.contextId}) done?`,
+      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment({
+        version: 1,
+        source: { environmentId: goal.environmentId, threadId: thread.threadId },
+        records: [goal],
+      })!,
+    });
+    expect(importPastedComposerText(pasted, () => new Map())).toBe("Is  done?");
+    expect(importPastedComposerText(pasted, importAll([]))).toBe(
+      `Is [Ship the docs](weave-context://v1/goal/${goal.contextId}) done?`,
+    );
   });
 
   it("keeps the link when the composer cannot take the thread", () => {

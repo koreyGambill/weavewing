@@ -1,4 +1,5 @@
 import {
+  requiredScopesForServerSettingsPatch,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
@@ -100,6 +101,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.decisionsDiscard,
       WS_METHODS.decisionsWithdraw,
       WS_METHODS.decisionsRestore,
+      WS_METHODS.decisionsAuthor,
+      WS_METHODS.decisionsRescope,
     ]) {
       expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationOperateScope]);
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
@@ -134,6 +137,30 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.developmentEnvironmentsSelectCheckout)).toBe(
       AuthOrchestrationOperateScope,
     );
+  });
+
+  it("lets readers see and recheck wing tools but keeps the on and off switch behind settings scope", () => {
+    for (const method of [WS_METHODS.serverGetWingTools, WS_METHODS.serverRefreshWingTools]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+      expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
+    }
+    expect(
+      requiredScopesForServerSettingsPatch({ wingTools: { bitwing: { enabled: false } } }),
+    ).toEqual([AuthSettingsWriteScope]);
+  });
+
+  it("keeps installing and removing Weavewing's own wing tools behind provider management", () => {
+    for (const method of [
+      WS_METHODS.serverInstallWingTool,
+      WS_METHODS.serverRemoveWingTool,
+      WS_METHODS.serverApproveWingToolLedger,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
+      expect(clientRpcRequiredScopes(method, { tool: "bitwing", key: "k" })).toEqual([
+        AuthProvidersManageScope,
+      ]);
+      expect(requiredScopeForRpcMethod(method)).not.toBe(AuthSettingsWriteScope);
+    }
   });
 
   it("allows imported transcript observation with read scope", () => {
@@ -1174,3 +1201,14 @@ it.effect("channel creation requires operate scope on the existing dispatch RPC"
     expect(seen).toEqual(["channel.create"]);
   }),
 );
+
+it("lets readers browse Bitwing and guards each read on the client too", () => {
+  for (const method of [
+    WS_METHODS.bitwingTickets,
+    WS_METHODS.bitwingTicket,
+    WS_METHODS.bitwingGroups,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    expect(clientRpcRequiredScopes(method, {})).toEqual([AuthOrchestrationReadScope]);
+  }
+});

@@ -4740,11 +4740,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET run_id = 'run:bounded-sql-history:500',
-          type = CASE ordinal WHEN 500 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END,
+          type = CASE ordinal WHEN 200 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END,
           payload_json = json_set(payload_json,
             '$.runId', 'run:bounded-sql-history:500', '$.message', 'Stop',
-            '$.type', CASE ordinal WHEN 500 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END)
-        WHERE thread_id = ${threadId} AND ordinal IN (500, 580)
+            '$.type', CASE ordinal WHEN 200 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END)
+        WHERE thread_id = ${threadId} AND ordinal IN (200, 580)
       `;
       const interruptPage = yield* historyPage(
         threadId,
@@ -4757,14 +4757,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       const interruptIds = interruptPage.items.map((row) => String(row.sourceItemId));
       assert.include(interruptIds, "turn-item:bounded-sql-history:580");
-      assert.include(interruptIds, "turn-item:bounded-sql-history:500");
-      assert.notInclude(interruptIds, "turn-item:bounded-sql-history:501");
+      assert.include(interruptIds, "turn-item:bounded-sql-history:200");
+      assert.notInclude(interruptIds, "turn-item:bounded-sql-history:201");
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET run_id = 'run:bounded-sql-history:' || ordinal, type = 'command_execution',
           payload_json = json_set(payload_json,
             '$.runId', 'run:bounded-sql-history:' || ordinal, '$.type', 'command_execution')
-        WHERE thread_id = ${threadId} AND ordinal IN (500, 580)
+        WHERE thread_id = ${threadId} AND ordinal IN (200, 580)
       `;
 
       // Older pages and timeline pages read the rows near the page, not the whole history. A
@@ -4799,9 +4799,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const page = yield* recordPageStatements(read());
         assert.deepEqual(
           page.items.map((row) => row.item.ordinal),
-          ordinalsFrom(915, 75),
+          ordinalsFrom(690, 300),
         );
-        assert.strictEqual(decodeThreadHistoryCursor(page.nextCursor!).p, 914);
+        assert.strictEqual(decodeThreadHistoryCursor(page.nextCursor!).p, 689);
         // A jump to an entry reads the full index and leaves it cached. With work, it looks for
         // inline output only in its page's runs, not in a run after its cursor.
         const scannedRuns: Array<string> = [];
@@ -4881,7 +4881,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId} AND ordinal BETWEEN 100 AND 109`;
       yield* setOldRunStatus("rolled_back");
       const shiftedPage = yield* historyPage(threadId, olderCursor);
-      assert.strictEqual(decodeThreadHistoryCursor(shiftedPage.nextCursor!).p, 904);
+      assert.strictEqual(decodeThreadHistoryCursor(shiftedPage.nextCursor!).p, 679);
       const shiftedTimeline = yield* committed(
         projectionStore.getTimelinePage(threadId, {
           afterPosition: 900,
@@ -5534,7 +5534,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const rowStatements = liveStatements.filter(([query]) => query.includes("work_segments"));
         assert.lengthOf(rowStatements, 1);
         const pageSteps = liveSteps(rowStatements);
-        deleteOrdinals(499, 900);
+        deleteOrdinals(499, 1000 - sqlPageLimit);
         assert.isAtMost(pageSteps, liveSteps(rowStatements) * 1.1);
         // The tail search reads conversation rows from their own index, not past the work rows.
         const tailSearch = liveStatements.find(([query]) => query.includes("visible_tail"));
@@ -5664,7 +5664,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         projection: hiddenSuffixSnapshot.projection,
         snapshotSequence: hiddenSuffixSnapshot.snapshotSequence,
       });
-      assert.lengthOf(hiddenSuffixPage.projection.visibleTurnItems, 75);
+      assert.lengthOf(
+        hiddenSuffixPage.projection.visibleTurnItems,
+        THREAD_HISTORY_PAGE_POLICY.maxItems,
+      );
       assert.strictEqual(hiddenSuffixPage.latestLocalTurnOrdinal, 1_100);
       assert.isTrue(hiddenSuffixPage.hasMoreHistory);
       assert.isFalse(
@@ -5685,7 +5688,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         cursor: hiddenSuffixCursor!,
         snapshotSequence: hiddenSuffixOlderSnapshot.snapshotSequence,
       });
-      assert.lengthOf(hiddenSuffixOlderPage.items, 75);
+      assert.lengthOf(hiddenSuffixOlderPage.items, THREAD_HISTORY_PAGE_POLICY.maxItems);
       assert.isTrue(hiddenSuffixOlderPage.hasMoreHistory);
 
       const cancelledRunId = RunId.make("run:bounded-sql-history:cancelled-suffix");
@@ -5832,7 +5835,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           snapshotSequence: cancelledSuffixSnapshot.snapshotSequence,
         });
         assert.strictEqual(cancelledSuffixPage.latestLocalTurnOrdinal, 1_202);
-        assert.lengthOf(cancelledSuffixPage.projection.visibleTurnItems, 75);
+        assert.lengthOf(
+          cancelledSuffixPage.projection.visibleTurnItems,
+          THREAD_HISTORY_PAGE_POLICY.maxItems,
+        );
         assert.isFalse(
           cancelledSuffixPage.projection.visibleTurnItems.some((row) =>
             String(row.sourceItemId).includes(":cancelled:"),
@@ -6053,11 +6059,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         rowLimit: sqlPageLimit,
         userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
       });
-      assert.lengthOf(
-        agentWindow.projection.visibleTurnItems.filter(
-          (row) => row.item.type !== "run_interrupt_request",
-        ),
-        sqlPageLimit,
+      // An agent-only history opens with the newest rows up to the row limit.
+      const agentTail = (yield* projectionStore.getThreadProjection(threadId)).visibleTurnItems
+        .slice(-sqlPageLimit)
+        .map((row) => String(row.sourceItemId));
+      const agentTailIds = new Set(agentTail);
+      assert.deepEqual(
+        agentWindow.projection.visibleTurnItems
+          .map((row) => String(row.sourceItemId))
+          .filter((id) => agentTailIds.has(id)),
+        agentTail,
       );
       assert.isTrue(
         agentWindow.projection.visibleTurnItems.some((row) => row.sourceItemId === agentPromptId),
@@ -11241,11 +11252,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ],
       );
 
+      // Small windows make the forked history span several pages.
+      const nestedPolicy = { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: undefined, maxItems: 75 };
       const nestedInitial = buildBoundedThreadProjection({
-        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: undefined },
+        policy: nestedPolicy,
         projection: yield* projectionStore
           .getThreadSnapshotWindow(nestedThreadId, {
-            rowLimit: THREAD_HISTORY_PAGE_POLICY.maxItems + 2,
+            rowLimit: nestedPolicy.maxItems + 2,
           })
           .pipe(Effect.map((snapshot) => snapshot.projection)),
         snapshotSequence: 1,
@@ -11261,12 +11274,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       while (nestedCursor !== null) {
         const decoded = decodeThreadHistoryCursor(nestedCursor);
         const snapshot = yield* projectionStore.getThreadSnapshotWindow(nestedThreadId, {
-          rowLimit: THREAD_HISTORY_PAGE_POLICY.maxItems + 2,
+          rowLimit: nestedPolicy.maxItems + 2,
           anchorItemId: TurnItemId.make(decoded.si),
           anchorThreadId: ThreadId.make(decoded.st),
         });
         const page = selectHistoryPageFromCursor({
-          policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: undefined },
+          policy: nestedPolicy,
           items: snapshot.projection.visibleTurnItems,
           cursor: nestedCursor,
           snapshotSequence: snapshot.snapshotSequence,
@@ -11280,10 +11293,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(nestedIds, expectedNestedIds);
 
       const nestedTurnWindow = yield* projectionStore.getThreadSnapshotWindow(nestedThreadId, {
-        rowLimit: 77,
+        rowLimit: nestedPolicy.maxItems + 2,
         userTurnLimit: 10,
       });
       const nestedTurnPage = buildBoundedThreadProjection({
+        policy: { ...nestedPolicy, maxUserTurns: 10 },
         projection: nestedTurnWindow.projection,
         snapshotSequence: 1,
       });
@@ -11294,7 +11308,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       while (turnCursor !== null) {
         const anchor = decodeThreadHistoryCursor(turnCursor);
         const snapshot = yield* projectionStore.getThreadSnapshotWindow(nestedThreadId, {
-          rowLimit: 77,
+          rowLimit: nestedPolicy.maxItems + 2,
           userTurnLimit: 20,
           anchorItemId: TurnItemId.make(anchor.si),
           anchorThreadId: ThreadId.make(anchor.st),
@@ -11303,6 +11317,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           items: snapshot.projection.visibleTurnItems,
           cursor: turnCursor,
           snapshotSequence: 1,
+          policy: { ...nestedPolicy, maxUserTurns: 20 },
         });
         turnPagedIds.unshift(...page.items.map((row) => String(row.sourceItemId)));
         turnCursor = page.nextCursor;

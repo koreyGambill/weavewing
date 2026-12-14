@@ -20,7 +20,7 @@ import {
   goalFinished,
   goalInitiative,
   goalLinkedThreads,
-  goalStatusCounts,
+  goalStripCounts,
   initiativeGoalTree,
   initiativeGoals,
   sameThread,
@@ -32,7 +32,7 @@ import {
   useCanEditGoals,
   useGroupProjection,
   useLinkedThreadFamilies,
-  useLiveShellEnvironments,
+  useGoalRequestScope,
 } from "./state";
 
 export function GoalsStrip({
@@ -138,25 +138,29 @@ function LeadGoalsStrip({
   focusedGoal: string | undefined;
 }) {
   const threads = useThreadShells();
-  const live = useLiveShellEnvironments();
+  const scope = useGoalRequestScope();
   useLinkedThreadFamilies(
     initiatives.flatMap((initiative) => goalLinkedThreads(projection, initiative)),
     threads,
-    live,
+    scope.live,
   );
   const [open, setOpen] = useState(focusedGoal !== undefined);
-  const counts = goalStatusCounts(goals.filter((goal) => !goalFinished(goal.status)));
+  const sections = initiatives.map((initiative) => ({
+    initiative,
+    rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
+  }));
+  const counts = goalStripCounts(sections.flatMap(({ rows }) => rows));
   const focused = goals.find((goal) => goal.id === focusedGoal);
   return (
     <section aria-label="Initiative goals" className="@container shrink-0 border-t border-border">
       {open && (
         <div className="max-h-[min(50cqh,22rem)] overflow-y-auto px-1 pt-1">
-          {initiatives.map((initiative) => (
+          {sections.map(({ initiative, rows }) => (
             <InitiativeGoals
               key={initiative.id}
               environmentId={environmentId}
               initiative={initiative}
-              rows={initiativeGoals(projection, initiative, threads, live)}
+              rows={rows}
               threads={threads}
               focusedGoal={focusedGoal}
             />
@@ -171,8 +175,20 @@ function LeadGoalsStrip({
           className="flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="font-medium text-foreground">Goals</span>
-          {counts.length === 0 && <span className="text-muted-foreground">none open</span>}
-          {counts.map(({ status, count, label }) => (
+          {counts.recorded.length === 0 && counts.marked === 0 && counts.onYou === 0 && (
+            <span className="text-muted-foreground">none open</span>
+          )}
+          {(counts.onYou > 0 || counts.incomplete) && (
+            <GoalStatusBadge status="needs_you">
+              {counts.onYou === 0
+                ? "on you: can't check all"
+                : `${counts.onYou}${counts.incomplete ? "+" : ""} on you`}
+            </GoalStatusBadge>
+          )}
+          {counts.marked > 0 && (
+            <GoalStatusBadge status={null}>{counts.marked} marked</GoalStatusBadge>
+          )}
+          {counts.recorded.map(({ status, count, label }) => (
             <GoalStatusBadge key={status ?? ""} status={status}>
               {count} {label}
             </GoalStatusBadge>

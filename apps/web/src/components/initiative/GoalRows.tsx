@@ -11,7 +11,9 @@ import {
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { minuteTickMs } from "@weave/client-runtime/clock";
+import { goalContextRecord } from "@weave/shared/composerContextReferences";
 import { useState, type ReactNode } from "react";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { RelativeTime } from "../RelativeTime";
@@ -23,6 +25,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } fro
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ThreadSymbol } from "../ThreadTitle";
 import {
@@ -38,6 +41,8 @@ import {
   type InitiativeGoalRow,
   type ReasonStatus,
 } from "./goals";
+import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
+import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { useGoalMutation } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
@@ -161,7 +166,8 @@ export function GoalEditor({
 
 const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> = {
   "on you": "bg-warning",
-  blocked: "bg-warning",
+  // Hollow: marked, but nothing linked waits.
+  marked: "border border-warning",
   failed: "bg-error",
   working: "bg-info",
   active: "bg-info",
@@ -196,9 +202,16 @@ export function GoalStatusBadge({
 }
 
 function derivedStatusLabel(status: ReturnType<typeof goalStatus>) {
-  return status.kind === "working"
-    ? `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`
-    : status.kind;
+  switch (status.kind) {
+    case "working":
+      return `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`;
+    case "on you":
+      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
+    case "marked":
+      return "marked needs you, no question tagged";
+    default:
+      return status.kind;
+  }
 }
 
 /** Deeper subgoals keep this indent so names stay readable in a narrow strip. */
@@ -305,12 +318,26 @@ export function GoalRow({
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
   context?: boolean;
 }) {
-  const { goal, links, activityAt, status } = row;
+  const { goal, links, activityAt, status, requests, unavailable, unreadable } = row;
+  const doubts = { environmentId, unreadable, unavailable, links };
+  // The summary after the name speaks the status itself for these, so it is not said twice.
+  const summarized = requests.length > 0 || status.kind === "marked";
   const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
   const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
+  const { copyToClipboard } = useCopyToClipboard({
+    target: "goal name",
+    onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Could not copy goal name",
+        description: error.message,
+      }),
+  });
+  const citeTarget = useGoalCiteTarget(environmentId);
   const [addingSubgoal, setAddingSubgoal] = useState(false);
   const groupId = goal.id;
   const halted = goalReason(goal);
@@ -326,7 +353,7 @@ export function GoalRow({
     goal.notesEditedAt !== null && goal.notesEditedAt !== confirmed?.at ? goal.notesEditedAt : null;
   const recordedStatus: string | null = goal.status;
   const statusLabel = goalStatusLabel(recordedStatus);
-  const menu = mutation.allowed && (
+  const menu = (
     <Menu>
       <MenuTrigger
         render={
@@ -335,7 +362,6 @@ export function GoalRow({
             variant="ghost-muted"
             aria-label={`Actions for ${goal.name}`}
             title="Goal actions"
-            disabled={mutation.pending}
           />
         }
       >
@@ -344,68 +370,114 @@ export function GoalRow({
       <MenuPopup align="end">
         <MenuGroup>
           <MenuGroupLabel className="max-w-64 break-words">{goal.name}</MenuGroupLabel>
-          <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>
-          {!closed && <MenuItem onClick={() => setAddingSubgoal(true)}>Add subgoal</MenuItem>}
-          <MenuItem onClick={() => setLinking(true)}>Link thread</MenuItem>
+          <MenuItem onClick={() => copyToClipboard(goal.name)}>Copy name</MenuItem>
           <MenuItem
-            onClick={() =>
-              void mutation.change({
-                type: "group.set-status",
-                groupId,
-                status: closed ? null : "done",
-              })
-            }
-          >
-            {closed ? "Reopen" : "Mark done"}
-          </MenuItem>
-          {!closed && halted && (
-            <MenuItem
-              onClick={() =>
-                void mutation.change({ type: "group.set-status", groupId, status: "active" })
-              }
-            >
-              Resume
-            </MenuItem>
-          )}
-          {!closed && halted?.status !== "paused" && (
-            <MenuItem onClick={() => setReasonFor("paused")}>Pause…</MenuItem>
-          )}
-          {!closed && halted?.status !== "blocked" && (
-            <MenuItem onClick={() => setReasonFor("blocked")}>Mark blocked…</MenuItem>
-          )}
-          {!closed && (
-            <MenuItem
-              onClick={() =>
-                void mutation.change({
-                  type: "group.set-status",
+            disabled={"unavailable" in citeTarget}
+            onClick={() => {
+              if ("unavailable" in citeTarget) return;
+              citeGoalInComposer(
+                citeTarget.threadRef,
+                citeTarget.draft,
+                goalContextRecord({
+                  environmentId,
                   groupId,
-                  status: "dropped",
-                })
-              }
-            >
-              Drop
-            </MenuItem>
-          )}
-          {[
-            { label: "Move up", order: previousOrder },
-            { label: "Move down", order: nextOrder },
-          ].map(({ label, order }) => (
-            <MenuItem
-              key={label}
-              disabled={order === undefined}
-              onClick={() => {
-                if (order !== undefined)
+                  name: goal.name,
+                  initiative: { groupId: initiative.id, name: initiative.name },
+                }),
+              );
+            }}
+          >
+            <span className="flex flex-col">
+              Cite in chat
+              {"unavailable" in citeTarget && (
+                <>
+                  {" "}
+                  <span className="text-xs text-muted-foreground">{citeTarget.unavailable}</span>
+                </>
+              )}
+            </span>
+          </MenuItem>
+          {mutation.allowed && (
+            <>
+              <MenuItem disabled={mutation.pending} onClick={() => setEditing(true)}>
+                Edit
+              </MenuItem>
+              {!closed && (
+                <MenuItem disabled={mutation.pending} onClick={() => setAddingSubgoal(true)}>
+                  Add subgoal
+                </MenuItem>
+              )}
+              <MenuItem disabled={mutation.pending} onClick={() => setLinking(true)}>
+                Link thread
+              </MenuItem>
+              <MenuItem
+                disabled={mutation.pending}
+                onClick={() =>
                   void mutation.change({
-                    type: "group.move",
+                    type: "group.set-status",
                     groupId,
-                    parentId: goal.parentId ?? initiative.id,
-                    order,
-                  });
-              }}
-            >
-              {label}
-            </MenuItem>
-          ))}
+                    status: closed ? null : "done",
+                  })
+                }
+              >
+                {closed ? "Reopen" : "Mark done"}
+              </MenuItem>
+              {!closed && halted && (
+                <MenuItem
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({ type: "group.set-status", groupId, status: "active" })
+                  }
+                >
+                  Resume
+                </MenuItem>
+              )}
+              {!closed && halted?.status !== "paused" && (
+                <MenuItem disabled={mutation.pending} onClick={() => setReasonFor("paused")}>
+                  Pause…
+                </MenuItem>
+              )}
+              {!closed && halted?.status !== "blocked" && (
+                <MenuItem disabled={mutation.pending} onClick={() => setReasonFor("blocked")}>
+                  Mark blocked…
+                </MenuItem>
+              )}
+              {!closed && (
+                <MenuItem
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({
+                      type: "group.set-status",
+                      groupId,
+                      status: "dropped",
+                    })
+                  }
+                >
+                  Drop
+                </MenuItem>
+              )}
+              {[
+                { label: "Move up", order: previousOrder },
+                { label: "Move down", order: nextOrder },
+              ].map(({ label, order }) => (
+                <MenuItem
+                  key={label}
+                  disabled={mutation.pending || order === undefined}
+                  onClick={() => {
+                    if (order !== undefined)
+                      void mutation.change({
+                        type: "group.move",
+                        groupId,
+                        parentId: goal.parentId ?? initiative.id,
+                        order,
+                      });
+                  }}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </>
+          )}
         </MenuGroup>
       </MenuPopup>
     </Menu>
@@ -423,6 +495,16 @@ export function GoalRow({
                 void mutation.change({ type: "group.set-status", groupId, status: "active" }),
             }
           : null
+      }
+    />
+  );
+  const requestList = (
+    <GoalRequestList
+      {...{ goal, status, requests, doubts }}
+      onClearMark={
+        mutation.allowed && !mutation.pending
+          ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
+          : undefined
       }
     />
   );
@@ -576,12 +658,15 @@ export function GoalRow({
     return (
       <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
         <GoalGuides depth={row.depth} />
-        <button
-          type="button"
-          aria-expanded={line.expanded}
-          onClick={line.onToggle}
+        {/* Not a button, so the name can be selected; a click ending a selection leaves the row. */}
+        <div
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.closest("button")) return;
+            if (window.getSelection()?.isCollapsed === false) return;
+            line.onToggle();
+          }}
           className={cn(
-            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2.5 pe-1 hover:bg-accent/60",
             context && "opacity-60",
           )}
         >
@@ -596,23 +681,26 @@ export function GoalRow({
                 />
               }
             />
-            <TooltipPopup>{`Threads: ${derivedStatusLabel(status)}`}</TooltipPopup>
+            <TooltipPopup>{`Status: ${derivedStatusLabel(status)}`}</TooltipPopup>
           </Tooltip>
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate font-medium",
-              closed ? "text-muted-foreground" : "text-foreground/85",
-            )}
-          >
-            {goal.name}
-            <span className="sr-only">
-              {context
-                ? ", finished, shown for its open subgoals"
-                : `, threads ${derivedStatusLabel(status)}`}
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span
+              className={cn(
+                "min-w-0 truncate font-medium select-text",
+                summarized && "max-w-[60%] shrink-0",
+                closed ? "text-muted-foreground" : "text-foreground/85",
+              )}
+            >
+              {goal.name}
+            </span>
+            {/* Dragging across the name stops at the name, not the summary after it. */}
+            <span className="contents select-none">
+              <GoalRequestSummary {...{ status, requests, doubts }} />
             </span>
           </span>
           <SubgoalProgress subgoals={row.subgoals} />
           {statusLabel &&
+            recordedStatus !== "needs_you" &&
             (halted ? (
               <Tooltip>
                 <TooltipTrigger render={<span className="max-w-[40%] shrink-0 truncate" />}>
@@ -640,20 +728,26 @@ export function GoalRow({
             </TooltipTrigger>
             <TooltipPopup>{`Notes updated or confirmed ${new Date(touchedAt).toLocaleString()}`}</TooltipPopup>
           </Tooltip>
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform",
-              !line.expanded && "-rotate-90",
-            )}
-          />
-        </button>
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-expanded={line.expanded}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}`}
+            onClick={line.onToggle}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("transition-transform", !line.expanded && "-rotate-90")}
+            />
+          </Button>
+        </div>
         <div className="pe-2.5 ps-6.5 empty:hidden">
           <SubgoalFinishOffer environmentId={environmentId} row={row} />
         </div>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
             {reason}
+            {requestList}
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1 text-xs text-muted-foreground">
                 {notes || <p>No notes yet.</p>}
@@ -679,9 +773,7 @@ export function GoalRow({
           {halted && <GoalStatusBadge status={halted.status}>{halted.status}</GoalStatusBadge>}
           <span
             className={
-              status.kind === "on you" || status.kind === "blocked"
-                ? "text-warning-foreground"
-                : "text-muted-foreground"
+              status.kind === "on you" ? "text-warning-foreground" : "text-muted-foreground"
             }
           >
             {/* Beside a recorded pause or block, say this is only what the threads are doing. */}
@@ -691,6 +783,7 @@ export function GoalRow({
         </div>
       </div>
       {reason}
+      {requestList}
       {notes}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
       {details}

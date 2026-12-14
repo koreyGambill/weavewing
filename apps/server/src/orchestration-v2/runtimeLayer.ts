@@ -18,6 +18,7 @@ import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as QuestionSnoozeWaker from "../threadWorkspace/QuestionSnoozeWaker.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
+import * as WingTools from "../wingTools/WingTools.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -77,6 +78,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as GroupService from "./groups/GroupService.ts";
+import * as QuestionTargets from "./groups/QuestionTargets.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
@@ -323,13 +325,20 @@ const layerContextRecordsProvided = ContextRecords.layer.pipe(
 const layerMonitoringSnapshotProvided = MonitoringSnapshot.layer.pipe(
   Layer.provide(layerContextRecordsProvided),
 );
-const layerTicketTrackerProvided = TicketTracker.layer.pipe(Layer.provide(ProcessRunner.layer));
+/** One instance shares Bitwing detection between ticket lookups, the server's RPCs and side tools. */
+export const layerWingToolsProvided = WingTools.layer.pipe(Layer.provide(ProcessRunner.layer));
+const layerTicketTrackerProvided = TicketTracker.layer.pipe(
+  Layer.provide(layerWingToolsProvided),
+  Layer.provide(ProcessRunner.layer),
+);
 export const layerThreadWorkspaceProvided = ThreadWorkspace.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
       layerThreadManagementProvided,
       layerTicketTrackerProvided,
+      // Checks the initiatives and goals questions are tagged with.
+      QuestionTargets.layer,
     ),
   ),
 );

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import type {
   EnvironmentId,
   Group,
@@ -34,8 +34,6 @@ import { SideToolStrip } from "../SideToolFrame";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { openThreadQuestions } from "../questions/openThreadQuestions";
-import { waitingToolListsAtom } from "../questions/waitingToolState";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -58,10 +56,10 @@ import { GoalList } from "./GoalsStrip";
 import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
-import { goalLinkedThreads, initiativeGoals, sameThread } from "./goals";
+import { goalLinkedThreads, initiativeGoals, initiativeRequests, sameThread } from "./goals";
+import { useOpenGoalRequest } from "./GoalRequestList";
 import {
   initiativeProjects,
-  initiativeQuestions,
   initiativeThreadRows,
   relatedInitiatives,
   type InitiativeThreadRow,
@@ -71,7 +69,7 @@ import {
   useGoalMutation,
   useInitiativesEnabled,
   useLinkedThreadFamilies,
-  useLiveShellEnvironments,
+  useGoalRequestScope,
 } from "./state";
 
 const initiativeStatuses = [
@@ -330,7 +328,7 @@ function InitiativeContent({
   returnTo,
 }: {
   environmentId: EnvironmentId;
-  initiative: Parameters<typeof initiativeGoals>[1];
+  initiative: Parameters<typeof initiativeGoals>[2];
   projection: Parameters<typeof initiativeGoals>[0];
   add: boolean;
   onCloseAdd: (() => void) | undefined;
@@ -341,20 +339,25 @@ function InitiativeContent({
   const projects = useProjects();
   const canEdit = useCanEditGoals(environmentId);
   const mutation = useGoalMutation(environmentId);
-  const waiting = useAtomValue(waitingToolListsAtom);
   const handleNewThread = useNewThreadHandler();
-  const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [history, setHistory] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
   const status = initiative.status ?? "active";
-  const live = useLiveShellEnvironments();
-  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, live);
-  const goals = initiativeGoals(projection, initiative, threads, live);
+  const scope = useGoalRequestScope();
+  useLinkedThreadFamilies(goalLinkedThreads(projection, initiative), threads, scope.live);
+  const goals = initiativeGoals(projection, environmentId, initiative, threads, scope);
   const rows = initiativeThreadRows(projection, initiative, threads);
   const all = [...rows.active, ...rows.settled];
-  const questions = initiativeQuestions(waiting.questions, projection, initiative);
+  const { requests: questions, incomplete } = initiativeRequests(
+    projection,
+    environmentId,
+    initiative,
+    threads,
+    scope,
+  );
+  const openRequest = useOpenGoalRequest();
   const related = relatedInitiatives(projection, initiative);
   const chips = initiativeProjects(
     initiative,
@@ -614,37 +617,40 @@ function InitiativeContent({
                 </p>
               )}
             </Block>
-            <Block title="Needs you" count={questions.length} className="order-2">
+            <Block
+              title="Needs you"
+              count={incomplete ? `${questions.length}+` : questions.length}
+              className="order-2"
+            >
+              {incomplete && (
+                <p className="text-xs text-muted-foreground">
+                  Some threads here can't be checked, so this may be incomplete.
+                </p>
+              )}
               {questions.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Nothing from these threads waits on you.
+                  {incomplete
+                    ? "No tagged question found in the threads that can be checked."
+                    : "No question tagged with this initiative or its goals waits on you."}
                 </p>
               ) : (
                 <ul>
                   {questions.map((question) => (
-                    <li key={question.key} className="border-t border-border first:border-t-0">
+                    <li key={question.id} className="border-t border-border first:border-t-0">
                       <button
                         type="button"
                         className="flex w-full gap-2 py-1.5 text-left text-sm hover:bg-accent/40"
-                        onClick={() => {
-                          void navigate({
-                            to: "/$environmentId/$threadId",
-                            params: buildThreadRouteParams(question.thread),
-                          });
-                          openThreadQuestions(question.thread, true);
-                        }}
+                        onClick={() => openRequest(question)}
                       >
                         <MessageCircleQuestionIcon
                           aria-hidden
                           className={cn(
                             "mt-0.5 size-3.5 shrink-0",
-                            question.blocksThread
-                              ? "text-warning-foreground"
-                              : "text-muted-foreground",
+                            question.blocking ? "text-warning-foreground" : "text-muted-foreground",
                           )}
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="block break-words">{question.title}</span>
+                          <span className="block break-words">{`${question.ref} ${question.title}`}</span>
                           <span className="block truncate text-xs text-muted-foreground">
                             {question.threadTitle}
                             {question.since && (

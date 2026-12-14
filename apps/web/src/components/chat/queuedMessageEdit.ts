@@ -4,6 +4,7 @@ import type {
   EnvironmentContextRecord,
   OrchestrationMessageContext,
   PageAnswerContextRecord,
+  GoalContextRecord,
   ThreadContextRecord,
   WaitingItemContextRecord,
 } from "@weave/contracts";
@@ -59,6 +60,10 @@ export function restoreMessageDraft(input: {
   store.setPageAnswers(
     target,
     records.filter((record): record is PageAnswerContextRecord => record.kind === "page-answer"),
+  );
+  store.setGoals(
+    target,
+    records.filter((record): record is GoalContextRecord => record.kind === "goal"),
   );
   if (reply) store.setReplyTo(target, reply);
   restoreTrackedAnswerDraft(target, context, input.trackedAsks);

@@ -9,6 +9,7 @@ import type {
 } from "@weave/contracts";
 
 import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
+import { groupRequests, type GoalRequestIndex } from "../../components/initiative/goalRequests";
 import { initiativeGoalTree } from "../../components/initiative/goals";
 
 /** A wait older than this marks its thread stalled. */
@@ -428,7 +429,11 @@ export function buildInitiativeRows({
   threads,
   groups,
   scope,
-}: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope">) {
+  requests,
+}: Pick<Parameters<typeof buildWorkmap>[0], "threads" | "groups" | "scope"> & {
+  /** Questions explicitly tagged with each goal, as the goals strip reads them. */
+  readonly requests: GoalRequestIndex;
+}) {
   const threadsByKey = new Map(
     threads
       .filter(
@@ -487,6 +492,11 @@ export function buildInitiativeRows({
             goal,
             depth,
             leadKey,
+            // A finished goal or initiative asks nothing more, whatever its questions say.
+            requests:
+              isFinishedGoal(initiative.status) || isFinishedGoal(goal.status)
+                ? []
+                : groupRequests(requests, environmentId, goal.id),
             threads: [...keys].flatMap((key) => {
               assigned.add(key);
               const thread = inScope.get(key);

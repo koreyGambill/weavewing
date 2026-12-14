@@ -55,6 +55,9 @@ import {
 } from "../../state/entities";
 import { goalReason } from "../../components/initiative/goals";
 import { groupProjectionsAtom } from "../../state/groups";
+import { useOpenGoalRequest } from "../../components/initiative/GoalRequestList";
+import { goalRequestIndex, type GoalRequest } from "../../components/initiative/goalRequests";
+import { useGoalRequestScope } from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -156,6 +159,7 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const machines = useAtomValue(environmentSummaries.identitiesAtom);
   const now = minuteTickMs(useNowMinute());
+  const requestScope = useGoalRequestScope();
   const handleNewThread = useNewThreadHandler();
   const [preferredMode, setPreferredMode] = useLocalStorage<WorkmapMode, WorkmapMode>(
     "weave:workmap:mode:v1",
@@ -207,7 +211,9 @@ function WorkmapContent({ target }: { target: WorkmapTarget | undefined }) {
     ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
     : (machine ?? null);
   const model = buildWorkmap({ threads, groups, scope, showSettled, now });
-  const canvas = mode === "canvas" ? buildInitiativeRows({ threads, groups, scope }) : null;
+  const requests = goalRequestIndex(threads, requestScope);
+  const canvas =
+    mode === "canvas" ? buildInitiativeRows({ threads, groups, scope, requests }) : null;
   const looseThreads = canvas
     ? model.lanes.flatMap((lane) =>
         lane.threads.filter((thread) => !canvas.groupedThreadKeys.has(thread.key)),
@@ -620,7 +626,6 @@ type InitiativeRowModel = ReturnType<typeof buildInitiativeRows>["rows"][number]
 
 const GOAL_DOTS: Partial<Record<string, string>> = {
   active: "bg-info",
-  needs_you: "bg-warning",
   // Hollow: the goal is open but not moving.
   paused: "border border-muted-foreground",
   blocked: "border border-muted-foreground",
@@ -634,6 +639,7 @@ function GoalBox({
   reason,
   leadKey,
   threads,
+  requests = [],
   selectedThreadKey,
 }: {
   title: string;
@@ -641,17 +647,32 @@ function GoalBox({
   reason?: ReturnType<typeof goalReason>;
   leadKey?: string | null;
   threads: InitiativeRowModel["unassigned"];
+  /** Open questions explicitly tagged with this goal. */
+  requests?: readonly GoalRequest[];
   selectedThreadKey: string | undefined;
 }) {
-  const dot = status ? GOAL_DOTS[status] : undefined;
+  const openRequest = useOpenGoalRequest();
+  // A tagged question is what puts a goal on the user; a needs-you mark without one is shown hollow.
+  const dot =
+    requests.length > 0
+      ? {
+          label: `${requests.length} ${requests.length === 1 ? "question" : "questions"} on you`,
+          className: "bg-warning",
+        }
+      : status === "needs_you"
+        ? { label: "marked needs you, no question tagged", className: "border border-warning" }
+        : status
+          ? { label: status.replaceAll("_", " "), className: GOAL_DOTS[status] }
+          : undefined;
+  const [first] = requests;
   return (
     <section aria-label={title} className="min-w-0 rounded-md border bg-card p-2.5">
       <h4 className="flex items-start gap-2 font-medium break-words">
-        {dot && status ? (
+        {dot?.className ? (
           <span
             role="img"
-            aria-label={status.replaceAll("_", " ")}
-            className={cn("mt-1 size-2 shrink-0 rounded-full", dot)}
+            aria-label={dot.label}
+            className={cn("mt-1 size-2 shrink-0 rounded-full", dot.className)}
           />
         ) : null}
         <span className="min-w-0">{title}</span>
@@ -660,6 +681,25 @@ function GoalBox({
         <p className="mt-1 text-xs break-words text-muted-foreground">
           {`${reason.label}: ${reason.reason}`}
         </p>
+      ) : null}
+      {first ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className="mt-1 block w-full cursor-pointer truncate rounded-sm text-left text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => openRequest(first)}
+              />
+            }
+          >
+            {`${first.ref} ${first.title}`}
+            {requests.length > 1 ? (
+              <span className="text-muted-foreground">{` · +${requests.length - 1} more`}</span>
+            ) : null}
+          </TooltipTrigger>
+          <TooltipPopup>{`${first.ref} ${first.title} · ${first.threadTitle}`}</TooltipPopup>
+        </Tooltip>
       ) : null}
       {threads.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-1.5">
@@ -740,7 +780,7 @@ function InitiativeRow({
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] items-start gap-2 @xl/side-tool:grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))]">
         {row.goals
           .filter(({ goal }) => showFinished || !isFinishedGoal(goal.status))
-          .map(({ goal, leadKey, threads }) => (
+          .map(({ goal, leadKey, threads, requests }) => (
             <GoalBox
               key={goal.id}
               title={goal.name}
@@ -748,6 +788,7 @@ function InitiativeRow({
               reason={goalReason(goal)}
               leadKey={leadKey}
               threads={threads}
+              requests={requests}
               selectedThreadKey={selectedThreadKey}
             />
           ))}

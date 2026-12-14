@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { gridColumns, gridDrawingUrl } from "./visualGrid.logic";
+import { gridColumns, gridDrawingSvg, gridDrawingUrl } from "./visualGrid.ts";
 
 const svgOf = (url: string | null) => {
   expect(url).not.toBeNull();
@@ -56,4 +56,16 @@ describe("gridDrawingUrl", () => {
 
 it("fits as many 88 px tiles with 8 px gaps as the width allows, at least one", () => {
   expect([0, 88, 183, 184, 700].map(gridColumns)).toEqual([1, 1, 1, 2, 7]);
+});
+
+it("gives the same themed markup as SVG that the image URL carries", () => {
+  const variables = { "--foreground": "#eeeeee", "--primary": "#3366ff" };
+  const svg = gridDrawingSvg("<svg>{{mock}}</svg>", '<rect fill="var(--primary)"/>', variables);
+  expect(svg).toBe(
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#eeeeee}</style><rect fill="#3366ff"/></svg>',
+  );
+  expect(gridDrawingUrl("<svg>{{mock}}</svg>", '<rect fill="var(--primary)"/>', variables)).toBe(
+    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg!)}`,
+  );
+  expect(gridDrawingSvg(undefined, "<g/>", variables)).toBeNull();
 });

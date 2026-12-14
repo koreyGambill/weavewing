@@ -10,6 +10,7 @@ import {
   type EnvironmentContextRecord,
   type WaitingItemContextRecord,
   type PageAnswerContextRecord,
+  type GoalContextRecord,
   type ArtifactAnswerContextRecord,
   type ResponseContextRecord,
   type EnvironmentId,
@@ -104,6 +105,7 @@ interface QueuedRunEditContent {
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly waitingItems?: ReadonlyArray<WaitingItemContextRecord>;
   readonly pageAnswers?: ReadonlyArray<PageAnswerContextRecord>;
+  readonly goals?: ReadonlyArray<GoalContextRecord>;
   readonly artifactAnswers: ReadonlyArray<ArtifactAnswerContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
@@ -112,7 +114,8 @@ const isDraftOwnedRecord = (record: ComposerContextRecord) =>
   record.kind === "thread" ||
   record.kind === "environment" ||
   record.kind === "waiting-item" ||
-  record.kind === "page-answer";
+  record.kind === "page-answer" ||
+  record.kind === "goal";
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -182,6 +185,7 @@ async function submitQueuedRunEdit(input: {
       environmentContexts: content.environmentContexts,
       waitingItems: content.waitingItems ?? [],
       pageAnswers: content.pageAnswers ?? [],
+      goals: content.goals ?? [],
       artifactAnswers: content.artifactAnswers,
       replyTo: content.replyTo ?? null,
       attachments: newAttachments.map((attachment, index) => ({

@@ -131,10 +131,19 @@ export function ComposerEditor({
         warnings.push(
           `${result.skippedThreads.map((title) => `"${title}"`).join(", ")} ${result.skippedThreads.length === 1 ? "is" : "are"} on another machine.`,
         );
+      if (result.droppedGoals.length > 0)
+        warnings.push(
+          `${result.droppedGoals.map((title) => `Goal "${title}"`).join(", ")} ${result.droppedGoals.length === 1 ? "is on another machine, so it was" : "are on another machine, so they were"} left out.`,
+        );
       if (warnings.length > 0)
         Dialog.alert(
           "Some context is unavailable",
-          [...warnings, "Those references are marked unavailable."].join("\n\n"),
+          [
+            ...warnings,
+            ...(result.failures.length > 0 || result.skippedThreads.length > 0
+              ? ["Those references are marked unavailable."]
+              : []),
+          ].join("\n\n"),
         );
     });
     operation.finish();

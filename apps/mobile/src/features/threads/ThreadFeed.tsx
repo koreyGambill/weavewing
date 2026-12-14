@@ -188,6 +188,8 @@ import {
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { ThreadHistoryStatusRow } from "./ThreadHistoryStatusRow";
+import { useThreadHistoryPrefetch, type ThreadHistoryControls } from "./useThreadHistoryPrefetch";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import { attachmentVideoPreviewSource } from "../../lib/videoPreviewSource";
@@ -313,6 +315,8 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 } as const;
 
 const TURN_FOLD_HEIGHT = 42;
+/** Fewer loaded messages than this leaves a first window with too little to read. */
+const SPARSE_FEED_MESSAGES = 6;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
@@ -324,14 +328,7 @@ function isFreshTimestamp(input: string): boolean {
   return Number.isFinite(timestamp) && Date.now() - timestamp < FRESH_ENTRY_WINDOW_MS;
 }
 
-export interface ThreadFeedHistoryControls {
-  readonly hasMoreHistory: boolean;
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly onLoadEarlier: () => void;
-  /** Loads earlier history down to the entry, in one request. */
-  readonly onLoadThrough: (entryId: string) => void;
-}
+export type ThreadFeedHistoryControls = ThreadHistoryControls;
 
 export interface ThreadFeedProps {
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -366,6 +363,8 @@ export interface ThreadFeedProps {
   readonly fitShortFeedToViewport?: boolean;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
+  /** True while a jump to a message loads history through its target. */
+  readonly suspendHistoryPrefetch?: boolean;
   readonly contentMaxWidth?: number;
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
@@ -3669,36 +3668,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
-  // LegendList hides rows until it has scrolled to the end, but not its header.
-  const settling = props.feed.length > 0 && loadedListKey !== feedThreadKey;
-  const handleMetricsChange = () => {
-    const state = listRef.current?.getState();
-    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    if (state) onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
-  };
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
-    );
-    handleMetricsChange();
-  };
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
-  useLayoutEffect(() => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    handleMetricsChange();
-    const stops = [
-      state.listen("isAtEnd", handleMetricsChange),
-      state.listen("isFollowingEnd", handleMetricsChange),
-      state.listen("totalSize", handleMetricsChange),
-      state.listen("footerSize", handleMetricsChange),
-      state.listen("headerSize", handleMetricsChange),
-    ];
-    return () => {
-      for (const stop of stops) stop();
-    };
-  }, [listRef, handleMetricsChange]);
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -3739,6 +3708,51 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ? setupAnchorIndex
         : undefined,
   });
+  // LegendList hides rows until it has scrolled to the end, but not its header.
+  const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
+  const historyPrefetch = useThreadHistoryPrefetch({
+    threadKey: feedThreadKey,
+    controls: props.historyControls,
+    listRef,
+    ready: !settling,
+    suspended: props.suspendHistoryPrefetch === true,
+    topInset: usesNativeAutomaticInsets ? anchorTopInset : 0,
+    // A first window of mostly tool rows shows little to read; one older page fills it.
+    warmUp:
+      focused &&
+      props.feed.reduce((count, entry) => count + (entry.type === "message" ? 1 : 0), 0) <
+        SPARSE_FEED_MESSAGES,
+  });
+  const handleMetricsChange = () => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
+    // user leaving the end; only a scroll away stops end following.
+    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    historyPrefetch.evaluate();
+  };
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    reportHeaderMaterialVisibility(
+      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
+    );
+    handleMetricsChange();
+  };
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
+  useLayoutEffect(() => {
+    const state = listRef.current?.getState();
+    if (!state) return;
+    handleMetricsChange();
+    const stops = [
+      state.listen("isAtEnd", handleMetricsChange),
+      state.listen("isFollowingEnd", handleMetricsChange),
+      state.listen("totalSize", handleMetricsChange),
+      state.listen("footerSize", handleMetricsChange),
+      state.listen("headerSize", handleMetricsChange),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [listRef, handleMetricsChange]);
   const { contentInsetEndAdjustment } = props;
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
@@ -3750,21 +3764,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     : null;
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
-    if (!list) return;
-    let cancelled = false;
+    if (!list) return undefined;
     const positioning =
       index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
-    void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
-    });
-    return () => {
-      cancelled = true;
-    };
+    return Promise.resolve(positioning).then(() => list);
+  });
+  const finishJump = useEffectEvent((list: LegendListRef) => {
+    if (listRef.current === list) props.onJumpedToMessage?.();
   });
   // A jump can unfold a run; keep end maintenance off until its position settles.
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the jump target after the commit that rendered its row
   useEffect(() => {
-    if (jumpIndex !== null) return landJump(jumpIndex);
+    if (jumpIndex === null) return;
+    const landing = new AbortController();
+    void landJump(jumpIndex)?.then((list) => {
+      if (!landing.signal.aborted) finishJump(list);
+    });
+    return () => landing.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
   }, [jumpToMessageId, jumpIndex]);
 
@@ -4216,6 +4232,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             onScrollBeginDrag={props.onScrollBeginDrag}
+            onUserScroll={historyPrefetch.noteUserScroll}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <View style={settling ? { opacity: 0 } : undefined}>
@@ -4225,8 +4242,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
                   <WorktreePreparingHeader />
                 ) : null}
-                {props.historyControls ? (
-                  <ThreadFeedLoadEarlierControl {...props.historyControls} />
+                {historyPrefetch.showRow ? (
+                  <ThreadHistoryStatusRow
+                    status={historyPrefetch.status}
+                    onLoad={historyPrefetch.loadNow}
+                  />
                 ) : null}
               </View>
             }
@@ -4301,36 +4321,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     </PresentationSource>
   );
 });
-
-function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
-  const theme = useUniwindTheme();
-  const mutedColor = theme["--color-icon-subtle"];
-  if (!props.hasMoreHistory && props.error === null) {
-    return null;
-  }
-  return (
-    <View className="mb-3 items-center gap-1.5 px-2">
-      {props.hasMoreHistory ? (
-        <View className="self-center">
-          <Button
-            label={props.loading ? "Loading earlier activity…" : "Load earlier activity"}
-            tone="secondary"
-            accessibilityLabel="Load earlier activity"
-            disabled={props.loading}
-            onPress={props.onLoadEarlier}
-            icon="chevron.up"
-            loading={props.loading}
-          />
-        </View>
-      ) : null}
-      {props.error !== null ? (
-        <Text className="text-center text-xs" style={{ color: mutedColor }}>
-          {props.error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
 
 function MessageImageGalleryScope(props: {
   entry: ThreadFeedRow;

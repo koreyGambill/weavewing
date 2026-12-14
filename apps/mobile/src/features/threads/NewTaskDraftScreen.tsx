@@ -52,7 +52,10 @@ import {
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { threadContextsOutsideEnvironment } from "@weave/shared/composerContextReferences";
+import {
+  goalContextsOutsideEnvironment,
+  threadContextsOutsideEnvironment,
+} from "@weave/shared/composerContextReferences";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
@@ -652,6 +655,22 @@ export function NewTaskDraftScreen(props: {
       Dialog.alert(
         "Attached thread unavailable",
         `"${strandedThread.title}" is on another machine. Switch back to ${owner} or remove it from the draft.`,
+      );
+      return null;
+    }
+    const strandedGoal = goalContextsOutsideEnvironment({
+      text: draft.text,
+      records: draft.context?.records ?? [],
+      environmentId: selectedProject.environmentId,
+    })[0];
+    if (strandedGoal) {
+      const owner =
+        flow.environments.find(
+          (environment) => environment.environmentId === strandedGoal.environmentId,
+        )?.environmentLabel ?? "its machine";
+      Dialog.alert(
+        "Cited goal unavailable",
+        `Goal "${strandedGoal.title}" is on another machine. Start the task on ${owner} or remove it from the draft.`,
       );
       return null;
     }

@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { GroupId } from "./groups.ts";
 import { TrackedAskContext, TrackedAskId } from "./trackedAnswers.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -30,6 +31,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "response",
   "waiting-item",
   "page-answer",
+  "goal",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -300,6 +302,20 @@ export const PageAnswerContextRecord = Schema.Struct({
 });
 export type PageAnswerContextRecord = typeof PageAnswerContextRecord.Type;
 
+/**
+ * A goal the user cited. `environmentId` and `groupId` identify it; `title` and `initiative` are
+ * the names the user saw when citing, so an agent still finds a renamed goal by its id.
+ */
+export const GoalContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("goal"),
+  environmentId: EnvironmentId,
+  groupId: GroupId,
+  title: ShortString,
+  initiative: Schema.optional(Schema.Struct({ groupId: GroupId, name: ShortString })),
+});
+export type GoalContextRecord = typeof GoalContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -335,6 +351,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ResponseContextRecord,
   WaitingItemContextRecord,
   PageAnswerContextRecord,
+  GoalContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

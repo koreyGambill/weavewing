@@ -367,6 +367,40 @@ export const requireOpenGoal = Effect.fn("GroupStore.requireOpenGoal")(function*
   if (rows.length === 0) return yield* new GroupError({ reason: "goal-not-open" });
 });
 
+/**
+ * Fails with `group-not-found` alike for a missing, closed, or non-initiative, non-goal group, and
+ * for a goal whose initiative is closed or missing. A finished parent goal does not close its
+ * open children; only the initiative at the top does.
+ */
+export const requireOpenQuestionTarget = Effect.fn("GroupStore.requireOpenQuestionTarget")(
+  function* (sql: SqlClient.SqlClient, groupId: GroupId) {
+    const chain = yield* sql<{ kind: string | null; closed: number }>`
+      WITH RECURSIVE chain(group_id, parent_id, kind, closed, depth) AS (
+        SELECT group_id, parent_id, kind,
+          COALESCE(json_extract(payload_json, '$.status'), 'active') IN ('done', 'dropped'), 0
+        FROM orchestration_group_projection WHERE group_id = ${groupId}
+        UNION ALL
+        SELECT parent.group_id, parent.parent_id, parent.kind,
+          COALESCE(json_extract(parent.payload_json, '$.status'), 'active') IN ('done', 'dropped'),
+          chain.depth + 1
+        FROM orchestration_group_projection parent
+        JOIN chain ON parent.group_id = chain.parent_id
+        WHERE chain.depth < 64
+      )
+      SELECT kind, closed FROM chain ORDER BY depth
+    `.pipe(NodeSqliteClient.readOnly);
+    const [target] = chain;
+    const initiative = chain.find((group) => group.kind === "initiative");
+    const open =
+      target !== undefined &&
+      (target.kind === "initiative" || target.kind === "goal") &&
+      !target.closed &&
+      initiative !== undefined &&
+      !initiative.closed;
+    if (!open) return yield* new GroupError({ reason: "group-not-found" });
+  },
+);
+
 function initiativeHistory(
   before: GroupProjection,
   after: ReturnType<GroupDecision["snapshot"]>,

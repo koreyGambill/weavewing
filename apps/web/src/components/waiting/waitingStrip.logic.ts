@@ -35,6 +35,19 @@ export interface WaitingStripSummary {
   readonly hasQuestions: boolean;
 }
 
+/** The summary of a thread whose only waiting items are outside the mirror, such as decisions. */
+export const NOTHING_WAITING: WaitingStripSummary = {
+  counts: [],
+  discussing: 0,
+  total: 0,
+  unlisted: 0,
+  hasQuestions: false,
+};
+
+export function decisionCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "decision" : "decisions"} to confirm`;
+}
+
 export function trackedAnswerCountLabel(count: number, status: "to read" | "owed"): string {
   return `${count} ${count === 1 ? "answer" : "answers"} ${status}`;
 }

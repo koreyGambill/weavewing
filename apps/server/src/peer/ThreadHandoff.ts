@@ -352,7 +352,8 @@ function importIdentity(input: AdmittedConversation, source: OrchestrationV2Link
 /**
  * Records as they travel: message ids name messages only on the machine that wrote them, and
  * link states are read fresh where the records are shown. A design or visual question travels as
- * a plain question, because its mock pages stay on this machine.
+ * a plain question, because its mock pages stay on this machine, and every question travels
+ * untagged, because the initiatives and goals it names are this environment's.
  */
 function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords {
   return {
@@ -364,6 +365,7 @@ function withoutMessageRefs(records: ThreadHandoffRecords): ThreadHandoffRecords
         settledFromMessageId: _settled,
         design: _design,
         visual: _visual,
+        targetGroupId: _target,
         ...question
       }) => question,
     ),

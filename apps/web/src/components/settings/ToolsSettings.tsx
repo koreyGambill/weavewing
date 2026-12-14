@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   requiredScopesForServerSettingsPatch,
   type EnvironmentId,
   mcpServerTransportSummary,
@@ -10,6 +11,11 @@ import {
   type ServerSettingsPatch,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
 import { MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
@@ -51,6 +57,9 @@ import {
   skillReachesSomeProviders,
   type SkillRow,
   type ToolsTab,
+  type BitwingAccess,
+  bitwingFailureMessage,
+  bitwingRow,
   withSkillDisabled,
 } from "./toolsSettings.logic";
 import { useScopedSettings, useScopedSettingsWriteAllowed } from "./useScopedSettings";
@@ -239,14 +248,17 @@ export function ToolsSettings({
           value={[tab]}
           onValueChange={(next) => {
             const value = next[0];
-            if (value === "skills" || value === "mcp") selectTab(value);
+            if (value === "skills" || value === "mcp" || value === "wing") selectTab(value);
           }}
         >
           <Toggle value="skills">Skills</Toggle>
           <Toggle value="mcp">MCP servers</Toggle>
+          <Toggle value="wing">Wing tools</Toggle>
         </ToggleGroup>
       </div>
-      {unsupported.length > 0 ? (
+      {tab === "wing" ? (
+        <WingToolsPanel persist={persist} />
+      ) : unsupported.length > 0 ? (
         <SettingsSection title="Update environment">
           <SettingsRow
             title="Tools settings need a newer server"
@@ -884,5 +896,322 @@ function McpServerSettingsRow({
         </>
       }
     />
+  );
+}
+
+function WingToolsPanel({
+  persist,
+}: {
+  readonly persist: ReturnType<typeof usePersistToolsPatch>;
+}) {
+  const targets = [
+    ...new Map(useToolsTargets().map((target) => [target.environmentId, target])).values(),
+  ];
+  const writers = useEnvironmentsWithScope(targets, AuthSettingsWriteScope);
+  const { scope } = useSettingsScope();
+  const projectScope = scope.kind === "project" || scope.kind === "checkout";
+  return (
+    <SettingsSection {...searchableSetting("tools-wing")} title="Wing tools">
+      {targets.length === 0 ? (
+        <SettingsRow title="Bitwing" description="Connect an environment to manage wing tools." />
+      ) : (
+        targets.map((target) => (
+          <BitwingSettingsRow
+            key={target.environmentId}
+            machine={target.label}
+            environmentId={target.environmentId}
+            access={projectScope ? "project" : writers.has(target.environmentId) ? "write" : "read"}
+            showMachine={targets.length > 1}
+            onEnabledChange={(enabled) =>
+              persist(() => ({ wingTools: { bitwing: { enabled } } }), undefined, [target])
+            }
+          />
+        ))
+      )}
+    </SettingsSection>
+  );
+}
+
+function BitwingSettingsRow({
+  machine,
+  environmentId,
+  access,
+  showMachine,
+  onEnabledChange,
+}: {
+  readonly machine: string;
+  readonly environmentId: EnvironmentId;
+  readonly access: BitwingAccess;
+  readonly showMachine: boolean;
+  readonly onEnabledChange: (enabled: boolean) => Promise<boolean>;
+}) {
+  const manage = {
+    install: useAtomValue(serverEnvironment.installWingTool.permissionAtom(environmentId)),
+    remove: useAtomValue(serverEnvironment.removeWingTool.permissionAtom(environmentId)),
+    approve: useAtomValue(serverEnvironment.approveWingToolLedger.permissionAtom(environmentId)),
+  };
+  const row = bitwingRow(
+    useAtomValue(serverEnvironment.wingTools(environmentId)),
+    machine,
+    access,
+    manage,
+  );
+  const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
+  // Each change reports its own failure here, where the person asked for it.
+  const install = useAtomCommand(serverEnvironment.installWingTool, {
+    label: "install Bitwing",
+    reportFailure: false,
+  });
+  const remove = useAtomCommand(serverEnvironment.removeWingTool, {
+    label: "remove Bitwing",
+    reportFailure: false,
+  });
+  const approve = useAtomCommand(serverEnvironment.approveWingToolLedger, {
+    label: "allow Bitwing to open its ledger",
+    reportFailure: false,
+  });
+  const [approving, setApproving] = useState(false);
+  const reportFailure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    toastManager.add({
+      type: "error",
+      title,
+      description: bitwingFailureMessage(squashAtomCommandFailure(result), machine),
+    });
+  };
+  const [reviewing, setReviewing] = useState(false);
+  // What was reviewed must still be what is offered; anything else closes the prompt unanswered.
+  const [reviewedKey, setReviewedKey] = useState<string | null>(null);
+  const reviewOpen = reviewing && row.approval !== null && row.approval.key === reviewedKey;
+  if (reviewing && !reviewOpen) setReviewing(false);
+  const reviewButtonRef = useRef<HTMLButtonElement>(null);
+  const closeReview = () => {
+    setReviewing(false);
+    reviewButtonRef.current?.focus();
+  };
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  // Losing the right to remove, or a change of scope, closes an open removal confirmation.
+  if (confirmingRemove && row.lifecycle !== "remove") setConfirmingRemove(false);
+  const confirmingRemoveOpen = confirmingRemove && row.lifecycle === "remove";
+  const removeButtonRef = useRef<HTMLButtonElement>(null);
+  const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
+    label: "check for wing tools",
+  });
+  const [confirmingOff, setConfirmingOff] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const switchRef = useRef<HTMLElement>(null);
+  const canConfirmOff = row.checked && row.switchable;
+  if (confirmingOff && !canConfirmOff) setConfirmingOff(false);
+  const confirming = confirmingOff && canConfirmOff;
+  const cancel = () => {
+    setConfirmingOff(false);
+    switchRef.current?.focus();
+  };
+  return (
+    <SettingsRow
+      title={
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate">Bitwing</span>
+          {showMachine ? (
+            <span className="truncate text-muted-foreground">on {machine}</span>
+          ) : null}
+          {row.badge ? (
+            <Badge variant="outline" size="sm">
+              {row.badge}
+            </Badge>
+          ) : null}
+        </span>
+      }
+      description={row.description}
+      className={row.checked ? undefined : "[&_h3]:text-muted-foreground"}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !(confirming || confirmingRemoveOpen || reviewOpen)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (confirming) cancel();
+        else if (reviewOpen) closeReview();
+        else {
+          setConfirmingRemove(false);
+          removeButtonRef.current?.focus();
+        }
+      }}
+      control={
+        <>
+          {row.lifecycle === "install" || row.lifecycle === "installing" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={`Install Bitwing on ${machine}`}
+              disabled={row.lifecycle === "installing"}
+              onClick={async () =>
+                reportFailure(
+                  "Bitwing was not installed",
+                  await install({ environmentId, input: { tool: "bitwing" } }),
+                )
+              }
+            >
+              {row.lifecycle === "installing" ? "Installing…" : "Install"}
+            </Button>
+          ) : null}
+          {row.approval ? (
+            <Button
+              ref={reviewButtonRef}
+              size="xs"
+              variant="outline"
+              aria-label={`Review Bitwing ledger use on ${machine}`}
+              onClick={() => {
+                setReviewedKey(row.approval?.key ?? null);
+                setReviewing((open) => !open);
+              }}
+            >
+              Review
+            </Button>
+          ) : null}
+          {row.lifecycle === "remove" || row.lifecycle === "removing" ? (
+            <Button
+              ref={removeButtonRef}
+              size="xs"
+              variant="ghost"
+              aria-label={`Remove Weavewing's Bitwing on ${machine}`}
+              disabled={row.lifecycle === "removing"}
+              onClick={() => setConfirmingRemove((open) => !open)}
+            >
+              {row.lifecycle === "removing" ? "Removing…" : "Remove"}
+            </Button>
+          ) : null}
+          {row.recheckable && canRecheck ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={`Check again for Bitwing on ${machine}`}
+              disabled={rechecking}
+              onClick={async () => {
+                setRechecking(true);
+                await recheck({ environmentId, input: {} });
+                setRechecking(false);
+              }}
+            >
+              {rechecking ? "Checking…" : "Check again"}
+            </Button>
+          ) : null}
+          <Switch
+            ref={switchRef}
+            aria-label={`Bitwing on ${machine}`}
+            checked={row.checked}
+            disabled={!row.switchable}
+            onCheckedChange={(enabled) => {
+              if (enabled) {
+                setConfirmingOff(false);
+                void onEnabledChange(true);
+              } else if (confirming) cancel();
+              else setConfirmingOff(true);
+            }}
+          />
+        </>
+      }
+    >
+      {confirming ? (
+        <div
+          role="group"
+          aria-label={`Turn off Bitwing on ${machine}`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>
+            Turning Bitwing off on {machine} stops Weavewing from asking it about tickets, so
+            tickets linked to threads and groups show as unavailable. Your Bitwing tickets, the
+            links in Weavewing and the Bitwing CLI stay as they are.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button size="xs" variant="outline" onClick={cancel}>
+              Keep Bitwing
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              onClick={() => {
+                cancel();
+                void onEnabledChange(false);
+              }}
+            >
+              Turn off
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {reviewOpen && row.approval ? (
+        <div
+          role="group"
+          aria-label={`Allow Weavewing's Bitwing on ${machine} to open the ledger`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>{row.approval.prompt}</p>
+          <div className="flex justify-end gap-2">
+            <Button size="xs" variant="outline" onClick={closeReview}>
+              Cancel
+            </Button>
+            <Button
+              size="xs"
+              variant="default"
+              disabled={approving}
+              onClick={async () => {
+                const key = row.approval?.key;
+                if (!key) return;
+                setApproving(true);
+                const result = await approve({ environmentId, input: { tool: "bitwing", key } });
+                setApproving(false);
+                closeReview();
+                reportFailure("Bitwing was not allowed to use the ledger", result);
+              }}
+            >
+              {approving
+                ? row.approval.create
+                  ? "Creating…"
+                  : "Allowing…"
+                : row.approval.create
+                  ? "Create ledger"
+                  : "Allow"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {confirmingRemoveOpen ? (
+        <div
+          role="group"
+          aria-label={`Remove Weavewing's Bitwing on ${machine}`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>
+            This deletes only the Bitwing that Weavewing built on {machine}. Your Bitwing tickets
+            and ledger, the links in Weavewing and any Bitwing you installed yourself stay as they
+            are, and you can install it again later.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setConfirmingRemove(false);
+                removeButtonRef.current?.focus();
+              }}
+            >
+              Keep it
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              onClick={async () => {
+                setConfirmingRemove(false);
+                reportFailure(
+                  "Bitwing was not removed",
+                  await remove({ environmentId, input: { tool: "bitwing" } }),
+                );
+              }}
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </SettingsRow>
   );
 }

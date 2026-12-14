@@ -53,6 +53,8 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   "waiting-item": { accent: "#7f8793", icon: "message-circle" },
   // Text an html_render page added to the composer when the user clicked one of its buttons.
   "page-answer": { accent: "#7f8793", icon: "message-circle" },
+  // A goal cited from a goal menu on web; mobile has no goal glyph, so it is a plain chip.
+  goal: { accent: "#7f8793", icon: null },
 } as const satisfies Record<string, ContextChipPresentation>;
 
 const CHIP_CONTRAST = 5;

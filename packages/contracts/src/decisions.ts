@@ -128,6 +128,40 @@ export const DecisionCreateInput = Schema.Struct({
 });
 export type DecisionCreateInput = typeof DecisionCreateInput.Type;
 
+/**
+ * The reach the user saw and accepted for a scope wider than the decision's current one. The
+ * server refuses the change when the scope reaches a different number of threads by then.
+ */
+export const DecisionWidening = Schema.Struct({ threadCount: NonNegativeInt });
+export type DecisionWidening = typeof DecisionWidening.Type;
+
+/**
+ * A decision the user writes from the Decisions panel. It takes effect at once, from no question;
+ * a scope beyond the thread needs `widening`.
+ */
+export const DecisionAuthorInput = Schema.Struct({
+  threadId: ThreadId,
+  text: DecisionText,
+  condition: Schema.optionalKey(DecisionCondition),
+  scope: DecisionScope,
+  expiry: DecisionExpiry,
+  widening: Schema.optionalKey(DecisionWidening),
+});
+export type DecisionAuthorInput = typeof DecisionAuthorInput.Type;
+
+/**
+ * Move a decision in force to another scope. `from` is the scope the user saw, so a decision
+ * changed since is refused. The decision is replaced by one with the new scope, so history keeps
+ * the reach it had; a wider scope needs `widening`.
+ */
+export const DecisionRescopeInput = Schema.Struct({
+  id: DecisionId,
+  from: DecisionScope,
+  scope: DecisionScope,
+  widening: Schema.optionalKey(DecisionWidening),
+});
+export type DecisionRescopeInput = typeof DecisionRescopeInput.Type;
+
 export const DecisionConfirmInput = Schema.Struct({ id: DecisionId, ...DecisionChoice });
 export type DecisionConfirmInput = typeof DecisionConfirmInput.Type;
 
@@ -217,7 +251,7 @@ export const DecisionRestoreRefusal = Schema.Literals([
 ]);
 
 export class DecisionError extends Schema.TaggedError<DecisionError>()("DecisionError", {
-  code: Schema.Literals(["not_found", "state", "restore", "scope", "expiry", "storage"]),
+  code: Schema.Literals(["not_found", "state", "restore", "scope", "widen", "expiry", "storage"]),
   restore: Schema.optionalKey(DecisionRestoreRefusal),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
@@ -240,6 +274,8 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
         }
       case "scope":
         return "That scope is unavailable to this thread.";
+      case "widen":
+        return "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.";
       case "expiry":
         return "Enter an expiry date in the future.";
       case "storage":

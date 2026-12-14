@@ -6,7 +6,7 @@
 
 using namespace facebook::react;
 
-@interface WeaveSourceTextRun () <RCTT3SourceTextRunViewProtocol>
+@interface WeaveSourceTextRun () <RCTWeaveSourceTextRunViewProtocol>
 
 @end
 

@@ -9,7 +9,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
-import { GRID_PAGE_ROWS, gridColumns, gridDrawingUrl } from "./visualGrid.logic";
+import { GRID_PAGE_ROWS, gridColumns, gridDrawingUrl } from "@weave/client-runtime/visual-grid";
 
 /**
  * A grid question's options as small picture tiles, a fixed number of rows to a page. Picks stay

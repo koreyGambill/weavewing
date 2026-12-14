@@ -55,6 +55,10 @@ vi.mock("../../../components/ui/Button", () => ({
 vi.mock("../../../components/ui/Notice", () => ({
   Notice: ({ message }: { message: string }) => <p>{message}</p>,
 }));
+vi.mock("./VisualQuestionOptions", () => ({
+  VisualQuestionOptions: () => null,
+  VisualGridOptions: () => null,
+}));
 vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../../../state/thread-questions", () => ({
@@ -113,10 +117,7 @@ const choice = (id: string, prompt: string, picked?: string): ThreadQuestion => 
   multiSelect: false,
   design: {
     groupId: "G1",
-    options: [
-      { optionId: "a", cost: "Small", why: "Fits phones", mockAttachmentId: "mock-a" },
-      { optionId: "b" },
-    ],
+    options: [{ optionId: "a", cost: "Small", why: "Fits phones" }, { optionId: "b" }],
   },
   state: "open",
   createdAt: "2026-12-10T12:00:00.000Z",
@@ -180,7 +181,6 @@ it("shows one choice at a time with its design details and records a pick per ch
   await using card = await renderGroup();
   expect(card.container.textContent).toContain("Choice 1 of 2");
   expect(card.container.textContent).toContain("Fits phones");
-  expect(card.container.textContent).toContain("Mock available on desktop and web");
   expect(card.option("Q2 Alpha")).toBeNull();
 
   await act(async () => card.option("Q1 Alpha")?.click());

@@ -373,6 +373,14 @@ export function ComposerContextSheet(props: {
             {record.kind === "environment" ? (
               <ContextField label="Machine" value={record.label} />
             ) : null}
+            {record.kind === "goal" ? (
+              <View className="gap-3">
+                <ContextField label="Goal" value={record.title} />
+                {record.initiative ? (
+                  <ContextField label="Initiative" value={record.initiative.name} />
+                ) : null}
+              </View>
+            ) : null}
             {record.kind === "waiting-item" ? (
               <SentQuestionReference
                 record={record}

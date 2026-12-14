@@ -13,6 +13,7 @@ import {
   type ViewLayout,
 } from "../components/ToolSidebar.logic";
 import { ChannelsMark, ChannelsView } from "../components/channels/ChannelsView";
+import { bitwingAvailable } from "../state/bitwing";
 import { throughputSummary } from "../state/throughput";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
@@ -42,6 +43,10 @@ export type ViewPage = "/view/$viewId";
 
 const InitiativeTool = lazy(async () => ({
   default: (await import("../components/initiative/InitiativePage")).InitiativeTool,
+}));
+
+const BitwingTool = lazy(async () => ({
+  default: (await import("../components/bitwing/BitwingTool")).BitwingTool,
 }));
 
 const UsageTool = lazy(async () => ({
@@ -303,6 +308,25 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
         GlobalViewBody,
         { title: VIEW_TITLES["thread-map"], flush: true },
         createElement(WorkmapView, { host }),
+      ),
+  },
+  bitwing: {
+    id: "bitwing",
+    title: VIEW_TITLES.bitwing,
+    icon: VIEW_ICONS.bitwing,
+    about:
+      "Bitwing tickets and groups on this environment's computer: the tickets this thread links in its checklist or mentions, the group tree, search across every ticket, and each ticket's description and comments. Read-only here; change tickets with the bitwing CLI.",
+    scope: "global",
+    minWidthPx: 280,
+    page: "/view/$viewId",
+    permission: (environmentId) => bitwingAvailable(environmentId),
+    render: ({ target, width }) =>
+      lazyView(
+        createElement(
+          GlobalViewBody,
+          { title: VIEW_TITLES.bitwing, flush: true },
+          createElement(BitwingTool, { threadRef: target.threadRef, width }),
+        ),
       ),
   },
   settings: {
