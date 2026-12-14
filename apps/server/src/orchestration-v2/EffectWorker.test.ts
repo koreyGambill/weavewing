@@ -137,6 +137,7 @@ function layerExecutorFor(input: {
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
         measureSwitchPrompt: () => Effect.die("Unexpected switch preview."),
         planSwitch: () => Effect.die("Unexpected switch plan."),
+        prepareApprovedSwitch: () => Effect.die("Unexpected switch preparation."),
         failStartingRun: () => Effect.void,
         start: () =>
           Effect.gen(function* () {

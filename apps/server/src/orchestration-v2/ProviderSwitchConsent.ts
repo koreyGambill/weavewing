@@ -35,6 +35,7 @@ export class ProviderSwitchConsentStaleError extends Schema.TaggedError<Provider
       "uncertain_delivery",
       "not_approvable",
       "revision_not_saved",
+      "coverage_changed",
     ]),
   },
 ) {
@@ -85,10 +86,28 @@ const draftFingerprint = (command: SwitchCommand, planned: PlannedSend | undefin
       }).pipe(Effect.provide(Digest.layerWebCrypto));
 };
 
+/** The send with the IDs its uploads get once claimed, so it is sized as it will be sent. */
+const asClaimed = Effect.fn("ProviderSwitchConsent.asClaimed")(function* (command: SwitchCommand) {
+  const config = yield* ServerConfig.ServerConfig;
+  return {
+    ...command,
+    attachments: command.attachments.map((attachment) => {
+      if (!attachmentIsPendingUpload(attachment)) return attachment;
+      const claim = planAttachmentClaim({
+        attachmentsDir: config.attachmentsDir,
+        threadId: command.threadId,
+        attachmentId: attachment.id,
+      });
+      return claim.ok ? { ...attachment, id: ChatAttachmentId.make(claim.finalId) } : attachment;
+    }),
+  };
+});
+
 const planFor = Effect.fn("ProviderSwitchConsent.planFor")(function* (
   threadId: SwitchCommand["threadId"],
   planId: string,
   planned: PlannedSend,
+  inlineOnly = false,
 ) {
   const run = plannedRun(planned);
   if (run === undefined) return null;
@@ -102,7 +121,11 @@ const planFor = Effect.fn("ProviderSwitchConsent.planFor")(function* (
     planId,
     runId: planned.runId,
     planned: planned.events,
-    target,
+    // After the destination refused injected history, only the inline route remains.
+    target:
+      inlineOnly && target.switchPlanning !== undefined
+        ? { ...target, switchPlanning: { ...target.switchPlanning, injectsHistory: false } }
+        : target,
   });
   return plan.routes.length === 0 ? null : plan;
 });
@@ -116,21 +139,7 @@ export const proposeProviderSwitch = Effect.fn("ProviderSwitchConsent.propose")(
   readonly planId: string;
 }) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const config = yield* ServerConfig.ServerConfig;
-  // Sized with the IDs its uploads get once claimed, as the approved send will be.
-  const claimedSend = {
-    ...input.command,
-    attachments: input.command.attachments.map((attachment) => {
-      if (!attachmentIsPendingUpload(attachment)) return attachment;
-      const claim = planAttachmentClaim({
-        attachmentsDir: config.attachmentsDir,
-        threadId: input.command.threadId,
-        attachmentId: attachment.id,
-      });
-      return claim.ok ? { ...attachment, id: ChatAttachmentId.make(claim.finalId) } : attachment;
-    }),
-  };
-  const planned = yield* orchestrator.planProviderSwitch(claimedSend);
+  const planned = yield* orchestrator.planProviderSwitch(yield* asClaimed(input.command));
   if (planned === null) return { type: "no_switch" as const };
   const plan = yield* planFor(input.command.threadId, input.planId, planned);
   if (plan === null) return { type: "no_switch" as const };
@@ -188,12 +197,13 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           first.payloadDigest === saved.proposal.payloadDigest &&
           plan.sourceDigest === saved.historyRevision
         ) {
-          return {
+          const binding = {
             planId: input.planId,
             carriedItemIds: saved.proposal.carriedItemIds,
             sourceDigest: plan.sourceDigest,
             payloadDigest: saved.proposal.payloadDigest,
           };
+          return adoption === undefined ? { binding } : { binding, adoption };
         }
         const revised = yield* planFor(command.threadId, input.revisedPlanId, planned);
         const [revisedFirst] = revised?.routes ?? [];
@@ -263,6 +273,78 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
       (yield* draftFingerprint(command, undefined)) !== saved.draftFingerprint
     ) {
       return yield* new ProviderSwitchConsentStaleError({ reason: "draft" });
+    }
+    // A native destination is prepared now, after approval and outside the dispatch lock, so
+    // nothing is recorded until it took the approved history; the lock then re-checks the plan.
+    let adoption: Orchestrator.ApprovedProviderSwitchAdoption | undefined;
+    if (saved.proposal.route === "native") {
+      const planned = yield* orchestrator.planProviderSwitch(yield* asClaimed(command));
+      const plan =
+        planned === null
+          ? null
+          : yield* planFor(command.threadId, input.planId, planned).pipe(
+              Effect.provideService(ProviderTurnStart.ProviderTurnStartServiceV2, turnStart),
+              Effect.provideService(ProviderAdapterRegistry.ProviderAdapterRegistryV2, registry),
+            );
+      const [first] = plan?.routes ?? [];
+      if (
+        planned !== null &&
+        plan !== null &&
+        first?.outcome === "ready" &&
+        first.route === "native" &&
+        first.payloadDigest === saved.proposal.payloadDigest &&
+        plan.sourceDigest === saved.historyRevision
+      ) {
+        const prepared = yield* turnStart.prepareApprovedSwitch({
+          threadId: command.threadId,
+          runId: planned.runId,
+          planned: planned.events,
+          approved: {
+            planId: input.planId,
+            carriedItemIds: saved.proposal.carriedItemIds,
+            sourceDigest: plan.sourceDigest,
+            payloadDigest: saved.proposal.payloadDigest,
+          },
+        });
+        switch (prepared.type) {
+          case "adopt":
+            adoption = { providerThread: prepared.providerThread, handoffs: prepared.handoffs };
+            break;
+          case "not_native":
+            break;
+          case "uncertain":
+            return yield* new ProviderSwitchConsentStaleError({ reason: "uncertain_delivery" });
+          case "mismatch":
+            return yield* new ProviderSwitchConsentStaleError({ reason: "coverage_changed" });
+          case "refused": {
+            // Only inline remains: save that plan for fresh consent, bound to the same draft.
+            const revised = yield* planFor(
+              command.threadId,
+              input.revisedPlanId,
+              planned,
+              true,
+            ).pipe(
+              Effect.provideService(ProviderTurnStart.ProviderTurnStartServiceV2, turnStart),
+              Effect.provideService(ProviderAdapterRegistry.ProviderAdapterRegistryV2, registry),
+            );
+            const [revisedFirst] = revised?.routes ?? [];
+            if (revised === null || revisedFirst?.outcome !== "ready") {
+              return yield* new ProviderSwitchConsentStaleError({ reason: "not_approvable" });
+            }
+            const savedRevision = yield* savePendingProviderSwitch({
+              threadId: command.threadId,
+              planId: input.revisedPlanId,
+              draftFingerprint: saved.draftFingerprint,
+              historyRevision: revised.sourceDigest,
+              proposal: { ...revisedFirst.proposal, payloadDigest: revisedFirst.payloadDigest },
+            });
+            if (!savedRevision) {
+              return yield* new ProviderSwitchConsentStaleError({ reason: "revision_not_saved" });
+            }
+            return yield* new ProviderSwitchConsentRevisedError({ planId: input.revisedPlanId });
+          }
+        }
+      }
     }
     // Uploads are claimed as any send claims them; a refused approval releases the copies only.
     return yield* ThreadMessageIntake.dispatchClaimingUploads(

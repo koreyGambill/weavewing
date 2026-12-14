@@ -507,8 +507,13 @@ export interface OrchestratorV2DispatchResult {
 /** Why the orchestrator refused an approved switch before writing anything. */
 export class ApprovedSwitchRefused extends Schema.TaggedError<ApprovedSwitchRefused>()(
   "ApprovedSwitchRefused",
-  { reason: Schema.Literals(["queued_run", "not_started"]) },
+  { reason: Schema.Literals(["queued_run", "not_started", "not_adoptable"]) },
 ) {}
+
+export interface ApprovedProviderSwitchAdoption {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+}
 
 export interface ApprovedProviderSwitch {
   readonly planId: string;
@@ -516,7 +521,14 @@ export interface ApprovedProviderSwitch {
   readonly verify: (planned: {
     readonly runId: RunId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
-  }) => Effect.Effect<OrchestrationV2ApprovedSwitch, OrchestratorDispatchError>;
+  }) => Effect.Effect<
+    {
+      readonly binding: OrchestrationV2ApprovedSwitch;
+      /** A destination prepared and injected before the send, recorded with it. */
+      readonly adoption?: ApprovedProviderSwitchAdoption;
+    },
+    OrchestratorDispatchError
+  >;
 }
 
 export interface OrchestratorV2Shape {
@@ -19041,16 +19053,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // Under this thread's lock and before any write, so nothing commits on a stale approval.
-      const binding = yield* approvedSwitch.verify({ runId: run.payload.id, events: plan.events });
-      // The run carries the approval, so every later start of it checks the same thing.
+      const { binding, adoption } = yield* approvedSwitch.verify({
+        runId: run.payload.id,
+        events: plan.events,
+      });
+      // The destination was prepared from an earlier plan of this send, so its switch record is
+      // matched by the run it serves rather than by ID.
+      const adoptedSwitch = adoption?.handoffs.find(
+        (handoff) => handoff.history?.carry !== undefined && handoff.delivery !== undefined,
+      );
+      const plannedSwitches = plan.events.filter(
+        (event) =>
+          event.type === "context-handoff.updated" &&
+          event.payload.targetRunId === run.payload.id &&
+          event.payload.history?.carry !== undefined,
+      );
+      if (adoption !== undefined && (adoptedSwitch === undefined || plannedSwitches.length !== 1)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new ApprovedSwitchRefused({ reason: "not_adoptable" }),
+        });
+      }
+      // The run carries the approval, so every later start of it checks the same thing; an
+      // adopted destination and its delivered history are recorded with the send.
       plan = {
         ...plan,
-        events: plan.events.map((event) =>
-          (event.type === "run.created" || event.type === "run.updated") &&
-          event.payload.id === run.payload.id
-            ? { ...event, payload: { ...event.payload, approvedSwitch: binding } }
-            : event,
-        ),
+        events: plan.events.map((event) => {
+          if (
+            (event.type === "run.created" || event.type === "run.updated") &&
+            event.payload.id === run.payload.id
+          ) {
+            return { ...event, payload: { ...event.payload, approvedSwitch: binding } };
+          }
+          if (
+            adoption !== undefined &&
+            event.type === "provider-thread.updated" &&
+            event.payload.id === run.payload.providerThreadId
+          ) {
+            return {
+              ...event,
+              payload: {
+                ...event.payload,
+                nativeThreadRef: adoption.providerThread.nativeThreadRef,
+                ...(adoption.providerThread.nativeMetadata === undefined
+                  ? {}
+                  : { nativeMetadata: adoption.providerThread.nativeMetadata }),
+              },
+            };
+          }
+          if (
+            adoptedSwitch !== undefined &&
+            event.type === "context-handoff.updated" &&
+            event.payload.targetRunId === run.payload.id &&
+            event.payload.history?.carry !== undefined
+          ) {
+            return {
+              ...event,
+              payload: {
+                ...event.payload,
+                summaryText: adoptedSwitch.summaryText,
+                ...(adoptedSwitch.history === undefined
+                  ? {}
+                  : { history: { ...event.payload.history, carry: adoptedSwitch.history.carry } }),
+                ...(adoptedSwitch.delivery === undefined
+                  ? {}
+                  : { delivery: adoptedSwitch.delivery }),
+              },
+            };
+          }
+          return event;
+        }),
       };
     }
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {

@@ -237,6 +237,65 @@ const deliveryCarry = (
     ? run.contextCarry
     : undefined);
 
+/** Runs before delivery persists, injects or prompts, and compares digests only. */
+const authorizeApproved =
+  <ReadError>(input: {
+    readonly approved: OrchestrationV2ApprovedSwitch;
+    readonly allHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+    readonly readSources: (
+      sources: ReadonlyArray<OrchestrationV2ContextHandoffSource>,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationV2HistoricalMessage>, ReadError>;
+    readonly threadId: ThreadId;
+    readonly target: OrchestrationV2Run["modelSelection"];
+  }) =>
+  (proposal: ContextHandoffProposal, payload: ContextHandoffRenderedPayload) =>
+    Effect.gen(function* () {
+      const { approved } = input;
+      // History that cannot be read now cannot be shown to match.
+      const sources = yield* Effect.forEach(input.allHandoffs, (handoff) =>
+        handoff.history?.messages === undefined
+          ? input
+              .readSources(handoff.history?.sources ?? [])
+              .pipe(Effect.mapError(() => new ContextHandoffApprovalMismatchError()))
+          : Effect.succeed(handoff.history.messages),
+      );
+      const sourceDigest = yield* fingerprintHandoffSources(sources);
+      const payloadDigest = yield* fingerprintHandoffPayload(
+        { planId: approved.planId, threadId: input.threadId, target: input.target },
+        proposal.carriedItemIds,
+        payload,
+      );
+      if (
+        sourceDigest !== approved.sourceDigest ||
+        payloadDigest !== approved.payloadDigest ||
+        proposal.carriedItemIds.length !== approved.carriedItemIds.length ||
+        proposal.carriedItemIds.some((id, index) => id !== approved.carriedItemIds[index])
+      ) {
+        return yield* new ContextHandoffApprovalMismatchError();
+      }
+    }).pipe(
+      Effect.provide(Digest.layerWebCrypto),
+      Effect.catchTags({
+        ContextHandoffFingerprintError: () => new ContextHandoffApprovalMismatchError(),
+      }),
+    );
+
+/** How preparing an approved native destination ended. */
+export type PreparedApprovedSwitch =
+  | {
+      readonly type: "adopt";
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+    }
+  | { readonly type: "not_native" | "refused" | "mismatch" | "uncertain" };
+
+class PreparedSwitchRefused extends Schema.TaggedError<PreparedSwitchRefused>()(
+  "PreparedSwitchRefused",
+  {},
+) {}
+
+const isApprovalMismatch = Schema.is(ContextHandoffApprovalMismatchError);
+
 type TurnStartProjection = Effect.Success<
   ReturnType<ProjectionStore.ProjectionStoreV2Shape["getTurnStartContext"]>
 >;
@@ -399,6 +458,17 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly planned: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly target: SwitchPlanningTarget;
   }) => Effect.Effect<ProviderSwitchPlan, ProviderTurnStartError>;
+  /**
+   * After approval and before the send is recorded, prepares a detached native destination and
+   * injects the approved history into it. Only `adopt` leaves anything to record: the destination
+   * and the delivered handoffs, for the send's commit.
+   */
+  readonly prepareApprovedSwitch: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly planned: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly approved: OrchestrationV2ApprovedSwitch;
+  }) => Effect.Effect<PreparedApprovedSwitch, ProviderTurnStartError>;
   readonly measureSwitchPrompt: (
     input: SwitchPromptInput & {
       readonly target: OrchestrationV2ProviderThread;
@@ -2867,45 +2937,17 @@ export const layer: Layer.Layer<
             );
         },
       );
-      // Runs before delivery persists, injects or prompts, and compares digests only.
-      const authorizeApprovedSwitch =
-        (
-          approved: OrchestrationV2ApprovedSwitch,
-          allHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
-        ) =>
-        (proposal: ContextHandoffProposal, payload: ContextHandoffRenderedPayload) =>
-          Effect.gen(function* () {
-            const sources = yield* Effect.forEach(allHandoffs, (handoff) =>
-              Effect.gen(function* () {
-                const messages =
-                  handoff.history?.messages ?? (yield* readSources(handoff.history?.sources ?? []));
-                return messages;
-              }),
-            );
-            const sourceDigest = yield* fingerprintHandoffSources(sources);
-            const payloadDigest = yield* fingerprintHandoffPayload(
-              {
-                planId: approved.planId,
-                threadId: projection.thread.id,
-                target: run.modelSelection,
-              },
-              proposal.carriedItemIds,
-              payload,
-            );
-            if (
-              sourceDigest !== approved.sourceDigest ||
-              payloadDigest !== approved.payloadDigest ||
-              proposal.carriedItemIds.length !== approved.carriedItemIds.length ||
-              proposal.carriedItemIds.some((id, index) => id !== approved.carriedItemIds[index])
-            ) {
-              return yield* new ContextHandoffApprovalMismatchError();
-            }
-          }).pipe(
-            Effect.provide(Digest.layerWebCrypto),
-            Effect.catchTags({
-              ContextHandoffFingerprintError: () => new ContextHandoffApprovalMismatchError(),
-            }),
-          );
+      const authorizeApprovedSwitch = (
+        approved: OrchestrationV2ApprovedSwitch,
+        allHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+      ) =>
+        authorizeApproved({
+          approved,
+          allHandoffs,
+          readSources,
+          threadId: projection.thread.id,
+          target: run.modelSelection,
+        });
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const allHandoffs = [...effectiveHandoffs, ...retryHandoff];
@@ -2982,7 +3024,19 @@ export const layer: Layer.Layer<
                   }),
             });
             // A skipped or deferred delivery never reached the check, so the approval is unmet.
-            if (run.approvedSwitch !== undefined && (!approvedDelivered || delivery.deferred)) {
+            // A destination prepared and adopted at dispatch already holds the approved history.
+            const deliveredAtDispatch = projection.contextHandoffs.some(
+              (handoff) =>
+                handoff.targetRunId === run.id &&
+                handoff.history?.carry !== undefined &&
+                handoff.delivery?.status === "injected" &&
+                handoff.delivery.nativeThreadId === runningProviderThread.nativeThreadRef?.nativeId,
+            );
+            if (
+              run.approvedSwitch !== undefined &&
+              !deliveredAtDispatch &&
+              (!approvedDelivered || delivery.deferred)
+            ) {
               return yield* new ContextHandoffApprovalMismatchError();
             }
             if (!(yield* isCurrentAttemptInStatus("running"))) {
@@ -3602,30 +3656,66 @@ export const layer: Layer.Layer<
       },
     );
 
+    /** The planned run, its handoff inputs and policy, read as turn start would read them. */
+    const plannedRunContext = Effect.fn("ProviderTurnStartService.plannedRunContext")(
+      function* (input: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly planned: ReadonlyArray<OrchestrationV2DomainEvent>;
+      }) {
+        const { runId } = input;
+        const failPlan = (cause: unknown) => new ProviderTurnStartError({ runId, cause });
+        const plannedMessage = input.planned.findLast(
+          (event) => event.type === "message.updated" && event.payload.runId === runId,
+        );
+        const projection = withPlannedEvents(
+          yield* projectionStore
+            .getTurnStartContext(
+              input.threadId,
+              runId,
+              plannedMessage?.type === "message.updated"
+                ? { plannedMessageAt: plannedMessage.payload.createdAt }
+                : undefined,
+            )
+            .pipe(Effect.mapError(failPlan)),
+          input.planned,
+          runId,
+        );
+        const run = projection.runs.find((candidate) => candidate.id === runId);
+        if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
+        const inputs = turnHandoffInputs(projection, run);
+        const { attempt, providerThread, message } = inputs;
+        if (attempt === undefined || providerThread === undefined || message === undefined) {
+          return yield* failPlan(`Run ${runId} is missing its planned projection state.`);
+        }
+        const policy = yield* runtimePolicy
+          .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+          .pipe(Effect.mapError(failPlan));
+        const threadCompaction = yield* threadCompactionFor(projection.thread, run).pipe(
+          Effect.mapError(failPlan),
+        );
+        return {
+          ...inputs,
+          attempt,
+          providerThread,
+          message,
+          failPlan,
+          projection,
+          run,
+          policy,
+          threadCompaction,
+        };
+      },
+    );
+
     const planSwitch = Effect.fn("ProviderTurnStartService.planSwitch")(function* (
       input: Parameters<ProviderTurnStartServiceV2Shape["planSwitch"]>[0],
     ) {
       const { runId } = input;
-      const failPlan = (cause: unknown) => new ProviderTurnStartError({ runId, cause });
-      const plannedMessage = input.planned.findLast(
-        (event) => event.type === "message.updated" && event.payload.runId === runId,
-      );
-      const projection = withPlannedEvents(
-        yield* projectionStore
-          .getTurnStartContext(
-            input.threadId,
-            runId,
-            plannedMessage?.type === "message.updated"
-              ? { plannedMessageAt: plannedMessage.payload.createdAt }
-              : undefined,
-          )
-          .pipe(Effect.mapError(failPlan)),
-        input.planned,
-        runId,
-      );
-      const run = projection.runs.find((candidate) => candidate.id === runId);
-      if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
       const {
+        failPlan,
+        projection,
+        run,
         attempt,
         providerThread,
         message,
@@ -3635,16 +3725,9 @@ export const layer: Layer.Layer<
         handoffs,
         sideChatHandoff,
         rewindSummaryFor,
-      } = turnHandoffInputs(projection, run);
-      if (attempt === undefined || providerThread === undefined || message === undefined) {
-        return yield* failPlan(`Run ${runId} is missing its planned projection state.`);
-      }
-      const policy = yield* runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
-        .pipe(Effect.mapError(failPlan));
-      const threadCompaction = yield* threadCompactionFor(projection.thread, run).pipe(
-        Effect.mapError(failPlan),
-      );
+        policy,
+        threadCompaction,
+      } = yield* plannedRunContext(input);
       const sizing = input.target.switchPlanning;
       const capabilities = yield* input.target.getCapabilities().pipe(Effect.mapError(failPlan));
       const contextWindow =
@@ -3801,9 +3884,186 @@ export const layer: Layer.Layer<
       } satisfies ProviderSwitchPlan;
     });
 
+    const prepareApprovedSwitch = Effect.fn("ProviderTurnStartService.prepareApprovedSwitch")(
+      function* (input: Parameters<ProviderTurnStartServiceV2Shape["prepareApprovedSwitch"]>[0]) {
+        const {
+          failPlan,
+          projection,
+          run,
+          attempt,
+          providerThread,
+          message,
+          inputMessages,
+          resumeSource,
+          archivedRunIds,
+          handoffs,
+          sideChatHandoff,
+          rewindSummaryFor,
+          policy,
+          threadCompaction,
+        } = yield* plannedRunContext(input);
+        const providerSessionId = providerThread.providerSessionId;
+        if (providerSessionId === null) return { type: "not_native" as const };
+        const threadId = projection.thread.id;
+        const wasLive = yield* providerSessions.isLive(providerSessionId);
+        const runtimePolicyInput = {
+          ...policy,
+          ...(threadCompaction === undefined ? {} : { threadCompaction }),
+        };
+        const existingSession = projection.providerSessions.find(
+          (candidate) => candidate.id === providerSessionId,
+        );
+        const session = yield* providerSessions
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection: run.modelSelection,
+            runtimePolicy: runtimePolicyInput,
+            ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
+          })
+          .pipe(Effect.mapError(failPlan));
+        // A session opened only to prepare a destination that is not adopted is let go again.
+        const discard = wasLive
+          ? Effect.void
+          : providerSessions.releaseIfIdle({ providerSessionId, threadId }).pipe(Effect.ignore);
+        if (
+          session.prepareDetachedHandoffThread === undefined ||
+          session.injectHistory === undefined
+        ) {
+          yield* discard;
+          return { type: "not_native" as const };
+        }
+        const prepared = yield* session
+          .prepareDetachedHandoffThread({
+            threadId,
+            title: projection.thread.title,
+            modelSelection: run.modelSelection,
+            runtimePolicy: runtimePolicyInput,
+            providerSessionId,
+            existingProviderThread: providerThread,
+          })
+          .pipe(Effect.result);
+        if (prepared._tag === "Failure") {
+          yield* discard;
+          return { type: "uncertain" as const };
+        }
+        const loaded = prepared.success;
+        const planning = makeHandoffPlanning({
+          projection,
+          run,
+          providerThread,
+          providerMessage: message,
+          resumeSource,
+          archivedRunIds,
+          session,
+          cwd: policy.cwd,
+          threadCompaction,
+          resumeFellBack: () => false,
+        });
+        const context = yield* planning
+          .handoffContextForThread(loaded)
+          .pipe(Effect.mapError(failPlan));
+        const retryHandoff = yield* planning
+          .prepareRetryHandoff(context)
+          .pipe(Effect.mapError(failPlan));
+        const { explicitRefresh, automaticRefresh } = yield* relatedChatRefresh({
+          projection,
+          run,
+          attempt,
+          inputMessages,
+          providerMessage: message,
+          now: yield* DateTime.now,
+        }).pipe(Effect.mapError(failPlan));
+        const refresh = explicitRefresh ?? automaticRefresh;
+        const allHandoffs = [...handoffs, ...retryHandoff];
+        const running: OrchestrationV2ProviderThread = {
+          ...loaded,
+          contextUsage: context.handoffUsage,
+          id: providerThread.id,
+          appThreadId: threadId,
+        };
+        const measured = yield* measureSwitchPrompt({
+          projection,
+          run,
+          session,
+          providerThread,
+          providerMessage: message,
+          inputMessages,
+          sideChatHandoff,
+          rewindSummaryFor,
+          getHandoffs: () => handoffs,
+          target: running,
+          ...(refresh === undefined ? {} : { refresh }),
+          retryingHandoff: retryHandoff.length > 0,
+        });
+        const promptCharsLeft =
+          session.promptCharsLeft === undefined
+            ? undefined
+            : yield* session.promptCharsLeft(providerTurnMessage(message, measured.text));
+        const persisted = new Map<string, OrchestrationV2ContextHandoff>();
+        let refused = false;
+        const authorize = authorizeApproved({
+          approved: input.approved,
+          allHandoffs,
+          readSources: planning.readSources,
+          threadId,
+          target: run.modelSelection,
+        });
+        const delivered = yield* deliverContextHandoffs({
+          handoffs: allHandoffs,
+          deferInline: measured.deferred,
+          providerThread: running,
+          budget: context.budgetFor(measured.text),
+          readSources: planning.readSources,
+          ...(promptCharsLeft === undefined ? {} : { maxInlineChars: promptCharsLeft + 1 }),
+          alreadyDeliveredItemIds: context.deliveredItemIds,
+          carry: deliveryCarry(allHandoffs, run),
+          inject: (history) =>
+            session.injectHistory!({ providerThread: running, ...history }).pipe(
+              Effect.tap((accepted) =>
+                Effect.sync(() => {
+                  refused = !accepted;
+                }),
+              ),
+            ),
+          // Kept for the dispatch commit; nothing is stored unless the destination is adopted.
+          persist: (handoff) =>
+            Effect.sync(() => {
+              persisted.set(handoff.id, handoff);
+            }),
+          // After a definitive refusal the approved native payload no longer applies.
+          authorize: (
+            proposal,
+            payload,
+          ): Effect.Effect<void, ContextHandoffApprovalMismatchError | PreparedSwitchRefused> =>
+            refused ? Effect.fail(new PreparedSwitchRefused()) : authorize(proposal, payload),
+        }).pipe(Effect.result);
+        if (delivered._tag === "Success" && !refused && !delivered.success.deferred) {
+          return {
+            type: "adopt" as const,
+            providerThread: {
+              ...providerThread,
+              nativeThreadRef: loaded.nativeThreadRef,
+              ...(loaded.nativeMetadata === undefined
+                ? {}
+                : { nativeMetadata: loaded.nativeMetadata }),
+            },
+            handoffs: [...persisted.values()],
+          };
+        }
+        yield* discard;
+        if (refused) return { type: "refused" as const };
+        if (delivered._tag === "Failure" && isApprovalMismatch(delivered.failure)) {
+          return { type: "mismatch" as const };
+        }
+        return { type: "uncertain" as const };
+      },
+    );
+
     return ProviderTurnStartServiceV2.of({
       measureSwitchPrompt,
       planSwitch,
+      prepareApprovedSwitch,
 
       start: Effect.fn("ProviderTurnStartService.start")(
         function* (input) {
