@@ -1,6 +1,7 @@
 import { cn, randomUUID } from "../../lib/utils";
 import { Link } from "@tanstack/react-router";
-import { ChevronDownIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
 import {
   GroupId,
   type EnvironmentId,
@@ -13,8 +14,10 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { goalContextRecord } from "@weave/shared/composerContextReferences";
 import { useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { RelativeTime } from "../RelativeTime";
+import { Alert, AlertAction, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
@@ -30,10 +33,14 @@ import {
   goalStale,
   goalStatusLabel,
   goalTouchedAt,
+  subgoalFinishOffer,
+  subgoalProgress,
+  subgoalSummary,
   type goalStatus,
   type InitiativeGoalRow,
 } from "./goals";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
+import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { useGoalMutation } from "./state";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
@@ -77,11 +84,14 @@ export function GoalEditor({
   environmentId,
   initiative,
   goal,
+  parentGoal,
   onClose,
 }: {
   environmentId: EnvironmentId;
   initiative: Group;
   goal?: Group;
+  /** Creates the new goal as a subgoal of this goal. */
+  parentGoal?: Group;
   onClose: () => void;
 }) {
   const mutation = useGoalMutation(environmentId);
@@ -95,7 +105,10 @@ export function GoalEditor({
       }}
     >
       <DialogContent>
-        <DialogTitle>{goal ? "Edit goal" : "Add goal"}</DialogTitle>
+        <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add subgoal" : "Add goal"}</DialogTitle>
+        {!goal && parentGoal && (
+          <p className="break-words text-sm text-muted-foreground">Under {parentGoal.name}</p>
+        )}
         <form
           className="space-y-3"
           onSubmit={async (event) => {
@@ -109,7 +122,7 @@ export function GoalEditor({
                     type: "group.create",
                     groupId,
                     kind: "goal",
-                    parentId: initiative.id,
+                    parentId: parentGoal?.id ?? initiative.id,
                     name: name.trim(),
                   },
               ...(notes !== (goal?.notes ?? "")
@@ -139,7 +152,7 @@ export function GoalEditor({
           {mutation.error && <p role="alert">{mutation.error}</p>}
           <DialogFooter>
             <Button type="submit" disabled={!mutation.allowed || mutation.pending || !name.trim()}>
-              {goal ? "Save" : "Add goal"}
+              {goal ? "Save" : parentGoal ? "Add subgoal" : "Add goal"}
             </Button>
           </DialogFooter>
         </form>
@@ -150,7 +163,8 @@ export function GoalEditor({
 
 const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> = {
   "on you": "bg-warning",
-  blocked: "bg-warning",
+  // Hollow: marked, but nothing linked waits.
+  marked: "border border-warning",
   failed: "bg-error",
   working: "bg-info",
   active: "bg-info",
@@ -179,9 +193,99 @@ export function GoalStatusBadge({
 }
 
 function derivedStatusLabel(status: ReturnType<typeof goalStatus>) {
-  return status.kind === "working"
-    ? `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`
-    : status.kind;
+  switch (status.kind) {
+    case "working":
+      return `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`;
+    case "on you":
+      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
+    case "marked":
+      return "marked needs you, no question tagged";
+    default:
+      return status.kind;
+  }
+}
+
+/** Deeper subgoals keep this indent so names stay readable in a narrow strip. */
+const MAX_INDENT_DEPTH = 4;
+const INDENT_REM = 0.875;
+
+function GoalGuides({ depth }: { depth: number }) {
+  return Array.from({ length: Math.min(depth, MAX_INDENT_DEPTH) }, (_, level) => (
+    <span
+      key={level}
+      aria-hidden
+      className="pointer-events-none absolute inset-y-1 border-s border-border"
+      style={{ insetInlineStart: `${0.875 + level * INDENT_REM}rem` }}
+    />
+  ));
+}
+
+/** Inline start padding for a row at this depth, on top of the row's own base padding. */
+function goalIndent(depth: number, baseRem = 0) {
+  return { paddingInlineStart: `${baseRem + Math.min(depth, MAX_INDENT_DEPTH) * INDENT_REM}rem` };
+}
+
+function SubgoalProgress({ subgoals }: { subgoals: InitiativeGoalRow["subgoals"] }) {
+  if (subgoals.length === 0) return null;
+  const progress = subgoalProgress(subgoals);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+            {progress.label}
+          </span>
+        }
+      />
+      <TooltipPopup>{progress.detail}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+const DismissedOffer = Schema.NullOr(Schema.String);
+
+/** Asks before finishing a goal whose subgoals are all settled; finishing never happens on its own. */
+function SubgoalFinishOffer({
+  environmentId,
+  row,
+}: {
+  environmentId: EnvironmentId;
+  row: InitiativeGoalRow;
+}) {
+  const mutation = useGoalMutation(environmentId);
+  const [dismissed, setDismissed] = useLocalStorage<string | null, string | null>(
+    `weave:subgoal-offer-dismissed:${environmentId}:${row.goal.id}`,
+    null,
+    DismissedOffer,
+  );
+  const offer = mutation.allowed ? subgoalFinishOffer(row, dismissed) : null;
+  if (!offer) return null;
+  return (
+    <Alert variant="success" role="status">
+      <CircleCheckIcon />
+      <AlertTitle className="break-words">
+        {subgoalSummary(offer)} Finish {row.goal.name} too?
+      </AlertTitle>
+      <AlertAction className="flex-wrap">
+        <Button
+          size="xs"
+          disabled={mutation.pending}
+          onClick={() =>
+            void mutation.change({
+              type: "group.set-status",
+              groupId: row.goal.id,
+              status: "done",
+            })
+          }
+        >
+          Finish goal
+        </Button>
+        <Button size="xs" variant="ghost" onClick={() => setDismissed(offer.signature)}>
+          Not yet
+        </Button>
+      </AlertAction>
+    </Alert>
+  );
 }
 
 export function GoalRow({
@@ -192,6 +296,7 @@ export function GoalRow({
   previousOrder,
   nextOrder,
   line,
+  context = false,
 }: {
   row: InitiativeGoalRow;
   initiative: Group;
@@ -201,8 +306,13 @@ export function GoalRow({
   nextOrder: number | undefined;
   /** Renders one line that opens the goal's details in place. */
   line?: { expanded: boolean; onToggle: () => void };
+  /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
+  context?: boolean;
 }) {
-  const { goal, links, activityAt, status } = row;
+  const { goal, links, activityAt, status, requests, unavailable, unreadable } = row;
+  const doubts = { environmentId, unreadable, unavailable, links };
+  // The summary after the name speaks the status itself for these, so it is not said twice.
+  const summarized = requests.length > 0 || status.kind === "marked";
   const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
@@ -218,6 +328,7 @@ export function GoalRow({
       }),
   });
   const citeTarget = useGoalCiteTarget(environmentId);
+  const [addingSubgoal, setAddingSubgoal] = useState(false);
   const groupId = goal.id;
   const closed = status.kind === "done" || status.kind === "dropped";
   const stale = goalStale(goal, activityAt, now);
@@ -280,6 +391,11 @@ export function GoalRow({
               <MenuItem disabled={mutation.pending} onClick={() => setEditing(true)}>
                 Edit
               </MenuItem>
+              {!closed && (
+                <MenuItem disabled={mutation.pending} onClick={() => setAddingSubgoal(true)}>
+                  Add subgoal
+                </MenuItem>
+              )}
               <MenuItem disabled={mutation.pending} onClick={() => setLinking(true)}>
                 Link thread
               </MenuItem>
@@ -321,7 +437,7 @@ export function GoalRow({
                       void mutation.change({
                         type: "group.move",
                         groupId,
-                        parentId: initiative.id,
+                        parentId: goal.parentId ?? initiative.id,
                         order,
                       });
                   }}
@@ -336,6 +452,16 @@ export function GoalRow({
     </Menu>
   );
   const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
+  const requestList = (
+    <GoalRequestList
+      {...{ goal, status, requests, doubts }}
+      onClearMark={
+        mutation.allowed && !mutation.pending
+          ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
+          : undefined
+      }
+    />
+  );
   const details = (
     <>
       {(updatedAt || confirmed || stale) && (
@@ -450,6 +576,14 @@ export function GoalRow({
           onClose={() => setEditing(false)}
         />
       )}
+      {addingSubgoal && (
+        <GoalEditor
+          environmentId={environmentId}
+          initiative={initiative}
+          parentGoal={goal}
+          onClose={() => setAddingSubgoal(false)}
+        />
+      )}
       {linking && (
         <LinkThreadDialog
           environmentId={environmentId}
@@ -468,7 +602,8 @@ export function GoalRow({
   if (line) {
     const touchedAt = goalTouchedAt(goal);
     return (
-      <li className="list-none text-sm">
+      <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
+        <GoalGuides depth={row.depth} />
         {/* Not a button, so the name can be selected; a click ending a selection leaves the row. */}
         <div
           onClick={(event) => {
@@ -476,7 +611,10 @@ export function GoalRow({
             if (window.getSelection()?.isCollapsed === false) return;
             line.onToggle();
           }}
-          className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2.5 pe-1 hover:bg-accent/60"
+          className={cn(
+            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg ps-2.5 pe-1 hover:bg-accent/60",
+            context && "opacity-60",
+          )}
         >
           <Tooltip>
             <TooltipTrigger
@@ -489,17 +627,27 @@ export function GoalRow({
                 />
               }
             />
-            <TooltipPopup>{`Threads: ${derivedStatusLabel(status)}`}</TooltipPopup>
+            <TooltipPopup>{`Status: ${derivedStatusLabel(status)}`}</TooltipPopup>
           </Tooltip>
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate font-medium select-text",
-              closed ? "text-muted-foreground" : "text-foreground/85",
-            )}
-          >
-            {goal.name}
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span
+              className={cn(
+                "min-w-0 truncate font-medium select-text",
+                summarized && "max-w-[60%] shrink-0",
+                closed ? "text-muted-foreground" : "text-foreground/85",
+              )}
+            >
+              {goal.name}
+            </span>
+            {/* Dragging across the name stops at the name, not the summary after it. */}
+            <span className="contents select-none">
+              <GoalRequestSummary {...{ status, requests, doubts }} />
+            </span>
           </span>
-          {statusLabel && <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>}
+          <SubgoalProgress subgoals={row.subgoals} />
+          {statusLabel && recordedStatus !== "needs_you" && (
+            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+          )}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -520,7 +668,7 @@ export function GoalRow({
             size="icon-xs"
             variant="ghost-muted"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, threads ${derivedStatusLabel(status)}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon
@@ -529,8 +677,12 @@ export function GoalRow({
             />
           </Button>
         </div>
+        <div className="pe-2.5 ps-6.5 empty:hidden">
+          <SubgoalFinishOffer environmentId={environmentId} row={row} />
+        </div>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
+            {requestList}
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1 text-xs text-muted-foreground">
                 {notes || <p>No notes yet.</p>}
@@ -544,15 +696,18 @@ export function GoalRow({
     );
   }
   return (
-    <article className="space-y-1 border-b border-border px-3 py-2 text-sm">
+    <article
+      className="relative space-y-1 border-b border-border px-3 py-2 text-sm"
+      style={goalIndent(row.depth, 0.75)}
+    >
+      <GoalGuides depth={row.depth} />
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="break-words font-medium">{goal.name}</h3>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2">
+          <SubgoalProgress subgoals={row.subgoals} />
           <span
             className={
-              status.kind === "on you" || status.kind === "blocked"
-                ? "text-warning-foreground"
-                : "text-muted-foreground"
+              status.kind === "on you" ? "text-warning-foreground" : "text-muted-foreground"
             }
           >
             {derivedStatusLabel(status)}
@@ -560,7 +715,9 @@ export function GoalRow({
           {menu}
         </div>
       </div>
+      {requestList}
       {notes}
+      <SubgoalFinishOffer environmentId={environmentId} row={row} />
       {details}
     </article>
   );

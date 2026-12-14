@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import * as DesignChoices from "../../../threadWorkspace/DesignChoices.ts";
 import { htmlRenderFailure } from "../html/handlers.ts";
@@ -25,6 +26,19 @@ const callerThreadId = McpInvocationContext.McpInvocationContext.pipe(
   Effect.map((scope) => scope.thread.threadId),
 );
 
+const invalidRequest = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+/** A fenced link's work may not attribute its questions to this environment's goals. */
+const allowTarget = (targetGroupId: string | null | undefined) =>
+  targetGroupId == null
+    ? Effect.void
+    : loadCaller().pipe(
+        Effect.flatMap((caller) =>
+          assertNotLinked(caller, "tag questions with this environment's initiatives or goals"),
+        ),
+      );
+
 // An answer counts once recorded; an open question's answer is the user's unsent draft.
 const listed = (question: ThreadQuestion): ListedQuestion => ({
   id: question.id,
@@ -35,6 +49,7 @@ const listed = (question: ThreadQuestion): ListedQuestion => ({
     ? { discussing: true as const }
     : {}),
   ...(question.kind === undefined ? {} : { kind: question.kind }),
+  ...(question.targetGroupId === undefined ? {} : { targetGroupId: question.targetGroupId }),
   prompt: question.prompt,
   ...(question.details === undefined ? {} : { details: question.details }),
   options: question.options.map(({ id, label, description }) =>
@@ -58,6 +73,7 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
   question_ask: McpToolAccess.actsAsCaller(({ questions }) =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
+      for (const question of questions) yield* allowTarget(question.targetGroupId);
       const workspace = yield* ThreadWorkspace;
       const result = yield* workspace
         .questionAsk({ threadId, questions })
@@ -68,6 +84,7 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
   design_ask: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
+      for (const choice of input.choices) yield* allowTarget(choice.targetGroupId);
       const { limits } = yield* loadCaller();
       const designChoices = yield* DesignChoices.DesignChoices;
       const { questionIds, mockAttachmentIds } = yield* designChoices
@@ -90,14 +107,33 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
       return { questions: result.questions.map(listed), more: result.more };
     }),
   ),
-  question_update: McpToolAccess.actsAsCaller((input) =>
+  question_update: McpToolAccess.actsAsCaller(({ id, state, answer, targetGroupId }) =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
       const workspace = yield* ThreadWorkspace;
+      if (state === undefined) {
+        if (targetGroupId === undefined)
+          return yield* invalidRequest("Pass a state, or a targetGroupId to retag the question.");
+        if (answer !== undefined)
+          return yield* invalidRequest("An answer goes with state answered, not with a retag.");
+        yield* allowTarget(targetGroupId);
+        const result = yield* workspace
+          .questionUpdate({ threadId, id, targetGroupId }, "agent")
+          .pipe(Effect.mapError(failure));
+        const question = result.questions.find((entry) => entry.id === id);
+        return { id, state: question?.state ?? "open", targetGroupId };
+      }
+      if (targetGroupId !== undefined)
+        return yield* invalidRequest(
+          "Change a question's state or its targetGroupId, not both in one call.",
+        );
       yield* workspace
-        .questionUpdate({ ...input, threadId }, "agent")
+        .questionUpdate(
+          { threadId, id, state, ...(answer === undefined ? {} : { answer }) },
+          "agent",
+        )
         .pipe(Effect.mapError(failure));
-      return { id: input.id, state: input.state };
+      return { id, state };
     }),
   ),
 });

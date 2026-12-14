@@ -10,7 +10,7 @@ import {
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
-import { useToolSidebarStore } from "../../toolSidebarStore";
+import { openInitiativeInWorkmap } from "../../views/workmap/openInWorkmap";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
@@ -18,17 +18,21 @@ import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
 import {
   goalFinished,
+  goalInitiative,
   goalLinkedThreads,
-  goalStatusCounts,
+  goalStripCounts,
+  initiativeGoalTree,
   initiativeGoals,
   sameThread,
+  siblingOrders,
+  visibleGoalRows,
   type InitiativeGoalRow,
 } from "./goals";
 import {
   useCanEditGoals,
   useGroupProjection,
   useLinkedThreadFamilies,
-  useLiveShellEnvironments,
+  useGoalRequestScope,
 } from "./state";
 
 export function GoalsStrip({
@@ -57,9 +61,8 @@ export function GoalsStrip({
     !thread.lineage.sideChat &&
     thread.lineage.parentThreadId == null
   ) {
-    const goals = data.groups.filter(
-      (group) =>
-        group.kind === "goal" && initiatives.some((initiative) => initiative.id === group.parentId),
+    const goals = initiatives.flatMap((initiative) =>
+      initiativeGoalTree(data.groups, initiative).map(({ goal }) => goal),
     );
     if (goals.length === 0) return null;
     const selectedGoal = goals.find((goal) => goal.id === focusedGoal)?.id;
@@ -85,7 +88,7 @@ export function GoalsStrip({
           link.groupId === group.id && link.relation === "member" && sameThread(link.thread, ref),
       ),
   );
-  const parent = goal && data.groups.find((group) => group.id === goal.parentId);
+  const parent = goal && goalInitiative(data.groups, goal);
   if (!goal || !parent?.leadThread) return null;
   return (
     <p className="px-3 py-1 text-xs text-muted-foreground">
@@ -114,13 +117,7 @@ function WorkmapButton({
     <button
       type="button"
       className="shrink-0 cursor-pointer px-3 py-1 text-xs text-muted-foreground hover:underline"
-      onClick={() =>
-        useToolSidebarStore.getState().dispatch({
-          type: "show",
-          view: "thread-map",
-          section: `thread-map:${environmentId}:${initiative.id}`,
-        })
-      }
+      onClick={() => openInitiativeInWorkmap(environmentId, initiative.id)}
     >
       Open in Workmap
     </button>
@@ -141,24 +138,29 @@ function LeadGoalsStrip({
   focusedGoal: string | undefined;
 }) {
   const threads = useThreadShells();
-  const live = useLiveShellEnvironments();
+  const scope = useGoalRequestScope();
   useLinkedThreadFamilies(
     initiatives.flatMap((initiative) => goalLinkedThreads(projection, initiative)),
     threads,
-    live,
+    scope.live,
   );
   const [open, setOpen] = useState(focusedGoal !== undefined);
-  const counts = goalStatusCounts(goals.filter((goal) => !goalFinished(goal.status)));
+  const sections = initiatives.map((initiative) => ({
+    initiative,
+    rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
+  }));
+  const counts = goalStripCounts(sections.flatMap(({ rows }) => rows));
+  const focused = goals.find((goal) => goal.id === focusedGoal);
   return (
     <section aria-label="Initiative goals" className="@container shrink-0 border-t border-border">
       {open && (
         <div className="max-h-[min(50cqh,22rem)] overflow-y-auto px-1 pt-1">
-          {initiatives.map((initiative) => (
+          {sections.map(({ initiative, rows }) => (
             <InitiativeGoals
               key={initiative.id}
               environmentId={environmentId}
               initiative={initiative}
-              rows={initiativeGoals(projection, initiative, threads, live)}
+              rows={rows}
               threads={threads}
               focusedGoal={focusedGoal}
             />
@@ -173,8 +175,20 @@ function LeadGoalsStrip({
           className="flex min-h-8 w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="font-medium text-foreground">Goals</span>
-          {counts.length === 0 && <span className="text-muted-foreground">none open</span>}
-          {counts.map(({ status, count, label }) => (
+          {counts.recorded.length === 0 && counts.marked === 0 && counts.onYou === 0 && (
+            <span className="text-muted-foreground">none open</span>
+          )}
+          {(counts.onYou > 0 || counts.incomplete) && (
+            <GoalStatusBadge status="needs_you">
+              {counts.onYou === 0
+                ? "on you: can't check all"
+                : `${counts.onYou}${counts.incomplete ? "+" : ""} on you`}
+            </GoalStatusBadge>
+          )}
+          {counts.marked > 0 && (
+            <GoalStatusBadge status={null}>{counts.marked} marked</GoalStatusBadge>
+          )}
+          {counts.recorded.map(({ status, count, label }) => (
             <GoalStatusBadge key={status ?? ""} status={status}>
               {count} {label}
             </GoalStatusBadge>
@@ -185,11 +199,7 @@ function LeadGoalsStrip({
         </button>
         <WorkmapButton
           environmentId={environmentId}
-          initiative={
-            initiatives.find((initiative) =>
-              goals.some((goal) => goal.id === focusedGoal && goal.parentId === initiative.id),
-            ) ?? initiatives[0]!
-          }
+          initiative={(focused && goalInitiative(projection.groups, focused)) ?? initiatives[0]!}
         />
       </div>
     </section>
@@ -214,7 +224,8 @@ function InitiativeGoals({
   const [showFinished, setShowFinished] = useState(
     finished.some((row) => row.goal.id === focusedGoal),
   );
-  const shown = showFinished ? rows : rows.filter((row) => !goalFinished(row.goal.status));
+  const visible = visibleGoalRows(rows, showFinished);
+  const shown = visible.map(({ row }) => row);
   const [history, setHistory] = useState(false);
   const [adding, setAdding] = useState(false);
   const canEdit = useCanEditGoals(environmentId);
@@ -267,12 +278,11 @@ function InitiativeGoals({
       ) : (
         <>
           <ul className="m-0 p-0">
-            {shown.map((row, index) => (
+            {visible.map(({ row, context }) => (
               <GoalRow
                 key={row.goal.id}
-                {...{ row, initiative, environmentId, threads }}
-                previousOrder={shown[index - 1]?.goal.order}
-                nextOrder={shown[index + 1]?.goal.order}
+                {...{ row, initiative, environmentId, threads, context }}
+                {...siblingOrders(shown, row)}
                 line={{
                   expanded: expanded === row.goal.id,
                   onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
@@ -332,17 +342,13 @@ export function GoalList({
       {rows.length === 0 && (
         <p className="px-3 py-2 text-sm text-muted-foreground">No goals to show.</p>
       )}
-      {rows.map((row) => {
-        const index = allRows.indexOf(row);
-        return (
-          <GoalRow
-            key={row.goal.id}
-            {...{ row, initiative, environmentId, threads }}
-            previousOrder={allRows[index - 1]?.goal.order}
-            nextOrder={allRows[index + 1]?.goal.order}
-          />
-        );
-      })}
+      {rows.map((row) => (
+        <GoalRow
+          key={row.goal.id}
+          {...{ row, initiative, environmentId, threads }}
+          {...siblingOrders(allRows, row)}
+        />
+      ))}
     </>
   );
 }

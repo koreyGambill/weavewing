@@ -710,6 +710,9 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...GroupUpdateFields,
     action: Schema.Literal("create_goal"),
     initiativeId: GroupId,
+    parentGoalId: Schema.optionalKey(
+      GroupId.annotate({ description: "A goal in this initiative to nest the new goal under." }),
+    ),
     name: GoalName,
     notes: Schema.optionalKey(GoalNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),

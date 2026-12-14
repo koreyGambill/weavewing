@@ -75,6 +75,20 @@ function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): s
 
 const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
 
+/**
+ * The Waiting row key for a thread's item, or for its whole design group when it has one, so a
+ * caller elsewhere can open exactly that row. `threadKey` is the thread's `scopedThreadKey`.
+ */
+export function waitingRowKey(
+  threadKey: string,
+  tab: WaitingTab,
+  item: { readonly key: string; readonly group?: string | undefined },
+  setAside = false,
+) {
+  // A group can have open and set-aside choices at once, and each list shows it as a row.
+  return `${threadKey}:${tab}:${item.group === undefined ? item.key : `group:${item.group}${setAside ? ":deferred" : ""}`}`;
+}
+
 /** Whether a thread has any items that could contribute to the Waiting lists. */
 export function hasWaitingItems(thread: Pick<WaitingToolSource, "waiting" | "waitingAnswers">) {
   return Boolean(thread.waiting?.length || thread.waitingAnswers?.length);
@@ -119,8 +133,7 @@ export function waitingToolLists(
       blocksThread = false,
       setAside = false,
     ): WaitingToolRow => ({
-      // A group can have open and set-aside choices at once, and each list shows it as a row.
-      key: `${threadKey}:${tab}:${item.group === undefined ? item.key : `group:${item.group}${setAside ? ":deferred" : ""}`}`,
+      key: waitingRowKey(threadKey, tab, item, setAside),
       tab,
       thread: ref,
       threadKey,

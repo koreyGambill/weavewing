@@ -58,6 +58,7 @@ export function DesignGroupCard({
   group,
   questions,
   sentNotes,
+  focusRequest = null,
   inTimeline = false,
   actions,
   onQueued,
@@ -69,6 +70,8 @@ export function DesignGroupCard({
   /** The group's current choices, in the order the agent asked them. */
   readonly questions: ReadonlyArray<ThreadQuestion>;
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
+  /** Each click on a tagged question creates a new request, even for the same choice. */
+  readonly focusRequest?: { readonly questionId: string } | null;
   readonly inTimeline?: boolean;
   /** Extra header controls, such as the Waiting view's Open in thread. */
   readonly actions?: ReactNode;
@@ -78,12 +81,21 @@ export function DesignGroupCard({
   readonly elsewhereTitle?: string | null;
 }) {
   const [stepIndex, setStepIndex] = useState(() => designStartIndex(questions));
+  const [handled, setHandled] = useState<typeof focusRequest>(null);
   const [viewed, setViewed] = useState<Readonly<Record<string, string>>>({});
   const [comparing, setComparing] = useState(false);
   const [overview, setOverview] = useState(false);
   const [adding, setAdding] = useState(false);
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
+  if (focusRequest && handled !== focusRequest) {
+    const index = questions.findIndex((question) => question.id === focusRequest.questionId);
+    if (index !== -1) {
+      setHandled(focusRequest);
+      setStepIndex(index);
+      setOverview(false);
+    }
+  }
   const step = designStep(questions.length, stepIndex);
   const current = questions[step.index];
   const waiting = questions.some((question) => threadQuestionAnswerable(question));

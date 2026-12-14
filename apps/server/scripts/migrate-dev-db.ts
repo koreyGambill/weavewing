@@ -427,7 +427,7 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
   });
 
   const source = yield* readSourceFile(workspacePath);
-  if (source === undefined) return [];
+  if (source === undefined) return undefined;
   const unreadable = leadError(`'${workspacePath}' is not a readable thread workspace.`);
   const { formatVersion } = yield* decodeLeadWorkspaceFormat(source).pipe(
     Effect.mapError(unreadable),
@@ -498,18 +498,48 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
       };
     }),
   );
-  const encoded = yield* encodeThreadWorkspace({
-    ...workspace,
-    questions,
-    items: [],
-    artifacts: [],
-    summaryNotes: "",
-    childPreamble: "",
-  }).pipe(Effect.mapError(leadError("its workspace could not be rewritten.")));
-  // Mocks come before the workspace that names them.
+  const lead: LeadWorkspace = {
+    mocks,
+    relative: workspacePath,
+    workspace: {
+      ...workspace,
+      questions,
+      items: [],
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+    },
+  };
+  // Encoded now as well, so a workspace that cannot be rewritten is refused before any change.
+  yield* leadWorkspaceFiles(lead, undefined);
+  return lead;
+});
+
+interface LeadWorkspace {
+  readonly mocks: ReadonlyArray<LeadFile>;
+  readonly relative: string;
+  readonly workspace: ThreadWorkspace;
+}
+
+/**
+ * The lead's files, mocks before the workspace that names them. A question keeps its initiative
+ * or goal tag only when `keptGroupIds` kept that group; without them every tag is kept.
+ */
+const leadWorkspaceFiles = Effect.fn("leadWorkspaceFiles")(function* (
+  lead: LeadWorkspace,
+  keptGroupIds: ReadonlySet<string> | undefined,
+) {
+  const questions = lead.workspace.questions.map(({ targetGroupId, ...question }) =>
+    targetGroupId === undefined || (keptGroupIds !== undefined && !keptGroupIds.has(targetGroupId))
+      ? question
+      : { ...question, targetGroupId },
+  );
+  const encoded = yield* encodeThreadWorkspace({ ...lead.workspace, questions }).pipe(
+    Effect.mapError(leadError("its workspace could not be rewritten.")),
+  );
   return [
-    ...mocks,
-    { relative: workspacePath, contents: `{"formatVersion":3,"workspace":${encoded}}` },
+    ...lead.mocks,
+    { relative: lead.relative, contents: `{"formatVersion":3,"workspace":${encoded}}` },
   ];
 });
 
@@ -547,9 +577,20 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
     SELECT group_id FROM orchestration_group_projection
     WHERE kind = 'initiative' AND lead_thread_id = ${lead.threadId}
       AND lead_environment_id = ${lead.sourceId}`;
+  // Goals at any depth under a kept initiative, each with the initiative it belongs to.
+  yield* sql`CREATE TEMP TABLE lead_goals AS
+    WITH RECURSIVE tree (group_id, initiative_id) AS (
+      SELECT goal.group_id, goal.parent_id FROM orchestration_group_projection AS goal
+      WHERE goal.kind = 'goal' AND goal.parent_id IN (SELECT group_id FROM lead_initiatives)
+      UNION ALL
+      SELECT child.group_id, tree.initiative_id FROM orchestration_group_projection AS child
+      JOIN tree ON child.parent_id = tree.group_id
+      WHERE child.kind = 'goal'
+    )
+    SELECT group_id, initiative_id FROM tree`;
   yield* sql`DELETE FROM orchestration_group_projection
     WHERE group_id NOT IN (SELECT group_id FROM lead_initiatives)
-      AND (kind IS NOT 'goal' OR COALESCE(parent_id, '') NOT IN (SELECT group_id FROM lead_initiatives))`;
+      AND group_id NOT IN (SELECT group_id FROM lead_goals)`;
   yield* sql`DELETE FROM orchestration_group_membership_projection
     WHERE group_id NOT IN (SELECT group_id FROM orchestration_group_projection)
       OR thread_environment_id <> ${lead.sourceId} OR thread_id <> ${lead.threadId}`;
@@ -568,8 +609,9 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
         SELECT project_id FROM projection_projects))`;
   yield* sql`UPDATE orchestration_group_projection AS goal SET payload_json = json_set(goal.payload_json,
       '$.homeProject', json_extract(initiative.payload_json, '$.homeProject'))
-    FROM orchestration_group_projection AS initiative
-    WHERE goal.kind = 'goal' AND initiative.group_id = goal.parent_id`;
+    FROM lead_goals JOIN orchestration_group_projection AS initiative
+      ON initiative.group_id = lead_goals.initiative_id
+    WHERE goal.group_id = lead_goals.group_id`;
   for (const [table, fields] of [
     ["orchestration_group_projection", ["leadThread", "homeProject", "confirmed.by"]],
     ["orchestration_group_membership_projection", ["thread", "addedBy"]],
@@ -786,10 +828,13 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
     ORDER BY p.updated_at DESC`;
   const [events] = yield* sql<{ count: number }>`
     SELECT COUNT(*) AS count FROM orchestration_events`;
+  const groups = yield* sql<{ group_id: string }>`
+    SELECT group_id FROM orchestration_group_projection`;
 
   return {
     projects: keptProjects as ReadonlyArray<KeptProject>,
     eventCount: events?.count ?? 0,
+    groupIds: new Set(groups.map((group) => group.group_id)),
   };
 });
 
@@ -1016,8 +1061,9 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
     wrapPhase("compact", databasePath),
   );
-  if (lead !== undefined) {
-    yield* writeLeadWorkspace(lead.stateDir, lead.workspace).pipe(
+  if (lead?.workspace !== undefined) {
+    const files = yield* leadWorkspaceFiles(lead.workspace, pruned.groupIds);
+    yield* writeLeadWorkspace(lead.stateDir, files).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
           Effect.fail(

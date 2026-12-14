@@ -1,6 +1,9 @@
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   type EnvironmentId,
+  type Group,
+  GroupId,
+  type GroupProjection,
   type MessageId,
   type ResolvedKeybindingsConfig,
   type ThreadQuestion,
@@ -20,8 +23,9 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { questionDraftWriter } from "./questionDraftWriter";
+import { toastManager } from "../ui/toast";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Every card write answers as the server would; set to refuse the next one.
@@ -44,16 +48,32 @@ vi.mock(import("../../state/use-atom-command"), async () => {
   };
   return { useAtomCommand: (() => command) as never };
 });
+// Whether the user may update questions, such as retagging one; a test turns it off.
+const updateAccess = vi.hoisted(() => ({ atom: null as Atom.Writable<boolean> | null }));
 vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
+  updateAccess.atom = Atom.make(true).pipe(Atom.keepAlive);
   return {
     ...actual,
     threadQuestionDraft: {
       ...actual.threadQuestionDraft,
       permissionAtom: () => Atom.make(true),
     } as never,
+    threadQuestionUpdate: {
+      ...actual.threadQuestionUpdate,
+      permissionAtom: () => updateAccess.atom!,
+    } as never,
   };
+});
+// The environment's initiatives and goals, empty unless a test sets them.
+const groupState = vi.hoisted(() => ({
+  atom: null as Atom.Writable<Map<EnvironmentId, GroupProjection>> | null,
+}));
+vi.mock(import("../../state/groups"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  groupState.atom = Atom.make(new Map<EnvironmentId, GroupProjection>()).pipe(Atom.keepAlive);
+  return { ...(await original()), groupProjectionsAtom: groupState.atom };
 });
 vi.mock(import("../../state/query"), async (original) => {
   const refresher = {
@@ -817,3 +837,213 @@ it("says how a snoozed question comes back, beside Reopen, with the user's note"
   await expect.element(screen.getByRole("button", { name: "Reopen" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Snooze" })).not.toBeInTheDocument();
 });
+
+const SHIP = GroupId.make("00000000-0000-4000-8000-000000000001");
+const LAUNCH = GroupId.make("00000000-0000-4000-8000-000000000002");
+const DELETED = GroupId.make("00000000-0000-4000-8000-000000000003");
+
+const goal = (id: GroupId, name: string, kind: Group["kind"], parentId: GroupId | null = null) =>
+  ({ id, name, kind, parentId, order: 0, status: "active" }) as unknown as Group;
+
+const withGoals = (run: () => Promise<void>) => async () => {
+  appAtomRegistry.set(
+    groupState.atom!,
+    new Map([
+      [
+        threadRef.environmentId,
+        {
+          sequence: 1,
+          groups: [goal(SHIP, "Ship", "initiative"), goal(LAUNCH, "Launch", "goal", SHIP)],
+          memberships: [],
+        } satisfies GroupProjection,
+      ],
+    ]),
+  );
+  try {
+    await run();
+  } finally {
+    appAtomRegistry.set(groupState.atom!, new Map());
+    appAtomRegistry.set(updateAccess.atom!, true);
+  }
+};
+
+// The goals and access these cards read live in the app's registry, as in the app.
+const inApp = (question: ThreadQuestion) => (
+  <AppAtomRegistryProvider>
+    <ThreadQuestionCard question={question} threadRef={threadRef} />
+  </AppAtomRegistryProvider>
+);
+// router: false because the card never navigates.
+const renderCard = (question: ThreadQuestion) => render(inApp(question), { router: false });
+
+// A partial draft the server already holds, as a card shows one after its note saved.
+const partlyDrafted: ThreadQuestion = {
+  ...openQuestion,
+  answer: { chosenOptionIds: ["pc"], notes: "Half a thought", submittedAt: null },
+};
+const draftWrites = () =>
+  writes.sent.filter((input) => Object.hasOwn(input as object, "answers")).length;
+
+it(
+  "tags a question with a goal from its card, sending only the tag and keeping the draft and focus",
+  withGoals(async () => {
+    await using screen = await renderCard(partlyDrafted);
+    const note = screen.getByRole("textbox", { name: "Note for Q8" });
+    await expect.element(note).toHaveValue("Half a thought");
+    const before = writes.sent.length;
+    const draftsBefore = draftWrites();
+    const trigger = screen.getByRole("button", { name: "Goal for Q8: none" });
+    await userEvent.click(trigger);
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Goal Ship / Launch" }));
+
+    await vi.waitFor(() =>
+      expect(writes.sent.slice(before)).toEqual([
+        { threadId: threadRef.threadId, id: "Q8", targetGroupId: LAUNCH },
+      ]),
+    );
+    expect(draftWrites()).toBe(draftsBefore);
+    await expect.element(note).toHaveValue("Half a thought");
+    await expect.element(screen.getByRole("radio", { name: /^Mac now/ })).toBeChecked();
+    await expect.element(trigger).toHaveFocus();
+    // The label follows the server's question, not the click.
+    await expect.element(trigger).toHaveAccessibleName("Goal for Q8: none");
+  }),
+);
+
+it(
+  "shows a question's goal with its initiative, and clears it with No goal",
+  withGoals(async () => {
+    await using screen = await renderCard({ ...openQuestion, targetGroupId: LAUNCH });
+    const trigger = screen.getByRole("button", { name: "Goal for Q8: Launch" });
+    await expect.element(trigger).toHaveTextContent("Launch");
+    await userEvent.click(trigger);
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Goal Ship / Launch" }))
+      .toBeChecked();
+    const before = writes.sent.length;
+    await userEvent.click(page.getByRole("menuitemradio", { name: "No goal" }));
+    await vi.waitFor(() =>
+      expect(writes.sent.slice(before)).toEqual([
+        { threadId: threadRef.threadId, id: "Q8", targetGroupId: null },
+      ]),
+    );
+  }),
+);
+
+it(
+  "says a tag is unavailable when its goal is gone or hidden, and offers the live ones instead",
+  withGoals(async () => {
+    await using screen = await renderCard({ ...openQuestion, targetGroupId: DELETED });
+    await userEvent.click(screen.getByRole("button", { name: "Goal for Q8: Goal unavailable" }));
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Unavailable goal" }))
+      .toBeDisabled();
+    const before = writes.sent.length;
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Initiative Ship" }));
+    await vi.waitFor(() =>
+      expect(writes.sent.slice(before)).toEqual([
+        { threadId: threadRef.threadId, id: "Q8", targetGroupId: SHIP },
+      ]),
+    );
+  }),
+);
+
+it(
+  "says a refused retag and keeps the tag, the draft and the control usable",
+  withGoals(async () => {
+    await using screen = await renderCard(partlyDrafted);
+    const trigger = screen.getByRole("button", { name: "Goal for Q8: none" });
+    const toast = vi.spyOn(toastManager, "add");
+    using _restore = { [Symbol.dispose]: () => toast.mockRestore() };
+    const refreshesBefore = writes.refreshes;
+    await userEvent.click(trigger);
+    writes.refuseNext = `${LAUNCH} is not an open initiative or goal in this environment.`;
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Goal Ship / Launch" }));
+    await vi.waitFor(() => expect(writes.refuseNext).toBeNull());
+    // The refusal is said, and the card refetches what the server holds.
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "error", title: "Q8's goal did not change" }),
+      ),
+    );
+    await vi.waitFor(() => expect(writes.refreshes).toBe(refreshesBefore + 1));
+    await expect.element(trigger).toBeEnabled();
+    await expect.element(trigger).toHaveAccessibleName("Goal for Q8: none");
+    await expect
+      .element(screen.getByRole("textbox", { name: "Note for Q8" }))
+      .toHaveValue("Half a thought");
+  }),
+);
+
+it(
+  "shows the current finished parent only once above its open child",
+  withGoals(async () => {
+    const child = GroupId.make("00000000-0000-4000-8000-000000000004");
+    appAtomRegistry.set(
+      groupState.atom!,
+      new Map([
+        [
+          threadRef.environmentId,
+          {
+            sequence: 2,
+            groups: [
+              goal(SHIP, "Ship", "initiative"),
+              { ...goal(LAUNCH, "Launch", "goal", SHIP), status: "done" },
+              goal(child, "Check", "goal", LAUNCH),
+            ],
+            memberships: [],
+          } satisfies GroupProjection,
+        ],
+      ]),
+    );
+    await using screen = await renderCard({ ...openQuestion, targetGroupId: LAUNCH });
+    await userEvent.click(screen.getByRole("button", { name: "Goal for Q8: Launch" }));
+    const parent = page.getByRole("menuitemradio", { name: /Ship \/ Launch \(/ });
+    await expect
+      .element(page.getByRole("menuitemradio", { name: /Launch \/ Check/ }))
+      .toBeVisible();
+    expect(parent.elements()).toHaveLength(1);
+    await expect.element(parent).toBeChecked();
+    await expect.element(parent).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+  }),
+);
+
+it(
+  "shows a task's tag but turns its control off when the user may not update questions",
+  withGoals(async () => {
+    appAtomRegistry.set(updateAccess.atom!, false);
+    await using screen = await renderCard({ ...openQuestion, kind: "task", targetGroupId: SHIP });
+    const tag = screen.getByRole("button", { name: "Goal for Q8: Ship" });
+    await expect.element(tag).toBeDisabled();
+    await expect
+      .element(tag)
+      .toHaveAttribute("aria-description", "Q8 is tagged with initiative Ship.");
+    await userEvent.hover(tag.element().parentElement!);
+    await expect
+      .element(page.getByText("Q8 is tagged with initiative Ship.", { exact: true }))
+      .toBeVisible();
+  }),
+);
+
+it("leaves the tag control off a card when the environment has no initiatives or goals", async () => {
+  await using screen = await renderCard(openQuestion);
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^Goal for Q8/ }))
+    .not.toBeInTheDocument();
+});
+
+it(
+  "shows an answered question's goal read-only, and no tag control on an untagged one",
+  withGoals(async () => {
+    await using screen = await renderCard({ ...answered, targetGroupId: LAUNCH });
+    await expect
+      .element(screen.getByRole("button", { name: "Goal for Q8: Launch" }))
+      .toBeDisabled();
+    await screen.rerender(inApp(answered));
+    await expect
+      .element(screen.getByRole("button", { name: /^Goal for Q8/ }))
+      .not.toBeInTheDocument();
+  }),
+);

@@ -116,12 +116,29 @@ export const initiativeLeadPredicate = (sql: SqlClient.SqlClient) => sql`
   AND json_extract(payload_json, '$.delegatedFrom') IS NULL
 `;
 
-/** Indexed lookup of the lead's open goals and their links in one read. */
+/** Indexed lookup of the lead's open goals, subgoals after their parent, and their links. */
 export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
   sql: SqlClient.SqlClient,
   lead: ScopedThreadRef,
 ) {
   const [row] = yield* sql<{ readonly goals: string }>`
+    WITH RECURSIVE tree (group_id, payload_json, path) AS (
+      SELECT goal.group_id, goal.payload_json,
+        printf('%010d %s/%010d %s', json_extract(initiative.payload_json, '$.order'),
+          initiative.group_id, json_extract(goal.payload_json, '$.order'), goal.group_id)
+      FROM orchestration_group_projection AS initiative
+      JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
+      WHERE initiative.kind = 'initiative'
+        AND initiative.lead_thread_id = ${lead.threadId}
+        AND initiative.lead_environment_id = ${lead.environmentId}
+        AND goal.kind = 'goal'
+      UNION ALL
+      SELECT child.group_id, child.payload_json,
+        tree.path || printf('/%010d %s', json_extract(child.payload_json, '$.order'), child.group_id)
+      FROM tree
+      JOIN orchestration_group_projection AS child ON child.parent_id = tree.group_id
+      WHERE child.kind = 'goal'
+    )
     SELECT json_group_array(json_object(
       'goal', json(goal.payload_json),
       'memberships', json((
@@ -130,15 +147,9 @@ export const readOpenGoals = Effect.fn("GroupStore.readOpenGoals")(function* (
         FROM orchestration_group_membership_projection AS membership
         WHERE membership.group_id = goal.group_id
       ))
-    ) ORDER BY json_extract(initiative.payload_json, '$.order'), initiative.group_id,
-      json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
-    FROM orchestration_group_projection AS initiative
-    JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
-    WHERE initiative.kind = 'initiative'
-      AND initiative.lead_thread_id = ${lead.threadId}
-      AND initiative.lead_environment_id = ${lead.environmentId}
-      AND goal.kind = 'goal'
-      AND COALESCE(json_extract(goal.payload_json, '$.status'), 'active') IN ('active', 'needs_you')
+    ) ORDER BY goal.path) AS goals
+    FROM tree AS goal
+    WHERE COALESCE(json_extract(goal.payload_json, '$.status'), 'active') IN ('active', 'needs_you')
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${lead.threadId}
@@ -161,6 +172,40 @@ export const requireOpenGoal = Effect.fn("GroupStore.requireOpenGoal")(function*
   `.pipe(NodeSqliteClient.readOnly);
   if (rows.length === 0) return yield* new GroupError({ reason: "goal-not-open" });
 });
+
+/**
+ * Fails with `group-not-found` alike for a missing, closed, or non-initiative, non-goal group, and
+ * for a goal whose initiative is closed or missing. A finished parent goal does not close its
+ * open children; only the initiative at the top does.
+ */
+export const requireOpenQuestionTarget = Effect.fn("GroupStore.requireOpenQuestionTarget")(
+  function* (sql: SqlClient.SqlClient, groupId: GroupId) {
+    const chain = yield* sql<{ kind: string | null; closed: number }>`
+      WITH RECURSIVE chain(group_id, parent_id, kind, closed, depth) AS (
+        SELECT group_id, parent_id, kind,
+          COALESCE(json_extract(payload_json, '$.status'), 'active') IN ('done', 'dropped'), 0
+        FROM orchestration_group_projection WHERE group_id = ${groupId}
+        UNION ALL
+        SELECT parent.group_id, parent.parent_id, parent.kind,
+          COALESCE(json_extract(parent.payload_json, '$.status'), 'active') IN ('done', 'dropped'),
+          chain.depth + 1
+        FROM orchestration_group_projection parent
+        JOIN chain ON parent.group_id = chain.parent_id
+        WHERE chain.depth < 64
+      )
+      SELECT kind, closed FROM chain ORDER BY depth
+    `.pipe(NodeSqliteClient.readOnly);
+    const [target] = chain;
+    const initiative = chain.find((group) => group.kind === "initiative");
+    const open =
+      target !== undefined &&
+      (target.kind === "initiative" || target.kind === "goal") &&
+      !target.closed &&
+      initiative !== undefined &&
+      !initiative.closed;
+    if (!open) return yield* new GroupError({ reason: "group-not-found" });
+  },
+);
 
 function initiativeHistory(
   before: GroupProjection,

@@ -53,6 +53,8 @@ interface WaitingToolState {
   readonly tab: WaitingTab;
   /** The row open under itself, by row key; one at a time. */
   readonly openKey: string | null;
+  /** In a design group's row, the choice it opened on, when a caller named one. */
+  readonly openChoice: { readonly rowKey: string; readonly questionId: string } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
 }
@@ -61,18 +63,27 @@ interface WaitingToolState {
 export const useWaitingToolStore = create<WaitingToolState>(() => ({
   tab: "questions",
   openKey: null,
+  openChoice: null,
   focusThreadKey: null,
 }));
 
 /**
- * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks. The
- * tool lists that thread: as `current` when it will be attached to it, else as a picked thread.
+ * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks, or on
+ * `row` when the caller names one. The tool lists that thread: as `current` when it will be
+ * attached to it, else as a picked thread. A named row the list does not show falls back to the
+ * thread's first question.
  */
-export function focusWaitingThread(thread: ScopedThreadRef, attachedTo: ScopedThreadRef | null) {
+export function focusWaitingThread(
+  thread: ScopedThreadRef,
+  attachedTo: ScopedThreadRef | null,
+  row?: { readonly tab: WaitingTab; readonly key: string; readonly questionId?: string },
+) {
   setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
   useWaitingToolStore.setState({
-    tab: "questions",
-    openKey: null,
+    tab: row?.tab ?? "questions",
+    openKey: row?.key ?? null,
+    openChoice:
+      row?.questionId === undefined ? null : { rowKey: row.key, questionId: row.questionId },
     focusThreadKey: scopedThreadKey(thread),
   });
 }
@@ -80,5 +91,5 @@ export function focusWaitingThread(thread: ScopedThreadRef, attachedTo: ScopedTh
 /** Changes which threads the tool lists, from its filter, and closes the open row with it. */
 export function chooseWaitingScope(scope: PanelThreadScope) {
   setPanelThreadScope("questions", scope);
-  useWaitingToolStore.setState({ openKey: null, focusThreadKey: null });
+  useWaitingToolStore.setState({ openKey: null, openChoice: null, focusThreadKey: null });
 }

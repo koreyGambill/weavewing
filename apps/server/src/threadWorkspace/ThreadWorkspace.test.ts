@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
 import {
+  GroupError,
+  GroupId,
   RunAttemptId,
   RunId,
   MessageId,
@@ -39,6 +41,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as TicketTracker from "../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -160,6 +163,12 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   });
   const dependencies = Layer.mergeAll(
     Layer.succeed(ServerConfig.ServerConfig, config),
+    Layer.succeed(QuestionTargets.QuestionTargets, {
+      require: (groupId) =>
+        openTargets.has(groupId)
+          ? Effect.void
+          : Effect.fail(new GroupError({ reason: "group-not-found" })),
+    }),
     Layer.succeed(TicketTracker.TicketTracker, {
       get: (key, fresh) =>
         Effect.sync(() => {
@@ -1070,6 +1079,171 @@ it.effect(
 );
 
 const choice = (id: string, label: string) => ({ id, label });
+const openGoal = GroupId.make("00000000-0000-4000-8000-0000000000a1");
+const openInitiative = GroupId.make("00000000-0000-4000-8000-0000000000a2");
+const closedGoal = GroupId.make("00000000-0000-4000-8000-0000000000a3");
+// The harness's groups: what `validateQuestionTarget` accepts. `closedGoal` stands for any group
+// it refuses, whether closed, missing, elsewhere or not an initiative or goal.
+const openTargets = new Set<string>([openGoal, openInitiative]);
+
+it.effect("tags a question with an open initiative or goal and mirrors the tag", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const asked = yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "Ship it?", targetGroupId: openGoal },
+        { prompt: "Rotate the key", kind: "task", targetGroupId: openInitiative },
+        { prompt: "Untagged?" },
+      ],
+    });
+    expect(asked.questions.map((question) => question.targetGroupId)).toEqual([
+      openGoal,
+      openInitiative,
+      undefined,
+    ]);
+    expect(asked.questions[2]).not.toHaveProperty("targetGroupId");
+    expect((yield* h.mirrored()).map((item) => [item.ref, item.targetGroupId])).toEqual([
+      ["Q1", openGoal],
+      ["Q2", openInitiative],
+      ["Q3", undefined],
+    ]);
+    const refusal = yield* h.service
+      .questionAsk({ threadId, questions: [{ prompt: "Closed?", targetGroupId: closedGoal }] })
+      .pipe(Effect.flip);
+    expect(refusal).toMatchObject({
+      code: "invalid",
+      message: `${closedGoal} is not an open initiative or goal in this environment.`,
+    });
+    expect((yield* h.service.get({ threadId })).questions).toHaveLength(3);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps a replaced question's tag unless the replacement sets or clears it", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "A?", targetGroupId: openGoal },
+        { prompt: "B?", targetGroupId: openGoal },
+        { prompt: "C?", targetGroupId: openGoal },
+      ],
+    });
+    const replaced = yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "A again?", replaces: "Q1" },
+        { prompt: "B again?", replaces: "Q2", targetGroupId: null },
+        { prompt: "C again?", replaces: "Q3", targetGroupId: openInitiative },
+      ],
+    });
+    expect(
+      replaced.questions.slice(3).map((question) => [question.id, question.targetGroupId]),
+    ).toEqual([
+      ["Q4", openGoal],
+      ["Q5", undefined],
+      ["Q6", openInitiative],
+    ]);
+    // An inherited tag is kept as stored, even when its group has since closed.
+    openTargets.delete(openGoal);
+    const kept = yield* h.service
+      .questionAsk({ threadId, questions: [{ prompt: "A once more?", replaces: "Q4" }] })
+      .pipe(Effect.ensuring(Effect.sync(() => openTargets.add(openGoal))));
+    expect(kept.questions.at(-1)?.targetGroupId).toBe(openGoal);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("retags a waiting question and changes nothing else", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "Ship it?", options: [choice("yes", "Yes")] },
+        { prompt: "Later?", options: [choice("yes", "Yes")] },
+        { prompt: "Done?", options: [choice("yes", "Yes")] },
+      ],
+    });
+    yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: ["yes"], notes: "draft" } },
+    });
+    yield* h.service.questionUpdate(
+      { threadId, id: "Q2", state: "deferred", snooze: { wake: { until: "reopened" } } },
+      "user",
+    );
+    yield* h.service.questionUpdate(
+      { threadId, id: "Q3", state: "answered", answer: { chosenOptionIds: ["yes"] } },
+      "agent",
+    );
+    const before = yield* h.service.get({ threadId });
+    const sends = h.sends.length;
+    const messages = h.messages.length;
+
+    const tagged = yield* h.service.questionUpdate(
+      { threadId, id: "Q1", targetGroupId: openGoal },
+      "user",
+    );
+    yield* h.service.questionUpdate({ threadId, id: "Q2", targetGroupId: openInitiative }, "user");
+    expect(tagged.questions[0]).toEqual({ ...before.questions[0], targetGroupId: openGoal });
+    const after = yield* h.service.get({ threadId });
+    expect(after.questions[1]).toEqual({ ...before.questions[1], targetGroupId: openInitiative });
+    expect(h.sends).toHaveLength(sends);
+    expect(h.messages).toHaveLength(messages);
+    expect((yield* h.mirrored()).map((item) => [item.ref, item.state, item.targetGroupId])).toEqual(
+      [
+        ["Q1", "open", openGoal],
+        ["Q2", "deferred", openInitiative],
+      ],
+    );
+
+    const cleared = yield* h.service.questionUpdate(
+      { threadId, id: "Q1", targetGroupId: null },
+      "agent",
+    );
+    expect(cleared.questions[0]).toEqual(before.questions[0]);
+    // Setting the tag it already has writes nothing.
+    const unchanged = yield* h.service.questionUpdate(
+      { threadId, id: "Q2", targetGroupId: openInitiative },
+      "user",
+    );
+    expect(unchanged.revision).toBe(cleared.revision);
+
+    const refused = (id: string, targetGroupId: GroupId | null) =>
+      h.service.questionUpdate({ threadId, id, targetGroupId }, "user").pipe(
+        Effect.flip,
+        Effect.map((error) => [error.code, error.message]),
+      );
+    expect(yield* refused("Q1", closedGoal)).toEqual([
+      "invalid",
+      `${closedGoal} is not an open initiative or goal in this environment.`,
+    ]);
+    expect(yield* refused("Q3", openGoal)).toEqual([
+      "invalid",
+      "Q3 is answered; only an open or deferred question can be retagged.",
+    ]);
+    expect((yield* refused("Q9", openGoal))[0]).toBe("not_found");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("answers a question whose tagged goal has since closed", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [{ prompt: "Ship it?", options: [choice("yes", "Yes")], targetGroupId: openGoal }],
+    });
+    openTargets.delete(openGoal);
+    const answered = yield* h.service
+      .questionUpdate(
+        { threadId, id: "Q1", state: "answered", answer: { chosenOptionIds: ["yes"] } },
+        "agent",
+      )
+      .pipe(Effect.ensuring(Effect.sync(() => openTargets.add(openGoal))));
+    expect(answered.questions[0]).toMatchObject({ state: "answered", targetGroupId: openGoal });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.flip);
 
 it.effect("adopts carried records once, recognizes a repeat, and keeps anything else", () =>
@@ -3008,6 +3182,33 @@ const designChoice = (prompt: string, mockAttachmentId?: string) => ({
     { id: "scroll", title: "One scroll", what: "Every section on one page.", marks: ["current"] },
   ],
 });
+
+it.effect("tags each design_ask choice on its own, apart from any design group", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* h.writes.designAsk({
+      threadId,
+      choices: [
+        { ...designChoice("How should sections sit?"), targetGroupId: openGoal },
+        designChoice("Where does search go?"),
+      ],
+    });
+    expect((yield* h.mirrored()).map((item) => [item.ref, item.group, item.targetGroupId])).toEqual(
+      [
+        ["Q1", undefined, openGoal],
+        ["Q2", undefined, undefined],
+      ],
+    );
+    const refusal = yield* h.writes
+      .designAsk({
+        threadId,
+        choices: [{ ...designChoice("Which icon?"), targetGroupId: closedGoal }],
+      })
+      .pipe(Effect.flip);
+    expect(refusal.code).toBe("invalid");
+    expect((yield* h.service.get({ threadId })).questions).toHaveLength(2);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "asks each design_ask choice as its own visual question in one write, each a Waiting row",

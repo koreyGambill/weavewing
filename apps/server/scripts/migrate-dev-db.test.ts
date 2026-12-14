@@ -295,6 +295,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
                 recommendedOptionIds: [],
                 multiSelect: false,
                 visual: { options: [{ optionId: "mock", mockAttachmentId: mockId }] },
+                targetGroupId: "00000000-0000-4000-8000-000000000002",
                 state: "open",
                 createdAt: "2026-08-01T00:00:00.000Z",
                 closedAt: null,
@@ -313,6 +314,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
                   options: [{ optionId: "tabs", mockAttachmentId: designMockId }],
                 },
                 visual: { options: [{ optionId: "tabs", mockAttachmentId: missingMockId }] },
+                targetGroupId: "00000000-0000-4000-8000-000000000003",
                 state: "withdrawn",
                 createdAt: "2026-08-01T00:00:00.000Z",
                 closedAt: null,
@@ -415,6 +417,17 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
       assert.include(copied, "Which picture?");
       assert.notInclude(copied, missingMockId, "a mock whose page is missing is dropped");
+      const { workspace: copiedWorkspace } = JSON.parse(copied) as {
+        workspace: { questions: Array<{ id: string; targetGroupId?: string }> };
+      };
+      assert.deepEqual(
+        copiedWorkspace.questions.map((question) => [question.id, question.targetGroupId]),
+        [
+          ["Q1", "00000000-0000-4000-8000-000000000002"],
+          ["Q2", undefined],
+        ],
+        "a question keeps its tag only when the fixture kept the group",
+      );
       assert.sameMembers(yield* fs.readDirectory(path.join(destinationState, "attachments")), [
         mockId + ".html",
         designMockId + ".html",
@@ -901,6 +914,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         const initiative = "00000000-0000-4000-8000-000000000011";
         const goal = "00000000-0000-4000-8000-000000000012";
         const leadGoal = "00000000-0000-4000-8000-000000000015";
+        const subgoal = "00000000-0000-4000-8000-000000000016";
+        const deepGoal = "00000000-0000-4000-8000-000000000017";
         yield* withDatabase(
           source,
           Effect.gen(function* () {
@@ -939,6 +954,15 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             (${leadGoal}, ${groupPayload(leadGoal, "goal", {
               parentId: initiative,
               confirmed: { at: "2026-08-01T00:00:00.000Z", by: { kind: "thread", ...lead } },
+            })}),
+            (${subgoal}, ${groupPayload(subgoal, "goal", {
+              parentId: leadGoal,
+              status: "done",
+              homeProject: { projectId: "project-remote", environmentId: "remote-id" },
+            })}),
+            (${deepGoal}, ${groupPayload(deepGoal, "goal", {
+              parentId: subgoal,
+              homeProject: { projectId: "project-remote", environmentId: "remote-id" },
             })}),
             (${nested}, ${groupPayload(nested, "initiative", {
               parentId: initiative,
@@ -1017,8 +1041,11 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             const { groups, memberships } = yield* readGroupProjection(sql);
             assert.sameMembers(
               groups.map((group) => group.kind),
-              ["initiative", "goal", "goal"],
+              ["initiative", "goal", "goal", "goal", "goal"],
             );
+            const parents = new Map(groups.map((group) => [String(group.id), group.parentId]));
+            assert.equal(parents.get(subgoal), leadGoal, "a kept goal keeps its subgoals");
+            assert.equal(parents.get(deepGoal), subgoal);
             const kept = groups.find((group) => group.id === initiative);
             assert.equal(kept?.parentId, null);
             const home = { projectId: "project-kept", environmentId: devId };

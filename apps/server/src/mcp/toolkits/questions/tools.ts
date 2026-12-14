@@ -1,11 +1,13 @@
 import {
+  GroupId,
   OrchestratorMcpFailure,
   ThreadDesignAskInput,
   ThreadQuestionAskInput,
   ThreadQuestionKind,
   ThreadQuestionListInput,
   ThreadQuestionState,
-  ThreadQuestionUpdateInput,
+  ThreadQuestionStateUpdate,
+  ThreadQuestionTargetUpdate,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -22,6 +24,7 @@ const ListedQuestion = Schema.Struct({
   snoozed: Schema.optional(Schema.String),
   discussing: Schema.optional(Schema.Literal(true)),
   kind: Schema.optional(ThreadQuestionKind),
+  targetGroupId: Schema.optional(GroupId),
   prompt: Schema.String,
   details: Schema.optional(Schema.String),
   options: Schema.Array(
@@ -106,13 +109,18 @@ export const QuestionToolkit = Toolkit.make(
   Tool.make("question_update", {
     ...common,
     description:
-      "Change one of your questions: `answered` with the answer as you understood it, `withdrawn` when it no longer matters, or `open` to reopen.",
+      "Change one of your questions: `answered` with the answer as you understood it, `withdrawn` when it no longer matters, or `open` to reopen. Or, without `state`, set or clear (null) a waiting question's `targetGroupId`.",
     parameters: Schema.Struct({
-      id: ThreadQuestionUpdateInput.fields.id,
-      state: Schema.Literals(["open", "answered", "withdrawn"]),
-      answer: ThreadQuestionUpdateInput.fields.answer,
+      id: ThreadQuestionStateUpdate.fields.id,
+      state: Schema.optional(Schema.Literals(["open", "answered", "withdrawn"])),
+      answer: ThreadQuestionStateUpdate.fields.answer,
+      targetGroupId: Schema.optional(ThreadQuestionTargetUpdate.fields.targetGroupId),
     }),
-    success: Schema.Struct({ id: Schema.String, state: Schema.String }),
+    success: Schema.Struct({
+      id: Schema.String,
+      state: Schema.String,
+      targetGroupId: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
   })
     .annotate(Tool.Readonly, true)
     .annotate(Tool.Destructive, false)
