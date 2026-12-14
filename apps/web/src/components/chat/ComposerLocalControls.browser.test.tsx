@@ -14,6 +14,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import type { ThreadGoals } from "../initiative/GoalsStrip";
 import {
   ENVIRONMENT_ID,
   answerRpc,
@@ -21,6 +22,7 @@ import {
   installFakeEnvironment,
   setFakeServerSettings,
   threadWithHistory,
+  threadWithQuestion,
   type FakeDriver,
   type FakeThread,
 } from "../../../test/fakeEnvironment";
@@ -34,6 +36,19 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+// Goals come from the environment's group projection; a test that needs them sets them here.
+const goalsFixture = vi.hoisted(() => ({ value: null as ThreadGoals | null }));
+vi.mock(import("../initiative/GoalsStrip"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useThreadGoals: (ref) => {
+      const real = actual.useThreadGoals(ref);
+      return goalsFixture.value ?? real;
+    },
+  };
 });
 
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
@@ -201,4 +216,209 @@ it("keeps every button on screen and usable in a narrow composer", async () => {
   }
   await decisions().click();
   await expect.element(area("Decisions in this thread")).toBeVisible();
+});
+
+const answers = () => page.getByRole("button", { name: /^Answers:/ });
+const goalsButton = () => page.getByRole("button", { name: "Goals", exact: true });
+
+// Every kind at once: a question, a ready and an owed answer, a task, a decision, and goals.
+const everything: FakeThread = {
+  ...current,
+  shell: {
+    ...current.shell,
+    waitingCounts: { question: 1, task: 1, live: 2, liveQuestions: 1, answer: 1, owed: 1 },
+    waitingAnswers: [
+      { ref: "A1", title: "Ready answer", state: "answered" },
+      { ref: "A2", title: "Owed answer", state: "owed" },
+    ],
+  },
+};
+const helping = {
+  kind: "helping",
+  goal: { id: "goal-1", name: "Ship the row" },
+  initiative: { id: "initiative-1", name: "Composer" },
+  lead: { environmentId: ENVIRONMENT_ID, threadId: busy.id },
+} as unknown as ThreadGoals;
+
+it("counts answers ready on Answers alone and lists them apart from questions", async () => {
+  using _environment = installFakeEnvironment([everything, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await expect.element(questions()).toHaveAccessibleName("Questions: 1 question");
+  await expect.element(questions()).toHaveTextContent("Questions1");
+  await expect.element(answers()).toHaveAccessibleName("Answers: 1 answer to read, 1 answer owed");
+  await expect.element(answers()).toHaveTextContent("Answers1");
+  const order = [
+    ...document.querySelectorAll("[data-composer-local-controls] [role=group] button"),
+  ];
+  expect(order.map((button) => button.textContent?.replace(/\d+$/, ""))).toEqual([
+    "Questions",
+    "Answers",
+    "Tasks",
+    "Decisions",
+  ]);
+
+  await questions().click();
+  await expect.element(area("Questions in this thread")).toBeVisible();
+  await expect.element(page.getByText("Ready answer")).not.toBeInTheDocument();
+
+  await answers().click();
+  const answerArea = area("Answers in this thread");
+  await expect.element(answerArea.getByText("Ready answer")).toBeVisible();
+  await expect.element(answerArea.getByText("Owed answer")).toBeVisible();
+  await expect.element(answerArea.getByText("1 answer to read, 1 answer owed")).toBeVisible();
+  await expect
+    .element(answerArea.getByRole("button", { name: "Q1: Item Q1" }))
+    .not.toBeInTheDocument();
+});
+
+it("points what each area leaves out to that kind's own view", async () => {
+  // Three questions and two tasks wait, but only Q1 and T1 are listed.
+  const capped: FakeThread = {
+    ...current,
+    shell: {
+      ...current.shell,
+      waitingCounts: { question: 3, task: 2, live: 5, liveQuestions: 3 },
+    },
+  };
+  using _environment = installFakeEnvironment([capped, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await questions().click();
+  const questionArea = area("Questions in this thread");
+  await expect.element(questionArea.getByText("2 more not listed here. See them in")).toBeVisible();
+  await expect
+    .element(questionArea.getByRole("button", { name: "Questions", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(questionArea.getByRole("button", { name: "Checklist", exact: true }))
+    .not.toBeInTheDocument();
+
+  await tasks().click();
+  const taskArea = area("Tasks in this thread");
+  await expect.element(taskArea.getByText("1 more not listed here. See them in")).toBeVisible();
+  await expect
+    .element(taskArea.getByRole("button", { name: "Checklist", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(taskArea.getByRole("button", { name: "Questions", exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("names snoozed questions on a Questions button with no question waiting", async () => {
+  // A task keeps the row; the only question is snoozed.
+  const snoozed: FakeThread = {
+    ...current,
+    shell: {
+      waitingCounts: { question: 0, task: 1, live: 2, liveQuestions: 1 },
+      waiting: [{ ...item("question", "Q1"), state: "deferred" }, item("task", "T1")],
+    },
+  };
+  using _environment = installFakeEnvironment([snoozed, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await expect.element(questions()).toHaveAccessibleName("Questions: 1 snoozed");
+  await questions().click();
+  await expect.element(area("Questions in this thread").getByText("1 snoozed")).toBeVisible();
+});
+
+it("keeps a kind closed when its content leaves and comes back", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await decisions().click();
+  await expect.element(area("Decisions in this thread")).toBeVisible();
+  await emitThreadShell({
+    ...current,
+    shell: { ...current.shell, recordDraftCount: 0, pendingDecisionCount: 0 },
+  });
+  await expect.element(decisions()).not.toBeInTheDocument();
+  await emitThreadShell(current);
+  await expect.element(decisions()).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector("[data-composer-local-area]")).toBeNull();
+});
+
+it("moves focus into each kind's list and closes on Escape from the list or the row", async () => {
+  goalsFixture.value = helping;
+  try {
+    using _environment = installFakeEnvironment([current, busy]);
+    using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+    await using _app = await mountApp();
+
+    await tasks().click();
+    await expect.element(page.getByRole("group", { name: "Tasks" })).toHaveFocus();
+    await decisions().click();
+    await expect.element(page.getByRole("group", { name: "Decisions" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(area("Decisions in this thread")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(decisions().element());
+
+    // Goals has no list to focus, so focus stays on its button, and Escape there closes it.
+    await goalsButton().click();
+    await expect.element(area("Initiative goals")).toBeVisible();
+    expect(document.activeElement).toBe(goalsButton().element());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(area("Initiative goals")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(goalsButton().element());
+  } finally {
+    goalsFixture.value = null;
+  }
+});
+
+it("fits all five buttons on one line in a 390 px window", async () => {
+  goalsFixture.value = helping;
+  try {
+    using _environment = installFakeEnvironment([everything, busy]);
+    using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+    await using _app = await mountApp();
+    await page.viewport(390, 760);
+    const buttons = [questions(), answers(), tasks(), decisions(), goalsButton()];
+    for (const button of buttons) await expect.element(button).toBeVisible();
+    await vi.waitFor(() => {
+      const rects = buttons.map((button) => button.element().getBoundingClientRect());
+      expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBe(1);
+      for (const rect of rects) {
+        expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+        expect(rect.height).toBeGreaterThanOrEqual(24);
+      }
+    });
+    // Labels give way to icon and count, and the names stay whole.
+    await expect
+      .element(answers())
+      .toHaveAccessibleName("Answers: 1 answer to read, 1 answer owed");
+    await expect.element(answers()).toHaveAttribute("title", "Answers");
+    await answers().click();
+    await expect.element(area("Answers in this thread")).toBeVisible();
+    // The area opens above the row, so the buttons and the composer below stay on screen.
+    await vi.waitFor(() => {
+      const row = document.querySelector("[data-composer-local-controls]")!;
+      const composer = row.nextElementSibling!.getBoundingClientRect();
+      expect(
+        area("Answers in this thread").element().getBoundingClientRect().top,
+      ).toBeGreaterThanOrEqual(0);
+      expect(answers().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(composer.top);
+      expect(composer.bottom).toBeLessThanOrEqual(window.innerHeight);
+    });
+  } finally {
+    goalsFixture.value = null;
+  }
+});
+
+it("steps aside while the composer asks the agent's question", async () => {
+  const asking: FakeThread = {
+    ...threadWithQuestion("local-current", "Which branch?"),
+    title: "Current thread",
+    shell: current.shell!,
+  };
+  using _environment = installFakeEnvironment([asking, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await expect.element(page.getByText("Which branch?").first()).toBeVisible();
+  await expect.element(questions()).not.toBeInTheDocument();
+  expect(document.querySelector("[data-composer-local-controls]")).toBeNull();
 });

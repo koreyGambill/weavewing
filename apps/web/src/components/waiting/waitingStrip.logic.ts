@@ -31,6 +31,8 @@ export interface WaitingStripSummary {
   readonly total: number;
   /** Items still waiting that the thread's capped rows do not list. */
   readonly unlisted: number;
+  /** The same, by the button whose area would list them. */
+  readonly unlistedBy: Readonly<Record<"questions" | "answers" | "tasks", number>>;
   /** Any question still waits on someone, so the questions panel has something to show. */
   readonly hasQuestions: boolean;
 }
@@ -40,7 +42,7 @@ export function decisionCountLabel(count: number): string {
 }
 
 /** What the composer's row can open for the current thread. */
-export type LocalControlKind = "questions" | "tasks" | "decisions" | "goals";
+export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "goals";
 
 export interface LocalControlTab {
   readonly kind: LocalControlKind;
@@ -68,36 +70,44 @@ export function localControlTabs(input: {
   const { summary, groups } = input;
   const listed = (kind: WaitingItemKind) =>
     groups.find((group) => group.kind === kind)?.items ?? [];
-  const discussing = (kind: WaitingItemKind) =>
-    listed(kind).filter((item) => item.state === "discussing").length;
+  const listedIn = (kind: WaitingItemKind, state: WaitingItemSummary["state"]) =>
+    listed(kind).filter((item) => item.state === state).length;
   const countOf = (kind: WaitingItemKind) =>
     summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
   const tabs: LocalControlTab[] = [];
   if (summary !== null) {
     const asked = countOf("question");
-    const toRead = summary.answersToRead ?? 0;
-    const owed = summary.owedAnswers ?? 0;
-    const talking = discussing("question");
-    if (
-      asked + toRead + owed + talking + input.answerRows > 0 ||
-      listed("question").length > 0 ||
-      summary.hasQuestions
-    ) {
+    const talking = listedIn("question", "discussing");
+    const snoozed = listedIn("question", "deferred");
+    if (asked + talking > 0 || listed("question").length > 0 || summary.hasQuestions) {
       tabs.push({
         kind: "questions",
         label: "Questions",
-        count: asked + toRead,
+        count: asked,
         spoken: spokenParts([
           asked > 0 ? plural(asked, "question", "questions") : null,
+          talking > 0 ? `${talking} discussing` : null,
+          snoozed > 0 ? `${snoozed} snoozed` : null,
+        ]),
+      });
+    }
+    // Answers owed wait on the agent, not the user, so they show without counting.
+    const toRead = summary.answersToRead ?? 0;
+    const owed = summary.owedAnswers ?? 0;
+    if (toRead + owed + input.answerRows > 0) {
+      tabs.push({
+        kind: "answers",
+        label: "Answers",
+        count: toRead,
+        spoken: spokenParts([
           toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
           owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
-          talking > 0 ? `${talking} discussing` : null,
         ]),
       });
     }
     const todo = countOf("task");
     if (todo > 0 || listed("task").length > 0) {
-      const talkingTasks = discussing("task");
+      const talkingTasks = listedIn("task", "discussing");
       tabs.push({
         kind: "tasks",
         label: "Tasks",
@@ -152,6 +162,10 @@ export function waitingStripSummary(
   const total = waitingTotalWithAnswers(counts);
   const owedAnswers = counts.owed ?? 0;
   if (total === 0 && discussing === 0 && owedAnswers === 0) return null;
+  const liveTotal = counts.live ?? live.length;
+  const unlistedItems = Math.max(0, liveTotal - live.length);
+  const listedQuestions = live.filter((row) => row.kind === "question").length;
+  const unlistedAnswers = Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers);
   return {
     counts: WAITING_KINDS.flatMap((kind) =>
       counts[kind] > 0 ? [{ kind, count: counts[kind] }] : [],
@@ -160,9 +174,19 @@ export function waitingStripSummary(
     ...(counts.answer ? { answersToRead: counts.answer } : {}),
     ...(owedAnswers ? { owedAnswers } : {}),
     total,
-    unlisted:
-      Math.max(0, (counts.live ?? live.length) - live.length) +
-      Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers),
+    unlisted: unlistedItems + unlistedAnswers,
+    // Counts stored without a live-question count cannot split the items, so each kind names all.
+    unlistedBy: {
+      questions:
+        counts.liveQuestions === undefined
+          ? unlistedItems
+          : Math.max(0, counts.liveQuestions - listedQuestions),
+      answers: unlistedAnswers,
+      tasks:
+        counts.liveQuestions === undefined
+          ? unlistedItems
+          : Math.max(0, liveTotal - counts.liveQuestions - (live.length - listedQuestions)),
+    },
     hasQuestions: hasLiveQuestions(rows, counts),
   };
 }

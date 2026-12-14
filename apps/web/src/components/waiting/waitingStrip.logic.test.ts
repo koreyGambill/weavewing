@@ -42,6 +42,7 @@ it("includes answered asks in the user total and keeps owed asks visible outside
     owedAnswers: 4,
     answersToRead: 3,
     unlisted: 5,
+    unlistedBy: { questions: 0, answers: 5, tasks: 0 },
   });
 });
 
@@ -70,6 +71,7 @@ describe("waitingStripSummary", () => {
       discussing: 1,
       total: 2,
       unlisted: 0,
+      unlistedBy: { questions: 0, answers: 0, tasks: 0 },
       hasQuestions: true,
     });
   });
@@ -87,6 +89,8 @@ describe("waitingStripSummary", () => {
         discussing: 1,
         hasQuestions: true,
         unlisted: size - 30,
+        // The one live question is past the cap too, so the rest are tasks.
+        unlistedBy: { questions: 1, answers: 0, tasks: size - 31 },
         total: size - 2,
       });
     },
@@ -107,6 +111,7 @@ describe("counts stored before the exact numbers were kept", () => {
       discussing: 1,
       total: 28,
       unlisted: 0,
+      unlistedBy: { questions: 0, answers: 0, tasks: 0 },
       hasQuestions: true,
     });
     expect(hasLiveQuestions(rows, stored)).toBe(true);
@@ -198,7 +203,8 @@ describe("localControlTabs", () => {
         goals: true,
       }),
     ).toEqual([
-      { kind: "questions", label: "Questions", count: 2, spoken: "1 question, 1 answer to read" },
+      { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
+      { kind: "answers", label: "Answers", count: 1, spoken: "1 answer to read" },
       { kind: "tasks", label: "Tasks", count: 1, spoken: "1 task, 1 discussing" },
       {
         kind: "decisions",
@@ -215,7 +221,19 @@ describe("localControlTabs", () => {
       { kind: "questions", label: "Questions", count: 0, spoken: "1 discussing" },
     ]);
     expect(tabs([], { owed: 2 })).toEqual([
-      { kind: "questions", label: "Questions", count: 0, spoken: "2 answers owed" },
+      { kind: "answers", label: "Answers", count: 0, spoken: "2 answers owed" },
+    ]);
+  });
+
+  it("counts answers ready on Answers alone and never on Questions", () => {
+    expect(tabs([item("question", "Q1")], { question: 1, answer: 2, owed: 1, live: 1 })).toEqual([
+      { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
+      {
+        kind: "answers",
+        label: "Answers",
+        count: 2,
+        spoken: "2 answers to read, 1 answer owed",
+      },
     ]);
   });
 

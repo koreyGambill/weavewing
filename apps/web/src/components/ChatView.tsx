@@ -1554,6 +1554,12 @@ export default function ChatView(props: ChatViewProps) {
   const onHeldRequestIdsChange = useStableCallback((requestIds: ReadonlySet<string>) => {
     setHeldApprovalRequestIds((current) => (shallow(current, requestIds) ? current : requestIds));
   });
+  // An approval or question the composer shows in place of its input, as it decides them.
+  const composerRequestOpen =
+    (activePendingApproval !== null &&
+      !heldApprovalRequestIds.has(activePendingApproval.requestId)) ||
+    (pendingUserInputs[0] !== undefined &&
+      !heldApprovalRequestIds.has(pendingUserInputs[0].requestId));
   // Answering an approval or question on any client resumes quota spending, so include it in the key.
   const usageLimitsKey =
     activeProviderInstanceId === null || (isServerThread && activeThread === undefined)
@@ -4237,7 +4243,7 @@ export default function ChatView(props: ChatViewProps) {
                   }
                 >
                   <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
-                  {composerMounted && threadWaiting !== null ? (
+                  {composerMounted && threadWaiting !== null && !composerRequestOpen ? (
                     <ComposerLocalControls waiting={threadWaiting} />
                   ) : null}
                   <div className="relative">

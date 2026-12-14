@@ -13,16 +13,22 @@ import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { Button } from "../ui/button";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
-import { WAITING_KIND_ICON, WaitingDecisionIcon } from "../waiting/waitingKindIcon";
+import {
+  WAITING_KIND_ICON,
+  WaitingAnswerIcon,
+  WaitingDecisionIcon,
+} from "../waiting/waitingKindIcon";
 import {
   localControlTabs,
   trackedAnswerCountLabel,
   type LocalControlKind,
 } from "../waiting/waitingStrip.logic";
+import { cn } from "~/lib/utils";
 import { ComposerLocalArea } from "./ComposerLocalArea";
 
 const TAB_ICON: Record<LocalControlKind, ReactNode> = {
   questions: <WAITING_KIND_ICON.question />,
+  answers: <WaitingAnswerIcon />,
   tasks: <WAITING_KIND_ICON.task />,
   decisions: <WaitingDecisionIcon />,
   goals: <FlagIcon />,
@@ -30,7 +36,7 @@ const TAB_ICON: Record<LocalControlKind, ReactNode> = {
 
 /**
  * One row of buttons above the composer for what the current thread alone holds: its questions,
- * tasks, decisions and goals. Each opens the same area, above the row so the buttons stay put, with
+ * tracked answers, tasks, decisions and goals. Each opens the same area, above the row so the buttons stay put, with
  * only that kind's content; another button switches it in place. With nothing to show, no row.
  */
 export function ComposerLocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
@@ -67,8 +73,11 @@ function LocalControls({
     proposals: waiting.proposals,
     goals: goals !== null,
   });
+  // A kind whose content left stays closed when it returns.
+  if (selected !== null && !tabs.some((tab) => tab.kind === selected)) setSelected(null);
   if (tabs.length === 0) return null;
-  // Content that leaves, such as the last decision confirmed, closes the area with it.
+  // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
+  const compact = tabs.length > 3;
   const open = tabs.find((tab) => tab.kind === selected) ?? null;
   // Closing hands focus back to the button, so the same key reopens it.
   const close = () => {
@@ -76,9 +85,28 @@ function LocalControls({
     setSelected(null);
   };
   return (
-    <div data-composer-local-controls className="mb-1.5 flex flex-col gap-1.5">
+    // Escape from a button closes the open area too, as from inside it; the area's own handler runs
+    // first and marks the event handled.
+    <div
+      data-composer-local-controls
+      className="@container mb-1.5 flex flex-col gap-1.5"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || open === null) return;
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        event.preventDefault();
+        close();
+      }}
+    >
       {open === null ? null : (
-        <LocalArea id={areaId} kind={open.kind} waiting={waiting} goals={goals} onClose={close} />
+        // Keyed by kind, so each kind's list takes focus as it opens, as the first one did.
+        <LocalArea
+          key={open.kind}
+          id={areaId}
+          kind={open.kind}
+          waiting={waiting}
+          goals={goals}
+          onClose={close}
+        />
       )}
       <div role="group" aria-label="This thread's items" className="flex flex-wrap gap-1">
         {tabs.map((tab) => (
@@ -94,10 +122,11 @@ function LocalControls({
             aria-controls={open?.kind === tab.kind ? areaId : undefined}
             aria-label={tab.spoken === "" ? tab.label : `${tab.label}: ${tab.spoken}`}
             data-selected={open?.kind === tab.kind || undefined}
+            title={compact ? tab.label : undefined}
             onClick={() => setSelected(open?.kind === tab.kind ? null : tab.kind)}
           >
             {TAB_ICON[tab.kind]}
-            <span>{tab.label}</span>
+            <span className={cn(compact && "hidden @min-[30rem]:inline")}>{tab.label}</span>
             {tab.count > 0 ? <span className="font-semibold tabular-nums">{tab.count}</span> : null}
           </Button>
         ))}
@@ -123,6 +152,40 @@ function LocalArea({
   switch (kind) {
     case "questions":
       return <QuestionsArea id={id} waiting={waiting} onClose={onClose} />;
+    case "answers":
+      return (
+        <ComposerLocalArea
+          id={id}
+          label="Answers"
+          regionLabel="Answers in this thread"
+          icon={TAB_ICON.answers}
+          note={<AnswersNote waiting={waiting} />}
+          actions={
+            (summary?.answersToRead ?? 0) > 0 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => openWaitingTile(threadRef, "answers")}
+              >
+                Open panel
+              </Button>
+            ) : null
+          }
+          onClose={onClose}
+        >
+          <WaitingItemsList
+            threadRef={threadRef}
+            label="Answers"
+            headings={false}
+            groups={[]}
+            workspace={waiting.workspace}
+            unlisted={summary?.unlistedBy.answers ?? 0}
+            hasQuestions={false}
+            answerRows={waiting.answerRows}
+            seeMoreIn="answers"
+          />
+        </ComposerLocalArea>
+      );
     case "tasks":
       return (
         <ComposerLocalArea
@@ -150,8 +213,9 @@ function LocalArea({
             headings={false}
             groups={waiting.groups.filter((group) => group.kind === "task")}
             workspace={waiting.workspace}
-            unlisted={unlistedItems(waiting)}
-            hasQuestions={summary?.hasQuestions ?? false}
+            unlisted={summary?.unlistedBy.tasks ?? 0}
+            hasQuestions={false}
+            seeMoreIn="checklist"
           />
         </ComposerLocalArea>
       );
@@ -222,21 +286,13 @@ function QuestionsArea({
     });
     setAdding(false);
   };
-  const owed = summary?.owedAnswers ?? 0;
   return (
     <ComposerLocalArea
       id={id}
       label="Questions"
       regionLabel="Questions in this thread"
       icon={TAB_ICON.questions}
-      note={
-        <>
-          {owed > 0 ? (
-            <span className="text-muted-foreground">{trackedAnswerCountLabel(owed, "owed")}</span>
-          ) : null}
-          <DiscussingNote waiting={waiting} kind="question" />
-        </>
-      }
+      note={<DiscussingNote waiting={waiting} kind="question" />}
       actions={
         <>
           {toAdd > 0 ? (
@@ -259,19 +315,24 @@ function QuestionsArea({
         headings={false}
         groups={waiting.groups.filter((group) => group.kind === "question")}
         workspace={workspace}
-        unlisted={summary?.unlisted ?? 0}
+        unlisted={summary?.unlistedBy.questions ?? 0}
         hasQuestions={summary?.hasQuestions ?? false}
-        answerRows={waiting.answerRows}
+        seeMoreIn="questions"
       />
     </ComposerLocalArea>
   );
 }
 
-/** Waiting items the capped rows leave out, without the answers that only Questions lists. */
-function unlistedItems({ summary, answerRows }: ThreadWaiting) {
-  if (summary === null) return 0;
-  const answers = (summary.answersToRead ?? 0) + (summary.owedAnswers ?? 0);
-  return summary.unlisted - Math.max(0, answers - (answerRows?.length ?? 0));
+function AnswersNote({ waiting: { summary } }: { readonly waiting: ThreadWaiting }) {
+  const toRead = summary?.answersToRead ?? 0;
+  const owed = summary?.owedAnswers ?? 0;
+  const parts = [
+    toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
+    owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : (
+    <span className="text-muted-foreground">{parts.join(", ")}</span>
+  );
 }
 
 function DiscussingNote({
@@ -281,11 +342,14 @@ function DiscussingNote({
   readonly waiting: ThreadWaiting;
   readonly kind: "question" | "task";
 }) {
-  const discussing =
-    waiting.groups
-      .find((group) => group.kind === kind)
-      ?.items.filter((item) => item.state === "discussing").length ?? 0;
-  return discussing > 0 ? (
-    <span className="text-muted-foreground">{discussing} discussing</span>
-  ) : null;
+  const items = waiting.groups.find((group) => group.kind === kind)?.items ?? [];
+  const discussing = items.filter((item) => item.state === "discussing").length;
+  const snoozed = items.filter((item) => item.state === "deferred").length;
+  const parts = [
+    discussing > 0 ? `${discussing} discussing` : null,
+    snoozed > 0 ? `${snoozed} snoozed` : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : (
+    <span className="text-muted-foreground">{parts.join(", ")}</span>
+  );
 }

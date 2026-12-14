@@ -236,6 +236,7 @@ export interface FakeThread {
       | "pendingDecisionCount"
       | "waiting"
       | "waitingCounts"
+      | "waitingAnswers"
       | "tags"
       | "settledOverride"
     >
