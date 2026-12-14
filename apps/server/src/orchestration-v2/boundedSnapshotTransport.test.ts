@@ -382,10 +382,10 @@ const seed = Effect.gen(function* () {
     threadCreated(LONG, at),
     runCreated(LONG, longRun, at),
     itemUpdated(LONG, longRun, "request", 1, at, "run_interrupt_request"),
-    ...Array.from({ length: 90 }, (_, index) =>
+    ...Array.from({ length: 320 }, (_, index) =>
       itemUpdated(LONG, longRun, `tool-${index}`, index + 2, at),
     ),
-    itemUpdated(LONG, longRun, "result", 92, at, "run_interrupt_result"),
+    itemUpdated(LONG, longRun, "result", 322, at, "run_interrupt_result"),
     ...bodiesEvents(at),
   ];
   for (const event of events) yield* projections.apply(event);

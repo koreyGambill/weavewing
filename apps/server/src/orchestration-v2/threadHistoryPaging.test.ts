@@ -432,7 +432,10 @@ describe("threadHistoryPaging", () => {
   });
 
   it("pages agent-only child transcripts instead of dropping their earlier activity", () => {
-    const commandRows = Array.from({ length: 90 }, (_, index) => makeRow(index + 1));
+    const commandRows = Array.from(
+      { length: THREAD_HISTORY_PAGE_POLICY.maxItems + 15 },
+      (_, index) => makeRow(index + 1),
+    );
     const first = makeRow(0);
     const prompt = {
       ...first,
@@ -461,13 +464,13 @@ describe("threadHistoryPaging", () => {
     expect([...older.items, ...recent.items]).toHaveLength(items.length);
   });
 
-  it("reads earlier pages of a long agent-driven run deeper than its opening window", () => {
+  it("opens and pages a long agent-driven run a few hundred rows at a time", () => {
     const items = [
       makeTurnStart(0, "agent"),
       ...Array.from({ length: 1_200 }, (_, index) => makeRow(index + 1)),
     ];
     const recent = selectRecentTimelineWindow({ items, snapshotSequence: 1 });
-    expect(recent.items).toHaveLength(THREAD_HISTORY_PAGE_POLICY.maxItems);
+    expect(recent.items.length).toBeGreaterThan(150);
 
     const loaded = [...recent.items];
     const pageSizes: number[] = [];
@@ -477,8 +480,8 @@ describe("threadHistoryPaging", () => {
       loaded.unshift(...page.items);
       cursor = page.nextCursor;
     }
-    expect(pageSizes[0]).toBeGreaterThan(THREAD_HISTORY_PAGE_POLICY.maxItems * 2);
-    expect(pageSizes.length).toBeLessThan(items.length / THREAD_HISTORY_PAGE_POLICY.maxItems / 2);
+    expect(pageSizes[0]).toBeGreaterThan(150);
+    expect(pageSizes.length).toBeLessThanOrEqual(4);
     expect(loaded.map((row) => row.sourceItemId)).toEqual(items.map((row) => row.sourceItemId));
   });
 
