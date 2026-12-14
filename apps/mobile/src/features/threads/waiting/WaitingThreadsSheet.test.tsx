@@ -46,15 +46,7 @@ vi.mock("../../../state/waiting-scopes", () => ({
   waitingMachineLabelsAtom: "machines",
   waitingThreadRowsAtom: () => "rows",
 }));
-vi.mock("../useDismissThenOpenThread", () => ({
-  useDismissThenOpenThread: () => ({
-    open: true,
-    openThread: harness.openThread,
-    onSheetClose: () => {},
-  }),
-}));
-
-import { WaitingThreadsSheet } from "./WaitingThreadsSheet";
+import { WaitingThreadsList } from "./WaitingThreadsSheet";
 
 const here = { environmentId: EnvironmentId.make("laptop"), threadId: ThreadId.make("here") };
 const there = { environmentId: EnvironmentId.make("desktop"), threadId: ThreadId.make("there") };
@@ -72,9 +64,9 @@ async function render(onShowThisThread = () => {}) {
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <WaitingThreadsSheet
+      <WaitingThreadsList
         threadRef={here}
-        onClose={() => {}}
+        onOpenThread={harness.openThread}
         onShowThisThread={onShowThisThread}
       />,
     );

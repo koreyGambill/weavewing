@@ -6,62 +6,55 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
-import { Sheet } from "../../../components/ui/Sheet";
 import {
   offlineEnvironmentsAtom,
   waitingMachineLabelsAtom,
   waitingThreadRowsAtom,
 } from "../../../state/waiting-scopes";
-import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { waitingAttentionPhrase, type WaitingThreadRow } from "./waitingStrip.logic";
 
 /**
  * Every thread with something waiting on the user, this thread first. A row opens its thread;
  * this thread's row switches to its own Waiting sheet.
  */
-export function WaitingThreadsSheet(props: {
+export function WaitingThreadsList(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly onClose: () => void;
+  readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly onShowThisThread: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const rows = useAtomValue(waitingThreadRowsAtom(scopedThreadKey(props.threadRef)));
   const offline = useAtomValue(offlineEnvironmentsAtom);
   const machines = useAtomValue(waitingMachineLabelsAtom);
-  const navigation = useDismissThenOpenThread(props.onClose);
   return (
-    <Sheet title="All threads" open={navigation.open} onClose={navigation.onSheetClose}>
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          gap: 4,
-          paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: Math.max(20, insets.bottom),
-        }}
-      >
-        {offline.length === 0 ? null : (
-          <Text className="px-1 pb-2 font-sans text-xs text-warning-foreground">
-            Last known counts from {offline.join(", ")}, offline now.
-          </Text>
-        )}
-        {rows.length === 0 ? (
-          <Text className="px-1 font-sans text-sm text-foreground-secondary">
-            Nothing is waiting on you in any thread.
-          </Text>
-        ) : null}
-        {rows.map((row) => (
-          <WaitingThreadItem
-            key={row.key}
-            row={row}
-            machine={machines?.get(row.ref.environmentId) ?? null}
-            onPress={() =>
-              row.isCurrent ? props.onShowThisThread() : navigation.openThread(row.ref)
-            }
-          />
-        ))}
-      </ScrollView>
-    </Sheet>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{
+        gap: 4,
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        paddingBottom: Math.max(20, insets.bottom),
+      }}
+    >
+      {offline.length === 0 ? null : (
+        <Text className="px-1 pb-2 font-sans text-xs text-warning-foreground">
+          Last known counts from {offline.join(", ")}, offline now.
+        </Text>
+      )}
+      {rows.length === 0 ? (
+        <Text className="px-1 font-sans text-sm text-foreground-secondary">
+          Nothing is waiting on you in any thread.
+        </Text>
+      ) : null}
+      {rows.map((row) => (
+        <WaitingThreadItem
+          key={row.key}
+          row={row}
+          machine={machines?.get(row.ref.environmentId) ?? null}
+          onPress={() => (row.isCurrent ? props.onShowThisThread() : props.onOpenThread(row.ref))}
+        />
+      ))}
+    </ScrollView>
   );
 }
 

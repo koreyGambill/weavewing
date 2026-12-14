@@ -5,7 +5,7 @@ import {
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
 } from "@weave/contracts";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -72,7 +72,11 @@ vi.mock("../../../components/ui/Sheet", async () => {
   const { Sheet: AndroidSheet } = await import("../../../components/ui/Sheet.android");
   return {
     Sheet: (props: import("../../../components/ui/Sheet.types").SheetProps) =>
-      harness.platform.OS === "android" ? <AndroidSheet {...props} /> : <div>{props.children}</div>,
+      harness.platform.OS === "android" ? (
+        <AndroidSheet {...props} />
+      ) : (
+        <div role="dialog">{props.children}</div>
+      ),
   };
 });
 vi.mock("../../../state/entities", () => ({
@@ -88,8 +92,11 @@ vi.mock("../../../state/waiting-scopes", () => ({
   offlineEnvironmentsAtom: "offline",
   waitingScopeTotalsAtom: () => "totals",
 }));
+vi.mock("../useDismissThenOpenThread", () => ({
+  useDismissThenOpenThread: () => ({ open: true, openThread: vi.fn(), onSheetClose: vi.fn() }),
+}));
 vi.mock("./WaitingThreadsSheet", () => ({
-  WaitingThreadsSheet: (props: { onShowThisThread: () => void }) => (
+  WaitingThreadsList: (props: { onShowThisThread: () => void }) => (
     <section aria-label="All threads sheet">
       <button type="button" onClick={props.onShowThisThread}>
         Show this thread
@@ -249,6 +256,34 @@ describe("the strip's two scopes", () => {
     }
   });
 
+  it("keeps the same sheet mounted when switching from All threads to this thread", async () => {
+    harness.totals = { thisThread: 0, allThreads: 2, threads: 1 };
+    function ControlledStrip() {
+      const [open, setOpen] = useState(false);
+      return (
+        <ThreadWaitingStrip
+          threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") }}
+          open={open}
+          workspaceRoot={null}
+          onOpenChange={setOpen}
+        />
+      );
+    }
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ControlledStrip />));
+      await act(async () => scopeButton(container, "All threads")?.click());
+      const sheet = container.querySelector('[role="dialog"]');
+      expect(sheet).not.toBeNull();
+      await act(async () => findButton(container, "Show this thread")?.click());
+      expect(container.querySelector('[role="dialog"]')).toBe(sheet);
+      expect(sheet?.textContent).toContain("Waiting on you");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("opens this thread's sheet from This thread and every thread from All threads", async () => {
     harness.totals = { thisThread: 0, allThreads: 2, threads: 1 };
     const onOpenChange = vi.fn();
@@ -262,7 +297,8 @@ describe("the strip's two scopes", () => {
       onOpenChange.mockClear();
       await act(async () => findButton(container, "Show this thread")?.click());
       expect(container.querySelector('[aria-label="All threads sheet"]')).toBeNull();
-      expect(onOpenChange).toHaveBeenCalledWith(true);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Waiting on you");
     } finally {
       await unmount();
     }

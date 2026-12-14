@@ -32,7 +32,8 @@ import {
   waitingAnswerRows,
   withReturnedAsks,
 } from "./trackedAnswers.logic";
-import { WaitingThreadsSheet } from "./WaitingThreadsSheet";
+import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
+import { WaitingThreadsList } from "./WaitingThreadsSheet";
 import {
   WAITING_KIND_HEADING,
   groupWaitingRows,
@@ -121,7 +122,7 @@ export function ThreadWaitingStrip(
             title="All threads"
             scope={strip.allThreads}
             stale={strip.stale !== null}
-            active={totals.allThreads > 0}
+            active={totals.allThreads > 0 || thisThread.total > 0}
             hint="Lists every thread with something waiting on you"
             onPress={() => setAllOpen(true)}
           />
@@ -135,25 +136,19 @@ export function ThreadWaitingStrip(
           )}
         </View>
       )}
-      {props.open ? (
+      {props.open || allOpen ? (
         <WaitingSheet
           {...props}
+          startAll={allOpen}
           rows={rows}
           counts={counts}
           answerRows={answerRows}
           cardsOn={cardsOn}
           recordDrafts={shell?.recordDraftCount ?? 0}
           pendingDecisions={shell?.pendingDecisionCount ?? 0}
-          onClose={() => props.onOpenChange(false)}
-        />
-      ) : null}
-      {allOpen ? (
-        <WaitingThreadsSheet
-          threadRef={props.threadRef}
-          onClose={() => setAllOpen(false)}
-          onShowThisThread={() => {
+          onClose={() => {
             setAllOpen(false);
-            props.onOpenChange(true);
+            props.onOpenChange(false);
           }}
         />
       ) : null}
@@ -200,6 +195,7 @@ function ScopeButton(props: {
 /** Mounted only while open, so its answers read ends when it closes or the thread changes. */
 function WaitingSheet(
   props: WaitingSheetProps & {
+    readonly startAll: boolean;
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
@@ -243,8 +239,24 @@ function WaitingSheet(
     null,
   );
   const [queueFrom, setQueueFrom] = useState<string | null>(null);
+  const navigation = useDismissThenOpenThread(props.onClose);
+  const [showAll, setShowAll] = useState(props.startAll);
   const groups = groupWaitingRows(props.rows);
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
+
+  // Keep one native sheet mounted when switching scopes. iOS can drop a second presentation
+  // while the first sheet is still closing.
+  if (showAll) {
+    return (
+      <Sheet title="All threads" open={navigation.open} onClose={navigation.onSheetClose}>
+        <WaitingThreadsList
+          threadRef={props.threadRef}
+          onOpenThread={navigation.openThread}
+          onShowThisThread={() => setShowAll(false)}
+        />
+      </Sheet>
+    );
+  }
 
   if (queueFrom !== null && props.renderQuestionQueue !== undefined) {
     const back = () => setQueueFrom(null);
