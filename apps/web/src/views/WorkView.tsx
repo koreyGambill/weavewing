@@ -5,6 +5,11 @@ import { lazy, Suspense, type ReactNode } from "react";
 
 import { PullRequestListGhost } from "../components/pullRequest/PullRequestGhosts";
 import { ThreadTimelineView } from "../components/ThreadTimelineView";
+import {
+  ThreadDetailsSlot,
+  ThreadEnvironments,
+  ThreadWorkspaceSummary,
+} from "../components/ThreadToolViews";
 import { Button } from "../components/ui/button";
 import {
   Empty,
@@ -194,11 +199,18 @@ export function WorkView({
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkTabs tab={tab} thread={thread} onSelect={selectTab} fill={host !== "page"}>
         {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
-        {tab === "work-map:map" ? <WorkMapView width={width} /> : null}
+        {tab === "work-map:map" ? (
+          <WorkEnvironments
+            thread={host === "page" ? null : thread}
+            host={host === "tile" ? "tile" : "panel"}
+            width={width}
+          />
+        ) : null}
         {tab === "work-map:activity" ? (
           <WorkActivity
             key={thread ? `${thread.environmentId}:${thread.threadId}` : null}
             thread={thread}
+            host={host}
             onOpenInSidePanel={onOpenInSidePanel}
           />
         ) : null}
@@ -217,11 +229,47 @@ export function WorkView({
   );
 }
 
+/** The thread's own workspace and environments, above the work in flight across environments. */
+function WorkEnvironments({
+  thread,
+  host,
+  width,
+}: {
+  thread: ScopedThreadRef | null;
+  host: "tile" | "panel";
+  width: number;
+}) {
+  if (!thread) return <WorkMapView width={width} />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <section aria-label="This thread" className="shrink-0 border-b pb-2">
+        <ThreadDetailsSlot
+          threadRef={thread}
+          part="environment"
+          host={host}
+          fallback={<ThreadWorkspaceSummary threadRef={thread} />}
+        />
+        <div className="px-2.5 pt-2 empty:hidden">
+          <ThreadEnvironments
+            key={`${thread.environmentId}:${thread.threadId}`}
+            threadRef={thread}
+          />
+        </div>
+      </section>
+      <div className="flex shrink-0 flex-col">
+        <WorkMapView width={width} />
+      </div>
+    </div>
+  );
+}
+
 function WorkActivity({
   thread,
+  host,
   onOpenInSidePanel,
 }: {
   thread: ScopedThreadRef | null;
+  host: ViewHost;
   onOpenInSidePanel: (() => void) | undefined;
 }) {
   const canReadMap = useAtomValue(workMapSnapshot.permissionAtom(thread?.environmentId ?? null));
@@ -229,6 +277,9 @@ function WorkActivity({
     return (
       <section aria-label="Activity" className="flex min-h-0 flex-1 flex-col overflow-auto">
         {canReadMap ? <WorkActivitySummary thread={thread} /> : null}
+        {host === "page" ? null : (
+          <ThreadDetailsSlot threadRef={thread} part="lineage" host={host} />
+        )}
         <ThreadTimelineView threadRef={thread} />
       </section>
     );

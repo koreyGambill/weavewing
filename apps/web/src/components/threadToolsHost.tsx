@@ -7,7 +7,11 @@ import { selectContextThread } from "../threadContextSidebar";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { useToolSidebarStore } from "../toolSidebarStore";
-import { resolveDetailsDestination, resolveSideAreaThread } from "./ToolSidebar.logic";
+import {
+  resolveDetailsDestinations,
+  resolveSideAreaThread,
+  type DetailsDestination,
+} from "./ToolSidebar.logic";
 import type { ViewDraft } from "../views/viewRegistry";
 import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
 import { Button } from "./ui/button";
@@ -34,54 +38,39 @@ export function useSideAreaThreadRef(): ScopedThreadRef | null {
   return resolveSideAreaThread(locked, selected);
 }
 
-type Slot = HTMLDivElement | null;
-const SideAreaDetails = createContext<(element: Slot) => void>(() => {});
-type TileDetails = { readonly threadRef: ScopedThreadRef; readonly element: HTMLDivElement };
-const TileDetails = createContext<(details: TileDetails | null, element: Slot) => void>(() => {});
-const NO_TILE_DETAILS: ReadonlyArray<TileDetails> = [];
+type DetailsEntry = DetailsDestination<HTMLElement>;
+const RegisterDetails = createContext<(entry: DetailsEntry) => () => void>(() => () => {});
+const NO_DETAILS: ReadonlyArray<DetailsEntry> = [];
 
-/** Gives the conversation's details card to the host whose Details view shows its thread. */
+/**
+ * Gives each part of the conversation's details card to the host whose view shows its thread:
+ * a tile first, then the side panel while it is open.
+ */
 export function ThreadToolsHost({ children }: { children: ReactNode }) {
   const selected = useSelectedThreadRef();
-  const sideThreadRef = useSideAreaThreadRef();
   const sideOpen = useToolSidebarStore((state) => state.open);
-  const sideView = useToolSidebarStore((state) => state.view);
-  const [sideDetails, setSideDetails] = useState<Slot>(null);
-  const [tileDetails, setTileDetailsState] = useState(NO_TILE_DETAILS);
-  const [setTileDetails] = useState(
-    () => (details: TileDetails | null, element: Slot) =>
-      setTileDetailsState((current) => {
-        const removed = details ? details.element : element;
-        const rest = current.filter((entry) => entry.element !== removed);
-        return details ? [...rest, details] : rest.length < current.length ? rest : current;
-      }),
-  );
-  const destination = resolveDetailsDestination(
+  const [entries, setEntries] = useState(NO_DETAILS);
+  const [register] = useState(() => (entry: DetailsEntry) => {
+    setEntries((current) => [...current.filter((other) => other.element !== entry.element), entry]);
+    return () => setEntries((current) => current.filter((other) => other !== entry));
+  });
+  const destinations = resolveDetailsDestinations(
     [
-      ...tileDetails.map((details) => ({ ...details, host: "tile" as const })),
-      sideOpen && sideView === "details" && sideThreadRef && sideDetails
-        ? { threadRef: sideThreadRef, element: sideDetails, host: "panel" }
-        : null,
+      ...entries.filter((entry) => entry.host === "tile"),
+      ...(sideOpen ? entries.filter((entry) => entry.host === "panel") : []),
     ],
     selected,
   );
   return (
-    <SideAreaDetails value={setSideDetails}>
-      <TileDetails value={setTileDetails}>
-        <ThreadDetailsDestination value={destination}>{children}</ThreadDetailsDestination>
-      </TileDetails>
-    </SideAreaDetails>
+    <RegisterDetails value={register}>
+      <ThreadDetailsDestination value={destinations}>{children}</ThreadDetailsDestination>
+    </RegisterDetails>
   );
 }
 
-/** The side area's setter for its Details element, which the host gives the card to. */
-export function useSideAreaDetailsSetter() {
-  return use(SideAreaDetails);
-}
-
-/** A view tile's setter for its Details element: `(details, null)` adds it, `(null, element)` removes it. */
-export function useTileDetailsSetter() {
-  return use(TileDetails);
+/** Registers an element a details part can move into; the returned function removes it. */
+export function useRegisterDetails() {
+  return use(RegisterDetails);
 }
 
 /** The route's draft when no thread is selected, for views that preview a draft. */

@@ -114,12 +114,7 @@ import {
 } from "../views/viewRegistry";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
 import { promoteViewToTile } from "./chat/viewTileActions";
-import {
-  useRouteDraft,
-  useSelectedThreadRef,
-  useSideAreaDetailsSetter,
-  useSideAreaThreadRef,
-} from "./threadToolsHost";
+import { useRouteDraft, useSelectedThreadRef, useSideAreaThreadRef } from "./threadToolsHost";
 import {
   INITIAL_SIDE_AREA,
   SIDE_AREA_WIDE_MEDIA_QUERY,
@@ -144,6 +139,8 @@ import {
   resolveSideAreaWidth,
   resolveViewLayout,
   viewFollowsThread,
+  WORK_LOCK_SUBJECT,
+  workTabFollowsThread,
   type LockedThreadState,
   type ViewId,
   SIDE_AREA_MAX_WIDTH,
@@ -578,8 +575,8 @@ function SideArea({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
   const followsThread = viewFollowsThread(view, workTab, locked);
-  // Work keeps its lock for Activity while Map or Pull requests shows, which ignore it.
-  const lockedTab = view === "work-map" && workTab !== "work-map:activity";
+  // Work keeps its lock for Environments and Activity while Workmap or Pull requests shows.
+  const lockedTab = view === "work-map" && !workTabFollowsThread(workTab);
   const viewThread = followsThread ? threadRef : null;
   const canPromote =
     canPromoteToTile(definition) &&
@@ -768,7 +765,6 @@ function SideArea({
   });
 
   const draft = useRouteDraft(threadRef);
-  const setDetails = useSideAreaDetailsSetter();
   // A lock holds only views that offer its controls; the rest see the thread on screen.
   const target: ViewTarget =
     definition.scope === "thread"
@@ -1011,7 +1007,7 @@ function SideArea({
         <LockedThreadBar
           state={lockedState}
           onUnlock={unlock}
-          {...(lockedTab ? { subject: "Activity" } : {})}
+          {...(lockedTab ? { subject: WORK_LOCK_SUBJECT } : {})}
         />
       ) : null}
       {lockedState?.kind === "deleted" && followsThread && !lockedTab ? (
@@ -1028,7 +1024,7 @@ function SideArea({
           target={target}
           layout={layout}
           width={maximized ? maximizedWidth : width}
-          slots={{ actions, setDetails }}
+          slots={{ actions }}
         />
       )}
       {!wide && (
@@ -1098,10 +1094,10 @@ export function LockedThreadBar({
 }: {
   state: LockedThreadState;
   onUnlock: () => void;
-  /** The part of the shown view the lock applies to, when it is not the whole view. */
+  /** The tabs of the shown view the lock applies to, when it is not the whole view. */
   subject?: string;
 }) {
-  const locked = subject ? `${subject} is locked to` : "Locked to";
+  const locked = subject ? `${subject} are locked to` : "Locked to";
   const label =
     state.kind === "deleted"
       ? "The locked thread was deleted"

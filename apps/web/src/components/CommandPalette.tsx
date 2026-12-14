@@ -2429,9 +2429,9 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["xwing", "environments", "development environments", "checkouts", "apps"],
       icon: <BoxesIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useThreadContextSidebarStore.getState().show("details", {
+        useThreadContextSidebarStore.getState().show("work-map", {
           thread: scopeThreadRef(activeThread.environmentId, activeThread.id),
-          section: "details:environments",
+          section: "work-map:map",
         });
       },
     });

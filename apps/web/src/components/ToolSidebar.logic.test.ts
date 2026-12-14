@@ -24,7 +24,7 @@ import {
   type ToolGroup,
   migrateViewId,
   migrateViewTarget,
-  resolveDetailsDestination,
+  resolveDetailsDestinations,
   resolveSideAreaThread,
   resolveSideAreaWidth,
   resolveViewLayout,
@@ -491,17 +491,29 @@ describe("side area", () => {
     );
   });
 
-  it("gives the selected thread's Details card to its first visible tile, then the panel", () => {
-    const tile = { threadRef: threadA, element: "tile", host: "tile" } as const;
-    const otherTile = { threadRef: threadB, element: "other", host: "tile" } as const;
-    const panel = { threadRef: threadA, element: "panel", host: "panel" } as const;
-    expect(resolveDetailsDestination([tile, otherTile, panel], threadA)).toBe(tile);
-    expect(resolveDetailsDestination([otherTile, tile, panel], threadA)).toBe(tile);
-    expect(resolveDetailsDestination([tile, otherTile, panel], threadB)).toBe(otherTile);
-    expect(resolveDetailsDestination([otherTile, panel], threadA)).toBe(panel);
-    expect(resolveDetailsDestination([otherTile], threadA)).toBeNull();
-    expect(resolveDetailsDestination([tile, panel], null)).toBeNull();
-    expect(resolveDetailsDestination([], threadA)).toBeNull();
+  it("gives each part of the selected thread's details card to its first host, tiles first", () => {
+    const tile = { threadRef: threadA, element: "tile", part: "context", host: "tile" } as const;
+    const otherTile = { ...tile, threadRef: threadB, element: "other" } as const;
+    const panel = { ...tile, element: "panel", host: "panel" } as const;
+    const work = { ...panel, element: "work", part: "environment" } as const;
+    const automations = { ...tile, element: "automations", part: "automations" } as const;
+    expect(resolveDetailsDestinations([tile, otherTile, panel], threadA)).toEqual({
+      context: tile,
+    });
+    expect(resolveDetailsDestinations([otherTile, tile, panel], threadA)).toEqual({
+      context: tile,
+    });
+    expect(resolveDetailsDestinations([tile, otherTile, panel], threadB)).toEqual({
+      context: otherTile,
+    });
+    expect(resolveDetailsDestinations([otherTile, panel, work, automations], threadA)).toEqual({
+      context: panel,
+      environment: work,
+      automations,
+    });
+    expect(resolveDetailsDestinations([otherTile], threadA)).toEqual({});
+    expect(resolveDetailsDestinations([tile, panel], null)).toEqual({});
+    expect(resolveDetailsDestinations([], threadA)).toEqual({});
   });
 
   it.each([
@@ -514,7 +526,7 @@ describe("side area", () => {
     ["activity:runs", { view: "work-map", section: "work-map:activity" }],
     ["pull-requests", { view: "work-map", section: "work-map:pull-requests" }],
     ["details", { view: "details" }],
-    ["environments", { view: "details", section: "details:environments" }],
+    ["environments", { view: "work-map", section: "work-map:map" }],
     ["inspect", { view: "details", section: "details:inspect" }],
     ["automations", { view: "automations" }],
     ["waiting", { view: "questions" }],
@@ -708,13 +720,14 @@ describe("Workmap inside Work", () => {
   });
 });
 
-it("offers lock controls for thread views, and for Work on Activity or under a lock", () => {
+it("offers lock controls for thread views, and for Work on Environments, Activity or under a lock", () => {
   expect(viewFollowsThread("questions", "work-map:activity", threadA)).toBe(false);
   expect(viewFollowsThread("links", "work-map:map", null)).toBe(true);
-  expect(viewFollowsThread("work-map", "work-map:map", null)).toBe(false);
+  expect(viewFollowsThread("work-map", "work-map:map", null)).toBe(true);
+  expect(viewFollowsThread("work-map", "work-map:workmap", null)).toBe(false);
   expect(viewFollowsThread("work-map", "work-map:pull-requests", null)).toBe(false);
   expect(viewFollowsThread("work-map", "work-map:activity", null)).toBe(true);
-  expect(viewFollowsThread("work-map", "work-map:map", threadA)).toBe(true);
+  expect(viewFollowsThread("work-map", "work-map:pull-requests", threadA)).toBe(true);
   expect(viewFollowsThread("calendar", "work-map:activity", threadA)).toBe(false);
 });
 

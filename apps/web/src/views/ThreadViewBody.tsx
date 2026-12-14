@@ -6,14 +6,14 @@ import { ThreadTodosView } from "../components/reviews/ThreadListView";
 import {
   ThreadArtifacts,
   ThreadDetailsSlot,
-  ThreadEnvironments,
   ThreadInspect,
   ThreadLinks,
+  ThreadSummary,
 } from "../components/ThreadToolViews";
 import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
 import { ViewSection, ViewSectionGroup } from "./ViewSection";
-import type { ViewSlots, ViewTarget } from "./viewRegistry";
+import type { ViewTarget } from "./viewRegistry";
 
 /**
  * A thread view's content for its target. It renders only from what its host passes, so every
@@ -23,20 +23,18 @@ export function ThreadViewBody({
   view,
   title,
   target,
-  slots,
   host,
 }: {
   view: ThreadViewId;
   title: string;
   target: ViewTarget;
-  slots: ViewSlots;
   host: DetailsHostKind;
 }) {
   const { threadRef, draft } = target;
   return (
     <section aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
       {threadRef ? (
-        <ThreadViewContent view={view} threadRef={threadRef} slots={slots} host={host} />
+        <ThreadViewContent view={view} threadRef={threadRef} host={host} />
       ) : view === "details" && draft ? (
         <ViewSection id="details:inspect" title="Context and usage">
           {() => <ThreadInspect threadRef={draft.threadRef} draftId={draft.draftId} />}
@@ -57,12 +55,10 @@ function Padded({ children }: { children: ReactNode }) {
 function ThreadViewContent({
   view,
   threadRef,
-  slots,
   host,
 }: {
   view: ThreadViewId;
   threadRef: ScopedThreadRef;
-  slots: ViewSlots;
   host: DetailsHostKind;
 }) {
   switch (view) {
@@ -93,18 +89,16 @@ function ThreadViewContent({
       return (
         <ViewSectionGroup
           followsPanelReveal={host === "panel"}
-          order={["details:thread", "details:environments", "details:brief", "details:inspect"]}
+          order={["details:thread", "details:brief", "details:inspect"]}
         >
           <ViewSection id="details:thread" title="Thread">
             {() => (
-              <ThreadDetailsSlot threadRef={threadRef} detailsRef={slots.setDetails} host={host} />
-            )}
-          </ViewSection>
-          <ViewSection id="details:environments" title="Environments">
-            {() => (
-              <Padded>
-                <ThreadEnvironments threadRef={threadRef} />
-              </Padded>
+              <ThreadDetailsSlot
+                threadRef={threadRef}
+                part="context"
+                host={host}
+                fallback={<ThreadSummary threadRef={threadRef} />}
+              />
             )}
           </ViewSection>
           <ViewSection id="details:brief" title="Thread brief">

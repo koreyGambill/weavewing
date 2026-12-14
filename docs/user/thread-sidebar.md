@@ -117,8 +117,13 @@ The thread's views open in the side panel on the right:
 - **Artifacts**: documents agents publish, with their questions.
 - **Links**: the ticket, pull requests, web links, files and the threads this
   one delegated to, forked, messaged or heard from.
-- **Details**: workspace, branch, scripts and automations, then its environments, then
-  context and token use with file reads.
+- **Context**: the checklist summary, history and handoff controls, usage and the
+  context window, then the thread brief, then context and token use with file reads.
+
+The thread's workspace, branch, changes, servers and Xwing environments are in Work's
+**Environments** tab, its related threads in Work's **Activity** tab, and the automations
+bound to it in **Automations**. Each of these shows the thread on screen, or the thread
+the view is locked to.
 
 Inbox, Automations, Calendar, Throughput and Work span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
@@ -281,12 +286,14 @@ restored tile says the view is not available.
 
 ### Work
 
-**Work** has three tabs: **Map**, **Activity** and **Pull requests**. The side panel and
+**Work** has four tabs: **Workmap**, **Environments**, **Activity** and **Pull requests**. The side panel and
 each Work tile remember their own tab, and a Work tile is named for its tab. **Open as
 tile** opens the side panel's tab as its own tile beside any other Work tiles, or selects
 the tile already showing it. A tab this connection may not read is disabled.
 
-The **Map** tab tracks every piece of work in flight across connected environments by its
+The **Environments** tab starts with the thread beside the panel: its environment and
+folder, editor and project scripts, branch, pull requests, changes, running servers and
+Xwing environments. Below that it tracks every piece of work in flight across connected environments by its
 Xwing environment, repository, and branch (with a fallback to native Git worktrees and
 feature branches when Xwing is not installed). Stages (**Briefed**, **Implementing**,
 **In review**, **Fixing**, **Ready to land**, **Batch and verify**, and **Landed**) are
@@ -295,9 +302,11 @@ executions, and active or finished delegates, and refresh every 30 seconds while
 Pull requests and tickets attached to touched Xwing environments also appear on each
 piece and in a thread's **Links** view.
 
-The **Activity** tab follows the thread beside the panel. While it is selected, **Lock to
-thread** keeps it on one thread, as in the thread views; on the other tabs the panel says
-**Activity is locked to** that thread, and **Unlock from thread** still works. When the
+The **Activity** tab follows the thread beside the panel and starts with the threads it
+delegated to, forked from or opened as side chats. While Environments or Activity is
+selected, **Lock to thread** keeps them on one thread, as in the thread views; on the other
+tabs the panel says **Environments and Activity are locked to** that thread, and **Unlock
+from thread** still works. When the
 thread has a piece on the map, the tab also shows its stage, gate status and pull
 requests. Select **Runs** on a map
 card to open Activity on its lead thread. Activity shows when the thread, its delegates and
@@ -362,7 +371,7 @@ opening it in the mobile app returns to the message. Removing the bookmark remov
 **Follow-up behavior** in Settings, which decides what a message sent while an
 agent is busy does.
 
-**Environments** in Details shows Xwing environments used by the thread
+Work's **Environments** tab shows Xwing environments used by the thread
 and its delegated children. Open an environment to see its repositories and apps,
 open a terminal, or review an archive or deletion. **Unlink** removes a link to a
 folder the thread is not using. Select it again with **Change folder** to restore
@@ -652,7 +661,7 @@ thread title menu, or select the line counts beside the branch when there are
 changes.
 
 **Open thread details** under the composer, or `Cmd+Shift+B` on macOS and
-`Ctrl+Shift+B` on Windows and Linux, shows the thread's details in the side panel.
+`Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
 **Tools** and **Automations** sit in the same row; Automations counts the active
 automations that reach the thread. When the row is too narrow, wakes, the pull request,
 computer and branch move into the thread menu (**⋯**) first, then Automations, then

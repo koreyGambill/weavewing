@@ -393,7 +393,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   decisions: "Decisions",
   artifacts: "Artifacts",
   links: "Links",
-  details: "Details",
+  details: "Context",
   inbox: "Feed",
   automations: "Automations",
   calendar: "Calendar",
@@ -419,7 +419,7 @@ export function isGlobalViewId(id: ViewId): id is GlobalViewId {
 }
 
 /** Global views other than Work never show one thread, so a thread can't lock them. */
-function spansThreads(view: ViewId): boolean {
+export function viewSpansThreads(view: ViewId): boolean {
   return isGlobalViewId(view) && view !== "work-map";
 }
 
@@ -655,7 +655,7 @@ const RETIRED_VIEWS: Partial<
   timeline: { view: "work-map", section: "work-map:activity" },
   "activity:runs": { view: "work-map", section: "work-map:activity" },
   "pull-requests": { view: "work-map", section: "work-map:pull-requests" },
-  environments: { view: "details", section: "details:environments" },
+  environments: { view: "work-map", section: "work-map:map" },
   inspect: { view: "details", section: "details:inspect" },
   // The retired right panel's views.
   marks: { view: "links", section: "links:links" },
@@ -689,7 +689,6 @@ export type ViewSectionId =
   | "links:threads"
   | WorkTab
   | "details:thread"
-  | "details:environments"
   | "details:brief"
   | "details:inspect";
 
@@ -902,13 +901,13 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
       if (action.arriving && !sameThread(context?.route ?? null, thread)) {
         return { ...opened, arrival: thread };
       }
-      if (spansThreads(action.view)) return { ...opened, arrival: null };
+      if (viewSpansThreads(action.view)) return { ...opened, arrival: null };
       return { ...opened, locked: targetFor(thread, context?.selected ?? null), arrival: null };
     }
     case "routeChanged": {
       const { arrival } = state;
       if (arrival !== null && sameThread(arrival, action.context.route)) {
-        return spansThreads(state.view)
+        return viewSpansThreads(state.view)
           ? { ...state, arrival: null }
           : { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };
       }
@@ -982,9 +981,17 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
   }
 }
 
+/** The Work tabs a lock holds, named where the lock bar shows on another tab. */
+export const WORK_LOCK_SUBJECT = "Environments and Activity";
+
+/** Work's tabs that show one thread beside their own content, so a lock holds them. */
+export function workTabFollowsThread(tab: WorkTab): boolean {
+  return tab === "work-map:map" || tab === "work-map:activity";
+}
+
 /**
  * Whether a side area view shows one thread, so its lock controls apply: every thread view, and
- * Work while its Activity tab is selected or a lock already holds it.
+ * Work while a tab that follows a thread is selected or a lock already holds it.
  */
 export function viewFollowsThread(
   view: string,
@@ -992,7 +999,7 @@ export function viewFollowsThread(
   locked: ScopedThreadRef | null,
 ): boolean {
   if (isThreadViewId(view)) return true;
-  return view === "work-map" && (workTab === "work-map:activity" || locked !== null);
+  return view === "work-map" && (workTabFollowsThread(workTab) || locked !== null);
 }
 
 /** The thread the side area's thread views show: the locked one, else the selected one. */
@@ -1003,29 +1010,43 @@ export function resolveSideAreaThread(
   return locked ?? selected;
 }
 
-/** A host showing a Details view, and the element the details card can move into. */
-export interface DetailsHost<Element> {
-  readonly threadRef: ScopedThreadRef;
-  readonly element: Element;
-}
+/**
+ * The parts of the conversation's details card, each moved into the view that holds it: the
+ * workspace, branch and changes into Work's Environments tab, related threads into its Activity
+ * tab, the thread's automations into Automations, and the rest into Context.
+ */
+export const DETAILS_PARTS = ["environment", "lineage", "automations", "context"] as const;
+export type DetailsPart = (typeof DETAILS_PARTS)[number];
 
-/** The hosts that can show a full Details card. */
+/** The hosts that can show a part of the details card. */
 export type DetailsHostKind = "tile" | "panel";
 
-export interface DetailsDestination<Element> extends DetailsHost<Element> {
+/** A host showing a view that holds a details part, and the element that part can move into. */
+export interface DetailsDestination<Element> {
+  readonly threadRef: ScopedThreadRef;
+  readonly element: Element;
+  readonly part: DetailsPart;
   readonly host: DetailsHostKind;
 }
 
+export type DetailsDestinations<Element> = {
+  readonly [Part in DetailsPart]?: DetailsDestination<Element>;
+};
+
 /**
- * Where the conversation's details card renders. Only the selected thread's conversation has a
- * card, so the first host showing that thread gets it.
- * `hosts` is in priority order; other hosts show the summary.
+ * Where each part of the conversation's details card renders. Only the selected thread's
+ * conversation has a card, so the first host showing a part for that thread gets the part.
+ * `hosts` is in priority order; other hosts point to it.
  */
-export function resolveDetailsDestination<Element>(
-  hosts: ReadonlyArray<DetailsDestination<Element> | null>,
+export function resolveDetailsDestinations<Element>(
+  hosts: ReadonlyArray<DetailsDestination<Element>>,
   selected: ScopedThreadRef | null,
-): DetailsDestination<Element> | null {
-  return hosts.find((host) => host && sameThread(host.threadRef, selected)) ?? null;
+): DetailsDestinations<Element> {
+  const destinations: { [Part in DetailsPart]?: DetailsDestination<Element> } = {};
+  for (const host of hosts) {
+    if (sameThread(host.threadRef, selected)) destinations[host.part] ??= host;
+  }
+  return destinations;
 }
 
 export type LockedThreadState =

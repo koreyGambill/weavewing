@@ -52,7 +52,13 @@ import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
-import { defaultToolGroups, toolOrderOf, type ToolGroup } from "./ToolSidebar.logic";
+import {
+  DETAILS_PARTS,
+  defaultToolGroups,
+  toolOrderOf,
+  type SideAreaAction,
+  type ToolGroup,
+} from "./ToolSidebar.logic";
 import { SIDE_AREA_SETTLE_MS } from "./ToolSidebar";
 import { startMainAppLocationTracking } from "./sidebar/mainAppLocation";
 import {
@@ -233,7 +239,7 @@ it("covers the chat without changing the chat's or the thread list's width", asy
   await userEvent.click(
     screen
       .getByRole("toolbar", { name: "Side panel views" })
-      .getByRole("button", { name: "Details", exact: true }),
+      .getByRole("button", { name: "Context", exact: true }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel).toBeVisible();
@@ -459,7 +465,7 @@ it("closes an unpinned side panel on a click outside it", async () => {
   await userEvent.click(
     screen
       .getByRole("toolbar", { name: "Side panel views" })
-      .getByRole("button", { name: "Details", exact: true }),
+      .getByRole("button", { name: "Context", exact: true }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel).toBeVisible();
@@ -565,6 +571,33 @@ it("loads Work's Activity only for the last of several quick thread switches", a
   expect(started).toEqual([]);
   vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   await vi.waitFor(() => expect(started).toEqual([threads.at(-1)!.id]));
+});
+
+it("moves each part of the thread's details card into the view that holds it", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("details-parts", 1)], 1280);
+  await using _app = stack;
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const partShown = (part: string) =>
+    panel.element().querySelector(`[data-context-thread-details="${part}"]`) !== null;
+  const show = (action: SideAreaAction) =>
+    act(() => useToolSidebarStore.getState().dispatch(action));
+
+  await show({ type: "show", view: "work-map", section: "work-map:map" });
+  await expect.element(panel.getByRole("region", { name: "This thread" })).toBeVisible();
+  await vi.waitFor(() => expect(partShown("environment")).toBe(true));
+  expect(partShown("context")).toBe(false);
+
+  await show({ type: "show", view: "work-map", section: "work-map:activity" });
+  await vi.waitFor(() => expect(partShown("lineage")).toBe(true));
+  expect(partShown("environment")).toBe(false);
+
+  await show({ type: "show", view: "automations" });
+  await vi.waitFor(() => expect(partShown("automations")).toBe(true));
+
+  await show({ type: "show", view: "details" });
+  await expect.element(panel.getByRole("heading", { name: "Context", level: 2 })).toBeVisible();
+  await vi.waitFor(() => expect(partShown("context")).toBe(true));
+  expect(DETAILS_PARTS.filter(partShown)).toEqual(["context"]);
 });
 
 it("opens a global view as a page from the side panel and hands it back", async () => {
@@ -942,7 +975,7 @@ it.each(["panel", "rail", "shortcut"] as const)(
       .toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
       expect(
-        panel.getByRole("region", { name: "Details", exact: true }).element().scrollTop,
+        panel.getByRole("region", { name: "Context", exact: true }).element().scrollTop,
       ).toBeGreaterThan(0),
     );
   },
@@ -1419,7 +1452,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   });
   screen.getByRole("button", { name: "Side panel settings" }).element().focus();
   await userEvent.keyboard("{Enter}");
-  const last = page.getByRole("switch", { name: "Details", exact: true });
+  const last = page.getByRole("switch", { name: "Context", exact: true });
   await expect.element(last).toBeDisabled();
   await expect
     .element(last)
@@ -1430,10 +1463,10 @@ it("respects a collapsed section when the thread views shortcut reopens its view
   const { stack, screen } = await mountApp([threadWithHistory("collapsed-restore", 1)], 1280);
   await using _app = stack;
   await act(() =>
-    useThreadContextSidebarStore.getState().show("details", { section: "details:environments" }),
+    useThreadContextSidebarStore.getState().show("details", { section: "details:brief" }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  const heading = panel.getByRole("button", { name: "Environments", exact: true });
+  const heading = panel.getByRole("button", { name: "Thread brief", exact: true });
   await expect.element(heading).toBeVisible();
   await userEvent.click(heading);
   await expect.element(heading).toHaveAttribute("aria-expanded", "false");
@@ -1682,7 +1715,7 @@ it("names the strip's views beside their icons and keeps the open panel beside t
   expect(show.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
 });
 
-it("opens a restored Throughput panel as Details on a connection without diagnostics", async () => {
+it("opens a restored Throughput panel as Context on a connection without diagnostics", async () => {
   let summaryRequested = false;
   using _summary = answerRpc(WS_METHODS.throughputSummary, () =>
     Effect.suspend(() => {
@@ -1701,8 +1734,8 @@ it("opens a restored Throughput panel as Details on a connection without diagnos
   );
   await using _app = stack;
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Details", level: 2 })).toBeVisible();
-  await expect.element(panel.getByRole("region", { name: "Details" })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Context", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("region", { name: "Context" })).toBeVisible();
   expect(panel.getByRole("region", { name: "Throughput" }).query()).toBeNull();
   expect(document.querySelector('[data-strip-view="throughput"]')).toBeNull();
   expect(summaryRequested).toBe(false);

@@ -291,7 +291,7 @@ function ViewPageBody({
               layout,
               host: "page",
               width,
-              slots: { actions, setDetails: () => {} },
+              slots: { actions },
               ...(isSideAreaViewId(definition.id) ? { onOpenInSidePanel: openInSidePanel } : {}),
             })
           : null}

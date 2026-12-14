@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
 import type { TodoFilter } from "./components/reviews/todoList.logic";
-import { isGlobalViewId, type ViewId, type ViewSectionId } from "./components/ToolSidebar.logic";
+import { viewSpansThreads, type ViewId, type ViewSectionId } from "./components/ToolSidebar.logic";
 import {
   ALL_THREADS_SCOPE,
   CURRENT_THREAD_SCOPE,
@@ -122,7 +122,7 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                   : null,
               }
             : {}),
-          ...(section === "details:environments"
+          ...(section === "work-map:map"
             ? {
                 environmentSelection:
                   target.thread && target.environmentId
@@ -136,7 +136,7 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
           type: "show",
           view,
           ...(section ? { section } : {}),
-          ...(target.thread && !isGlobalViewId(view)
+          ...(target.thread && !viewSpansThreads(view)
             ? {
                 thread: target.thread,
                 arriving: target.arriving === true,

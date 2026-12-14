@@ -28,6 +28,7 @@ import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
+import { ThreadDetailsSlot } from "../components/ThreadToolViews";
 import { DecisionsCount } from "../components/decisions/DecisionsCount";
 import { ArtifactsCount, ChecklistCount, LinksCount, WaitingCount } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
@@ -85,11 +86,9 @@ export interface ViewTarget {
   readonly draft: ViewDraft | null;
 }
 
-/** Elements the host provides around a view: its heading's button row and a Details element. */
+/** Elements the host provides around a view: its heading's button row. */
 export interface ViewSlots {
   readonly actions: HTMLDivElement | null;
-  /** Receives the element the conversation's details card moves into, for the host to claim. */
-  readonly setDetails: (element: HTMLDivElement | null) => void;
 }
 
 /**
@@ -151,12 +150,11 @@ function threadView<Id extends ThreadViewId>(
     ...(PickerCount ? { PickerCount } : {}),
     scope: "thread",
     minWidthPx: 280,
-    render: ({ target, slots, host }) =>
+    render: ({ target, host }) =>
       createElement(ThreadViewBody, {
         view: id,
         title,
         target,
-        slots,
         host: host === "tile" ? "tile" : "panel",
       }),
   };
@@ -195,7 +193,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   details: threadView(
     "details",
-    "What the thread is and runs on: workspace, branch, scripts and automations, the Xwing environments it uses, and what the agent loaded and spent.",
+    "What the thread carries and spends: its checklist summary, history and handoff, its brief, and what the agent loaded and spent on context and usage. Its workspace, branch and environments are in Work, and its automations in Automations.",
   ),
   inbox: {
     id: "inbox",
@@ -237,14 +235,21 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.automations,
     icon: VIEW_ICONS.automations,
     about:
-      "Rules that act on their own: each runs an agent when its trigger fires, on a schedule, a webhook or an event such as a turn ending. See when each fires next and how its last run went, pause or edit it, run it now, and open its runs.",
+      "Rules that act on their own: each runs an agent when its trigger fires, on a schedule, a webhook or an event such as a turn ending. See when each fires next and how its last run went, pause or edit it, run it now, and open its runs. Beside a thread, the automations bound to it and its idle work check-in come first.",
     scope: "global",
     minWidthPx: 280,
     page: "/view/$viewId",
-    render: ({ target }) =>
+    render: ({ target, host }) =>
       createElement(
         GlobalViewBody,
         { title: VIEW_TITLES.automations, flush: true },
+        target.threadRef && host !== "page"
+          ? createElement(ThreadDetailsSlot, {
+              threadRef: target.threadRef,
+              part: "automations",
+              host,
+            })
+          : null,
         createElement(AutomationsTool, { threadRef: target.threadRef }),
       ),
   },
@@ -282,7 +287,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES["work-map"],
     icon: VIEW_ICONS["work-map"],
     about:
-      "Workmap draws each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Environments tracks work in flight across Xwing environments, Activity shows when this thread and its delegates ran, and Pull requests checks reviews and checks.",
+      "Workmap draws each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; and Pull requests checks reviews and checks.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
