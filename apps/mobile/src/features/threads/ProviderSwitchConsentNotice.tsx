@@ -36,6 +36,7 @@ import {
   providerSwitchConsentAtom,
   switchDraftChanged,
 } from "./provider-switch-consent";
+import { ProviderSwitchSourceReview } from "./ProviderSwitchSourceReview";
 
 function windowLine(
   sizing: OrchestrationV2ProviderSwitchSizing | undefined,
@@ -234,9 +235,16 @@ export function ProviderSwitchConsentNotice(props: {
           {sizing}
         </AppText>
       )}
+      <ProviderSwitchSourceReview
+        key={consent.preview.planId}
+        environmentId={consent.environmentId}
+        threadId={consent.command.threadId}
+        preview={consent.preview}
+      />
       {omits ? (
         <AppText textRole="footnote" className="text-foreground-muted">
-          Or pick other history under Context handoff pending, then try again.
+          To carry messages first or other history, change it under Context handoff pending, then
+          try again.
         </AppText>
       ) : null}
       <View className="flex-row flex-wrap gap-2 pt-1">
