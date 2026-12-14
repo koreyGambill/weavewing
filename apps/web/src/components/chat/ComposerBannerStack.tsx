@@ -18,6 +18,8 @@ export interface ComposerBannerStackItem {
   readonly group?: ComposerBannerGroup;
   readonly icon: ReactNode;
   readonly title: ReactNode;
+  /** Interactive titles wrap in place so a details popover never mounts a second set of controls. */
+  readonly interactiveTitle?: boolean;
   readonly description?: ReactNode;
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
@@ -115,10 +117,10 @@ export function NoticeText({
     };
     measure();
     const stopObserving = observeResize([text, banner ?? text], measure);
-    let content = text.textContent;
+    const previous = { content: text.textContent };
     const mutations = new MutationObserver(() => {
-      if (text.textContent !== content) {
-        content = text.textContent;
+      if (text.textContent !== previous.content) {
+        previous.content = text.textContent;
         setDetailsAtWidth(null);
       }
       measure();
@@ -194,16 +196,20 @@ function NoticeCard({
           {item.icon}
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="items-baseline whitespace-nowrap">
-          <NoticeText
-            detailsLabel={
-              typeof item.title === "string"
-                ? `Show full title: ${item.title}`
-                : "Show title details"
-            }
-            className="min-w-0 truncate font-medium leading-7 sm:leading-6"
-          >
-            {item.title}
-          </NoticeText>
+          {item.interactiveTitle ? (
+            <span className="min-w-0 font-medium leading-7 sm:leading-6">{item.title}</span>
+          ) : (
+            <NoticeText
+              detailsLabel={
+                typeof item.title === "string"
+                  ? `Show full title: ${item.title}`
+                  : "Show title details"
+              }
+              className="min-w-0 truncate font-medium leading-7 sm:leading-6"
+            >
+              {item.title}
+            </NoticeText>
+          )}
           {item.description ? (
             <NoticeText
               detailsLabel={

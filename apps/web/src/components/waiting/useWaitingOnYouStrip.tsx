@@ -170,8 +170,9 @@ export function useWaitingOnYouStrip(input: {
     id: "thread-waiting",
     variant: "default",
     icon: <UserRoundIcon />,
+    interactiveTitle: true,
     title: (
-      <span className="flex min-w-0 items-center gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
         <span className="shrink-0">Waiting</span>
         <CountToggle
           toggleRef={threadToggle}

@@ -175,6 +175,14 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     query.refresh();
     record.refresh();
   };
+  const recordRestored = (entry: ThreadRecordEntry) => {
+    setRecordWithdrawn((current) => {
+      const next = { ...current };
+      delete next[entry.id];
+      return next;
+    });
+    refreshRecord();
+  };
   const recordDrafts = useThreadShell(threadRef)?.recordDraftCount ?? 0;
   const overviewData = query.data;
   const overviewRead = { at: query.dataUpdatedAt, busy: query.isPending || query.error !== null };
@@ -215,6 +223,15 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     setSeen({ overview, at: query.dataUpdatedAt });
     const live = retireChanges(overview.inForce, query.dataUpdatedAt, changes);
     if (live !== changes) setChanges(live);
+    const restored = overview.record?.inForce.filter((entry) => {
+      const withdrawn = recordWithdrawn[entry.id];
+      return withdrawn && entry.revision > withdrawn.revision;
+    });
+    if (restored?.length) {
+      const next = { ...recordWithdrawn };
+      for (const entry of restored) delete next[entry.id];
+      setRecordWithdrawn(next);
+    }
   }
 
   async function withdrawDecision(decision: Decision) {
@@ -416,7 +433,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                       onAdded={(entry, { stayedHere }) => {
                         setAdding(null);
                         // A scope the server refused has its own warning; the entry is in force here.
-                        if (stayedHere) refreshRecord();
+                        record.refresh();
+                        if (stayedHere) query.refresh();
                         else settled(`${withoutInvisibleCharacters(entry.label)} added`);
                       }}
                       onReachChanged={query.refresh}
@@ -496,10 +514,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               onRecordWithdrawn={(entry) =>
                 setRecordWithdrawn((current) => ({ ...current, [entry.id]: entry }))
               }
-              onRecordRestored={(entry) => {
-                setRecordWithdrawn(({ [entry.id]: _restored, ...rest }) => rest);
-                refreshRecord();
-              }}
+              onRecordRestored={recordRestored}
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
@@ -513,7 +528,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             />
             <RecordHistory
               threadRef={threadRef}
-              onRestored={query.refresh}
+              onRestored={recordRestored}
               onShowAll={() => chooseTab("record")}
             />
           </Tabs.Panel>

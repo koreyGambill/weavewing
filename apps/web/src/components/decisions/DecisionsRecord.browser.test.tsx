@@ -295,12 +295,16 @@ it("widens a standing instruction only after the user accepts the reach, sending
 it("adds a standing instruction of up to 4,000 characters through the thread record", async () => {
   const { thread, instruction, overview } = fixture("record-add");
   const added: ThreadRecordAddInput[] = [];
+  let readsAfterAdd = 0;
   let inForce: ThreadRecordEntry[] = [];
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
     Effect.sync(() => overview({ inForce, proposed: [] })),
   );
   using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
-    Effect.succeed({ entries: [], next: null }),
+    Effect.sync(() => {
+      if (added.length) readsAfterAdd++;
+      return { entries: inForce, next: null };
+    }),
   );
   using _add = answerRpc(WS_METHODS.threadRecordAdd, (input: ThreadRecordAddInput) =>
     Effect.sync(() => {
@@ -343,6 +347,7 @@ it("adds a standing instruction of up to 4,000 characters through the thread rec
   await expect
     .element(panel.getByRole("listitem", { name: /Long instruction, in force/ }))
     .toBeVisible();
+  await vi.waitFor(() => expect(readsAfterAdd).toBeGreaterThan(0), { timeout: 2_000 });
 });
 
 it("restores a withdrawn entry from History and offers nothing for a discarded one", async () => {
@@ -355,6 +360,7 @@ it("restores a withdrawn entry from History and offers nothing for a discarded o
   } as const;
   const discarded = { ...proposal, revision: 2, state: "retired", retiredAs: "discarded" } as const;
   const restored: unknown[] = [];
+  let currentReadsAfterRestore = 0;
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
     Effect.succeed(overview({ inForce: [], proposed: [] })),
   );
@@ -362,7 +368,10 @@ it("restores a withdrawn entry from History and offers nothing for a discarded o
     Effect.succeed({ decisions: [], sources: [], next: null }),
   );
   using _read = answerRpc(WS_METHODS.threadRecordRead, ({ view }: ThreadRecordReadInput) =>
-    Effect.succeed({ entries: view === "retired" ? [withdrawn, discarded] : [], next: null }),
+    Effect.sync(() => {
+      if (view === "current" && restored.length) currentReadsAfterRestore++;
+      return { entries: view === "retired" ? [withdrawn, discarded] : [], next: null };
+    }),
   );
   using _restore = answerRpc(WS_METHODS.threadRecordRestore, (input: unknown) =>
     Effect.sync(() => {
@@ -388,6 +397,7 @@ it("restores a withdrawn entry from History and offers nothing for a discarded o
   await vi.waitFor(() =>
     expect(restored).toEqual([{ threadId: thread.id, id: instruction.id, expectedRevision: 2 }]),
   );
+  await vi.waitFor(() => expect(currentReadsAfterRestore).toBeGreaterThan(0), { timeout: 2_000 });
 });
 
 it("opens Decisions on a record entry in force and focuses it there", async () => {

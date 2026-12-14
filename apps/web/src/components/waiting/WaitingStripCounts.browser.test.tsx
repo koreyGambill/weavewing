@@ -127,6 +127,24 @@ it("counts what waits here and in every thread, and opens each count's own list"
     .toBeVisible();
 });
 
+it("keeps both Waiting controls visible and focusable in a narrow composer", async () => {
+  using _environment = installFakeEnvironment([current, busy, deciding]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountStrip();
+  await page.viewport(320, 760);
+  const all = page.getByRole("button", { name: /^Show Waiting in all threads/ });
+  await expect.element(all).toBeVisible();
+  await vi.waitFor(() => {
+    const button = all.element();
+    expect(button.closest(".truncate")).toBeNull();
+    expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+  });
+  await all.click();
+  await expect
+    .element(page.getByRole("button", { name: /^Hide Waiting in all threads/ }))
+    .toBeVisible();
+});
+
 it("stays with zero here while other threads still wait", async () => {
   using _environment = installFakeEnvironment([current, busy, deciding]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));

@@ -70,7 +70,7 @@ export function WaitingItemsList({
   hasQuestions,
   answerRows,
   decisions = [],
-  decisionCount = decisions.length,
+  decisionCount,
   proposals = 0,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -116,7 +116,11 @@ export function WaitingItemsList({
           </ul>
         </section>
       ))}
-      <WaitingDecisionRows threadRef={threadRef} decisions={decisions} count={decisionCount} />
+      <WaitingDecisionRows
+        threadRef={threadRef}
+        decisions={decisions}
+        count={decisionCount ?? decisions.length}
+      />
       <WaitingProposalRow threadRef={threadRef} count={proposals} />
       {answerRows?.length ? <WaitingAnswerRows threadRef={threadRef} rows={answerRows} /> : null}
       {unlisted > 0 ? (

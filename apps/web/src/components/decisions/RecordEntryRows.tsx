@@ -557,7 +557,7 @@ export function RecordHistory({
   onShowAll,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly onRestored: () => void;
+  readonly onRestored: (entry: ThreadRecordEntry) => void;
   readonly onShowAll: () => void;
 }) {
   const { environmentId, threadId } = threadRef;
@@ -589,7 +589,7 @@ export function RecordHistory({
     if (result._tag === "Success") {
       toastResult(result, `${withoutInvisibleCharacters(entry.label)} back in force`);
       retired.refresh();
-      onRestored();
+      onRestored(result.value);
     } else {
       setRefusals((current) => ({
         ...current,
