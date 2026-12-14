@@ -20,7 +20,7 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   type AuthEnvironmentScope,
@@ -199,6 +199,12 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as EventStore from "./orchestration-v2/EventStore.ts";
 import * as MessageSummaryService from "./orchestration-v2/MessageSummaryService.ts";
 import * as ProviderSwitchConsentService from "./orchestration-v2/ProviderSwitchConsentService.ts";
+import { PROVIDER_SWITCH_CONSENT_AVAILABLE } from "./orchestration-v2/ProviderSwitchAvailability.ts";
+import {
+  CLAUDE_MODEL_SELECTION,
+  CODEX_MODEL_SELECTION,
+} from "./orchestration-v2/testkit/fixtures/shared.ts";
+import * as ProviderSwitchConsentHarness from "./orchestration-v2/testkit/ProviderSwitchConsentHarness.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -3131,3 +3137,158 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     ),
   ),
 );
+
+describe("provider switch consent over RPC", () => {
+  const consentTags = [
+    ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch,
+    ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch,
+    ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch,
+  ] as const;
+  const consentRpcs = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (
+        tag,
+      ): tag is Exclude<
+        keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+        (typeof consentTags)[number]
+      > => !(consentTags as ReadonlyArray<string>).includes(tag),
+    ),
+  );
+  const switchFailure = (exit: Exit.Exit<unknown, unknown>) =>
+    Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "";
+  /** An RPC client whose consent methods reach the harness's real consent service. */
+  const consentClient = (
+    consent: ProviderSwitchConsentService.ProviderSwitchConsentService["Service"],
+  ) =>
+    Effect.gen(function* () {
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.fresh(layerConfigSources),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (command) => command,
+        }),
+        Layer.succeed(ProviderSwitchConsentService.ProviderSwitchConsentService, consent),
+      );
+      return yield* RpcTest.makeClient(consentRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("switch-consent-test"),
+              subject: "switch-consent-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+          ),
+        ),
+      );
+    });
+  const rpcLayers = Layer.mergeAll(
+    EventSink.layer.pipe(Layer.provideMerge(acpStores)),
+    Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+    Layer.mock(ServerBrowser.ServerBrowser)({}),
+  );
+
+  it.live.skipIf(PROVIDER_SWITCH_CONSENT_AVAILABLE)(
+    "refuses previews and approved sends while provider switch consent is off",
+    () =>
+      ProviderSwitchConsentHarness.withConsent("rpc-off", (h) =>
+        Effect.gen(function* () {
+          const client = yield* consentClient(h.consent);
+          const command = ProviderSwitchConsentHarness.send("Switch 1", CODEX_MODEL_SELECTION);
+          const before = yield* h.messages;
+          const preview = yield* Effect.exit(
+            client[ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch]({ command, planId: "rpc-a" }),
+          );
+          assert.include(switchFailure(preview), '"reason":"unavailable"');
+          const sent = yield* Effect.exit(
+            client[ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch]({
+              command,
+              planId: "rpc-a",
+              revisedPlanId: "rpc-b",
+            }),
+          );
+          assert.include(switchFailure(sent), '"reason":"unavailable"');
+          assert.isNull(yield* h.pending);
+          assert.deepEqual(yield* h.messages, before);
+          assert.lengthOf(yield* h.codexTurns, 0);
+        }),
+      ).pipe(Effect.provide(rpcLayers)),
+  );
+
+  it.live.runIf(PROVIDER_SWITCH_CONSENT_AVAILABLE)(
+    "previews, refuses, cancels, revises and then sends an approved switch once over RPC",
+    () =>
+      ProviderSwitchConsentHarness.withConsent("rpc-on", (h) =>
+        Effect.gen(function* () {
+          const client = yield* consentClient(h.consent);
+          const preview = client[ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch];
+          const sendApproved = client[ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch];
+          const cancel = client[ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch];
+          const command = ProviderSwitchConsentHarness.send("Switch 1", CODEX_MODEL_SELECTION);
+          const threadId = ProviderSwitchConsentHarness.threadId;
+          const before = yield* h.messages;
+
+          assert.deepEqual(
+            yield* preview({
+              command: ProviderSwitchConsentHarness.send("Stay", CLAUDE_MODEL_SELECTION),
+              planId: "rpc-stay",
+            }),
+            { type: "no_switch" },
+          );
+          const first = yield* preview({ command, planId: "rpc-a" });
+          assert.equal(first.type, "awaiting_consent");
+          assert.notInclude(JSON.stringify(first), "carriedItemIds");
+
+          const edited = yield* Effect.exit(
+            sendApproved({
+              command: { ...command, text: "Switch 1, edited" },
+              planId: "rpc-a",
+              revisedPlanId: "rpc-b",
+            }),
+          );
+          assert.include(switchFailure(edited), '"staleReason":"draft"');
+          assert.deepInclude(yield* h.pending, { planId: "rpc-a", status: "awaiting_consent" });
+
+          assert.deepEqual(yield* cancel({ threadId, planId: "rpc-a" }), { cancelled: true });
+          assert.isNull(yield* h.pending);
+          const cancelled = yield* Effect.exit(
+            sendApproved({ command, planId: "rpc-a", revisedPlanId: "rpc-b" }),
+          );
+          assert.include(switchFailure(cancelled), '"staleReason":"reservation"');
+
+          assert.equal((yield* preview({ command, planId: "rpc-c" })).type, "awaiting_consent");
+          yield* h.lowerCodexWindow;
+          const revised = yield* sendApproved({ command, planId: "rpc-c", revisedPlanId: "rpc-d" });
+          assert.equal(revised.type, "revised");
+          assert.equal(revised.type === "revised" ? revised.preview.planId : undefined, "rpc-d");
+          // Nothing reached the destination or the thread before the final approval.
+          assert.deepEqual(yield* h.messages, before);
+          assert.lengthOf(yield* h.codexTurns, 0);
+
+          const sent = yield* sendApproved({ command, planId: "rpc-d", revisedPlanId: "rpc-e" });
+          assert.equal(sent.type, "sent");
+          yield* h.settle;
+          assert.lengthOf(yield* h.codexTurns, 1);
+          assert.deepEqual(
+            (yield* h.messages).filter((text) => text === "Switch 1"),
+            ["Switch 1"],
+          );
+          assert.isNull(yield* h.pending);
+        }),
+      ).pipe(Effect.provide(rpcLayers)),
+  );
+});
