@@ -8,13 +8,17 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { writeFakeGo } from "../testUtils/fakeGo.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { PINNED_BITWING } from "./ManagedBitwing.ts";
 import * as WingTools from "./WingTools.ts";
 
 const fixtureCli = (version: object) => `#!/bin/sh
@@ -30,10 +34,20 @@ const withBitwing = (enabled: boolean): ServerSettings => ({
 const harness = Effect.fn("harness")(function* (input: {
   readonly cli?: object;
   readonly enabled?: boolean;
+  /** Puts a fake Go toolchain on PATH so Weavewing can build its own copy. */
+  readonly go?: boolean;
+  /** Reuses another harness's machine, to see what survives a server restart. */
+  readonly root?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const bin = yield* fs.makeTempDirectoryScoped({ prefix: "weave-wing-tools-" });
+  const root = input.root ?? (yield* fs.makeTempDirectoryScoped({ prefix: "weave-wing-tools-" }));
+  const bin = path.join(root, "bin");
+  yield* fs.makeDirectory(bin, { recursive: true });
+  const go = input.go ? yield* writeFakeGo(root) : null;
+  // A synthetic home and ledger, so no real Bitwing file is ever looked at.
+  const home = path.join(root, "user");
+  let ledger = path.join(home, ".bitwing", "bitwing.db");
   const executable = path.join(bin, "bitwing");
   const install = Effect.fn("install")(function* (version: object) {
     yield* fs.writeFileString(executable, fixtureCli(version));
@@ -51,6 +65,10 @@ const harness = Effect.fn("harness")(function* (input: {
   // Probes start freely unless a test holds the gate to catch one mid-run.
   const probing = yield* Deferred.make<void>();
   let gate: Deferred.Deferred<void> | null = null;
+  // Go builds can be held separately, to act while one is running.
+  let builds = 0;
+  const building = yield* Deferred.make<void>();
+  let buildGate: Deferred.Deferred<void> | null = null;
   const countingRunner = Layer.effect(
     ProcessRunner.ProcessRunner,
     Effect.gen(function* () {
@@ -58,6 +76,12 @@ const harness = Effect.fn("harness")(function* (input: {
       return {
         run: (request) =>
           Effect.gen(function* () {
+            if (request.args[0] === "install") {
+              builds++;
+              yield* Deferred.succeed(building, undefined);
+              if (buildGate !== null) yield* Deferred.await(buildGate);
+              return yield* runner.run(request);
+            }
             probes++;
             yield* Deferred.succeed(probing, undefined);
             if (gate !== null) yield* Deferred.await(gate);
@@ -67,34 +91,81 @@ const harness = Effect.fn("harness")(function* (input: {
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
   const context = yield* Layer.build(
-    WingTools.layer.pipe(Layer.provide(countingRunner), Layer.provide(settingsLayer)),
+    WingTools.layer.pipe(
+      Layer.provide(countingRunner),
+      Layer.provide(settingsLayer),
+      Layer.provide(ServerConfig.layerTest(root, path.join(root, "home"))),
+    ),
   );
   const service = Context.get(context, WingTools.WingTools);
   const withPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(Effect.provideService(HostProcess.Environment, { PATH: bin }));
+    Effect.suspend(() =>
+      effect.pipe(
+        Effect.provideService(HostProcess.Environment, {
+          PATH: go === null ? bin : `${bin}:${go.shims}`,
+          BITWING_DB: ledger,
+        }),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      ),
+    );
   return {
     hold: Effect.gen(function* () {
       const held = yield* Deferred.make<void>();
       gate = held;
       return { probing: Deferred.await(probing), release: Deferred.succeed(held, undefined) };
     }),
+    holdBuild: Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      buildGate = held;
+      return { building: Deferred.await(building), release: Deferred.succeed(held, undefined) };
+    }),
+    builds: () => builds,
+    root,
+    ledger: () => ledger,
+    moveLedger: (next: string) => {
+      ledger = next;
+    },
+    bitwingRuns: go?.bitwingRuns ?? Effect.succeed(""),
+    approve: (key: string) => withPath(service.approveBitwingLedger(key)),
+    managedDirectory: path.join(root, "home", "tools", "bitwing"),
     executable,
     install,
     probes: () => probes,
     service,
     bitwingExecutable: withPath(service.bitwingExecutable),
     refresh: withPath(service.refresh),
+    installBitwing: withPath(service.installBitwing),
+    removeBitwing: withPath(service.removeBitwing),
+    goMode: (mode: string) => go?.mode(mode) ?? Effect.void,
+    reason: <A>(effect: Effect.Effect<A, { readonly reason: string }>) =>
+      Effect.flip(effect).pipe(Effect.map((error) => error.reason)),
     // Taking the first status proves the subscription is live before the test changes anything.
     watch: Effect.gen(function* () {
       const seen = yield* Queue.unbounded<string>();
+      // Each look re-emits; the test cares only when what it would show changes.
+      let last = "";
       yield* withPath(
-        Stream.runForEach(service.status, (status) =>
-          Queue.offer(seen, `${status.bitwing.state} ${status.bitwing.version ?? ""}`.trim()),
-        ),
+        Stream.runForEach(service.status, ({ bitwing }) => {
+          const shown = [
+            bitwing.state,
+            bitwing.version,
+            bitwing.managed,
+            bitwing.install?.state,
+            bitwing.install?.reason,
+          ]
+            .filter(Boolean)
+            .join(" ");
+          if (shown === last) return Effect.void;
+          last = shown;
+          return Queue.offer(seen, shown);
+        }),
       ).pipe(Effect.forkScoped);
       return { next: Queue.take(seen) };
     }),
     first: withPath(Stream.runCollect(Stream.take(service.status, 1))),
+    bitwing: withPath(Stream.runHead(service.status)).pipe(
+      Effect.map((head) => Option.getOrThrow(head).bitwing),
+    ),
     turn: Effect.fn("turn")(function* (enabled: boolean) {
       yield* Ref.set(settings, withBitwing(enabled));
       yield* PubSub.publish(changes, withBitwing(enabled));
@@ -131,7 +202,9 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
   it.effect("reports Bitwing missing when it is not on the server's PATH", () =>
     Effect.gen(function* () {
       const h = yield* harness({});
-      expect(yield* h.first).toEqual([{ bitwing: { state: "missing" } }]);
+      expect(yield* h.first).toEqual([
+        { bitwing: { state: "missing", install: { state: "available" } } },
+      ]);
       expect(yield* h.bitwingExecutable).toBeNull();
     }).pipe(Effect.scoped),
   );
@@ -165,8 +238,10 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
     Effect.gen(function* () {
       const h = yield* harness({});
       const watcher = yield* h.watch;
-      expect(yield* watcher.next).toBe("missing");
-      expect(yield* h.first).toEqual([{ bitwing: { state: "missing" } }]);
+      expect(yield* watcher.next).toBe("missing available");
+      expect(yield* h.first).toEqual([
+        { bitwing: { state: "missing", install: { state: "available" } } },
+      ]);
       yield* h.install({ installed: "v2.0.0" });
       expect(yield* h.bitwingExecutable).toBeNull();
       yield* Effect.all([h.refresh, h.refresh, h.refresh], { concurrency: "unbounded" });
@@ -192,5 +267,224 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
         yield* Fiber.join(interrupting);
         expect(h.probes()).toBe(1);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("builds its own Bitwing on request and uses it only while none is on PATH", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const watcher = yield* h.watch;
+      expect(yield* watcher.next).toBe("missing available");
+      yield* h.installBitwing;
+      expect(yield* watcher.next).toBe("missing installing");
+      // The new copy is found before progress clears, so it is never shown missing.
+      expect(yield* watcher.next).toBe(`on ${PINNED_BITWING.version} in-use installing`);
+      expect(yield* watcher.next).toBe(`on ${PINNED_BITWING.version} in-use`);
+      const bitwing = yield* h.bitwing;
+      yield* h.approve(bitwing.ledger?.key ?? "");
+      expect(yield* h.bitwingExecutable).toContain("/home/tools/bitwing/");
+      yield* h.install({ installed: "v9.9.9" });
+      yield* h.refresh;
+      expect(yield* h.bitwingExecutable).toBe(h.executable);
+      expect(yield* watcher.next).toBe("on v9.9.9 unused");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("looks at PATH again before building, and builds nothing beside a new copy", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      expect(yield* h.bitwingExecutable).toBeNull();
+      yield* h.install({ installed: "v1.4.0" });
+      yield* h.installBitwing;
+      expect(h.builds()).toBe(0);
+      expect(yield* h.bitwingExecutable).toBe(h.executable);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs one build for concurrent installs, and a caller leaving does not stop it", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const watcher = yield* h.watch;
+      expect(yield* watcher.next).toBe("missing available");
+      const gate = yield* h.holdBuild;
+      const first = yield* Effect.forkChild(h.installBitwing);
+      yield* gate.building;
+      expect(yield* watcher.next).toBe("missing installing");
+      const second = yield* Effect.forkChild(h.installBitwing);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(second);
+      yield* Fiber.interrupt(first);
+      // Both callers left; the build is the server's to finish, and its progress never cleared.
+      yield* gate.release;
+      expect(yield* watcher.next).toBe(`on ${PINNED_BITWING.version} in-use installing`);
+      expect(yield* watcher.next).toBe(`on ${PINNED_BITWING.version} in-use`);
+      expect(h.builds()).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shares one failed build between concurrent installs instead of building again", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.goMode("fail");
+      const reasons = yield* Effect.all([h.reason(h.installBitwing), h.reason(h.installBitwing)], {
+        concurrency: "unbounded",
+      });
+      expect(reasons).toEqual(["build-failed", "build-failed"]);
+      expect(h.builds()).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never builds when any Bitwing is already found", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ cli: { installed: "v1.4.0" }, go: true });
+      yield* h.installBitwing;
+      expect(h.builds()).toBe(0);
+      expect(yield* h.first).toEqual([{ bitwing: { state: "on", version: "v1.4.0" } }]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "removes its own copy in use only once Bitwing is off, then offers the install again",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ go: true });
+        yield* h.installBitwing;
+        expect(yield* h.reason(h.removeBitwing)).toBe("still-on");
+        yield* h.turn(false);
+        yield* h.removeBitwing;
+        expect(yield* h.first).toEqual([
+          { bitwing: { state: "missing", install: { state: "available" } } },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("removes its own unused copy while the user's copy stays on", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      yield* h.install({ installed: "v1.4.0" });
+      yield* h.removeBitwing;
+      expect(yield* h.first).toEqual([{ bitwing: { state: "on", version: "v1.4.0" } }]);
+      expect(yield* h.bitwingExecutable).toBe(h.executable);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a directory it cannot prove it made, and says why it cannot install", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const foreign = path.join(h.managedDirectory, PINNED_BITWING.version);
+      yield* fs.makeDirectory(foreign, { recursive: true });
+      yield* fs.writeFileString(path.join(foreign, "notes.txt"), "mine");
+      expect(yield* h.first).toEqual([
+        { bitwing: { state: "missing", install: { state: "failed", reason: "not-owned" } } },
+      ]);
+      expect(yield* h.reason(h.installBitwing)).toBe("not-owned");
+      expect(yield* h.reason(h.removeBitwing)).toBe("not-owned");
+      expect(h.builds()).toBe(0);
+      expect(yield* fs.readFileString(path.join(foreign, "notes.txt"))).toBe("mine");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("clears a failure once a later look finds Bitwing", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.goMode("offline");
+      const watcher = yield* h.watch;
+      expect(yield* watcher.next).toBe("missing available");
+      expect(yield* h.reason(h.installBitwing)).toBe("offline");
+      expect(yield* watcher.next).toBe("missing installing");
+      expect(yield* watcher.next).toBe("missing failed offline");
+      yield* h.install({ installed: "v1.4.0" });
+      yield* h.refresh;
+      expect(yield* watcher.next).toBe("missing available");
+      expect(yield* watcher.next).toBe("on v1.4.0");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a missing Go as the reason nothing could be installed", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({});
+      expect(yield* h.reason(h.installBitwing)).toBe("go-missing");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "installing does not let Weavewing's copy open an existing ledger, or run it at all",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness({ go: true });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(path.dirname(h.ledger()), { recursive: true });
+        yield* fs.writeFileString(h.ledger(), "ledger from an older Bitwing");
+        yield* h.installBitwing;
+        const bitwing = yield* h.bitwing;
+        expect(bitwing.ledger).toMatchObject({
+          state: "needs-approval",
+          location: "~/.bitwing/bitwing.db",
+          exists: true,
+        });
+        expect(yield* h.bitwingExecutable).toBeNull();
+        yield* h.refresh;
+        // Neither looking nor asking for the executable ran the copy or touched the ledger.
+        expect(yield* h.bitwingRuns).toBe("");
+        expect(yield* fs.readFileString(h.ledger())).toBe("ledger from an older Bitwing");
+        const written = yield* fs.readDirectory(path.join(h.root, "home"), { recursive: true });
+        expect(written.filter((entry) => entry.includes("bitwing-ledger"))).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps an approval only for the ledger and build a person saw, across restarts", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      const bitwing = yield* h.bitwing;
+      expect(yield* h.reason(h.approve("something else"))).toBe("ledger-changed");
+      expect(yield* h.bitwingExecutable).toBeNull();
+      yield* h.approve(bitwing.ledger?.key ?? "");
+      const managed = yield* h.bitwingExecutable;
+      expect(managed).toContain("/home/tools/bitwing/");
+      expect((yield* h.bitwing).ledger?.state).toBe("approved");
+      const restarted = yield* harness({ go: true, root: h.root });
+      expect(yield* restarted.bitwingExecutable).toBe(managed);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops using Weavewing's copy the moment its ledger moves, until allowed again", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      yield* h.installBitwing;
+      yield* h.approve((yield* h.bitwing).ledger?.key ?? "");
+      expect(yield* h.bitwingExecutable).not.toBeNull();
+      const path = yield* Path.Path;
+      h.moveLedger(path.join(h.root, "elsewhere", "work.db"));
+      expect(yield* h.bitwingExecutable).toBeNull();
+      yield* h.refresh;
+      const bitwing = yield* h.bitwing;
+      expect(bitwing.ledger).toMatchObject({ state: "needs-approval", exists: false });
+      expect(bitwing.ledger?.location).toContain("elsewhere/work.db");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses to open a ledger it cannot identify", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(h.ledger(), { recursive: true });
+      yield* h.installBitwing;
+      const bitwing = yield* h.bitwing;
+      expect(bitwing.ledger).toEqual({ state: "blocked" });
+      expect(yield* h.reason(h.approve("any"))).toBe("ledger-unknown");
+      expect(yield* h.bitwingExecutable).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the user's own Bitwing working with no approval", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ cli: { installed: "v1.4.0" }, go: true });
+      expect(yield* h.bitwingExecutable).toBe(h.executable);
+      expect((yield* h.bitwing).ledger).toBeUndefined();
+    }).pipe(Effect.scoped),
   );
 });

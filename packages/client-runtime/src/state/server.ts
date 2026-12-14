@@ -102,7 +102,12 @@ export type WingToolsView =
   | { readonly kind: "denied" }
   /** The status request failed, for example because the connection dropped. */
   | { readonly kind: "unreachable" }
-  | { readonly kind: "ready"; readonly status: WingToolsStatus };
+  | {
+      readonly kind: "ready";
+      readonly status: WingToolsStatus;
+      /** The server can install and remove its own copy of a tool. */
+      readonly installs: boolean;
+    };
 
 /** Restarts a subscription that ended in failure; a live or loading one is left alone. */
 export function restartIfFailed(
@@ -110,6 +115,13 @@ export function restartIfFailed(
   atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>,
 ) {
   if (registry.get(atom)._tag === "Failure") registry.refresh(atom);
+}
+
+/** Whether Bitwing is found and on there; Weavewing's own copy also needs its ledger allowed. */
+export function isBitwingOn(view: WingToolsView): boolean {
+  if (view.kind !== "ready") return false;
+  const { state, ledger } = view.status.bitwing;
+  return state === "on" && (ledger === undefined || ledger.state === "approved");
 }
 
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
@@ -131,7 +143,13 @@ export function resolveWingToolsView(input: {
   }
   if (!sessionGrantsScope(known.value, AuthOrchestrationReadScope)) return { kind: "denied" };
   const result = input.status();
-  if (result._tag === "Success") return { kind: "ready", status: result.value };
+  if (result._tag === "Success") {
+    return {
+      kind: "ready",
+      status: result.value,
+      installs: config.environment.capabilities.wingToolInstall === true,
+    };
+  }
   if (result._tag === "Initial") return { kind: "loading" };
   return isEnvironmentAuthorizationError(Cause.squash(result.cause))
     ? { kind: "denied" }
@@ -1434,10 +1452,9 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   /** Whether Bitwing is found and turned on there; false in every other state. */
   const bitwingOn = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const view = get(wingTools(environmentId));
-      return view.kind === "ready" && view.status.bitwing.state === "on";
-    }).pipe(Atom.withLabel(`environment-data:server:bitwing-on:${environmentId}`)),
+    Atom.make((get) => isBitwingOn(get(wingTools(environmentId)))).pipe(
+      Atom.withLabel(`environment-data:server:bitwing-on:${environmentId}`),
+    ),
   );
   // Keyed by a JSON array of environment ids so one notice can list every machine.
   const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
@@ -1500,6 +1517,22 @@ export function createServerEnvironmentAtoms<R, E>(
       // A failed status stream has ended, so a recheck starts it again to see the new result.
       onSuccess: ({ environmentId }, registry) =>
         Effect.sync(() => restartIfFailed(registry, wingToolsStatus({ environmentId, input: {} }))),
+    }),
+    // Status streams the progress and outcome, so these need no follow-up of their own.
+    installWingTool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:install-wing-tool",
+      tag: WS_METHODS.serverInstallWingTool,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    removeWingTool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:remove-wing-tool",
+      tag: WS_METHODS.serverRemoveWingTool,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    approveWingToolLedger: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:approve-wing-tool-ledger",
+      tag: WS_METHODS.serverApproveWingToolLedger,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",

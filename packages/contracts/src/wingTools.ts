@@ -16,18 +16,84 @@ export const WingToolsSettingsPatch = Schema.Struct({
 });
 
 /**
- * `missing`: no CLI on the server's PATH. `off`: found, and turned off in settings.
- * Weavewing installs nothing, so every copy it finds belongs to the user and is never removed here.
+ * `missing`: no CLI on the server's PATH and no copy Weavewing installed. `off`: found, and turned
+ * off in settings.
  */
 export const WingToolState = Schema.Literals(["missing", "on", "off"]);
 export type WingToolState = typeof WingToolState.Type;
+
+/** Why installing or removing a Weavewing-managed copy did not happen. */
+export const WingToolLifecycleReason = Schema.Literals([
+  "go-missing",
+  "go-too-old",
+  "offline",
+  "provenance",
+  "build-failed",
+  /** Weavewing cannot prove it installed the copy, so it leaves it alone. */
+  "not-owned",
+  /** An install or removal is already running. */
+  "busy",
+  /** A copy is removed only while the tool is turned off. */
+  "still-on",
+  /** The copy in use is the user's own, which Weavewing never installs over or removes. */
+  "not-managed",
+  /** The ledger or Bitwing build changed after it was shown, so it must be shown again. */
+  "ledger-changed",
+  /** Weavewing cannot tell which ledger the copy would open, so it will not open one. */
+  "ledger-unknown",
+]);
+export type WingToolLifecycleReason = typeof WingToolLifecycleReason.Type;
+
+export class WingToolLifecycleError extends Schema.TaggedError<WingToolLifecycleError>()(
+  "WingToolLifecycleError",
+  { reason: WingToolLifecycleReason, message: Schema.String },
+) {}
+
+/** What Weavewing can do about its own copy: install one while none is found, or report progress. */
+export const WingToolInstall = Schema.Struct({
+  state: Schema.Literals(["available", "installing", "removing", "failed"]),
+  reason: Schema.optional(WingToolLifecycleReason),
+});
+export type WingToolInstall = typeof WingToolInstall.Type;
+
+/**
+ * Whether Weavewing's own copy may open the machine's Bitwing ledger. A new build can create or
+ * upgrade a ledger an older Bitwing also uses, so the first use waits for a person to allow it.
+ * `needs-approval`: not yet allowed for this ledger and build. `blocked`: the ledger cannot be
+ * identified, so the copy stays unused.
+ */
+export const WingToolLedger = Schema.Struct({
+  state: Schema.Literals(["needs-approval", "approved", "blocked"]),
+  /** Where the ledger is, with the home directory shown as `~`. */
+  location: Schema.optional(Schema.String),
+  /** Whether a ledger is already there, which the copy may upgrade, or one would be created. */
+  exists: Schema.optional(Schema.Boolean),
+  /** Names this ledger and build; an approval must quote it, so a change is never approved blind. */
+  key: Schema.optional(Schema.String),
+});
+export type WingToolLedger = typeof WingToolLedger.Type;
 
 export const WingToolStatus = Schema.Struct({
   state: WingToolState,
   /** The release or build revision the CLI reports, when it answers. */
   version: Schema.optional(Schema.String),
+  /**
+   * Weavewing's own copy, which it can prove it installed. `in-use`: no Bitwing is on PATH, so this
+   * copy runs. `unused`: the user's copy on PATH runs instead, and this one can be removed.
+   */
+  managed: Schema.optional(Schema.Literals(["in-use", "unused"])),
+  install: Schema.optional(WingToolInstall),
+  /** Present while Weavewing's own copy is the one in use. */
+  ledger: Schema.optional(WingToolLedger),
 });
 export type WingToolStatus = typeof WingToolStatus.Type;
 
 export const WingToolsStatus = Schema.Struct({ bitwing: WingToolStatus });
 export type WingToolsStatus = typeof WingToolsStatus.Type;
+
+export const WingToolLifecycleInput = Schema.Struct({ tool: Schema.Literal("bitwing") });
+
+export const WingToolLedgerApprovalInput = Schema.Struct({
+  tool: Schema.Literal("bitwing"),
+  key: Schema.String,
+});

@@ -182,6 +182,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   databaseStorage: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
+  /** Serves `server.installWingTool` and `server.removeWingTool`. */
+  wingToolInstall: Schema.optionalKey(Schema.Boolean),
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */
   secretSourceCheck: Schema.optionalKey(Schema.Boolean),

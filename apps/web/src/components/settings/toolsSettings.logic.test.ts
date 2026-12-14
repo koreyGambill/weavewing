@@ -493,7 +493,7 @@ describe("Wing tools", () => {
     expect(new Set(rows.map((row) => row.description)).size).toBe(4);
     expect(rows.map((row) => row.recheckable)).toEqual([false, false, false, true]);
     const missing = bitwingRow(
-      { kind: "ready", status: { bitwing: { state: "missing" } } },
+      { kind: "ready", installs: false, status: { bitwing: { state: "missing" } } },
       "laptop",
       "write",
     );
@@ -501,7 +501,11 @@ describe("Wing tools", () => {
   });
 
   it("lets only a connection with settings access switch a detected Bitwing", () => {
-    const on = { kind: "ready", status: { bitwing: { state: "on", version: "v1" } } } as const;
+    const on = {
+      kind: "ready",
+      installs: false,
+      status: { bitwing: { state: "on", version: "v1" } },
+    } as const;
     expect(bitwingRow(on, "laptop", "write")).toMatchObject({
       badge: "v1",
       checked: true,
@@ -511,10 +515,124 @@ describe("Wing tools", () => {
     expect(readOnly).toMatchObject({ checked: true, switchable: false });
     expect(readOnly.description).toContain("lacks permission to change it");
     expect(
-      bitwingRow({ kind: "ready", status: { bitwing: { state: "off" } } }, "laptop", "write"),
+      bitwingRow(
+        { kind: "ready", installs: false, status: { bitwing: { state: "off" } } },
+        "laptop",
+        "write",
+      ),
     ).toMatchObject({ checked: false, switchable: true });
     const project = bitwingRow(on, "laptop", "project");
     expect(project).toMatchObject({ switchable: false, recheckable: true });
     expect(project.description).toContain("choose All projects");
+  });
+
+  const both = { install: true, remove: true };
+  const neither = { install: false, remove: false };
+
+  it("offers Weavewing's own install only to a connection that may manage the whole machine", () => {
+    const missing = {
+      kind: "ready",
+      installs: true,
+      status: { bitwing: { state: "missing", install: { state: "available" } } },
+    } as const;
+    expect(bitwingRow(missing, "laptop", "write", both).lifecycle).toBe("install");
+    expect(bitwingRow(missing, "laptop", "write", neither).lifecycle).toBeNull();
+    expect(
+      bitwingRow({ ...missing, installs: false }, "laptop", "write", both).lifecycle,
+    ).toBeNull();
+    const project = bitwingRow(missing, "laptop", "project", both);
+    expect(project.lifecycle).toBeNull();
+    expect(project.description).toContain("choose All projects");
+    const failed = (reason: "go-missing" | "not-owned") =>
+      bitwingRow(
+        {
+          ...missing,
+          status: { bitwing: { state: "missing", install: { state: "failed", reason } } },
+        },
+        "laptop",
+        "write",
+        both,
+      );
+    expect(failed("go-missing")).toMatchObject({ lifecycle: "install" });
+    expect(failed("go-missing").description).toContain("Go is not installed");
+    // A directory Weavewing cannot prove it made blocks the install rather than inviting a retry.
+    expect(failed("not-owned")).toMatchObject({ lifecycle: null });
+    expect(failed("not-owned").description).toContain("cannot prove it installed");
+    expect(bitwingRow(missing, "laptop", "write", both).description).toContain(
+      "same Bitwing ledger",
+    );
+    expect(
+      bitwingRow(
+        { ...missing, status: { bitwing: { state: "missing", install: { state: "installing" } } } },
+        "laptop",
+        "write",
+        both,
+      ),
+    ).toMatchObject({ lifecycle: "installing", recheckable: false });
+  });
+
+  it("offers removal of Weavewing's copy while unused, or in use and off", () => {
+    const view = (state: "on" | "off", managed?: "in-use" | "unused") =>
+      ({
+        kind: "ready",
+        installs: true,
+        status: { bitwing: { state, ...(managed ? { managed } : {}) } },
+      }) as const;
+    expect(bitwingRow(view("off", "in-use"), "laptop", "write", both).lifecycle).toBe("remove");
+    expect(bitwingRow(view("on", "in-use"), "laptop", "write", both).lifecycle).toBeNull();
+    expect(bitwingRow(view("on", "unused"), "laptop", "write", both).lifecycle).toBe("remove");
+    expect(bitwingRow(view("off"), "laptop", "write", both).lifecycle).toBeNull();
+    expect(
+      bitwingRow(view("off", "in-use"), "laptop", "write", { install: true, remove: false })
+        .lifecycle,
+    ).toBeNull();
+    expect(bitwingRow(view("off", "in-use"), "laptop", "project", both).lifecycle).toBeNull();
+    expect(bitwingRow(view("on"), "laptop", "write", both).description).toContain(
+      "never updates or removes it",
+    );
+  });
+
+  it("asks before Weavewing's copy first opens a ledger, and says what could change", () => {
+    const view = (exists: boolean) =>
+      ({
+        kind: "ready",
+        installs: true,
+        status: {
+          bitwing: {
+            state: "on",
+            version: "v2",
+            managed: "in-use",
+            ledger: {
+              state: "needs-approval",
+              location: "~/.bitwing/bitwing.db",
+              exists,
+              key: "k1",
+            },
+          },
+        },
+      }) as const;
+    const allowed = { install: true, remove: true, approve: true };
+    const existing = bitwingRow(view(true), "laptop", "write", allowed);
+    expect(existing.approval?.key).toBe("k1");
+    expect(existing.approval?.prompt).toContain("existing Bitwing ledger at ~/.bitwing/bitwing.db");
+    expect(existing.approval?.prompt).toContain("may upgrade");
+    expect(existing.description).toContain("stays unused until you allow it");
+    expect(bitwingRow(view(false), "laptop", "write", allowed).approval?.prompt).toContain(
+      "a new Bitwing ledger it creates",
+    );
+    expect(bitwingRow(view(true), "laptop", "write", both).approval).toBeNull();
+    expect(bitwingRow(view(true), "laptop", "project", allowed).approval).toBeNull();
+    const blocked = bitwingRow(
+      {
+        kind: "ready",
+        installs: true,
+        status: { bitwing: { state: "on", managed: "in-use", ledger: { state: "blocked" } } },
+      },
+      "laptop",
+      "write",
+      allowed,
+    );
+    expect(blocked.approval).toBeNull();
+    expect(blocked.description).toContain("cannot tell which Bitwing ledger");
   });
 });

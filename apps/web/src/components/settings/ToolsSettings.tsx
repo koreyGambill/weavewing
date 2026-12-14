@@ -939,8 +939,38 @@ function BitwingSettingsRow({
   readonly showMachine: boolean;
   readonly onEnabledChange: (enabled: boolean) => Promise<boolean>;
 }) {
-  const row = bitwingRow(useAtomValue(serverEnvironment.wingTools(environmentId)), machine, access);
+  const manage = {
+    install: useAtomValue(serverEnvironment.installWingTool.permissionAtom(environmentId)),
+    remove: useAtomValue(serverEnvironment.removeWingTool.permissionAtom(environmentId)),
+    approve: useAtomValue(serverEnvironment.approveWingToolLedger.permissionAtom(environmentId)),
+  };
+  const row = bitwingRow(
+    useAtomValue(serverEnvironment.wingTools(environmentId)),
+    machine,
+    access,
+    manage,
+  );
   const canRecheck = useAtomValue(serverEnvironment.refreshWingTools.permissionAtom(environmentId));
+  const install = useAtomCommand(serverEnvironment.installWingTool, { label: "install Bitwing" });
+  const remove = useAtomCommand(serverEnvironment.removeWingTool, { label: "remove Bitwing" });
+  const approve = useAtomCommand(serverEnvironment.approveWingToolLedger, {
+    label: "allow Bitwing to open its ledger",
+  });
+  const [reviewing, setReviewing] = useState(false);
+  // What was reviewed must still be what is offered; anything else closes the prompt unanswered.
+  const [reviewedKey, setReviewedKey] = useState<string | null>(null);
+  const reviewOpen = reviewing && row.approval !== null && row.approval.key === reviewedKey;
+  if (reviewing && !reviewOpen) setReviewing(false);
+  const reviewButtonRef = useRef<HTMLButtonElement>(null);
+  const closeReview = () => {
+    setReviewing(false);
+    reviewButtonRef.current?.focus();
+  };
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  // Losing the right to remove, or a change of scope, closes an open removal confirmation.
+  if (confirmingRemove && row.lifecycle !== "remove") setConfirmingRemove(false);
+  const confirmingRemoveOpen = confirmingRemove && row.lifecycle === "remove";
+  const removeButtonRef = useRef<HTMLButtonElement>(null);
   const recheck = useAtomCommand(serverEnvironment.refreshWingTools, {
     label: "check for wing tools",
   });
@@ -972,13 +1002,55 @@ function BitwingSettingsRow({
       description={row.description}
       className={row.checked ? undefined : "[&_h3]:text-muted-foreground"}
       onKeyDown={(event) => {
-        if (!confirming || event.key !== "Escape") return;
+        if (event.key !== "Escape" || !(confirming || confirmingRemoveOpen || reviewOpen)) return;
         event.preventDefault();
         event.stopPropagation();
-        cancel();
+        if (confirming) cancel();
+        else if (reviewOpen) closeReview();
+        else {
+          setConfirmingRemove(false);
+          removeButtonRef.current?.focus();
+        }
       }}
       control={
         <>
+          {row.lifecycle === "install" || row.lifecycle === "installing" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={`Install Bitwing on ${machine}`}
+              disabled={row.lifecycle === "installing"}
+              onClick={() => void install({ environmentId, input: { tool: "bitwing" } })}
+            >
+              {row.lifecycle === "installing" ? "Installing…" : "Install"}
+            </Button>
+          ) : null}
+          {row.approval ? (
+            <Button
+              ref={reviewButtonRef}
+              size="xs"
+              variant="outline"
+              aria-label={`Review Bitwing ledger use on ${machine}`}
+              onClick={() => {
+                setReviewedKey(row.approval?.key ?? null);
+                setReviewing((open) => !open);
+              }}
+            >
+              Review
+            </Button>
+          ) : null}
+          {row.lifecycle === "remove" || row.lifecycle === "removing" ? (
+            <Button
+              ref={removeButtonRef}
+              size="xs"
+              variant="ghost"
+              aria-label={`Remove Weavewing's Bitwing on ${machine}`}
+              disabled={row.lifecycle === "removing"}
+              onClick={() => setConfirmingRemove((open) => !open)}
+            >
+              {row.lifecycle === "removing" ? "Removing…" : "Remove"}
+            </Button>
+          ) : null}
           {row.recheckable && canRecheck ? (
             <Button
               size="xs"
@@ -1034,6 +1106,66 @@ function BitwingSettingsRow({
               }}
             >
               Turn off
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {reviewOpen && row.approval ? (
+        <div
+          role="group"
+          aria-label={`Allow Weavewing's Bitwing on ${machine} to open the ledger`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>{row.approval.prompt}</p>
+          <div className="flex justify-end gap-2">
+            <Button size="xs" variant="outline" onClick={closeReview}>
+              Cancel
+            </Button>
+            <Button
+              size="xs"
+              variant="default"
+              onClick={() => {
+                const key = row.approval?.key;
+                closeReview();
+                if (key) void approve({ environmentId, input: { tool: "bitwing", key } });
+              }}
+            >
+              Allow
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {confirmingRemoveOpen ? (
+        <div
+          role="group"
+          aria-label={`Remove Weavewing's Bitwing on ${machine}`}
+          className="mt-2 flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-xs"
+        >
+          <p>
+            This deletes only the Bitwing that Weavewing built on {machine}. Your Bitwing tickets
+            and ledger, the links in Weavewing and any Bitwing you installed yourself stay as they
+            are, and you can install it again later.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setConfirmingRemove(false);
+                removeButtonRef.current?.focus();
+              }}
+            >
+              Keep it
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              onClick={() => {
+                setConfirmingRemove(false);
+                void remove({ environmentId, input: { tool: "bitwing" } });
+              }}
+            >
+              Remove
             </Button>
           </div>
         </div>

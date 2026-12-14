@@ -11,8 +11,10 @@ import "~/index.css";
 const state = vi.hoisted(() => ({
   recheck: vi.fn(),
   writers: new Set(["env-a"]),
+  scope: "all" as "all" | "project",
   views: {} as Record<string, Atom.Writable<WingToolsView>>,
   allowed: null as unknown as Atom.Atom<boolean>,
+  denied: null as unknown as Atom.Atom<boolean>,
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -21,9 +23,14 @@ vi.mock(import("../../state/server"), async (original) => {
   const on: WingToolsView = {
     kind: "ready",
     status: { bitwing: { state: "on", version: "v1.4.0" } },
+    installs: true,
   };
   state.views = { "env-a": Atom.make<WingToolsView>(on), "env-b": Atom.make<WingToolsView>(on) };
   state.allowed = Atom.make(true);
+  state.denied = Atom.make(false);
+  // Only laptop's connection may manage providers, which installing and removing need.
+  const manage = (environmentId: string) =>
+    environmentId === "env-a" ? state.allowed : state.denied;
   return {
     ...actual,
     serverEnvironment: {
@@ -32,6 +39,18 @@ vi.mock(import("../../state/server"), async (original) => {
       refreshWingTools: {
         ...actual.serverEnvironment.refreshWingTools,
         permissionAtom: () => state.allowed,
+      },
+      installWingTool: {
+        ...actual.serverEnvironment.installWingTool,
+        permissionAtom: manage as never,
+      },
+      removeWingTool: {
+        ...actual.serverEnvironment.removeWingTool,
+        permissionAtom: manage as never,
+      },
+      approveWingToolLedger: {
+        ...actual.serverEnvironment.approveWingToolLedger,
+        permissionAtom: manage as never,
       },
     },
   };
@@ -72,18 +91,26 @@ vi.mock(import("./SettingsScopeContext"), async (original) => {
     ...environment,
     serverConfig: { environment: { capabilities: { agentTools: true, wingTools: true } } },
   }));
-  const scope = {
-    scope: { kind: "all", environmentIds: ["env-a", "env-b"] },
+  const scope = () => ({
+    scope: {
+      kind: state.scope,
+      environmentIds: ["env-a", "env-b"],
+      members: environments.map(({ environmentId }) => ({
+        environmentId,
+        id: "project",
+        workspaceRoot: "/work/project",
+      })),
+    },
     search: {},
     environments,
     connectedEnvironments: environments,
     targets: [],
     target: null,
-  };
+  });
   return {
     ...(await original()),
-    useSettingsScope: (() => scope) as never,
-    useOptionalSettingsScope: (() => scope) as never,
+    useSettingsScope: scope as never,
+    useOptionalSettingsScope: scope as never,
   };
 });
 
@@ -130,6 +157,7 @@ it("forgets an open confirmation once Bitwing turns off elsewhere, even after it
       registry.set(state.views["env-a"]!, {
         kind: "ready",
         status: { bitwing: { state: next, version: "v1.4.0" } },
+        installs: true,
       }),
     );
   await turn("off");
@@ -158,4 +186,108 @@ it("cancels an open confirmation when the machine loses write access", async () 
   await screen.rerender(tools(registry));
   await expect.element(toggle).toBeEnabled();
   await expect.element(confirm).not.toBeInTheDocument();
+});
+
+const show = (registry: AtomRegistry.AtomRegistry, bitwing: Record<string, unknown>) =>
+  act(() => {
+    for (const view of Object.values(state.views)) {
+      registry.set(view, { kind: "ready", status: { bitwing }, installs: true } as WingToolsView);
+    }
+  });
+
+it("offers to install Bitwing only where the connection may manage providers", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, { state: "missing", install: { state: "available" } });
+  state.recheck.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: "Install Bitwing on laptop" }));
+  expect(state.recheck).toHaveBeenCalledWith({
+    environmentId: "env-a",
+    input: { tool: "bitwing" },
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Install Bitwing on desk" }))
+    .not.toBeInTheDocument();
+});
+
+it("asks before removing Weavewing's copy, and Escape keeps it", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, { state: "off", version: "v0.0.0", managed: "in-use" });
+  const removeButton = screen.getByRole("button", { name: "Remove Weavewing's Bitwing on laptop" });
+  const confirm = screen.getByRole("group", { name: "Remove Weavewing's Bitwing on laptop" });
+  state.recheck.mockClear();
+  await userEvent.click(removeButton);
+  await expect.element(confirm).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(confirm).not.toBeInTheDocument();
+  await expect.element(removeButton).toHaveFocus();
+  expect(state.recheck).not.toHaveBeenCalled();
+  await userEvent.click(removeButton);
+  await userEvent.click(confirm.getByRole("button", { name: "Remove" }));
+  expect(state.recheck).toHaveBeenCalledWith({
+    environmentId: "env-a",
+    input: { tool: "bitwing" },
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Remove Weavewing's Bitwing on desk" }))
+    .not.toBeInTheDocument();
+});
+
+it("closes an open removal confirmation when a project is selected", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  await show(registry, { state: "off", version: "v0.0.0", managed: "in-use" });
+  const removeButton = screen.getByRole("button", { name: "Remove Weavewing's Bitwing on laptop" });
+  const confirm = screen.getByRole("group", { name: "Remove Weavewing's Bitwing on laptop" });
+  await userEvent.click(removeButton);
+  await expect.element(confirm).toBeVisible();
+  state.scope = "project";
+  try {
+    await screen.rerender(tools(registry));
+    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(removeButton).not.toBeInTheDocument();
+  } finally {
+    state.scope = "all";
+  }
+  await screen.rerender(tools(registry));
+  await expect.element(confirm).not.toBeInTheDocument();
+});
+
+it("asks before Weavewing's copy opens the ledger, and Cancel leaves it untouched", async () => {
+  const registry = AtomRegistry.make();
+  await using screen = await render(tools(registry));
+  const ledger = (key: string) => ({
+    state: "on",
+    version: "v0.0.0",
+    managed: "in-use",
+    ledger: { state: "needs-approval", location: "~/.bitwing/bitwing.db", exists: true, key },
+  });
+  await show(registry, ledger("k1"));
+  const review = screen.getByRole("button", { name: "Review Bitwing ledger use on laptop" });
+  const prompt = screen.getByRole("group", {
+    name: "Allow Weavewing's Bitwing on laptop to open the ledger",
+  });
+  await expect
+    .element(screen.getByRole("button", { name: "Review Bitwing ledger use on desk" }))
+    .not.toBeInTheDocument();
+  state.recheck.mockClear();
+  await userEvent.click(review);
+  await expect.element(prompt.getByText(/may upgrade/)).toBeVisible();
+  await userEvent.click(prompt.getByRole("button", { name: "Cancel" }));
+  await expect.element(prompt).not.toBeInTheDocument();
+  await expect.element(review).toHaveFocus();
+  expect(state.recheck).not.toHaveBeenCalled();
+  // A ledger that changes while the prompt is open closes it unanswered.
+  await userEvent.click(review);
+  await expect.element(prompt).toBeVisible();
+  await show(registry, ledger("k2"));
+  await expect.element(prompt).not.toBeInTheDocument();
+  expect(state.recheck).not.toHaveBeenCalled();
+  await userEvent.click(review);
+  await userEvent.click(prompt.getByRole("button", { name: "Allow" }));
+  expect(state.recheck).toHaveBeenCalledWith({
+    environmentId: "env-a",
+    input: { tool: "bitwing", key: "k2" },
+  });
 });

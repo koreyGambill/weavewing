@@ -627,7 +627,12 @@ import {
   DevelopmentEnvironmentStartAppInput,
   DevelopmentEnvironmentStopAppInput,
 } from "./developmentEnvironmentLifecycle.ts";
-import { WingToolsStatus } from "./wingTools.ts";
+import {
+  WingToolLedgerApprovalInput,
+  WingToolLifecycleError,
+  WingToolLifecycleInput,
+  WingToolsStatus,
+} from "./wingTools.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -809,6 +814,9 @@ export const WS_METHODS = {
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverGetWingTools: "server.getWingTools",
   serverRefreshWingTools: "server.refreshWingTools",
+  serverInstallWingTool: "server.installWingTool",
+  serverRemoveWingTool: "server.removeWingTool",
+  serverApproveWingToolLedger: "server.approveWingToolLedger",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksLink: "peerLinks.link",
@@ -1163,6 +1171,21 @@ const WsServerGetWingToolsRpc = Rpc.make(WS_METHODS.serverGetWingTools, {
 const WsServerRefreshWingToolsRpc = Rpc.make(WS_METHODS.serverRefreshWingTools, {
   payload: Schema.Struct({}),
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerInstallWingToolRpc = Rpc.make(WS_METHODS.serverInstallWingTool, {
+  payload: WingToolLifecycleInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRemoveWingToolRpc = Rpc.make(WS_METHODS.serverRemoveWingTool, {
+  payload: WingToolLifecycleInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
+});
+
+const WsServerApproveWingToolLedgerRpc = Rpc.make(WS_METHODS.serverApproveWingToolLedger, {
+  payload: WingToolLedgerApprovalInput,
+  error: Schema.Union([WingToolLifecycleError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
@@ -3051,6 +3074,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetWingToolsRpc,
   WsServerRefreshWingToolsRpc,
+  WsServerInstallWingToolRpc,
+  WsServerRemoveWingToolRpc,
+  WsServerApproveWingToolLedgerRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,
