@@ -2965,21 +2965,26 @@ export const layer: Layer.Layer<
               ? undefined
               : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
           const deliver = Effect.gen(function* () {
-            // An approval belongs to the run it was given for: a run that continues one whose
-            // switch has not delivered needs fresh consent, never a copy of that approval.
-            const continued = projection.runs.find(
-              (candidate) =>
-                candidate.id ===
-                (run.restartContinuationOfRunId ??
-                  run.manualContinuationOfRunId ??
-                  run.usageLimitContinuationOfRunId),
+            // An approval belongs to the run it was given for. A run without one may not deliver
+            // a switch record still undelivered here once an approved run has tried to carry it,
+            // whether it continues that run, continues a continuation, or simply follows it.
+            const nativeId = runningProviderThread.nativeThreadRef?.nativeId;
+            const ordinalOf = (runId: RunId) =>
+              projection.runs.find((candidate) => candidate.id === runId)?.ordinal ?? Infinity;
+            const approvedOrdinals = projection.runs.flatMap((candidate) =>
+              candidate.id !== run.id && candidate.approvedSwitch !== undefined
+                ? [candidate.ordinal]
+                : [],
             );
             if (
               run.approvedSwitch === undefined &&
-              continued?.approvedSwitch !== undefined &&
               allHandoffs.some(
                 (handoff) =>
-                  handoff.targetRunId === continued.id && handoff.history?.carry !== undefined,
+                  handoff.history?.carry !== undefined &&
+                  (nativeId == null ||
+                    handoff.delivery?.nativeThreadId !== nativeId ||
+                    handoff.delivery.status === "pending") &&
+                  approvedOrdinals.some((ordinal) => ordinal >= ordinalOf(handoff.targetRunId)),
               )
             ) {
               return yield* new ContextHandoffApprovalMismatchError();

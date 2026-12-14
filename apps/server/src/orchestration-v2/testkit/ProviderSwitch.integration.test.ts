@@ -1440,6 +1440,32 @@ describe("context carry on a provider switch", () => {
     }),
   );
 
+  it.live.each([
+    { label: "refused", consent: "tamper", sends: 0 },
+    { label: "delivered", consent: "approve", sends: 2 },
+  ] as const)(
+    "treats a plain follow-up after an approved switch that $label as the approval requires",
+    ({ consent, sends }) =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: `consent-follow-up-${consent}`,
+          codexWindow: 32_000,
+          sends: [{ mode: "whole" }, undefined],
+          laterSendsTo: CODEX_MODEL_SELECTION,
+          consent,
+        });
+        // A follow-up never carries history the approval did not cover.
+        assert.lengthOf(result.codexTurns, sends);
+        if (consent === "tamper") {
+          assert.equal(latestRunOf(result.projection).status, "failed");
+          const [record] = result.projection.contextHandoffs.filter(
+            (handoff) => handoff.history?.carry !== undefined,
+          );
+          assert.isUndefined(record?.delivery);
+        }
+      }),
+  );
+
   it.live("sends a replayed approved switch once", () =>
     Effect.gen(function* () {
       const result = yield* runCarry({
