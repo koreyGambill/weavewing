@@ -207,6 +207,21 @@ describe("PreviousPromptSheet", () => {
       "Couldn't load earlier prompts.",
     );
     expect(view.button("Retry")).not.toBeNull();
+
+    view.rerender(
+      <PreviousPromptSheet
+        prompts={prompts}
+        onSelect={onSelect}
+        onLoadEarlier={onLoadEarlier}
+        loadStatus="exhausted"
+        onClose={() => {}}
+      />,
+    );
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+      "No prompts in the pages just loaded.",
+    );
+    act(() => view.button("Keep looking")!.click());
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 });
 

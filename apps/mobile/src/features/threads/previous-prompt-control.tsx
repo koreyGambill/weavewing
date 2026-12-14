@@ -91,7 +91,7 @@ export function PreviousPromptSheet(props: {
   readonly prompts: ReadonlyArray<HumanPrompt>;
   readonly onSelect: (messageId: MessageId) => void;
   readonly onLoadEarlier: (() => void) | null;
-  readonly loadStatus: "idle" | "loading" | "failed";
+  readonly loadStatus: "idle" | "loading" | "failed" | "exhausted";
   readonly onClose: () => void;
 }) {
   return (
@@ -119,13 +119,21 @@ export function PreviousPromptSheet(props: {
         )}
         {props.onLoadEarlier !== null ? (
           <View className="items-start gap-1.5 py-2">
-            {props.loadStatus === "failed" ? (
+            {props.loadStatus === "failed" || props.loadStatus === "exhausted" ? (
               <Text accessibilityRole="alert" className="text-xs text-foreground-muted">
-                Couldn't load earlier prompts.
+                {props.loadStatus === "failed"
+                  ? "Couldn't load earlier prompts."
+                  : "No prompts in the pages just loaded."}
               </Text>
             ) : null}
             <Button
-              label={props.loadStatus === "failed" ? "Retry" : "Load earlier prompts"}
+              label={
+                props.loadStatus === "failed"
+                  ? "Retry"
+                  : props.loadStatus === "exhausted"
+                    ? "Keep looking"
+                    : "Load earlier prompts"
+              }
               tone="secondary"
               size="compact"
               icon={props.loadStatus === "failed" ? "arrow.clockwise" : "chevron.up"}
