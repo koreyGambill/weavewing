@@ -12447,11 +12447,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ([first, second]) =>
       Effect.gen(function* () {
         const checks: Array<boolean> = [];
+        const keys: Array<unknown> = [];
         const harness = yield* makeWakeHarness.pipe(
           Effect.provide(
             Layer.mock(ThreadRecord)({
-              compactionRestore: (_threadId, { check }) => {
+              compactionRestore: (_threadId, { check, key }) => {
                 checks.push(check);
+                keys.push(key);
                 return Effect.succeed("Restored record.");
               },
             }),
@@ -12528,6 +12530,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         });
         assert.deepEqual(checks, [first === "user", first === "user", second === "user"]);
+        // Each restore names the conversation it delivered to, so its next turn compares.
+        const conversation = {
+          providerThreadId: harness.providerThread.id,
+          nativeThreadId: harness.providerThread.nativeThreadRef?.nativeId ?? "",
+        };
+        assert.deepEqual(keys, [conversation, conversation, conversation]);
       }).pipe(
         Effect.scoped,
         Effect.provide(

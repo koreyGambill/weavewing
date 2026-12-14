@@ -2220,6 +2220,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ? ""
                 : yield* threadRecord
                     .compactionRestore(turnInput.threadId, {
+                      key: {
+                        providerThreadId: turnInput.providerThread.id,
+                        nativeThreadId: turnInput.providerThread.nativeThreadRef?.nativeId ?? "",
+                      },
                       check:
                         (yield* mcpSessions.read(turnInput.threadId)) !== undefined &&
                         ThreadRecord.asksForMissingInstructions(

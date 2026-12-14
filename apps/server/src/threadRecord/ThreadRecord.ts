@@ -107,11 +107,12 @@ export class ThreadRecord extends Context.Service<
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
     /**
      * The text a provider's compaction hook delivers: the confirmed record and, with `check`, a
-     * request to propose standing instructions the summary kept but the record lacks.
+     * request to propose standing instructions the summary kept but the record lacks. With `key`,
+     * it records the entries delivered, so the conversation's next turn compares against them.
      */
     readonly compactionRestore: (
       threadId: ThreadId,
-      options: { readonly check: boolean },
+      options: { readonly check: boolean; readonly key?: PromptDeliveryKey },
     ) => Effect.Effect<string, ThreadRecordError>;
     /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
@@ -476,6 +477,21 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const notePromptDelivery = Effect.fn("ThreadRecord.notePromptDelivery")(function* (
+    { providerThreadId, nativeThreadId }: PromptDeliveryKey,
+    throughCompaction: number,
+    fingerprint: string,
+  ) {
+    yield* sql`
+      INSERT INTO thread_record_prompt_deliveries
+        (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
+      VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${fingerprint})
+      ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
+        compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
+        record_fingerprint = excluded.record_fingerprint
+    `;
+  }, Effect.mapError(storage));
+
   return ThreadRecord.of({
     promptRecord,
     changes: Stream.fromPubSub(written),
@@ -525,20 +541,7 @@ const make = Effect.gen(function* () {
         recordFingerprint: row!.record_fingerprint,
       };
     }, Effect.mapError(storage)),
-    notePromptDelivery: Effect.fn("ThreadRecord.notePromptDelivery")(function* (
-      { providerThreadId, nativeThreadId },
-      throughCompaction,
-      fingerprint,
-    ) {
-      yield* sql`
-          INSERT INTO thread_record_prompt_deliveries
-            (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
-          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${fingerprint})
-          ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
-            compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
-            record_fingerprint = excluded.record_fingerprint
-        `;
-    }, Effect.mapError(storage)),
+    notePromptDelivery,
     noteGuidanceDelivery: Effect.fn("ThreadRecord.noteGuidanceDelivery")(function* (
       { providerThreadId, nativeThreadId },
       throughCompaction,
@@ -777,8 +780,13 @@ const make = Effect.gen(function* () {
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
     }),
-    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
+    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (
+      threadId,
+      { check, key },
+    ) {
       const { inForce, proposed } = yield* overview(threadId);
+      // Ordinal 0 leaves the compactions the conversation's turns acknowledged as they were.
+      if (key !== undefined) yield* notePromptDelivery(key, 0, recordFingerprint(inForce));
       return renderCompactionRestore([...inForce, ...proposed], check);
     }),
   });

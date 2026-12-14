@@ -13646,6 +13646,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                               (yield* Ref.get(queryContext))?.lastTurn?.input ??
                               turnInput;
                             return yield* threadRecord.compactionRestore(turnInput.threadId, {
+                              key: {
+                                providerThreadId: current.providerThread.id,
+                                nativeThreadId:
+                                  current.providerThread.nativeThreadRef?.nativeId ?? "",
+                              },
                               check:
                                 mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined &&
                                 claudeAllowsThreadRecordProposals(mcpOverrides.allowedTools) &&

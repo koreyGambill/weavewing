@@ -1,6 +1,7 @@
 import {
   MessageId,
   ProjectId,
+  ProviderThreadId,
   ThreadId,
   ThreadRecordEntry,
   ThreadRecordPage,
@@ -636,6 +637,24 @@ it.effect("names an entry that ends after only its scope changed", () =>
     yield* TestClock.adjust("10 seconds");
 
     expect((yield* record.promptRecord(threadId, delivered)).expired).toContain('"Use Opus" ended');
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("records what a compaction restore delivered for the conversation", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const threadId = yield* createThread("restore-delivery");
+    yield* record.add({ threadId, entry: draft }, "user");
+    const key = { providerThreadId: ProviderThreadId.make("restored"), nativeThreadId: "native" };
+
+    yield* record.compactionRestore(threadId, { check: false, key });
+    const state = yield* record.promptDeliveryState({
+      ...key,
+      threadId,
+      replayCompactions: false,
+    });
+
+    expect(state.recordFingerprint).toBe((yield* record.promptRecord(threadId, null)).fingerprint);
   }).pipe(Effect.provide(layer)),
 );
 
