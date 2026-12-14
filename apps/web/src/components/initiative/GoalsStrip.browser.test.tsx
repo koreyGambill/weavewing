@@ -49,6 +49,7 @@ import {
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { NO_WAITING_ROWS, type WaitingToolLists } from "../questions/waitingTool.logic";
 
 vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
@@ -541,6 +542,54 @@ it.effect("selects a goal's name without toggling its line and copies the name f
       expect(writeText).toHaveBeenCalledWith("First goal");
       await line.click();
       await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    });
+  }),
+);
+
+it.effect(
+  "cites a goal into the thread's draft by keyboard without sending or losing the draft",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ secondLead: true, active: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+        const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+        act(() => useComposerDraftStore.getState().setPrompt(thread, "Please check "));
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        await strip.getByRole("button", { name: /^Goals/ }).click();
+        await goalLine("First goal").click();
+        const cite = async () => {
+          await strip.getByRole("button", { name: "Actions for First goal" }).click();
+          const item = page.getByRole("menuitem", { name: "Cite in chat", exact: true });
+          await expect.element(item).toBeVisible();
+          item.element().focus();
+          await userEvent.keyboard("{Enter}");
+        };
+        await cite();
+        await expect.element(page.getByRole("button", { name: "Goal, First goal" })).toBeVisible();
+        const draft = () => useComposerDraftStore.getState().getComposerDraft(thread);
+        expect(draft()?.prompt).toMatch(/^Please check .*weave-context:\/\/v1\/goal\//);
+        expect(draft()?.goals.map((goal) => [goal.groupId, goal.initiative?.name])).toEqual([
+          [fixture.firstId, "Improve navigation"],
+        ]);
+        await cite();
+        expect(draft()?.goals).toHaveLength(1);
+        expect(fixture.commands).toEqual([]);
+      });
+    }),
+);
+
+it.effect("offers Cite in chat only once a thread is open", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      const item = page.getByRole("menuitem", { name: /^Cite in chat/ });
+      await expect
+        .element(item)
+        .toHaveAccessibleName("Cite in chat Open a thread to cite this goal");
+      await expect.element(item).toHaveAttribute("aria-disabled", "true");
     });
   }),
 );
