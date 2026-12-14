@@ -253,15 +253,22 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const failed: ThreadId[] = [];
       let reading = 0;
       const take = (threadId: ThreadId) => {
-        const result = get(queryFor(environmentId, threadId, generation));
+        const query = queryFor(environmentId, threadId, generation);
+        const direct = mounted.has(threadId);
+        const result = direct ? get(query) : get.once(query);
         const read = threadFamilyRead(result);
-        if (read === "pending") reading += 1;
-        if (!mounted.has(threadId)) {
-          if (read !== "pending") started.delete(threadId);
-          return;
-        }
         // A failed refresh keeps the last family it read, so going offline keeps its rows.
         const family = selectEnvironmentQueryData(result);
+        if (read === "pending") reading += 1;
+        if (!direct) {
+          // Another view may still need this answer even after the original view closes.
+          if (!family?.threads.some((thread) => mounted.has(thread.id))) {
+            if (read === "pending") get(query);
+            else started.delete(threadId);
+            return;
+          }
+          get(query);
+        }
         if (family !== null) {
           families.push(family);
           for (const thread of family.threads) covered.add(thread.id);

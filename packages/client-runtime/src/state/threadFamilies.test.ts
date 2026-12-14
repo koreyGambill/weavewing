@@ -500,6 +500,31 @@ describe("createThreadFamilyAtoms", () => {
     }),
   );
 
+  it.effect.each([false, true])(
+    "keeps a shared family until its last view closes (offline: %s)",
+    (offline) =>
+      Effect.gen(function* () {
+        const harness = yield* familyHarness;
+        const registry = yield* harness.newRegistry;
+        const merged = harness.watch(registry);
+        const mount = (...names: string[]) =>
+          harness.families.mountMany(registry, TARGET.environmentId, ids(...names));
+        const closePage = mount("a", "b");
+        const closeStrip = mount("b");
+        const first = yield* harness.next;
+        expect(first.threadId).toBe("a");
+        yield* harness.answer(first, ["a", "b"]);
+        if (offline) yield* harness.connect(OFFLINE);
+        closePage();
+        expect(merged()).toEqual(["lead", "a", "b"]);
+        expect(yield* harness.waiting).toBe(0);
+        closeStrip();
+        expect(merged()).toEqual(["lead"]);
+        yield* harness.newSession;
+        expect(yield* harness.waiting).toBe(0);
+      }),
+  );
+
   it.effect("background reads stay at two, counting reads a later answer made redundant", () =>
     Effect.gen(function* () {
       const harness = yield* familyHarness;
