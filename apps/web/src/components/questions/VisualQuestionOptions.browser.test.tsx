@@ -169,6 +169,7 @@ it("expands a tile's mock and steps through the options, picking one with Select
   // Larger than true size, it says by how much.
   await expect.element(dialog.getByText(/^Shown at \d+%$/)).toBeVisible();
 
+  await vi.waitFor(() => expect(dialog.element().contains(document.activeElement)).toBe(true));
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(dialog.getByRole("heading", { name: /Rows/ })).toBeVisible();
   await expect.element(dialog.getByRole("button", { name: "Next option" })).toBeDisabled();

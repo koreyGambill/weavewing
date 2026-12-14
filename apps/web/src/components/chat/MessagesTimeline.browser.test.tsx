@@ -395,17 +395,21 @@ it("keeps the selected reply and its rewind summary above the expandable Earlier
   const summaryText = screen.getByText("src/parse.ts");
   await expect.element(summaryText).toBeVisible();
   const disclosure = screen.getByRole("button", { name: "Earlier conversation", exact: true });
-  expect(summaryText.element().getBoundingClientRect().bottom).toBeLessThan(
-    disclosure.element().getBoundingClientRect().top,
-  );
+  await vi.waitFor(() => {
+    expect(summaryText.element().getBoundingClientRect().bottom).toBeLessThan(
+      disclosure.element().getBoundingClientRect().top,
+    );
+  });
   await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(disclosure);
-  const kept = screen.getByText(reply.text).element();
+  const kept = screen.getByText(reply.text);
   const moved = screen.getByText("Moved reply from branch");
   await expect.element(moved).toBeVisible();
-  expect(kept.getBoundingClientRect().bottom).toBeLessThan(
-    moved.element().getBoundingClientRect().top,
-  );
+  await vi.waitFor(() => {
+    expect(kept.element().getBoundingClientRect().bottom).toBeLessThan(
+      moved.element().getBoundingClientRect().top,
+    );
+  });
   await userEvent.click(disclosure);
   await expect.element(moved).not.toBeInTheDocument();
 });
