@@ -364,6 +364,7 @@ export function useComposerContextImport(input: {
                 })
               : existing?.kind === "thread" ||
                   existing?.kind === "environment" ||
+                  existing?.kind === "goal" ||
                   existing?.kind === "artifact-answer"
                 ? existing.record
                 : existing
@@ -449,6 +450,17 @@ export function useComposerContextImport(input: {
           addComposerDraftEnvironmentContexts(composerDraftTarget, [record], {
             appendReference: false,
           });
+          rewritten.set(record.contextId, record.contextId);
+          break;
+        }
+        case "goal": {
+          // Only the agent on the goal's own machine can look it up, so a goal pasted
+          // into another machine's composer is dropped.
+          if (record.environmentId !== environmentId || questionAttachmentTarget !== null) break;
+          const store = useComposerDraftStore.getState();
+          const goals = store.getComposerDraft(composerDraftTarget)?.goals ?? [];
+          if (!goals.some((goal) => goal.contextId === record.contextId))
+            store.setGoals(composerDraftTarget, [...goals, record], { appendReference: false });
           rewritten.set(record.contextId, record.contextId);
           break;
         }

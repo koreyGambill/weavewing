@@ -35,6 +35,7 @@ it("restores the tracked mark and discussions with a failed multiple-model promp
     environmentContexts: [],
     waitingItems: [],
     pageAnswers: [],
+    goals: [],
     artifactAnswers: [],
   };
   const context = buildMessageContext({
@@ -129,6 +130,7 @@ it("starts every multiple-model thread in the draft's initiative", async () => {
     environmentContexts: [],
     waitingItems: [],
     pageAnswers: [],
+    goals: [],
     artifactAnswers: [],
   };
   function Composer() {

@@ -42,6 +42,7 @@ import {
   type ServerProvider,
 } from "@weave/contracts";
 import { createModelSelection } from "@weave/shared/model";
+import { goalContextRecord } from "@weave/shared/composerContextReferences";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
 const CODEX_SECONDARY_INSTANCE = ProviderInstanceId.make("codex_secondary");
@@ -1151,6 +1152,51 @@ describe("composerDraftStore environment contexts", () => {
     store.addEnvironmentContexts(threadRef, [vps]);
     store.setEnvironmentContexts(threadRef, []);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+});
+
+describe("composerDraftStore goal citations", () => {
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-citing-goal"));
+  const goal = goalContextRecord({
+    environmentId: TEST_ENVIRONMENT_ID,
+    groupId: GroupId.make("8f14e45f-ceea-4e67-a6b1-1b5c7c6a9d01"),
+    name: "Ship [the] docs",
+    initiative: { groupId: GroupId.make("c9f0f895-fb98-4b91-9f4b-2f2e6a1b7c02"), name: "Launch" },
+  });
+
+  beforeEach(resetComposerDraftStore);
+
+  it("appends a goal after the draft, survives persistence, and sends its record", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "Is this done?");
+    store.setGoals(threadRef, [goal]);
+    expect(store.getComposerDraft(threadRef)?.prompt).toBe(
+      `Is this done? [Ship the docs](weave-context://v1/goal/${goal.contextId}) `,
+    );
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
+    expect(restored?.goals).toEqual([goal]);
+    expect(
+      buildMessageContext({
+        terminalContexts: [],
+        reviewComments: [],
+        previewAnnotations: [],
+        goals: restored?.goals ?? [],
+      })?.records,
+    ).toEqual([goal]);
+  });
+
+  it("takes the chip out with the record and removes an otherwise empty draft", () => {
+    const store = useComposerDraftStore.getState();
+    store.setGoals(threadRef, [goal]);
+    store.setGoals(threadRef, []);
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toBeNull();
   });
 });
 

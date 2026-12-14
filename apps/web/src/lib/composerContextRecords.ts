@@ -12,6 +12,7 @@ import type {
   WaitingItemContextRecord,
   ArtifactAnswerContextRecord,
   PageAnswerContextRecord,
+  GoalContextRecord,
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
@@ -235,6 +236,10 @@ export function waitingItemReference(record: WaitingItemContextRecord): Composer
   return { kind: "waiting-item", contextId: record.contextId, label: record.label };
 }
 
+export function goalReference(record: GoalContextRecord): ComposerContextReference {
+  return { kind: "goal", contextId: record.contextId, label: record.label };
+}
+
 export function pageAnswerReference(record: PageAnswerContextRecord): ComposerContextReference {
   return { kind: "page-answer", contextId: record.contextId, label: record.label };
 }
@@ -426,6 +431,7 @@ export function buildMessageContext(input: {
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   waitingItems?: ReadonlyArray<WaitingItemContextRecord>;
   pageAnswers?: ReadonlyArray<PageAnswerContextRecord>;
+  goals?: ReadonlyArray<GoalContextRecord>;
   artifactAnswers?: ReadonlyArray<ArtifactAnswerContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
@@ -444,6 +450,7 @@ export function buildMessageContext(input: {
     ...(input.environmentContexts ?? []),
     ...(input.waitingItems ?? []),
     ...(input.pageAnswers ?? []),
+    ...(input.goals ?? []),
     ...(input.artifactAnswers ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>

@@ -152,6 +152,7 @@ import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-quest
 import { withDiscussNotes } from "@weave/client-runtime/state/waiting-item-references";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  goalContextsOutsideEnvironment,
   threadContextsOutsideEnvironment,
 } from "@weave/shared/composerContextReferences";
 import {
@@ -655,6 +656,7 @@ export function useComposerSend(input: ComposerSendInput) {
                   environmentContexts: context.environmentContexts,
                   waitingItems: discussRecordsForSend(context.waitingItems, discussNotes),
                   pageAnswers: context.pageAnswers,
+                  goals: context.goals,
                   artifactAnswers: context.artifactAnswers,
                   attachments: [],
                   trackedAnswer: { text: promptAtSend, draft: answerDraft },
@@ -714,6 +716,7 @@ export function useComposerSend(input: ComposerSendInput) {
         sendCtx.environmentContexts.length > 0 ||
         sendCtx.waitingItems.length > 0 ||
         sendCtx.pageAnswers.length > 0 ||
+        sendCtx.goals.length > 0 ||
         sendCtx.artifactAnswers.length > 0 ||
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo
       ) {
@@ -804,6 +807,7 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContexts,
       waitingItems: draftWaitingItems,
       pageAnswers: composerPageAnswers,
+      goals: composerGoals,
       artifactAnswers: draftArtifactAnswers,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
@@ -858,6 +862,24 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    const strandedGoal = goalContextsOutsideEnvironment({
+      text: promptForSend,
+      records: composerGoals,
+      environmentId,
+    })[0];
+    if (strandedGoal) {
+      const owner =
+        readEnvironmentPresentation(strandedGoal.environmentId)?.entry.target.label ??
+        "its machine";
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: "Cited goal is on another machine",
+          description: `This machine's agent can't find "${strandedGoal.title}". Remove it, or send from a thread on ${owner}.`,
+        }),
+      );
+      return;
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -885,6 +907,7 @@ export function useComposerSend(input: ComposerSendInput) {
           environmentContexts: composerEnvironmentContexts,
           waitingItems: composerWaitingItems,
           pageAnswers: composerPageAnswers,
+          goals: composerGoals,
           artifactAnswers: composerArtifactAnswers,
           replyTo,
         },
@@ -909,6 +932,7 @@ export function useComposerSend(input: ComposerSendInput) {
         environmentContexts: composerEnvironmentContexts,
         waitingItems: composerWaitingItems,
         pageAnswers: composerPageAnswers,
+        goals: composerGoals,
         artifactAnswers: composerArtifactAnswers,
       }),
     });
@@ -923,6 +947,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerEnvironmentContexts.length === 0 &&
       composerWaitingItems.length === 0 &&
       composerPageAnswers.length === 0 &&
+      composerGoals.length === 0 &&
       composerArtifactAnswers.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
@@ -982,6 +1007,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerEnvironmentContexts.length === 0 &&
       composerWaitingItems.length === 0 &&
       composerPageAnswers.length === 0 &&
+      composerGoals.length === 0 &&
       composerArtifactAnswers.length === 0 &&
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
@@ -1032,6 +1058,7 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContexts,
       waitingItems: composerWaitingItems,
       pageAnswers: composerPageAnswers,
+      goals: composerGoals,
       artifactAnswers: composerArtifactAnswers,
       replyTo,
     });
@@ -1045,6 +1072,7 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       waitingItems: composerWaitingItemsSnapshot,
       pageAnswers: composerPageAnswersSnapshot,
+      goals: composerGoalsSnapshot,
       artifactAnswers: composerArtifactAnswersSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
@@ -1088,6 +1116,7 @@ export function useComposerSend(input: ComposerSendInput) {
         environmentContexts: composerEnvironmentContextsSnapshot,
         waitingItems: composerWaitingItemsSnapshot,
         pageAnswers: composerPageAnswersSnapshot,
+        goals: composerGoalsSnapshot,
         artifactAnswers: composerArtifactAnswersSnapshot,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({

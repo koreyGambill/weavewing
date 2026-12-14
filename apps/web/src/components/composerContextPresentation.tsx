@@ -7,6 +7,7 @@ import {
   type ArtifactAnswerContextRecord,
   type WaitingItemContextRecord,
   type PageAnswerContextRecord,
+  type GoalContextRecord,
   type PreviewAnnotationPayload,
   type ThreadContextRecord,
 } from "@weave/contracts";
@@ -39,6 +40,7 @@ import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
+import { GoalContextChip } from "./GoalContextChip";
 import { PageAnswerChip } from "./chat/PageAnswerChip";
 import { QuestionAnswerChip, QuestionDiscussChip } from "./questions/QuestionAnswerChip";
 import { QuestionNoteField } from "./questions/QuestionNoteField";
@@ -75,6 +77,7 @@ export type ComposerDraftContextRecord =
   | { kind: "environment"; record: EnvironmentContextRecord }
   | { kind: "waiting-item"; record: WaitingItemContextRecord }
   | { kind: "page-answer"; record: PageAnswerContextRecord }
+  | { kind: "goal"; record: GoalContextRecord }
   | { kind: "artifact-answer"; record: ArtifactAnswerContextRecord };
 
 export {
@@ -103,6 +106,7 @@ export function composerContextRecordsFromDraft(input: {
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   waitingItems?: ReadonlyArray<WaitingItemContextRecord>;
   pageAnswers?: ReadonlyArray<PageAnswerContextRecord>;
+  goals?: ReadonlyArray<GoalContextRecord>;
   artifactAnswers?: ReadonlyArray<ArtifactAnswerContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
@@ -148,6 +152,9 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.pageAnswers ?? []) {
     records.set(record.contextId, { kind: "page-answer", record });
+  }
+  for (const record of input.goals ?? []) {
+    records.set(record.contextId, { kind: "goal", record });
   }
   for (const record of input.artifactAnswers ?? []) {
     records.set(record.contextId, { kind: "artifact-answer", record });
@@ -524,6 +531,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "artifact-answer",
     "waiting-item",
     "page-answer",
+    "goal",
   ],
   handlers: [
     {
@@ -636,6 +644,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "thread" ? (
           <ComposerThreadContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "goal",
+      canRender: (entry) => entry.kind === "goal",
+      render: (entry, context) =>
+        entry.kind === "goal" ? (
+          <GoalContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

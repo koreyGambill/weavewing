@@ -517,6 +517,7 @@ export function useComposerStash(input: {
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
       ...(getComposerDraft(composerDraftTarget)?.pageAnswers ?? []),
+      ...(getComposerDraft(composerDraftTarget)?.goals ?? []),
       ...artifactAnswers,
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
@@ -635,6 +636,7 @@ export function useComposerStash(input: {
       setComposerDraftEnvironmentContexts(stashTarget, []);
       setComposerDraftReplyTo(stashTarget, null);
       useComposerDraftStore.getState().setPageAnswers(stashTarget, []);
+      useComposerDraftStore.getState().setGoals(stashTarget, []);
       for (const comment of composerReviewComments) {
         removeComposerDraftReviewComment(stashTarget, comment.id);
       }

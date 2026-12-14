@@ -2,6 +2,7 @@ import type {
   EnvironmentContextRecord,
   WaitingItemContextRecord,
   PageAnswerContextRecord,
+  GoalContextRecord,
   ArtifactAnswerContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -30,6 +31,7 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   environments: Map<string, EnvironmentContextRecord>;
   waitingItems: Map<string, WaitingItemContextRecord>;
   pageAnswers: Map<string, PageAnswerContextRecord>;
+  goals: Map<string, GoalContextRecord>;
   artifactAnswers: Map<string, ArtifactAnswerContextRecord>;
 }
 
@@ -41,6 +43,7 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     environments: new Map(),
     waitingItems: new Map(),
     pageAnswers: new Map(),
+    goals: new Map(),
     artifactAnswers: new Map(),
     files: new Map(),
     previewAnnotations: new Map(),
