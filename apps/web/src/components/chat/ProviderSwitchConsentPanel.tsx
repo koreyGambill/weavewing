@@ -13,26 +13,60 @@ import {
   type OrchestrationV2ProviderSwitchSizing,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
+import { useEffect } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { clearSentTrackedAnswer, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { providerSwitchConsentAtom, switchDraftChanged } from "./providerSwitchConsent";
+import { releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
+import {
+  type AwaitingProviderSwitch,
+  consentNoLongerMatches,
+  type ProviderSwitchCurrent,
+  providerSwitchConsentAtom,
+  switchDraftChanged,
+} from "./providerSwitchConsent";
+import { consumeSideChatRefresh } from "./sideChatContextRefresh";
 
 const isSwitchError = Schema.is(OrchestrationV2ProviderSwitchError);
+
+/** Drops a held preview and its server reservation; without the grant the next preview replaces it. */
+function releaseHeldSwitch(input: {
+  readonly held: AwaitingProviderSwitch;
+  readonly canCancel: boolean;
+  readonly cancel: (value: {
+    readonly environmentId: EnvironmentId;
+    readonly input: {
+      readonly threadId: AwaitingProviderSwitch["command"]["threadId"];
+      readonly planId: string;
+    };
+  }) => Promise<unknown>;
+  readonly environmentId: EnvironmentId;
+  readonly consentAtom: ReturnType<typeof providerSwitchConsentAtom>;
+}) {
+  if (input.canCancel) {
+    void input.cancel({
+      environmentId: input.environmentId,
+      input: { threadId: input.held.command.threadId, planId: input.held.preview.planId },
+    });
+  }
+  appAtomRegistry.set(input.consentAtom, null);
+}
 
 function WindowLine(props: {
   readonly sizing: OrchestrationV2ProviderSwitchSizing | undefined;
   readonly provisional: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional>;
+  readonly historyBudgetTokens?: number | undefined;
 }) {
   if (props.sizing === undefined) return null;
   const window = describeProviderSwitchWindow({
     sizing: props.sizing,
     provisional: props.provisional,
+    historyBudgetTokens: props.historyBudgetTokens,
   });
   return (
     <p className="text-muted-foreground">
@@ -44,39 +78,78 @@ function WindowLine(props: {
 
 /**
  * The choice a provider switch waits on: what the new model will see, what it leaves out, and
- * whether to send. Declining, a refusal or a changed draft keep the draft and its attachments.
+ * whether to send. Declining, a refusal or a changed draft keep the draft and its attachments,
+ * and a preview that no longer matches the composer is cancelled rather than sent.
  */
 export function ProviderSwitchConsentPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
+  readonly current: ProviderSwitchCurrent;
+  /** Returns the composer to the model the thread is on, so the next send does not switch. */
+  readonly onStay?: (() => void) | undefined;
+  /** Runs once an approved send is accepted, as an ordinary send clears its error. */
+  readonly onSent?: (() => void) | undefined;
 }) {
   const consentAtom = providerSwitchConsentAtom(props.routeThreadKey);
   const consent = useAtomValue(consentAtom);
+  const draft = useComposerDraftStore((store) =>
+    consent?.phase === "awaiting" ? store.getComposerDraft(consent.draftTarget) : null,
+  );
   const canSend = useAtomValue(
     threadEnvironment.sendApprovedProviderSwitch.permissionAtom(props.environmentId),
+  );
+  const canCancel = useAtomValue(
+    threadEnvironment.cancelProviderSwitch.permissionAtom(props.environmentId),
   );
   const sendApproved = useAtomCommand(threadEnvironment.sendApprovedProviderSwitch, {
     reportFailure: false,
   });
   const cancel = useAtomCommand(threadEnvironment.cancelProviderSwitch, { reportFailure: false });
-  if (consent === null) return null;
 
-  const dismiss = () => {
-    if (consent.phase === "awaiting") {
-      void cancel({
-        environmentId: props.environmentId,
-        input: { threadId: consent.command.threadId, planId: consent.preview.planId },
-      });
+  const release = (held: AwaitingProviderSwitch) =>
+    releaseHeldSwitch({ held, canCancel, cancel, environmentId: props.environmentId, consentAtom });
+  const stale =
+    consent?.phase === "awaiting" &&
+    !consent.sending &&
+    consentNoLongerMatches(consent, props.current, draft);
+  const { environmentId } = props;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- releases the server's reservation for a preview the composer no longer matches
+  useEffect(() => {
+    const held = appAtomRegistry.get(consentAtom);
+    if (stale && held?.phase === "awaiting") {
+      releaseHeldSwitch({ held, canCancel, cancel, environmentId, consentAtom });
     }
-    appAtomRegistry.set(consentAtom, null);
+  }, [stale, consentAtom, canCancel, cancel, environmentId]);
+
+  if (consent === null || stale) return null;
+
+  const stay = props.onStay;
+  const dismiss = () => {
+    if (consent.phase === "awaiting") release(consent);
+    else appAtomRegistry.set(consentAtom, null);
   };
+  const cancelAndStay =
+    stay === undefined ? null : (
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={consent.phase === "awaiting" && consent.sending}
+        onClick={() => {
+          dismiss();
+          stay();
+        }}
+      >
+        Cancel and stay
+      </Button>
+    );
 
   if (consent.phase === "blocked") {
     return (
       <div className="flex max-w-xl flex-col gap-1.5 text-left text-xs" role="status">
         <p className="text-foreground">{consent.message}</p>
         <WindowLine sizing={consent.sizing} provisional={consent.provisional} />
-        <div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {cancelAndStay}
           <Button size="xs" variant="outline" onClick={dismiss}>
             Dismiss
           </Button>
@@ -87,16 +160,8 @@ export function ProviderSwitchConsentPanel(props: {
 
   const approve = async () => {
     const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(consent.draftTarget);
-    if (switchDraftChanged(consent.draft, draft)) {
-      appAtomRegistry.set(consentAtom, {
-        phase: "blocked",
-        message: "The message changed after the preview. Send again to preview it.",
-        sizing: undefined,
-        provisional: [],
-      });
-      return;
-    }
+    if (consentNoLongerMatches(consent, props.current, store.getComposerDraft(consent.draftTarget)))
+      return release(consent);
     appAtomRegistry.set(consentAtom, { ...consent, sending: true });
     const result = await sendApproved({
       environmentId: props.environmentId,
@@ -108,18 +173,38 @@ export function ProviderSwitchConsentPanel(props: {
     });
     if (result._tag === "Success") {
       if (result.value.type === "revised") {
+        const { preview } = result.value;
         appAtomRegistry.set(consentAtom, {
           ...consent,
-          preview: result.value.preview,
+          preview,
+          sizing: preview.sizing,
+          provisional: preview.provisional ?? [],
           revised: true,
           sending: false,
         });
         return;
       }
       appAtomRegistry.set(consentAtom, null);
-      if (draft !== null) releaseDraftAttachments([...draft.images, ...draft.files]);
-      store.clearComposerContent(consent.draftTarget, { retainTrackedAnswer: true });
-      store.setContextCarry(consent.draftTarget, null);
+      const { sent } = consent;
+      if (sent.runtimeModeChange !== undefined) {
+        releaseRuntimeModeChange(
+          consent.draftTarget,
+          sent.runtimeModeChange,
+          result.value.sequence,
+        );
+      }
+      if (sent.answerDraft !== undefined)
+        clearSentTrackedAnswer(consent.draftTarget, sent.answerDraft);
+      if (sent.refreshArm !== undefined)
+        consumeSideChatRefresh(props.routeThreadKey, sent.refreshArm);
+      props.onSent?.();
+      // Anything typed while the switch was sending is a new message and stays.
+      const now = store.getComposerDraft(consent.draftTarget);
+      if (!switchDraftChanged(consent.draft, now)) {
+        if (now !== null) releaseDraftAttachments([...now.images, ...now.files]);
+        store.clearComposerContent(consent.draftTarget, { retainTrackedAnswer: true });
+        store.setContextCarry(consent.draftTarget, null);
+      }
       return;
     }
     const failure = squashAtomCommandFailure(result);
@@ -147,11 +232,18 @@ export function ProviderSwitchConsentPanel(props: {
         {describeProviderSwitchCoverage(consent.preview).join(" · ")}
         {consent.preview.inlineLimitApplied ? " · limited by the prompt size" : null}
       </p>
-      <WindowLine sizing={consent.sizing} provisional={consent.provisional} />
+      <WindowLine
+        sizing={consent.sizing}
+        provisional={consent.provisional}
+        historyBudgetTokens={
+          consent.preview.inlineLimitApplied ? consent.preview.historyBudgetTokens : undefined
+        }
+      />
       <div className="flex flex-wrap items-center gap-1.5">
         <Button size="xs" disabled={!canSend || consent.sending} onClick={() => void approve()}>
           {omits ? "Send with this history" : "Send"}
         </Button>
+        {cancelAndStay}
         <Button size="xs" variant="outline" disabled={consent.sending} onClick={dismiss}>
           Cancel
         </Button>

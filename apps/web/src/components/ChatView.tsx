@@ -136,12 +136,14 @@ import {
 import {
   resolvePendingContextCarry,
   resolvePendingHandoff,
+  hasUndeliveredSwitchHandoff,
   shouldRevealPendingHandoff,
   type PendingHandoffRevealState,
 } from "@weave/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { ContextCarryMenu } from "./chat/ContextCarryMenu";
 import { ProviderSwitchConsentPanel } from "./chat/ProviderSwitchConsentPanel";
+import { providerSwitchConsentAtom } from "./chat/providerSwitchConsent";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -3165,6 +3167,30 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const providerSwitchPending =
+    pendingHandoff !== null || hasUndeliveredSwitchHandoff(serverProjection?.contextHandoffs ?? []);
+  const providerSwitchCurrent = {
+    switchPending: providerSwitchPending,
+    modelSelection: pendingHandoffSelection,
+    runtimeMode,
+    contextCarry: pendingContextCarry,
+  };
+  const providerSwitchSource = pendingHandoff?.from.at(-1);
+  const stayOnSourceModel =
+    providerSwitchSource?.model === undefined
+      ? undefined
+      : () =>
+          onProviderModelSelectStable(providerSwitchSource.instanceId, providerSwitchSource.model!);
+  const providerSwitchConsent = useAtomValue(providerSwitchConsentAtom(routeThreadKey));
+  const providerSwitchPanel = (
+    <ProviderSwitchConsentPanel
+      environmentId={environmentId}
+      routeThreadKey={routeThreadKey}
+      current={providerSwitchCurrent}
+      onStay={stayOnSourceModel}
+      onSent={() => setThreadError(activeThread?.id ?? null, null)}
+    />
+  );
   const { onSend, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
@@ -3208,6 +3234,8 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     freshSessionAvailable: freshSessionCommandAvailable,
     contextCarry: pendingContextCarry,
+    providerSwitchPending,
+    providerSwitchHandoffShown: pendingHandoff !== null,
     sideChatRefreshAvailable,
     usageLimitsKey,
     usageLimitsOffered,
@@ -3416,6 +3444,7 @@ export default function ChatView(props: ChatViewProps) {
   // its lifecycle status, then your queued messages.
   const timelineFooter =
     pendingHandoff === null &&
+    providerSwitchConsent === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     !hasQueuedTurns ? null : (
@@ -3427,12 +3456,7 @@ export default function ChatView(props: ChatViewProps) {
               endpoints={pendingHandoff}
               providers={providerStatuses}
               pending
-              caption={
-                <ProviderSwitchConsentPanel
-                  environmentId={environmentId}
-                  routeThreadKey={routeThreadKey}
-                />
-              }
+              caption={providerSwitchPanel}
               control={
                 // A queued message's edit keeps the carry it was queued with.
                 contextCarryAvailable && !queuedRunEdit.isEditing ? (
@@ -3446,6 +3470,9 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
+        {pendingHandoff === null && providerSwitchConsent !== null ? (
+          <div className="chat-content-lane">{providerSwitchPanel}</div>
+        ) : null}
         <ThreadNow
           key={routeThreadKey}
           attention={attentionNow}

@@ -12,8 +12,9 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import {
   consentFromPreview,
-  sendNeedsSwitchPreview,
+  consentNoLongerMatches,
   switchDraftChanged,
+  switchSendPlan,
 } from "./providerSwitchConsent";
 
 const switching = {
@@ -23,8 +24,7 @@ const switching = {
   multipleModels: false,
   queuesBehindActiveRun: false,
   dispatchMode: "auto",
-  lastRunProviderInstanceId: "claudeAgent",
-  selectedProviderInstanceId: "codex",
+  switchPending: true,
 };
 
 const command: OrchestrationV2MessageDispatchCommand = {
@@ -42,6 +42,9 @@ const command: OrchestrationV2MessageDispatchCommand = {
 };
 const held = {
   command,
+  runtimeMode: "full-access" as const,
+  contextCarry: undefined,
+  sent: {},
   draftTarget: scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("thread")),
   draft: null,
   notApprovableMessage: (outcome: string) => `blocked: ${outcome}`,
@@ -62,17 +65,25 @@ const preview = {
 };
 
 describe("provider switch consent", () => {
-  it("previews only a send that would start on another provider now", () => {
-    expect(sendNeedsSwitchPreview(switching)).toBe(true);
-    expect(sendNeedsSwitchPreview({ ...switching, serverPreviewsSwitches: false })).toBe(false);
+  it("previews an idle switch and holds one that would start behind a run", () => {
+    expect(switchSendPlan(switching)).toBe("preview");
+    expect(switchSendPlan({ ...switching, dispatchMode: "start" })).toBe("preview");
+    expect(switchSendPlan({ ...switching, queuesBehindActiveRun: true })).toBe("hold");
+    expect(switchSendPlan({ ...switching, dispatchMode: "queue" })).toBe("hold");
+    expect(switchSendPlan({ ...switching, dispatchMode: "restart" })).toBe("hold");
+  });
+
+  it("leaves same-provider sends and older servers as they were, queueing included", () => {
+    const busy = { ...switching, queuesBehindActiveRun: true, dispatchMode: "queue" };
+    expect(switchSendPlan({ ...busy, switchPending: false })).toBe("ordinary");
+    expect(switchSendPlan({ ...busy, serverPreviewsSwitches: false })).toBe("ordinary");
+    expect(switchSendPlan({ ...switching, isServerThread: false })).toBe("ordinary");
+  });
+
+  it("holds a send the server could not preview while a handoff is still shown", () => {
     expect(
-      sendNeedsSwitchPreview({ ...switching, selectedProviderInstanceId: "claudeAgent" }),
-    ).toBe(false);
-    expect(sendNeedsSwitchPreview({ ...switching, queuesBehindActiveRun: true })).toBe(false);
-    expect(sendNeedsSwitchPreview({ ...switching, dispatchMode: "steer" })).toBe(false);
-    expect(sendNeedsSwitchPreview({ ...switching, lastRunProviderInstanceId: undefined })).toBe(
-      false,
-    );
+      consentFromPreview({ type: "no_switch" }, { ...held, handoffShown: true }),
+    ).toMatchObject({ phase: "blocked" });
   });
 
   it("holds the send for every preview except one that switches nothing", () => {
@@ -113,5 +124,53 @@ describe("provider switch consent", () => {
     expect(switchDraftChanged(draft, draft)).toBe(false);
     expect(switchDraftChanged(draft, { ...draft, contextCarry: { mode: "messages" } })).toBe(true);
     expect(switchDraftChanged(draft, { ...draft, prompt: "Continue, edited" })).toBe(true);
+  });
+
+  it("treats a previewed send as stale when its target, access, history or draft changed", () => {
+    const awaiting = consentFromPreview({ type: "awaiting_consent", preview }, held);
+    if (awaiting?.phase !== "awaiting") throw new Error("expected a held preview");
+    const current = {
+      switchPending: true,
+      modelSelection: command.modelSelection!,
+      runtimeMode: "full-access" as const,
+      contextCarry: undefined,
+    };
+    expect(consentNoLongerMatches(awaiting, current, null)).toBe(false);
+    expect(consentNoLongerMatches(awaiting, { ...current, switchPending: false }, null)).toBe(true);
+    expect(
+      consentNoLongerMatches(
+        awaiting,
+        {
+          ...current,
+          modelSelection: { instanceId: ProviderInstanceId.make("gemini"), model: "pro" },
+        },
+        null,
+      ),
+    ).toBe(true);
+    expect(
+      consentNoLongerMatches(
+        awaiting,
+        { ...current, modelSelection: { ...command.modelSelection!, model: "gpt-mini" } },
+        null,
+      ),
+    ).toBe(true);
+    expect(
+      consentNoLongerMatches(awaiting, { ...current, runtimeMode: "approval-required" }, null),
+    ).toBe(true);
+    expect(
+      consentNoLongerMatches(awaiting, { ...current, contextCarry: { mode: "messages" } }, null),
+    ).toBe(true);
+    const draft = { prompt: "Continue" } as unknown as ComposerThreadDraftState;
+    expect(consentNoLongerMatches(awaiting, current, draft)).toBe(true);
+  });
+
+  it("treats a changed artifact answer as a changed draft", () => {
+    const draft = {
+      prompt: "Continue",
+      images: [],
+      files: [],
+      artifactAnswers: [],
+    } as unknown as ComposerThreadDraftState;
+    expect(switchDraftChanged(draft, { ...draft, artifactAnswers: [] })).toBe(true);
   });
 });
