@@ -117,7 +117,7 @@ WeaveSourceTextOutsideTapCoordinatorForWindow(UIWindow *window) {
   return coordinator;
 }
 
-@interface WeaveSourceText () <RCTT3SourceTextViewProtocol, UITextViewDelegate,
+@interface WeaveSourceText () <RCTWeaveSourceTextViewProtocol, UITextViewDelegate,
                             WeaveSourceTextOutsideTapTarget>
 @end
 
