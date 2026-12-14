@@ -559,6 +559,10 @@ function makeLocalCommandHarness(input: {
   /** The thread's MCP session holds the `questions` capability. */
   readonly questionTools?: boolean;
   readonly goalContext?: { readonly checkpoint: string; readonly changes: string };
+  readonly runtimePolicy?: {
+    readonly interactionMode?: "default" | "plan";
+    readonly sandboxPolicy?: unknown;
+  };
   readonly goalContextFailure?: GroupError;
   readonly scheduledTaskId?: ScheduledTaskId;
   /** The thread's questions and user tasks, as the workspace store holds them. */
@@ -1420,6 +1424,7 @@ function makeLocalCommandHarness(input: {
         cwd: thread.worktreePath ?? "/tmp/native-account-command",
         runtimeMode: thread.runtimeMode ?? "full-access",
         interactionMode: "default",
+        ...input.runtimePolicy,
       }),
   );
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
@@ -2669,6 +2674,22 @@ effectIt.effect.each([
   }),
 );
 
+effectIt.effect.each([
+  { name: "a plan turn", runtimePolicy: { interactionMode: "plan" } },
+  { name: "a read-only sandbox", runtimePolicy: { sandboxPolicy: { type: "readOnly" } } },
+] as const)("leaves goal curation out of $name, which cannot write goals", (input) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue checkout rollout.",
+      goalContext: { checkpoint: "GOAL_CHECKPOINT", changes: "GOAL_CHANGES" },
+      runtimePolicy: input.runtimePolicy,
+    });
+    yield* harness.start;
+    expect(harness.goalCurationContext).not.toHaveBeenCalled();
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).not.toContain("GOAL_");
+  }),
+);
+
 effectIt.effect(
   "drops goal curation context instead of failing turn start when groups read fails",
   () =>
@@ -2837,22 +2858,20 @@ const historicalBriefFixture: ThreadBrief = {
 };
 
 effectIt.effect.each([
-  "new",
-  "compacted",
-  "covered",
-  "/compact",
-  "/goal finish",
-  "failed",
-] as const)(
-  "restores a brief and goal checkpoint independently of confirmed record delivery for %s context",
-  (state) =>
+  ...(["new", "compacted", "covered", "/compact", "/goal finish", "failed"] as const).map(
+    (state) => ({ state, withBrief: true }),
+  ),
+  ...(["new", "compacted", "covered"] as const).map((state) => ({ state, withBrief: false })),
+])(
+  "restores a brief and goal checkpoint independently of confirmed record delivery for $state context (brief: $withBrief)",
+  ({ state, withBrief }) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: "Continue with the revised plan.",
         threadRecord: "",
         recordDriver: "claudeAgent",
         recordBefore: { covered: state === "new" ? null : 0, latest: 0 },
-        brief: historicalBriefFixture,
+        ...(withBrief ? { brief: historicalBriefFixture } : {}),
         goalContext: { checkpoint: "GOAL_CHECKPOINT", changes: "GOAL_CHANGES" },
       });
       const projection = harness.projection();
@@ -2955,6 +2974,10 @@ effectIt.effect.each([
       const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
       if (state === "covered") {
         expect(prompt).toBe(withInlineContext("GOAL_CHANGES", "Continue with the revised plan."));
+      } else if (!withBrief) {
+        expect(prompt).toBe(
+          withInlineContext("GOAL_CHECKPOINT", "Continue with the revised plan."),
+        );
       } else {
         expect(prompt).toContain("GOAL_CHECKPOINT");
         expect(prompt).not.toContain("GOAL_CHANGES");

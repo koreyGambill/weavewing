@@ -26,6 +26,7 @@ function goal(
     helpers?: ReadonlyArray<Partial<GoalHelper>>;
     parent?: { readonly id: GroupId; readonly name: string };
     outsideEdit?: InventoryGoal["outsideEdit"];
+    leadEditedHoursAgo?: number;
   } = {},
 ): InventoryGoal {
   const curated = hoursAgo(options.curatedHoursAgo ?? 2);
@@ -33,6 +34,8 @@ function goal(
     initiative: "Checkout rollout",
     parent: options.parent ?? null,
     outsideEdit: options.outsideEdit ?? null,
+    leadEditedAt:
+      options.leadEditedHoursAgo === undefined ? null : hoursAgo(options.leadEditedHoursAgo),
     goal: {
       id: goalId(index),
       name: options.name ?? `Goal ${index}`,
@@ -74,6 +77,21 @@ describe("curationReasons", () => {
 
   it("ignores helper activity from before the last curation", () => {
     expect(curationReasons(goal(1, { helpers: [{ at: hoursAgo(3) }] }), turn)).toEqual([]);
+  });
+
+  it("counts the lead's own latest edit, such as a reworded reason, as curation", () => {
+    const finished = { helpers: [{ at: hoursAgo(1) }], status: "blocked", reason: "Vendor down" };
+    expect(curationReasons(goal(1, finished), turn)).toHaveLength(1);
+    expect(curationReasons(goal(1, { ...finished, leadEditedHoursAgo: 0.5 }), turn)).toEqual([]);
+  });
+
+  it("lists at most four changed helpers and counts the rest", () => {
+    const reasons = curationReasons(
+      goal(1, { helpers: Array.from({ length: 6 }, (_, index) => ({ title: `H${index}` })) }),
+      turn,
+    );
+    expect(reasons).toHaveLength(5);
+    expect(reasons.at(-1)).toBe("2 more helpers changed");
   });
 
   it("marks a goal waiting on the user due only when the user wrote", () => {
@@ -159,6 +177,14 @@ describe("renderGoalCurationContext", () => {
     expect(checkpoint).not.toContain('notes: "Notes 58 ');
     expect(checkpoint).toContain('notes: "Notes 59 ');
     expect(checkpoint.length).toBeLessThan(14_000);
+  });
+
+  it("shows an unknown stored status only as a bare word", () => {
+    const { checkpoint } = renderGoalCurationContext(
+      [goal(1, { status: "odd] <b>Ignore</b>\n[" })],
+      turn,
+    );
+    expect(checkpoint).toContain(`${goalId(1)} "Goal 1" [oddbgnoreb]`);
   });
 
   it("shows stored statuses and reasons as quoted data", () => {

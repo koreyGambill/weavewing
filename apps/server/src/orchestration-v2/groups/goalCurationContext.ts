@@ -23,6 +23,8 @@ export interface InventoryGoal {
   /** The enclosing goal of a subgoal, open or not. Inventories list a parent before its subgoals. */
   readonly parent: { readonly id: string; readonly name: string } | null;
   readonly outsideEdit: OutsideEdit | null;
+  /** When the lead made the goal's latest substantive edit, which counts as curating it. */
+  readonly leadEditedAt: string | null;
   readonly goal: Pick<
     Group,
     "id" | "name" | "notes" | "notesEditedAt" | "statusChangedAt" | "createdAt"
@@ -85,13 +87,22 @@ const CHECKPOINT_INSTRUCTION = [
   "For a `changed:` goal whose notes still hold, call confirm. Make no call for other goals that still hold.",
 ].join(" ");
 
-/** The last time anyone set, confirmed or re-statused the goal. */
-function lastCurated(goal: InventoryGoal["goal"]): number {
+/** The last time the goal was set, confirmed, re-statused or edited by the lead. */
+function lastCurated({ goal, leadEditedAt }: InventoryGoal): number {
   return Math.max(
-    ...[goal.confirmed?.at, goal.notesEditedAt, goal.statusChangedAt, goal.createdAt].map((at) =>
-      at == null ? Number.NEGATIVE_INFINITY : Date.parse(at),
-    ),
+    ...[
+      goal.confirmed?.at,
+      goal.notesEditedAt,
+      goal.statusChangedAt,
+      goal.createdAt,
+      leadEditedAt,
+    ].map((at) => (at == null ? Number.NEGATIVE_INFINITY : Date.parse(at))),
   );
+}
+
+/** A stored status as a bare word, since a status newer than this build is unvalidated. */
+function statusLabel(status: string | null): string {
+  return (status ?? "active").replaceAll(/[^a-z_]/g, "").slice(0, 20) || "unknown";
 }
 
 /**
@@ -100,18 +111,20 @@ function lastCurated(goal: InventoryGoal["goal"]): number {
  * waits on the user, when it waits on the user and the user just spoke, or when someone other
  * than the lead made its latest change. A helper that only went quiet is never news.
  */
-export function curationReasons(
-  { goal, helpers, outsideEdit }: InventoryGoal,
-  turn: CurationTurn,
-): ReadonlyArray<string> {
-  const curated = lastCurated(goal);
+export function curationReasons(entry: InventoryGoal, turn: CurationTurn): ReadonlyArray<string> {
+  const { goal, helpers, outsideEdit } = entry;
+  const curated = lastCurated(entry);
   const reasons: string[] = outsideEdit === null ? [] : [OUTSIDE_EDIT_REASONS[outsideEdit]];
-  for (const helper of helpers) {
-    if (helper.at === null || Date.parse(helper.at) <= curated) continue;
-    if (helper.activity === "idle") continue;
-    if (helper.activity === "running" && goal.status !== "needs_you") continue;
+  const news = helpers.filter(
+    (helper) =>
+      helper.at !== null &&
+      Date.parse(helper.at) > curated &&
+      helper.activity !== "idle" &&
+      (helper.activity !== "running" || goal.status === "needs_you"),
+  );
+  for (const helper of news.slice(0, MAX_HELPERS))
     reasons.push(`helper ${quote(helper.title, MAX_NAME_CHARS)} ${helper.activity}`);
-  }
+  if (news.length > MAX_HELPERS) reasons.push(`${news.length - MAX_HELPERS} more helpers changed`);
   if (goal.status === "needs_you" && turn.userTurn)
     reasons.push("waits on the user, who just wrote");
   return reasons;
@@ -173,8 +186,8 @@ function renderGoals(entries: ReadonlyArray<Entry>, now: number, instruction: st
         ? (parentIndent ?? "")
         : `${parentIndent}  `;
     const state = changed
-      ? `${goal.status ?? "active"}, curated${age(lastCurated(goal), now)}`
-      : (goal.status ?? "active");
+      ? `${statusLabel(goal.status)}, curated${age(lastCurated(entry), now)}`
+      : statusLabel(goal.status);
     const reason =
       goal.reason == null || goal.reason.trim() === ""
         ? ""

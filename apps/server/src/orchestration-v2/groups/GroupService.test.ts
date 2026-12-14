@@ -1391,6 +1391,18 @@ const seedRun = Effect.fn("groupTest.seedRun")(function* (
   `;
 });
 
+const seedPendingRequest = Effect.fn("groupTest.seedPendingRequest")(function* (
+  threadId: ThreadId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const at = DateTime.formatIso(yield* DateTime.now);
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_runtime_requests
+      (runtime_request_id, thread_id, node_id, provider_turn_id, kind, status, created_at, resolved_at, payload_json)
+    VALUES (${`${threadId}:request`}, ${threadId}, 'node', NULL, 'approval', 'pending', ${at}, NULL, '{}')
+  `;
+});
+
 const asLead = { kind: "thread", threadId: parentThread, environmentId } as const;
 
 const seedCurationGoals = Effect.fn("groupTest.seedCurationGoals")(function* () {
@@ -1559,7 +1571,7 @@ it.effect(
         asLead,
       );
       yield* TestClock.adjust("1 minute");
-      yield* seedRun(memberThread, 1, "waiting");
+      yield* seedPendingRequest(memberThread);
       const { checkpoint, changes } = yield* groups.goalCurationContext(parentThread, {
         userTurn: false,
       });
@@ -1608,6 +1620,87 @@ it.effect("lists a goal another actor edited last until the lead touches it", ()
     );
     assert.equal(yield* changes(groups, false), "");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads a helper waiting on a pending request and skips a merged queue placeholder", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    yield* seedRun(memberThread, 1, "running");
+    yield* TestClock.adjust("1 minute");
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("curate-after-start"),
+        commands: [{ type: "group.confirm", groupId: second }],
+      },
+      asLead,
+    );
+    yield* TestClock.adjust("1 minute");
+    const at = DateTime.formatIso(yield* DateTime.now);
+    // A queued run merged into the running one ends cancelled without starting.
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+      VALUES (${`${memberThread}:run:2`}, ${memberThread}, 2, 'codex', NULL, 'cancelled', ${at}, ${at}, '{}')
+    `;
+    assert.equal(yield* changes(groups, false), "");
+
+    yield* seedPendingRequest(memberThread);
+    assert.include(yield* changes(groups, false), `changed: helper "${memberThread}" waiting`);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "ignores reorders, counts the lead's reason rewording, and skips closed initiatives",
+  () =>
+    Effect.gen(function* () {
+      const groups = yield* seedCurationGoals();
+      yield* groups.dispatch({
+        commandId: CommandId.make("user-reorders"),
+        commands: [{ type: "group.move", groupId: third, parentId: first, order: 0 }],
+      });
+      assert.equal(yield* changes(groups, false), "");
+
+      yield* groups.dispatch(
+        {
+          commandId: CommandId.make("lead-blocks"),
+          commands: [
+            { type: "group.set-status", groupId: second, status: "blocked", reason: "Vendor down" },
+          ],
+        },
+        asLead,
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* seedRun(memberThread, 1, "completed");
+      assert.include(yield* changes(groups, false), `changed: helper "${memberThread}" finished`);
+      yield* TestClock.adjust("1 minute");
+      yield* groups.dispatch(
+        {
+          commandId: CommandId.make("lead-rewords"),
+          commands: [
+            {
+              type: "group.set-status",
+              groupId: second,
+              status: "blocked",
+              reason: "Vendor sandbox down",
+            },
+          ],
+        },
+        asLead,
+      );
+      const reworded = yield* groups.goalCurationContext(parentThread, { userTurn: false });
+      assert.equal(reworded.changes, "");
+      assert.include(reworded.checkpoint, `reason: "Vendor sandbox down"`);
+
+      yield* groups.dispatch({
+        commandId: CommandId.make("user-closes-initiative"),
+        commands: [{ type: "group.set-status", groupId: first, status: "done" }],
+      });
+      assert.deepEqual(yield* groups.goalCurationContext(parentThread, { userTurn: true }), {
+        checkpoint: "",
+        changes: "",
+      });
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("records who confirmed a goal and when, and confirms on unchanged notes", () =>

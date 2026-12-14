@@ -25,8 +25,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { presentedShellRunId } from "../presentedRunSql.ts";
 import { GroupDecision } from "./GroupDecision.ts";
-import type { HelperActivity, InventoryGoal, OutsideEdit } from "./goalCurationContext.ts";
+import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
 const readSnapshot = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -170,7 +171,9 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
         parent: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
         goal: Group,
         status: Schema.NullOr(Schema.String),
-        lastEditor: Schema.NullOr(Schema.fromJsonString(GroupHistoryActor)),
+        lastEdit: Schema.NullOr(
+          Schema.fromJsonString(Schema.Struct({ actor: GroupHistoryActor, at: Schema.String })),
+        ),
         helpers: Schema.Array(
           Schema.Struct({
             title: Schema.String,
@@ -178,6 +181,7 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
             status: Schema.NullOr(Schema.String),
             requestedAt: Schema.NullOr(Schema.String),
             completedAt: Schema.NullOr(Schema.String),
+            pendingSince: Schema.NullOr(Schema.String),
           }),
         ),
       }),
@@ -191,20 +195,31 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
  */
 const HISTORY_SCAN_LIMIT = 500;
 
-function outsideEdit(editor: GroupHistoryActor | null, lead: ScopedThreadRef): OutsideEdit | null {
-  if (editor === null) return null;
-  if (editor.kind !== "thread") return editor.kind;
-  return editor.threadId === lead.threadId && editor.environmentId === lead.environmentId
-    ? null
-    : "thread";
+function isLead(actor: GroupHistoryActor, lead: ScopedThreadRef): boolean {
+  return (
+    actor.kind === "thread" &&
+    actor.threadId === lead.threadId &&
+    actor.environmentId === lead.environmentId
+  );
 }
 
+/** A history change to a goal's own fields, as opposed to a reorder that only moved it. */
+const substantiveGoalChange = (sql: SqlClient.SqlClient) =>
+  sql`(${sql.join(
+    " OR ",
+    false,
+  )(
+    ["name", "notes", "status", "statusReason", "parentId", "confirmed"].map(
+      (field) =>
+        sql`json_extract(change.value, ${`$.before.${field}`}) IS NOT json_extract(change.value, ${`$.after.${field}`})`,
+    ),
+  )})`;
+
+/** A run's activity; waiting on someone comes from pending runtime requests instead. */
 function helperActivity(status: string | null): HelperActivity {
   switch (status) {
     case null:
       return "idle";
-    case "waiting":
-      return "waiting";
     case "completed":
       return "finished";
     case "interrupted":
@@ -218,10 +233,9 @@ function helperActivity(status: string | null): HelperActivity {
 }
 
 /**
- * The lead's open goals with each local helper's latest run, in one read. A goal is open until
- * done or dropped, and its raw status is kept so statuses newer than this build still show. The lead itself and
- * threads in other environments are left out: the lead's own turns are not news to it, and other
- * environments' runs are not in this database.
+ * The lead's open goals in open initiatives, in tree order, with each local helper's presented
+ * run and pending requests and the goal's latest substantive editor. Other environments' runs
+ * are not in this database, and the lead's own runs are not news to it.
  */
 export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(function* (
   sql: SqlClient.SqlClient,
@@ -238,6 +252,8 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       WHERE initiative.kind = 'initiative'
         AND initiative.lead_thread_id = ${lead.threadId}
         AND initiative.lead_environment_id = ${lead.environmentId}
+        AND COALESCE(json_extract(initiative.payload_json, '$.status'), 'active')
+          NOT IN ('done', 'dropped')
         AND goal.kind = 'goal'
       UNION ALL
       SELECT child.group_id, child.payload_json, tree.initiative_id, tree.initiative_name,
@@ -259,8 +275,8 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       ) END,
       'goal', json(goal.payload_json),
       'status', json_extract(goal.payload_json, '$.status'),
-      'lastEditor', (
-        SELECT event.actor_json
+      'lastEdit', (
+        SELECT json_object('actor', json(event.actor_json), 'at', event.occurred_at)
         FROM (
           SELECT sequence, changes_json FROM orchestration_initiative_history
           WHERE initiative_id = goal.initiative_id
@@ -272,6 +288,11 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           WHERE json_extract(change.value, '$.entity') = 'group'
             AND COALESCE(json_extract(change.value, '$.after.id'),
               json_extract(change.value, '$.before.id')) = goal.group_id
+            AND (
+              json_type(change.value, '$.before') IS NOT 'object'
+              OR json_type(change.value, '$.after') IS NOT 'object'
+              OR ${substantiveGoalChange(sql)}
+            )
         )
         ORDER BY history.sequence DESC LIMIT 1
       ),
@@ -281,17 +302,17 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           'relation', json_extract(membership.payload_json, '$.relation'),
           'status', run.status,
           'requestedAt', run.requested_at,
-          'completedAt', run.completed_at
+          'completedAt', run.completed_at,
+          'pendingSince', (
+            SELECT MAX(request.created_at) FROM orchestration_v2_projection_runtime_requests AS request
+            WHERE request.thread_id = thread.thread_id AND request.status = 'pending'
+          )
         ) ORDER BY json_extract(membership.payload_json, '$.order'), membership.membership_id)
         FROM orchestration_group_membership_projection AS membership
         JOIN orchestration_v2_projection_threads AS thread
           ON thread.thread_id = membership.thread_id AND thread.deleted_at IS NULL
         LEFT JOIN orchestration_v2_projection_runs AS run
-          ON run.thread_id = thread.thread_id
-          AND run.ordinal = (
-            SELECT MAX(ordinal) FROM orchestration_v2_projection_runs
-            WHERE thread_id = thread.thread_id
-          )
+          ON run.run_id = ${presentedShellRunId(sql, sql`thread.thread_id`)}
         WHERE membership.group_id = goal.group_id
           AND membership.thread_environment_id = ${lead.environmentId}
           AND membership.thread_id <> ${lead.threadId}
@@ -307,24 +328,30 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       )
   `.pipe(NodeSqliteClient.readOnly);
   const goals = yield* decodeGoalInventory(row!.goals);
-  return goals.map(({ initiative, parent, goal, status, lastEditor, helpers }): InventoryGoal => ({
-    initiative,
-    parent,
-    outsideEdit: outsideEdit(lastEditor, lead),
-    goal: { ...goal, status, reason: goal.statusReason ?? null },
-    helpers: helpers.map((helper) => {
-      const activity = helperActivity(helper.status);
-      return {
-        title: helper.title,
-        relation: helper.relation,
-        activity,
-        at:
-          activity === "running" || activity === "waiting"
-            ? helper.requestedAt
-            : helper.completedAt,
-      };
-    }),
-  }));
+  return goals.map(({ initiative, parent, goal, status, lastEdit, helpers }): InventoryGoal => {
+    const byLead = lastEdit !== null && isLead(lastEdit.actor, lead);
+    return {
+      initiative,
+      parent,
+      outsideEdit: lastEdit === null || byLead ? null : lastEdit.actor.kind,
+      leadEditedAt: byLead ? lastEdit.at : null,
+      goal: { ...goal, status, reason: goal.statusReason ?? null },
+      helpers: helpers.map((helper) => {
+        const activity = helper.pendingSince === null ? helperActivity(helper.status) : "waiting";
+        return {
+          title: helper.title,
+          relation: helper.relation,
+          activity,
+          at:
+            activity === "waiting"
+              ? helper.pendingSince
+              : activity === "running"
+                ? helper.requestedAt
+                : helper.completedAt,
+        };
+      }),
+    };
+  });
 });
 
 /** Preflight and commit both require an open goal in the local projection. */

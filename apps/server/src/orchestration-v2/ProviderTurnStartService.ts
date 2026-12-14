@@ -1221,9 +1221,20 @@ export const layer: Layer.Layer<
             )
           : "";
       const noGoals = { checkpoint: "", changes: "" };
+      // Curation asks for goal writes, which a plan or read-only turn cannot make.
+      const sandboxPolicy = resolvedRuntimePolicy.sandboxPolicy;
+      const goalWritesAllowed =
+        resolvedRuntimePolicy.interactionMode !== "plan" &&
+        !(
+          typeof sandboxPolicy === "object" &&
+          sandboxPolicy !== null &&
+          "type" in sandboxPolicy &&
+          sandboxPolicy.type === "readOnly"
+        );
       const goalContext =
         groups === undefined ||
         !available.lists ||
+        !goalWritesAllowed ||
         isDelegatedAppThread(projection.thread) ||
         inputMessages.some(
           (message) =>
@@ -1299,14 +1310,14 @@ export const layer: Layer.Layer<
           : [],
       );
       const goalMessages = new Set(
-        briefContext
+        resetContext
           ? projection.messages
               .filter((message) => parseGoalCommand(message) !== null)
               .map(({ id }) => id)
           : [],
       );
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
-      if (briefContext) {
+      if (resetContext) {
         const attempts = new Map(projection.attempts.map((entry) => [entry.id, entry]));
         const runs = new Map(projection.runs.map((entry) => [entry.id, entry]));
         for (const turn of projection.providerTurns) {

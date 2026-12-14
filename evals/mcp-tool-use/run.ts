@@ -1611,6 +1611,7 @@ const goalContext = (testCase: McpToolUseCase) => {
               name: fixtures.find((candidate) => candidate.id === goal.parent)?.name ?? "",
             },
       outsideEdit: goal.editedBy ?? null,
+      leadEditedAt: null,
       goal: {
         id: GroupId.make(goal.id),
         name: goal.name,
