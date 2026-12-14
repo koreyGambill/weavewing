@@ -7,6 +7,7 @@ import {
   type DecisionScope,
   type DecisionState,
   type ThreadId,
+  type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
 
@@ -15,14 +16,26 @@ export type DecisionsViewTab = "in-force" | "history" | "record" | "new-thread";
 const decisionNumber = (id: DecisionId) => Number(id.slice(2));
 const newestFirst = (a: Decision, b: Decision) => decisionNumber(b.id) - decisionNumber(a.id);
 
-/** One reach group of In force: the decisions it holds and how many threads it reaches. */
+/**
+ * One reach group of In force: the decisions and thread record entries it holds and how many
+ * threads it reaches.
+ */
 export interface DecisionReachGroup {
   readonly kind: DecisionScope["kind"];
   readonly label: string;
   readonly reach: string;
   readonly threadCount: number;
   readonly decisions: ReadonlyArray<Decision>;
+  readonly entries: ReadonlyArray<ThreadRecordEntry>;
 }
+
+/** Where a record entry applies; an entry without a scope applies to its own thread. */
+export const recordEntryScope = (entry: ThreadRecordEntry): DecisionScope =>
+  entry.scope ?? { kind: "thread" };
+
+/** A record entry's kind as the Decisions panel names it. */
+export const recordKindLabel = (entry: Pick<ThreadRecordEntry, "kind">) =>
+  entry.kind === "instruction" ? "Standing instruction" : "Decision";
 
 const REACH_ORDER: ReadonlyArray<DecisionScope["kind"]> = ["thread", "project", "everywhere"];
 
@@ -74,14 +87,19 @@ export function reconcileInForce(
   return { rows, withdrawn };
 }
 
-/** In force grouped by reach, narrowest first and newest first within a group. */
+/**
+ * In force grouped by reach, narrowest first. Decisions come newest first, then record entries in
+ * the order the agent receives them.
+ */
 export function groupByReach(
   rows: ReadonlyArray<Decision>,
   scopes: DecisionOverview["scopes"],
+  records: ReadonlyArray<ThreadRecordEntry> = [],
 ): ReadonlyArray<DecisionReachGroup> {
   return REACH_ORDER.flatMap((kind) => {
     const decisions = rows.filter(({ scope }) => scope.kind === kind).toSorted(newestFirst);
-    if (decisions.length === 0) return [];
+    const entries = records.filter((entry) => recordEntryScope(entry).kind === kind);
+    if (decisions.length === 0 && entries.length === 0) return [];
     const option = scopes.find(({ scope }) => scope.kind === kind);
     const threadCount = option?.threadCount ?? 0;
     const label =
@@ -98,7 +116,7 @@ export function groupByReach(
         : kind === "project"
           ? `reaches ${threads(threadCount)}`
           : `reaches all ${threads(threadCount)}`;
-    return [{ kind, label, reach, threadCount, decisions }];
+    return [{ kind, label, reach, threadCount, decisions, entries }];
   });
 }
 
@@ -121,17 +139,33 @@ export function withdrawnNote(group: Pick<DecisionReachGroup, "kind" | "threadCo
     : `Withdrawn just now. The ${threads(group.threadCount)} it reached drop it from their next turn.`;
 }
 
-/** The counts In force opens with, over the rows that apply. */
+/** The counts In force opens with, over the rows that apply and the record entries in force. */
 export function inForceSummary(
   applying: ReadonlyArray<Decision>,
-  overview: Pick<DecisionOverview, "awaiting">,
+  overview: Pick<DecisionOverview, "awaiting" | "record">,
   threadId: ThreadId,
 ) {
+  const entries = overview.record?.inForce ?? [];
+  const instructions = entries.filter(({ kind }) => kind === "instruction").length;
   return {
-    total: applying.length,
-    fromOtherThreads: applying.filter(({ source }) => source.threadId !== threadId).length,
-    awaiting: overview.awaiting.length,
+    total: applying.length + entries.length - instructions,
+    instructions,
+    fromOtherThreads:
+      applying.filter(({ source }) => source.threadId !== threadId).length +
+      entries.filter((entry) => entry.threadId !== threadId).length,
+    awaiting: overview.awaiting.length + (overview.record?.proposed.length ?? 0),
   };
+}
+
+/** The In force summary's lead: what applies, by kind. */
+export function inForceHeadline(summary: ReturnType<typeof inForceSummary>) {
+  const decisions = `${summary.total} ${summary.total === 1 ? "decision" : "decisions"}`;
+  if (summary.instructions === 0)
+    return `${decisions} ${summary.total === 1 ? "applies" : "apply"}`;
+  const instructions = `${summary.instructions} standing ${summary.instructions === 1 ? "instruction" : "instructions"}`;
+  return summary.total === 0
+    ? `${instructions} ${summary.instructions === 1 ? "applies" : "apply"}`
+    : `${decisions} and ${instructions} apply`;
 }
 
 const STATE_BADGE: Record<DecisionState, string> = {

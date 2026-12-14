@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
   type Decision,
   DecisionError,
+  type DecisionScope,
   decisionScopeLabel,
   decisionScopeWidens,
   type DecisionScopeOption,
@@ -202,34 +204,77 @@ export function RescopeDecisionForm({
   const { environmentId } = threadRef;
   const canRescope = useAtomValue(decisionsRescope.permissionAtom(environmentId));
   const rescope = useAtomCommand(decisionsRescope);
+  return (
+    <ScopeChangeForm
+      name={decision.id}
+      current={decision.scope}
+      scopes={scopes}
+      canSave={canRescope}
+      savedNote={`Saved as a new decision that replaces ${decision.id}, with the same wording and end date. History keeps ${decision.id} at ${decisionScopeLabel(decision.scope)}.`}
+      save={(scope, accepted) =>
+        rescope({
+          environmentId,
+          input: { id: decision.id, from: decision.scope, scope, ...accepted },
+        })
+      }
+      onChanged={onChanged}
+      onReachChanged={onReachChanged}
+      onCancel={onCancel}
+    />
+  );
+}
+
+/**
+ * Chooses another scope for something in force, shows who a wider one reaches and who a narrower
+ * one drops, and saves it with the reach the user accepted.
+ */
+export function ScopeChangeForm<A>({
+  name,
+  current: currentScope,
+  scopes,
+  canSave,
+  savedNote,
+  save,
+  onChanged,
+  onReachChanged,
+  onCancel,
+}: {
+  /** How the form names what it moves, such as "D-4" or an entry's label. */
+  readonly name: string;
+  readonly current: DecisionScope;
+  readonly scopes: ReadonlyArray<DecisionScopeOption>;
+  readonly canSave: boolean;
+  /** What saving does, shown once another scope is chosen. */
+  readonly savedNote: string;
+  readonly save: (
+    scope: DecisionScope,
+    accepted: { readonly widening?: { readonly threadCount: number } },
+  ) => Promise<AtomCommandResult<A, unknown>>;
+  readonly onChanged: (value: A) => void;
+  /** The server refused a reach as out of date, so the scopes' counts need reading again. */
+  readonly onReachChanged: () => void;
+  readonly onCancel: () => void;
+}) {
   const options = scopes.some(
-    ({ scope }) => decisionScopeKey(scope) === decisionScopeKey(decision.scope),
+    ({ scope }) => decisionScopeKey(scope) === decisionScopeKey(currentScope),
   )
     ? scopes
-    : [{ scope: decision.scope, threadCount: 0 }, ...scopes];
-  const scopeChoice = useDecisionScopeChoice(options, decision.scope);
+    : [{ scope: currentScope, threadCount: 0 }, ...scopes];
+  const scopeChoice = useDecisionScopeChoice(options, currentScope);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const current = options.find(
-    ({ scope }) => decisionScopeKey(scope) === decisionScopeKey(decision.scope),
+    ({ scope }) => decisionScopeKey(scope) === decisionScopeKey(currentScope),
   )!;
   const { chosen, pending } = scopeChoice;
-  const unchanged = decisionScopeKey(chosen.scope) === decisionScopeKey(decision.scope);
-  const narrows = decisionScopeWidens(chosen.scope, decision.scope);
+  const unchanged = decisionScopeKey(chosen.scope) === decisionScopeKey(currentScope);
+  const narrows = decisionScopeWidens(chosen.scope, currentScope);
   const dropped = current.threadCount - chosen.threadCount;
 
-  async function save() {
-    if (busy || !canRescope || unchanged || pending !== undefined) return;
+  async function submit() {
+    if (busy || !canSave || unchanged || pending !== undefined) return;
     setBusy(true);
-    const result = await rescope({
-      environmentId,
-      input: {
-        id: decision.id,
-        from: decision.scope,
-        scope: chosen.scope,
-        ...widening(decision.scope, scopeChoice),
-      },
-    });
+    const result = await save(chosen.scope, widening(currentScope, scopeChoice));
     setBusy(false);
     if (result._tag === "Success") return onChanged(result.value);
     if (reachChanged(result.cause)) {
@@ -242,12 +287,12 @@ export function RescopeDecisionForm({
   return (
     <div
       role="group"
-      aria-label={`Change the scope of ${decision.id}`}
+      aria-label={`Change the scope of ${name}`}
       className="mt-1.5 ml-5.5 flex flex-col gap-1.5 rounded-md border bg-muted/30 p-2"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="text-muted-foreground">Applies to</span>
-        <DecisionScopeSelect choice={scopeChoice} disabled={!canRescope || busy} />
+        <DecisionScopeSelect choice={scopeChoice} disabled={!canSave || busy} />
       </div>
       <DecisionWidenPrompt choice={scopeChoice} />
       {narrows ? (
@@ -259,17 +304,17 @@ export function RescopeDecisionForm({
           </p>
         </DecisionWarning>
       ) : null}
-      <p className="text-muted-foreground">
+      <p className="text-muted-foreground wrap-anywhere">
         {unchanged
-          ? `Choose where ${decision.id} applies instead of ${decisionScopeLabel(decision.scope)}.`
-          : `Saved as a new decision that replaces ${decision.id}, with the same wording and end date. History keeps ${decision.id} at ${decisionScopeLabel(decision.scope)}.`}
+          ? `Choose where ${name} applies instead of ${decisionScopeLabel(currentScope)}.`
+          : savedNote}
       </p>
       <Refusal message={refusal} />
       <div className="flex flex-wrap gap-1.5">
         <Button
           size="xs"
-          disabled={!canRescope || busy || unchanged || pending !== undefined}
-          onClick={() => void save()}
+          disabled={!canSave || busy || unchanged || pending !== undefined}
+          onClick={() => void submit()}
         >
           Change scope
         </Button>

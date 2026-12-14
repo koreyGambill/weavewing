@@ -11,6 +11,7 @@ import {
   decisionScopeLabel,
   type DecisionSourceThread,
   type ScopedThreadRef,
+  type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
 import { Link } from "@tanstack/react-router";
@@ -47,6 +48,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
+import { RecordInForceRow, RecordProposalCard } from "./RecordEntryRows";
 import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
 import {
   clearDecisionFocusRequest,
@@ -74,6 +76,7 @@ import {
   formatDecisionUntil,
   groupByReach,
   historyBadge,
+  inForceHeadline,
   inForceSummary,
   newThreadLeftOut,
   newThreadSize,
@@ -137,10 +140,22 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
       : null;
   if (focusId !== null && tab !== "in-force") setTab("in-force");
   const entryFocusId = useRecordEntryFocusRequest(threadRef);
-  if (entryFocusId !== null && tab !== "record") setTab("record");
+  const recordOverview = query.data?.record;
+  // An entry in force or awaiting shows in In force; any other entry, or one from a server
+  // without record entries in its overview, shows in the Thread record tab.
+  const entryTab =
+    entryFocusId === null || query.data === null
+      ? null
+      : recordOverview !== undefined &&
+          [...recordOverview.inForce, ...recordOverview.proposed].some(
+            ({ id }) => id === entryFocusId,
+          )
+        ? "in-force"
+        : "record";
+  if (entryTab !== null && tab !== entryTab) setTab(entryTab);
   const record = useThreadRecordTab({
     threadRef,
-    focusEntryId: entryFocusId,
+    focusEntryId: entryTab === "record" ? entryFocusId : null,
     onFocused: () => clearRecordEntryFocusRequest(threadRef),
   });
   const recordDrafts = useThreadShell(threadRef)?.recordDraftCount ?? 0;
@@ -221,7 +236,9 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const reconciled = overview
     ? reconcileInForce(overview.inForce, changes)
     : { rows: [], withdrawn: new Set<string>() };
-  const groups = overview ? groupByReach(reconciled.rows, overview.scopes) : [];
+  const groups = overview
+    ? groupByReach(reconciled.rows, overview.scopes, overview.record?.inForce)
+    : [];
   const applying = reconciled.rows.filter(({ id }) => !reconciled.withdrawn.has(id));
   const sources = [
     ...(overview?.sources ?? []),
@@ -351,7 +368,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                       onCancel={() => setAdding(false)}
                     />
                   ) : null}
-                  {recordDrafts === 0 ? null : (
+                  {overview.record !== undefined || recordDrafts === 0 ? null : (
                     <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
                       <span className="min-w-0 flex-1">
                         {recordDrafts === 1
@@ -363,12 +380,17 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                       </Button>
                     </p>
                   )}
-                  {awaiting.length === 0 || !list.data ? null : (
+                  {(awaiting.length === 0 || !list.data) &&
+                  (overview.record?.proposed.length ?? 0) === 0 ? null : (
                     <AwaitingSection
-                      decisions={awaiting}
+                      decisions={list.data ? awaiting : []}
+                      proposals={overview.record?.proposed ?? []}
                       focusId={focusId}
                       onFocused={() => clearDecisionFocusRequest(threadRef)}
-                      list={list.data}
+                      entryFocusId={entryTab === "in-force" ? entryFocusId : null}
+                      onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
+                      scopes={list.data?.scopes ?? overview.scopes}
+                      replaced={list.data?.replaced ?? []}
                       threadRef={threadRef}
                       onChanged={() => {
                         list.refresh();
@@ -401,6 +423,9 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                   ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id],
                 )
               }
+              entryFocusId={entryTab === "in-force" ? entryFocusId : null}
+              onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
+              onRecordChanged={query.refresh}
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
@@ -422,20 +447,31 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   );
 }
 
-/** The decisions this thread recorded that await the user, as the cards the chat shows. */
+/**
+ * What this thread's agent proposed and awaits the user: its decisions, as the cards the chat
+ * shows, and its thread record proposals.
+ */
 function AwaitingSection({
   decisions,
+  proposals,
   focusId,
   onFocused,
-  list,
+  entryFocusId,
+  onEntryFocused,
+  scopes,
+  replaced,
   threadRef,
   onChanged,
 }: {
   readonly decisions: ReadonlyArray<Decision>;
+  readonly proposals: ReadonlyArray<ThreadRecordEntry>;
   /** The card another surface asked to show: it is scrolled to and focused once, on mount. */
   readonly focusId: string | null;
   readonly onFocused: () => void;
-  readonly list: DecisionList;
+  readonly entryFocusId: string | null;
+  readonly onEntryFocused: () => void;
+  readonly scopes: DecisionList["scopes"];
+  readonly replaced: DecisionList["replaced"];
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
@@ -443,7 +479,8 @@ function AwaitingSection({
     <section aria-label="Awaiting you">
       <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
-          Awaiting you <span className="tabular-nums opacity-75">{decisions.length}</span>
+          Awaiting you{" "}
+          <span className="tabular-nums opacity-75">{decisions.length + proposals.length}</span>
         </span>
         <span className="shrink-0 font-normal">applies once confirmed</span>
       </h3>
@@ -467,12 +504,22 @@ function AwaitingSection({
             <AwaitingDecisionCard
               elementId={`decisions-panel-${decision.id}`}
               decision={decision}
-              scopes={list.scopes}
-              replaces={list.replaced.find(({ id }) => id === decision.replaces)}
+              scopes={scopes}
+              replaces={replaced.find(({ id }) => id === decision.replaces)}
               threadRef={threadRef}
               onChanged={onChanged}
             />
           </div>
+        ))}
+        {proposals.map((entry) => (
+          <RecordProposalCard
+            key={`${entry.id}:${entry.revision}`}
+            entry={entry}
+            threadRef={threadRef}
+            focused={entry.id === entryFocusId}
+            onFocused={onEntryFocused}
+            onChanged={onChanged}
+          />
         ))}
       </div>
     </section>
@@ -499,6 +546,9 @@ function InForce({
   onWithdraw,
   onUndo,
   onToggle,
+  entryFocusId,
+  onEntryFocused,
+  onRecordChanged,
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
@@ -520,6 +570,10 @@ function InForce({
   readonly onWithdraw: (decision: Decision) => void;
   readonly onUndo: (decision: Decision) => void;
   readonly onToggle: (id: string) => void;
+  /** The record entry another surface asked to show. */
+  readonly entryFocusId: string | null;
+  readonly onEntryFocused: () => void;
+  readonly onRecordChanged: () => void;
 }) {
   if (groups.length === 0)
     return (
@@ -537,7 +591,7 @@ function InForce({
       {leading}
       <p className="border-b px-2.5 py-1.5 text-muted-foreground">
         <span className="font-medium text-foreground">
-          {summary.total} {summary.total === 1 ? "decision applies" : "decisions apply"}
+          {inForceHeadline(summary)}
         </span>{" "}
         from this thread’s next turn
         {summary.fromOtherThreads > 0 ? ` · ${summary.fromOtherThreads} from other threads` : ""}
@@ -549,7 +603,8 @@ function InForce({
             <span className="min-w-0 flex-1 truncate">
               {group.label}{" "}
               <span className="tabular-nums opacity-75">
-                {group.decisions.filter(({ id }) => !withdrawn.has(id)).length}
+                {group.decisions.filter(({ id }) => !withdrawn.has(id)).length +
+                  group.entries.length}
               </span>
             </span>
             <span className="shrink-0 font-normal">{group.reach}</span>
@@ -622,6 +677,19 @@ function InForce({
                 </li>
               ),
             )}
+            {group.entries.map((entry) => (
+              <RecordInForceRow
+                key={`${entry.id}:${entry.revision}`}
+                entry={entry}
+                threadRef={threadRef}
+                scopes={overview.scopes}
+                sources={sources}
+                focused={entry.id === entryFocusId}
+                onFocused={onEntryFocused}
+                onChanged={onRecordChanged}
+                onReachChanged={onReachChanged}
+              />
+            ))}
           </ul>
         </section>
       ))}
