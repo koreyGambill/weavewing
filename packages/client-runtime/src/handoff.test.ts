@@ -17,6 +17,7 @@ import {
   describeHandoffCarry,
   describeProviderSwitchCoverage,
   describeProviderSwitchWindow,
+  hasUndeliveredSwitchHandoff,
   providerSwitchNotApprovableMessage,
   providerSwitchOmitsHistory,
   providerSwitchRefusalMessage,
@@ -910,5 +911,40 @@ describe("provider switch previews", () => {
       providerSwitchRefusalMessage({ reason: "stale", staleReason: "draft", message: "" }),
     ).toContain("message changed");
     expect(providerSwitchNotApprovableMessage("summary")).toContain("Choose whole or recent");
+  });
+
+  it("states the carried history's estimated size", () => {
+    expect(
+      describeProviderSwitchCoverage({
+        ...preview,
+        carry: { ...preview.carry, estimatedTokens: 94_800 },
+      }),
+    ).toContain("~95k tokens");
+  });
+
+  it("shows the prompt-limited history budget instead of the window's", () => {
+    const sizing = {
+      windowTokens: 128_000,
+      windowSource: "model" as const,
+      reserveTokens: 32_000,
+      nativeTokens: 0,
+      turnTokens: 40,
+      budgetTokens: 95_960,
+    };
+    expect(describeProviderSwitchWindow({ sizing, historyBudgetTokens: 20_000 }).parts).toContain(
+      "20k for history",
+    );
+  });
+
+  it("finds a switch record that is ready but not yet delivered", () => {
+    const record = (delivery: { readonly status: string } | undefined) => ({
+      status: "ready",
+      history: { carry: { mode: "whole", coveredItems: 3 } },
+      ...(delivery === undefined ? {} : { delivery }),
+    });
+    expect(hasUndeliveredSwitchHandoff([record(undefined)] as never)).toBe(true);
+    expect(hasUndeliveredSwitchHandoff([record({ status: "pending" })] as never)).toBe(true);
+    expect(hasUndeliveredSwitchHandoff([record({ status: "delivered" })] as never)).toBe(false);
+    expect(hasUndeliveredSwitchHandoff([{ status: "ready" }] as never)).toBe(false);
   });
 });

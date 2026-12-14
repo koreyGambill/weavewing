@@ -243,6 +243,18 @@ describe("command permissions", () => {
     { method: WS_METHODS.channelsPosts, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.groupsSubscribe, scope: AuthOrchestrationReadScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
+    {
+      method: ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch,
+      scope: AuthOrchestrationOperateScope,
+    },
+    {
+      method: ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch,
+      scope: AuthOrchestrationOperateScope,
+    },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>
     Effect.gen(function* () {
       const registry = yield* setup;
