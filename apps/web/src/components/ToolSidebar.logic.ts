@@ -2,14 +2,7 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
-const THREAD_VIEW_IDS = [
-  "checklist",
-  "initiative",
-  "decisions",
-  "artifacts",
-  "links",
-  "details",
-] as const;
+const THREAD_VIEW_IDS = ["checklist", "initiative", "artifacts", "links", "details"] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
@@ -390,7 +383,6 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Waiting",
   initiative: "Initiative",
-  decisions: "Decisions",
   artifacts: "Artifacts",
   links: "Links",
   details: "Details",
@@ -666,9 +658,10 @@ const RETIRED_VIEWS: Partial<
   // Alerts merged into the Inbox as a tab; Waiting on you became the Waiting tool.
   alerts: { view: "inbox" },
   waiting: { view: "questions" },
-  // The thread record's standing instructions and decisions joined the Decisions view.
-  "thread-record": { view: "decisions" },
   "thread-map": { view: "work-map", section: "work-map:workmap" },
+  // Decisions, which had taken in the thread record, became a tab of Waiting.
+  decisions: { view: "questions", section: "questions:decisions" },
+  "thread-record": { view: "questions", section: "questions:decisions" },
 };
 
 export function workTab(value: unknown): WorkTab | undefined {
@@ -685,6 +678,7 @@ export type ViewSectionId =
   | `initiative:${string}`
   | `thread-map:${string}`
   | "checklist:answers"
+  | "questions:decisions"
   | "links:links"
   | "links:threads"
   | WorkTab
@@ -734,8 +728,7 @@ export function storedSideAreaView(view: ViewId, section: ViewSectionId | null) 
   }
   // Questions came after older builds, which would reset the whole panel on an unknown id, so it
   // is stored behind a thread view they recognize; this build reads the real id from selectedView.
-  if (view === "questions" || view === "decisions")
-    return { view: storedViewId("checklist"), selectedView: view };
+  if (view === "questions") return { view: storedViewId("checklist"), selectedView: view };
   return { view: storedViewId(view, section) };
 }
 
@@ -806,7 +799,8 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
     mapped.delete("details");
   }
   if (!wasWorkHidden(old)) mapped.delete("work-map");
-  if (!old.has("decisions")) mapped.delete("decisions");
+  // Waiting holds Decisions now, so hiding Decisions alone never hid Waiting.
+  if (!old.has("questions") && !old.has("waiting")) mapped.delete("questions");
   return restoreHiddenViews([...mapped]);
 }
 

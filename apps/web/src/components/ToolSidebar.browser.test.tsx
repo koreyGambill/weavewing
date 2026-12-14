@@ -70,6 +70,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { showWaitingDecisions } from "../../test/waitingDecisions";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -1405,14 +1406,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    for (const view of [
-      "checklist",
-      "questions",
-      "initiative",
-      "decisions",
-      "artifacts",
-      "links",
-    ] as const) {
+    for (const view of ["checklist", "questions", "initiative", "artifacts", "links"] as const) {
       panel.dispatch({ type: "setHidden", view, hidden: true });
     }
     openInbox();
@@ -1861,10 +1855,11 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const rail = app.screen.getByRole("button", { name: "Decisions", exact: true });
+  const rail = app.screen.getByRole("button", { name: "Waiting", exact: true });
   await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
   await rail.click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
+  await showWaitingDecisions(panel);
   await expect.element(panel.getByText("1 thread record draft awaits you")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   const delivery = panel.getByRole("button", { name: /^What the agent receives/ });
@@ -1892,7 +1887,7 @@ it("opens Decisions from the command palette when searching for the thread recor
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("region", { name: "Decisions" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Decisions controls" })).toBeVisible();
 });
 
 const channelTimestamp = "2026-01-01T08:00:00.000Z";

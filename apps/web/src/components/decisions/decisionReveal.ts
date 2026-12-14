@@ -3,8 +3,8 @@ import type { DecisionId, ScopedThreadRef } from "@weave/contracts";
 import { useEffect } from "react";
 import { create } from "zustand";
 
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../../toolSidebarStore";
+import { openThreadDecisions } from "../questions/openThreadQuestions";
 
 /** A request to show one decision, and when it was made, so a panel can tell stale data from it. */
 export interface DecisionFocusRequest {
@@ -20,14 +20,14 @@ const useDecisionFocusStore = create<{
 }>(() => ({ requests: {}, entries: {} }));
 
 function showDecisionsPanel(threadRef: ScopedThreadRef) {
-  useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef });
+  openThreadDecisions(threadRef);
   // The panel focuses the requested item once it shows, so the side area keeps its heading
   // from taking focus after it.
   takeSideAreaFocusRequest(sideAreaOpenRequests());
 }
 
 /**
- * Opens the thread's Decisions panel on one decision. The panel takes the request once its
+ * Opens Waiting's Decisions on the thread, on one decision. The panel takes the request once its
  * list has loaded, so it lands on the decision however the panel was closed before.
  */
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
@@ -37,7 +37,7 @@ export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) 
 }
 
 /**
- * Opens the thread's Decisions panel on one thread record entry, by its UUID, in the Thread record
+ * Opens Waiting's Decisions on the thread, on one thread record entry, by its UUID, in the Thread record
  * tab among the entries in force.
  */
 export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: string) {
@@ -69,7 +69,7 @@ function clearEntryRequest(key: string) {
 export function openPendingDecisions(thread: ScopedThreadRef, arriving = false) {
   clearRecordEntryFocusRequest(thread);
   focusDecision(thread, null);
-  useThreadContextSidebarStore.getState().show("decisions", { thread, arriving });
+  openThreadDecisions(thread, arriving);
 }
 
 export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId | null) {

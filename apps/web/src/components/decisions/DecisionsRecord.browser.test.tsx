@@ -33,6 +33,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { showWaitingDecisions } from "../../../test/waitingDecisions";
 import { toastManager } from "../ui/toast";
 import { openRecordEntryInPanel } from "./decisionReveal";
 
@@ -141,7 +142,7 @@ async function mount(thread: ReturnType<typeof threadWithHistory>, width = 1280)
   );
   await router.load();
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  const rail = screen.getByRole("button", { name: "Decisions", exact: true });
+  const rail = screen.getByRole("button", { name: "Waiting", exact: true });
   await expect.element(rail).toBeVisible();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   return { stack: stack.move(), rail, panel };
@@ -158,6 +159,7 @@ it("lists decisions and both record kinds in force, each named by its kind, with
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   await expect
     .element(panel.getByText("2 decisions and 1 standing instruction apply", { exact: true }))
     .toBeVisible();
@@ -201,6 +203,7 @@ it("leaves a record proposal awaiting until the user confirms it, then sends its
   const { stack, rail, panel } = await mount({ ...thread, shell: { recordDraftCount: 1 } });
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const card = panel.getByRole("group", {
     name: "Standing instruction Exact wording, awaiting your confirmation",
   });
@@ -235,6 +238,7 @@ it("returns from History to pending proposals when Waiting opens the same panel"
   });
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
   await expect.element(card).toBeVisible();
   await panel.getByRole("button", { name: /^Decisions views:/ }).click();
@@ -265,6 +269,7 @@ it("discards a record proposal without applying it", async () => {
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
   await card.getByRole("button", { name: "Discard", exact: true }).click();
   await expect.element(card).not.toBeInTheDocument();
@@ -291,6 +296,7 @@ it("widens a standing instruction only after the user accepts the reach, sending
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const row = panel.getByRole("listitem", { name: /Release receipts, in force/ });
   await row.getByRole("button", { name: "Change scope", exact: true }).click();
   const form = row.getByRole("group", { name: "Change the scope of Release receipts" });
@@ -344,6 +350,7 @@ it("adds a standing instruction of up to 4,000 characters through the thread rec
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   // The panel's actions fold into a menu when it is narrow.
   const direct = panel.getByRole("button", { name: "Add instruction", exact: true });
   if (direct.query()) await direct.click();
@@ -409,6 +416,7 @@ it("restores a withdrawn entry from History and offers nothing for a discarded o
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   await panel.getByRole("button", { name: /^Decisions views:/ }).click();
   await page.getByRole("menuitemradio", { name: "History" }).click();
   const history = panel.getByRole("region", { name: "Thread record history" });
@@ -456,6 +464,7 @@ it("points to the Thread record tab when an older server sends no record entries
   const { stack, rail, panel } = await mount({ ...thread, shell: { recordDraftCount: 1 } }, 1280);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   await expect.element(panel.getByText("1 thread record draft awaits you")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   await expect.element(panel.getByRole("row", { name: /Exact wording/ })).toBeVisible();
@@ -482,6 +491,7 @@ it("keeps focus on the end date and scope while the user changes them", async ()
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const form = await startAddingInstruction(panel);
   const label = form.getByLabelText("Label", { exact: true });
   await expect.poll(() => document.activeElement).toBe(label.element());
@@ -536,6 +546,7 @@ it("refreshes In force and the Thread record tab at once after a write in either
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
   await expect.element(card).toBeVisible();
   const readsBefore = reads;
@@ -577,6 +588,7 @@ it("says once that an added instruction stayed at this thread when widening it f
   const toasts = vi.spyOn(toastManager, "add");
   using _toasts = { [Symbol.dispose]: () => toasts.mockRestore() };
   await rail.click();
+  await showWaitingDecisions(panel);
   const form = await startAddingInstruction(panel);
   await form.getByLabelText("Label", { exact: true }).fill("Widened");
   await form.getByLabelText("Entry text", { exact: true }).fill("Ask before deploying.");
@@ -637,6 +649,7 @@ it("keeps a withdrawn received instruction in place with Undo, restoring it in i
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
+  await showWaitingDecisions(panel);
   const group = panel.getByRole("region", { name: "Project Checkout" });
   await group
     .getByRole("listitem", { name: /Shared rule, in force/ })
@@ -654,7 +667,7 @@ it("keeps a withdrawn received instruction in place with Undo, restoring it in i
     .toBeVisible();
 });
 
-it("counts decisions and record proposals awaiting the user on the Decisions rail", async () => {
+it("counts decisions and record proposals awaiting the user on the Waiting rail", async () => {
   const { thread, overview } = fixture("record-rail-count");
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
     Effect.succeed(overview({ inForce: [], proposed: [] })),

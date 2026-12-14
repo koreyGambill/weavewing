@@ -179,10 +179,51 @@ describe("waitingToolLists", () => {
   });
 
   it("badges questions and tasks but not answers, flagging a stopped thread", () => {
-    expect(waitingBadge(lists)).toEqual({ count: 4, blocking: true });
-    expect(waitingBadge(filterWaitingLists(lists, "env-a:newer"))).toEqual({
+    expect(waitingBadge(lists)).toMatchObject({ count: 4, blocking: true });
+    expect(waitingBadge(filterWaitingLists(lists, "env-a:newer"))).toMatchObject({
       count: 1,
       blocking: false,
+    });
+  });
+});
+
+describe("waiting decisions", () => {
+  const deciding = thread("deciding", 3, {
+    pendingDecisionCount: 2,
+    recordDraftCount: 1,
+    waiting: [item("question", "Q1")],
+  });
+  const proposingOff = thread("proposing", 2, {
+    environmentId: OFF_ENV,
+    recordDraftCount: 1,
+    waiting: [item("question", "Q9")],
+  });
+  const archived = thread("archived", 4, { pendingDecisionCount: 5, archivedAt: "2026-01-01" });
+
+  it("lists each unarchived thread's decisions and proposals, even where waiting cards are off", () => {
+    const lists = waitingToolLists([deciding, proposingOff, archived], [ENV]);
+    expect(lists.decisions).toEqual([
+      expect.objectContaining({ threadKey: "env-a:deciding", decisions: 2, proposals: 1 }),
+      expect.objectContaining({ threadKey: "env-off:proposing", decisions: 0, proposals: 1 }),
+    ]);
+    expect(refs(lists.questions)).toEqual(["deciding/Q1"]);
+    expect(filterWaitingLists(lists, "env-off:proposing").decisions).toHaveLength(1);
+    expect(waitingFilterThreads(lists).map((entry) => entry.key)).toEqual([
+      "env-a:deciding",
+      "env-off:proposing",
+    ]);
+  });
+
+  it("badges every decision and proposal once beside questions and tasks, and names each part", () => {
+    expect(waitingBadge(waitingToolLists([deciding, proposingOff, archived], [ENV]))).toEqual({
+      count: 5,
+      blocking: true,
+      label: "1 question, 2 decisions to confirm, 2 record proposals to review",
+    });
+    expect(waitingBadge(waitingToolLists([proposingOff], []))).toEqual({
+      count: 1,
+      blocking: false,
+      label: "1 record proposal to review",
     });
   });
 });

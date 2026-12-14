@@ -21,16 +21,26 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
 }
 
 /**
- * Questions and tasks waiting on you in every thread; answers to read are left out, since they
- * hold up no agent. Amber while a question stops a thread.
+ * Questions, tasks, decisions to confirm and record proposals to review in every thread; answers
+ * to read are left out, since they hold up no agent. Amber while a question stops a thread.
  */
 export function WaitingCount({ mark }: ViewCountProps) {
-  const { count, blocking } = waitingBadge(useAtomValue(waitingToolListsAtom));
-  return count === 0 ? null : (
-    <ViewCount mark={mark} warning={blocking}>
-      {count}
-    </ViewCount>
+  const { count, blocking, label } = waitingBadge(useAtomValue(waitingToolListsAtom));
+  if (count === 0) return null;
+  return (
+    <>
+      {mark ? <span className="sr-only">{label}</span> : null}
+      <ViewCount mark={mark} warning={blocking}>
+        {count}
+      </ViewCount>
+    </>
   );
+}
+
+/** What the Waiting badge counts, by kind, for the rail's tooltip. */
+export function WaitingCountHint() {
+  const { label } = waitingBadge(useAtomValue(waitingToolListsAtom));
+  return label ? <span className="block text-muted-foreground">{label}</span> : null;
 }
 
 /** Questions agents asked in this thread's artifacts that still wait for an answer. */

@@ -9,7 +9,7 @@ import type {
 
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 
-export const WAITING_TABS = ["questions", "answers", "tasks"] as const;
+export const WAITING_TABS = ["questions", "answers", "tasks", "decisions"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];
 
 /** The few shell fields the Waiting tool reads, so streaming fields never reach it. */
@@ -25,12 +25,14 @@ export interface WaitingToolSource {
   readonly running: boolean;
   readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+  readonly pendingDecisionCount?: number | undefined;
+  readonly recordDraftCount?: number | undefined;
 }
 
 export interface WaitingToolRow {
   /** Unique across threads and tabs. */
   readonly key: string;
-  readonly tab: WaitingTab;
+  readonly tab: WaitingRowTab;
   readonly thread: ScopedThreadRef;
   readonly threadKey: string;
   readonly threadTitle: string;
@@ -52,20 +54,29 @@ export interface WaitingToolRow {
   readonly snooze?: ThreadQuestionSnoozeWake;
 }
 
+/** A thread whose decisions or thread record proposals await the user, from its shell's counts. */
+export interface WaitingDecisionThread {
+  readonly threadKey: string;
+  readonly thread: ScopedThreadRef;
+  readonly threadTitle: string;
+  readonly projectId: ProjectId;
+  /** Decisions awaiting confirmation. */
+  readonly decisions: number;
+  /** Thread record proposals awaiting review. */
+  readonly proposals: number;
+}
+
+/** The rows of the question, answer and task tabs; Decisions lists threads instead. */
+export type WaitingRowTab = Exclude<WaitingTab, "decisions">;
+
 export interface WaitingToolLists {
   readonly questions: ReadonlyArray<WaitingToolRow>;
   /** Questions you set aside; listed apart so they can be reopened, never counted. */
   readonly deferred: ReadonlyArray<WaitingToolRow>;
   readonly answers: ReadonlyArray<WaitingToolRow>;
   readonly tasks: ReadonlyArray<WaitingToolRow>;
+  readonly decisions: ReadonlyArray<WaitingDecisionThread>;
 }
-
-export const NO_WAITING_ROWS: WaitingToolLists = {
-  questions: [],
-  deferred: [],
-  answers: [],
-  tasks: [],
-};
 
 function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): string {
   return members.length <= 3
@@ -81,7 +92,7 @@ const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.
  */
 export function waitingRowKey(
   threadKey: string,
-  tab: WaitingTab,
+  tab: WaitingRowTab,
   item: { readonly key: string; readonly group?: string | undefined },
   setAside = false,
 ) {
@@ -90,37 +101,55 @@ export function waitingRowKey(
 }
 
 /** Whether a thread has any items that could contribute to the Waiting lists. */
-export function hasWaitingItems(thread: Pick<WaitingToolSource, "waiting" | "waitingAnswers">) {
-  return Boolean(thread.waiting?.length || thread.waitingAnswers?.length);
+export function hasWaitingItems(
+  thread: Pick<
+    WaitingToolSource,
+    "waiting" | "waitingAnswers" | "pendingDecisionCount" | "recordDraftCount"
+  >,
+) {
+  return Boolean(
+    thread.waiting?.length ||
+    thread.waitingAnswers?.length ||
+    thread.pendingDecisionCount ||
+    thread.recordDraftCount,
+  );
 }
 
 /**
- * Everything waiting on the user across the unarchived threads of environments with waiting
- * cards on: open questions with the ones that stop a thread first, unread tracked answers, and
- * open tasks. Each tab lists the most recently changed threads first and keeps each thread's
- * own order.
+ * Everything waiting on the user across unarchived threads: where waiting cards are on, open
+ * questions with the ones that stop a thread first, unread tracked answers and open tasks; and in
+ * every environment, the threads with decisions or record proposals awaiting the user. Each tab
+ * lists the most recently changed threads first and keeps each thread's own order.
  */
 export function waitingToolLists(
   threads: ReadonlyArray<WaitingToolSource>,
   enabledEnvironmentIds: ReadonlyArray<EnvironmentId>,
 ): WaitingToolLists {
   const sorted = threads
-    .filter(
-      (thread) =>
-        hasWaitingItems(thread) &&
-        thread.archivedAt === null &&
-        enabledEnvironmentIds.includes(thread.environmentId),
-    )
+    .filter((thread) => hasWaitingItems(thread) && thread.archivedAt === null)
     .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const questions: WaitingToolRow[] = [];
   const deferred: WaitingToolRow[] = [];
   const answers: WaitingToolRow[] = [];
   const tasks: WaitingToolRow[] = [];
+  const decisions: WaitingDecisionThread[] = [];
   for (const thread of sorted) {
     const ref = { environmentId: thread.environmentId, threadId: thread.id };
     const threadKey = `${thread.environmentId}:${thread.id}`;
+    const pendingDecisions = thread.pendingDecisionCount ?? 0;
+    const proposals = thread.recordDraftCount ?? 0;
+    if (pendingDecisions + proposals > 0)
+      decisions.push({
+        threadKey,
+        thread: ref,
+        threadTitle: thread.title,
+        projectId: thread.projectId,
+        decisions: pendingDecisions,
+        proposals,
+      });
+    if (!enabledEnvironmentIds.includes(thread.environmentId)) continue;
     const row = (
-      tab: WaitingTab,
+      tab: WaitingRowTab,
       item: {
         readonly ref: string;
         readonly key: string;
@@ -176,6 +205,7 @@ export function waitingToolLists(
     deferred,
     answers,
     tasks,
+    decisions,
   };
 }
 
@@ -185,13 +215,14 @@ export function filterWaitingLists(
   threadKey: string | null,
 ): WaitingToolLists {
   if (threadKey === null) return lists;
-  const only = (rows: ReadonlyArray<WaitingToolRow>) =>
+  const only = <Row extends { readonly threadKey: string }>(rows: ReadonlyArray<Row>) =>
     rows.filter((row) => row.threadKey === threadKey);
   return {
     questions: only(lists.questions),
     deferred: only(lists.deferred),
     answers: only(lists.answers),
     tasks: only(lists.tasks),
+    decisions: only(lists.decisions),
   };
 }
 
@@ -200,23 +231,54 @@ export function waitingFilterThreads(
   lists: WaitingToolLists,
 ): ReadonlyArray<{ readonly key: string; readonly title: string; readonly ref: ScopedThreadRef }> {
   const threads = new Map<string, { key: string; title: string; ref: ScopedThreadRef }>();
-  for (const row of [...lists.questions, ...lists.answers, ...lists.tasks, ...lists.deferred])
+  for (const row of [
+    ...lists.questions,
+    ...lists.answers,
+    ...lists.tasks,
+    ...lists.decisions,
+    ...lists.deferred,
+  ])
     if (!threads.has(row.threadKey))
       threads.set(row.threadKey, { key: row.threadKey, title: row.threadTitle, ref: row.thread });
   return [...threads.values()];
 }
 
+/** How many decisions and record proposals the listed threads hold, each counted once. */
+export function waitingDecisionTotals(lists: Pick<WaitingToolLists, "decisions">) {
+  let decisions = 0;
+  let proposals = 0;
+  for (const thread of lists.decisions) {
+    decisions += thread.decisions;
+    proposals += thread.proposals;
+  }
+  return { decisions, proposals };
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
 /**
- * The rail badge: questions and tasks waiting on you, not answers to read, which never stop an
- * agent. `blocking` is set while a question stops a thread.
+ * The rail badge: questions, tasks, decisions to confirm and record proposals to review, not
+ * answers to read, which never stop an agent. `blocking` is set while a question stops a thread.
+ * `label` names each part of `count`, for its tooltip and screen readers.
  */
 export function waitingBadge(lists: WaitingToolLists): {
   readonly count: number;
   readonly blocking: boolean;
+  readonly label: string;
 } {
+  const { decisions, proposals } = waitingDecisionTotals(lists);
+  const parts = [
+    lists.questions.length > 0 ? plural(lists.questions.length, "question", "questions") : null,
+    lists.tasks.length > 0 ? plural(lists.tasks.length, "task", "tasks") : null,
+    decisions > 0 ? plural(decisions, "decision to confirm", "decisions to confirm") : null,
+    proposals > 0
+      ? plural(proposals, "record proposal to review", "record proposals to review")
+      : null,
+  ].filter((part) => part !== null);
   return {
-    count: lists.questions.length + lists.tasks.length,
+    count: lists.questions.length + lists.tasks.length + decisions + proposals,
     blocking: lists.questions.some((row) => row.blocksThread),
+    label: parts.join(", "),
   };
 }
 
@@ -235,8 +297,25 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
   a.length === b.length && a.every((row, index) => sameRow(row, b[index]!));
 
+const sameDecisionThreads = (
+  a: ReadonlyArray<WaitingDecisionThread>,
+  b: ReadonlyArray<WaitingDecisionThread>,
+) =>
+  a.length === b.length &&
+  a.every((row, index) => {
+    const other = b[index]!;
+    return (
+      row.threadKey === other.threadKey &&
+      row.threadTitle === other.threadTitle &&
+      row.projectId === other.projectId &&
+      row.decisions === other.decisions &&
+      row.proposals === other.proposals
+    );
+  });
+
 export const sameWaitingLists = (a: WaitingToolLists, b: WaitingToolLists) =>
   sameRows(a.questions, b.questions) &&
   sameRows(a.deferred, b.deferred) &&
   sameRows(a.answers, b.answers) &&
-  sameRows(a.tasks, b.tasks);
+  sameRows(a.tasks, b.tasks) &&
+  sameDecisionThreads(a.decisions, b.decisions);

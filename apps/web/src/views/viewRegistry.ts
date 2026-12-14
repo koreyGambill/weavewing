@@ -28,8 +28,13 @@ import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
-import { DecisionsCount } from "../components/decisions/DecisionsCount";
-import { ArtifactsCount, ChecklistCount, LinksCount, WaitingCount } from "./threadViewCounts";
+import {
+  ArtifactsCount,
+  ChecklistCount,
+  LinksCount,
+  WaitingCount,
+  WaitingCountHint,
+} from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
 import { viewSupportsHost } from "./viewPage.logic";
 
@@ -112,6 +117,8 @@ export interface ViewDefinition {
    * The view's attention indicator, from data held by other readers. Hosts defer queries.
    */
   readonly PickerCount?: ComponentType<ViewCountProps>;
+  /** What `PickerCount` counts, in words, under the view's name in its rail tooltip. */
+  readonly CountHint?: ComponentType;
   /**
    * Whether a connection may use the view on an environment. Hosts, the picker and the command
    * palette leave out a view this denies, so a client without the grant never offers it.
@@ -178,11 +185,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
     ChecklistCount,
   ),
-  decisions: threadView(
-    "decisions",
-    "Standing instructions and decisions for this thread: what applies from its next turn, grouped by how far each reaches, with agent proposals for you to confirm; their history; and what this thread and a new thread in its project receive.",
-    DecisionsCount,
-  ),
   artifacts: threadView(
     "artifacts",
     "Documents and pages agents publish for this thread, with any questions they ask you. Agents write them with artifact_write; you answer here.",
@@ -213,10 +215,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.questions,
     icon: VIEW_ICONS.questions,
     about:
-      "What waits on you in every thread and project: questions to decide, tracked answers to read and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here.",
+      "What waits on you in every thread and project: questions to decide, tracked answers to read, tasks only you can do, and decisions and standing instructions agents proposed. Open a row to answer it there; an answer goes into its thread's composer. Decisions shows one thread's standing instructions and decisions in force, their history and its thread record, to confirm, edit or withdraw. Agents ask with question_ask and propose with decision_record and thread_record_add; you answer here.",
     scope: "global",
     minWidthPx: 280,
     PickerCount: WaitingCount,
+    CountHint: WaitingCountHint,
     // The thread on screen only aims the answer footer.
     render: ({ target, host }) =>
       createElement(
