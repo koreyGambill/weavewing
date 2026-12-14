@@ -32,6 +32,8 @@ export function matchAdoptedHandoffs(input: {
   readonly adopted: ReadonlyArray<OrchestrationV2ContextHandoff>;
   /** Records preparation created itself, such as a retry's delta. */
   readonly createdByPreparation: ReadonlySet<string>;
+  /** The thread's records before this send, read under its dispatch lock. */
+  readonly existing: ReadonlyMap<string, OrchestrationV2ContextHandoff>;
 }): AdoptedHandoffMatch {
   const stableTransferIds = new Set(
     input.planned.flatMap((handoff) =>
@@ -57,10 +59,18 @@ export function matchAdoptedHandoffs(input: {
   const riding: Array<OrchestrationV2ContextHandoff> = [];
   const unpaired: Array<OrchestrationV2ContextHandoff> = [];
   for (const handoff of input.adopted) {
+    const existing = input.existing.get(handoff.id);
     if (plannedIds.has(handoff.id)) delivered.set(handoff.id, handoff);
-    else if (input.createdByPreparation.has(handoff.id) || handoff.targetRunId !== input.runId)
+    else if (handoff.targetRunId !== input.runId) {
+      // An earlier run's record rides only while the thread still holds it undelivered.
+      const undelivered =
+        existing !== undefined &&
+        (existing.delivery === undefined || existing.delivery.status === "pending");
+      if (!undelivered) return { type: "refused" };
       riding.push(handoff);
-    else unpaired.push(handoff);
+    } else if (input.createdByPreparation.has(handoff.id) && existing === undefined) {
+      riding.push(handoff);
+    } else unpaired.push(handoff);
   }
   const awaiting = input.planned.filter(
     (handoff) =>

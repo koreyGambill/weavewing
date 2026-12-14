@@ -293,6 +293,8 @@ export type PreparedApprovedSwitch =
       readonly release: Effect.Effect<void>;
       /** Records preparation created itself, such as a retry's delta. */
       readonly createdByPreparation: ReadonlyArray<string>;
+      /** The run the destination was prepared for. */
+      readonly preparedRunId: RunId;
     }
   | {
       readonly type: "existing_native" | "not_native" | "refused" | "mismatch" | "uncertain";
@@ -4144,6 +4146,7 @@ export const layer: Layer.Layer<
               ...(reportedCarry === undefined ? {} : { carry: reportedCarry }),
               release: discard,
               createdByPreparation: retryHandoff.map((handoff) => handoff.id),
+              preparedRunId: input.runId,
             };
           }
           yield* discard;
