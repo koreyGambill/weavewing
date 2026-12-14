@@ -563,6 +563,8 @@ describe("context carry on a provider switch", () => {
       | "changed_runtime_mode"
       | "busy"
       | "replay_behind_queue";
+    /** The consented switch's upload is gone by the time it is approved. */
+    readonly consentUploadMissing?: boolean;
     /** Codex cannot open a session for the first switch, leaving its history undelivered. */
     readonly codexFailsFirstOpen?: boolean;
     /** Which switch goes through consent, counting from 1; the first by default. */
@@ -581,6 +583,7 @@ describe("context carry on a provider switch", () => {
     const layerDatabase = SqlitePersistence.layerMemory;
     const preparedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
     const codexOpenFails = yield* Ref.make(input.codexFailsFirstOpen === true);
+    const codexClosedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -616,6 +619,7 @@ describe("context carry on a provider switch", () => {
         ...(input.codexDeclinesInjection === true ? { declineInjection: true } : {}),
         ...(input.codexPrepares === true ? { preparedThreads } : {}),
         failSessionOpen: codexOpenFails,
+        closedSessions: codexClosedSessions,
         ...(input.planKnowsWindow === false
           ? {}
           : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
@@ -821,6 +825,12 @@ describe("context carry on a provider switch", () => {
           command,
           planId: "consent-a",
         }).pipe(Effect.provideService(ServerConfig.ServerConfig, serverConfig));
+        if (input.consentUploadMissing === true) {
+          // The pending upload expires after the user approved the send.
+          for (const attachment of upload) {
+            yield* fs.remove(`${serverConfig.attachmentsDir}/${attachment.id}.png`);
+          }
+        }
         const changesDraft =
           input.consent === "changed_draft" || input.consent === "changed_draft_and_history";
         const { contextCarry: _carry, ...withoutCarry } = command;
@@ -976,6 +986,7 @@ describe("context carry on a provider switch", () => {
         consent,
         injected: yield* Ref.get(injectedHistory),
         prepared: yield* Ref.get(preparedThreads),
+        codexClosedSessions: yield* Ref.get(codexClosedSessions),
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1508,6 +1519,26 @@ describe("context carry on a provider switch", () => {
         assert.equal(record.delivery?.status, "injected");
         assert.equal(record.delivery?.nativeThreadId, result.prepared[0]);
       }
+    }),
+  );
+
+  it.live("leaves no Codex session open for a send that fails before it is recorded", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-upload-gone",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentUpload: true,
+        consentUploadMissing: true,
+      });
+      assert.isTrue(Exit.isFailure(result.consent!.approval));
+      assert.isFalse(result.projection.messages.some((message) => message.text === "Switch 1"));
+      assert.lengthOf(result.codexTurns, 0);
+      // A session opened only to prepare the destination was closed again.
+      if (result.prepared.length > 0) assert.isNotEmpty(result.codexClosedSessions);
     }),
   );
 

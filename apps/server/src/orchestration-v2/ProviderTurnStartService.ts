@@ -288,6 +288,8 @@ export type PreparedApprovedSwitch =
       readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
       /** What the switch delivered, for its handoff row. */
       readonly carry?: OrchestrationV2HandoffCarry;
+      /** Lets go of a session opened only for this preparation, when the send is not recorded. */
+      readonly release: Effect.Effect<void>;
     }
   | {
       readonly type: "existing_native" | "not_native" | "refused" | "mismatch" | "uncertain";
@@ -3949,143 +3951,147 @@ export const layer: Layer.Layer<
         const discard = wasLive
           ? Effect.void
           : providerSessions.releaseIfIdle({ providerSessionId, threadId }).pipe(Effect.ignore);
-        if (
-          session.prepareDetachedHandoffThread === undefined ||
-          session.injectHistory === undefined
-        ) {
-          yield* discard;
-          return { type: "not_native" as const };
-        }
-        const prepared = yield* session
-          .prepareDetachedHandoffThread({
-            threadId,
-            title: projection.thread.title,
-            modelSelection: run.modelSelection,
-            runtimePolicy: runtimePolicyInput,
-            providerSessionId,
-            existingProviderThread: providerThread,
-          })
-          .pipe(Effect.result);
-        if (prepared._tag === "Failure") {
-          yield* discard;
-          return { type: "uncertain" as const };
-        }
-        const loaded = prepared.success;
-        const planning = makeHandoffPlanning({
-          projection,
-          run,
-          providerThread,
-          providerMessage: message,
-          resumeSource,
-          archivedRunIds,
-          session,
-          cwd: policy.cwd,
-          threadCompaction,
-          resumeFellBack: () => false,
-        });
-        const context = yield* planning
-          .handoffContextForThread(loaded)
-          .pipe(Effect.mapError(failPlan));
-        const retryHandoff = yield* planning
-          .prepareRetryHandoff(context)
-          .pipe(Effect.mapError(failPlan));
-        const { explicitRefresh, automaticRefresh } = yield* relatedChatRefresh({
-          projection,
-          run,
-          attempt,
-          inputMessages,
-          providerMessage: message,
-          now: yield* DateTime.now,
-        }).pipe(Effect.mapError(failPlan));
-        const refresh = explicitRefresh ?? automaticRefresh;
-        const allHandoffs = [...handoffs, ...retryHandoff];
-        const running: OrchestrationV2ProviderThread = {
-          ...loaded,
-          contextUsage: context.handoffUsage,
-          id: providerThread.id,
-          appThreadId: threadId,
-        };
-        const measured = yield* measureSwitchPrompt({
-          projection,
-          run,
-          session,
-          providerThread,
-          providerMessage: message,
-          inputMessages,
-          sideChatHandoff,
-          rewindSummaryFor,
-          getHandoffs: () => handoffs,
-          target: running,
-          ...(refresh === undefined ? {} : { refresh }),
-          retryingHandoff: retryHandoff.length > 0,
-        });
-        const promptCharsLeft =
-          session.promptCharsLeft === undefined
-            ? undefined
-            : yield* session.promptCharsLeft(providerTurnMessage(message, measured.text));
-        const persisted = new Map<string, OrchestrationV2ContextHandoff>();
-        let reportedCarry: OrchestrationV2HandoffCarry | undefined;
-        let refused = false;
-        const authorize = authorizeApproved({
-          approved: input.approved,
-          allHandoffs,
-          readSources: planning.readSources,
-          threadId,
-          target: run.modelSelection,
-        });
-        const delivered = yield* deliverContextHandoffs({
-          handoffs: allHandoffs,
-          deferInline: measured.deferred,
-          providerThread: running,
-          budget: context.budgetFor(measured.text),
-          readSources: planning.readSources,
-          ...(promptCharsLeft === undefined ? {} : { maxInlineChars: promptCharsLeft + 1 }),
-          alreadyDeliveredItemIds: context.deliveredItemIds,
-          carry: deliveryCarry(allHandoffs, run),
-          inject: (history) =>
-            session.injectHistory!({ providerThread: running, ...history }).pipe(
-              Effect.tap((accepted) =>
-                Effect.sync(() => {
-                  refused = !accepted;
-                }),
-              ),
-            ),
-          // Kept for the dispatch commit; nothing is stored unless the destination is adopted.
-          persist: (handoff) =>
-            Effect.sync(() => {
-              persisted.set(handoff.id, handoff);
-            }),
-          reportCarry: (_handoff, carry) =>
-            Effect.sync(() => {
-              reportedCarry = carry;
-            }),
-          // After a definitive refusal the approved native payload no longer applies.
-          authorize: (
-            proposal,
-            payload,
-          ): Effect.Effect<void, ContextHandoffApprovalMismatchError | PreparedSwitchRefused> =>
-            refused ? Effect.fail(new PreparedSwitchRefused()) : authorize(proposal, payload),
-        }).pipe(Effect.result);
-        if (delivered._tag === "Success" && !refused && !delivered.success.deferred) {
-          return {
-            type: "adopt" as const,
-            providerThread: {
-              ...providerThread,
-              nativeThreadRef: loaded.nativeThreadRef,
-              ...(loaded.nativeMetadata === undefined
-                ? {}
-                : { nativeMetadata: loaded.nativeMetadata }),
-            },
-            handoffs: [...persisted.values()],
-            ...(reportedCarry === undefined ? {} : { carry: reportedCarry }),
+        // Any failure after the session opened lets it go again.
+        return yield* Effect.gen(function* () {
+          if (
+            session.prepareDetachedHandoffThread === undefined ||
+            session.injectHistory === undefined
+          ) {
+            yield* discard;
+            return { type: "not_native" as const };
+          }
+          const prepared = yield* session
+            .prepareDetachedHandoffThread({
+              threadId,
+              title: projection.thread.title,
+              modelSelection: run.modelSelection,
+              runtimePolicy: runtimePolicyInput,
+              providerSessionId,
+              existingProviderThread: providerThread,
+            })
+            .pipe(Effect.result);
+          if (prepared._tag === "Failure") {
+            yield* discard;
+            return { type: "uncertain" as const };
+          }
+          const loaded = prepared.success;
+          const planning = makeHandoffPlanning({
+            projection,
+            run,
+            providerThread,
+            providerMessage: message,
+            resumeSource,
+            archivedRunIds,
+            session,
+            cwd: policy.cwd,
+            threadCompaction,
+            resumeFellBack: () => false,
+          });
+          const context = yield* planning
+            .handoffContextForThread(loaded)
+            .pipe(Effect.mapError(failPlan));
+          const retryHandoff = yield* planning
+            .prepareRetryHandoff(context)
+            .pipe(Effect.mapError(failPlan));
+          const { explicitRefresh, automaticRefresh } = yield* relatedChatRefresh({
+            projection,
+            run,
+            attempt,
+            inputMessages,
+            providerMessage: message,
+            now: yield* DateTime.now,
+          }).pipe(Effect.mapError(failPlan));
+          const refresh = explicitRefresh ?? automaticRefresh;
+          const allHandoffs = [...handoffs, ...retryHandoff];
+          const running: OrchestrationV2ProviderThread = {
+            ...loaded,
+            contextUsage: context.handoffUsage,
+            id: providerThread.id,
+            appThreadId: threadId,
           };
-        }
-        yield* discard;
-        if (refused) return { type: "refused" as const };
-        if (delivered._tag === "Failure" && isApprovalMismatch(delivered.failure)) {
-          return { type: "mismatch" as const };
-        }
-        return { type: "uncertain" as const };
+          const measured = yield* measureSwitchPrompt({
+            projection,
+            run,
+            session,
+            providerThread,
+            providerMessage: message,
+            inputMessages,
+            sideChatHandoff,
+            rewindSummaryFor,
+            getHandoffs: () => handoffs,
+            target: running,
+            ...(refresh === undefined ? {} : { refresh }),
+            retryingHandoff: retryHandoff.length > 0,
+          });
+          const promptCharsLeft =
+            session.promptCharsLeft === undefined
+              ? undefined
+              : yield* session.promptCharsLeft(providerTurnMessage(message, measured.text));
+          const persisted = new Map<string, OrchestrationV2ContextHandoff>();
+          let reportedCarry: OrchestrationV2HandoffCarry | undefined;
+          let refused = false;
+          const authorize = authorizeApproved({
+            approved: input.approved,
+            allHandoffs,
+            readSources: planning.readSources,
+            threadId,
+            target: run.modelSelection,
+          });
+          const delivered = yield* deliverContextHandoffs({
+            handoffs: allHandoffs,
+            deferInline: measured.deferred,
+            providerThread: running,
+            budget: context.budgetFor(measured.text),
+            readSources: planning.readSources,
+            ...(promptCharsLeft === undefined ? {} : { maxInlineChars: promptCharsLeft + 1 }),
+            alreadyDeliveredItemIds: context.deliveredItemIds,
+            carry: deliveryCarry(allHandoffs, run),
+            inject: (history) =>
+              session.injectHistory!({ providerThread: running, ...history }).pipe(
+                Effect.tap((accepted) =>
+                  Effect.sync(() => {
+                    refused = !accepted;
+                  }),
+                ),
+              ),
+            // Kept for the dispatch commit; nothing is stored unless the destination is adopted.
+            persist: (handoff) =>
+              Effect.sync(() => {
+                persisted.set(handoff.id, handoff);
+              }),
+            reportCarry: (_handoff, carry) =>
+              Effect.sync(() => {
+                reportedCarry = carry;
+              }),
+            // After a definitive refusal the approved native payload no longer applies.
+            authorize: (
+              proposal,
+              payload,
+            ): Effect.Effect<void, ContextHandoffApprovalMismatchError | PreparedSwitchRefused> =>
+              refused ? Effect.fail(new PreparedSwitchRefused()) : authorize(proposal, payload),
+          }).pipe(Effect.result);
+          if (delivered._tag === "Success" && !refused && !delivered.success.deferred) {
+            return {
+              type: "adopt" as const,
+              providerThread: {
+                ...providerThread,
+                nativeThreadRef: loaded.nativeThreadRef,
+                ...(loaded.nativeMetadata === undefined
+                  ? {}
+                  : { nativeMetadata: loaded.nativeMetadata }),
+              },
+              handoffs: [...persisted.values()],
+              ...(reportedCarry === undefined ? {} : { carry: reportedCarry }),
+              release: discard,
+            };
+          }
+          yield* discard;
+          if (refused) return { type: "refused" as const };
+          if (delivered._tag === "Failure" && isApprovalMismatch(delivered.failure)) {
+            return { type: "mismatch" as const };
+          }
+          return { type: "uncertain" as const };
+        }).pipe(Effect.onError(() => discard));
       },
     );
 

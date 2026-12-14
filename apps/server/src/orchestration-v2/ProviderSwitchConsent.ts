@@ -309,6 +309,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
     // nothing is recorded until it took the approved history; the lock then re-checks the plan.
     let adoption: Orchestrator.ApprovedProviderSwitchAdoption | undefined;
     let continuesNative = false;
+    let releasePrepared: Effect.Effect<void> = Effect.void;
     if (saved.proposal.route === "native") {
       const planned = yield* orchestrator.planProviderSwitch(yield* asClaimed(command));
       const plan =
@@ -345,6 +346,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
         });
         switch (prepared.type) {
           case "adopt":
+            releasePrepared = prepared.release;
             adoption = {
               providerThread: prepared.providerThread,
               handoffs: prepared.handoffs,
@@ -394,6 +396,11 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
       command,
       (claimed) => dispatch(claimed.type === "message.dispatch" ? claimed : command),
       approvalNotAccepted(command.commandId),
+    ).pipe(
+      // A destination prepared for a send that was never recorded is let go again.
+      Effect.tapError((error) =>
+        Effect.when(releasePrepared, approvalNotAccepted(command.commandId)(error)),
+      ),
     );
   },
 );
