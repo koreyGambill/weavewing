@@ -27,6 +27,7 @@ import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ThreadSymbol } from "../ThreadTitle";
 import {
   goalCheckedAt,
+  goalReason,
   goalStale,
   goalStatusLabel,
   goalTouchedAt,
@@ -35,14 +36,10 @@ import {
   subgoalSummary,
   type goalStatus,
   type InitiativeGoalRow,
+  type ReasonStatus,
 } from "./goals";
 import { useGoalMutation } from "./state";
-import {
-  goalReason,
-  GoalReasonDialog,
-  GoalStatusReason,
-  type ReasonStatus,
-} from "./GoalStatusReason";
+import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
@@ -171,6 +168,12 @@ const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> =
   "all finished": "bg-success",
   unknown: "bg-muted-foreground/40",
 };
+
+/** Thread activity in the dot's colour; a paused or blocked goal draws it hollow. */
+function activityDot(status: ReturnType<typeof goalStatus>, halted: boolean) {
+  const fill = GOAL_DOT[status.kind] ?? "bg-muted-foreground/60";
+  return halted ? fill.replace("bg-", "border border-") : fill;
+}
 
 const STATUS_BADGE: Record<string, "warning" | "info" | "success"> = {
   needs_you: "warning",
@@ -355,21 +358,21 @@ export function GoalRow({
           >
             {closed ? "Reopen" : "Mark done"}
           </MenuItem>
-          {!closed &&
-            (halted ? (
-              <MenuItem
-                onClick={() =>
-                  void mutation.change({ type: "group.set-status", groupId, status: "active" })
-                }
-              >
-                Resume
-              </MenuItem>
-            ) : (
-              <>
-                <MenuItem onClick={() => setReasonFor("paused")}>Pause…</MenuItem>
-                <MenuItem onClick={() => setReasonFor("blocked")}>Mark blocked…</MenuItem>
-              </>
-            ))}
+          {!closed && halted && (
+            <MenuItem
+              onClick={() =>
+                void mutation.change({ type: "group.set-status", groupId, status: "active" })
+              }
+            >
+              Resume
+            </MenuItem>
+          )}
+          {!closed && halted?.status !== "paused" && (
+            <MenuItem onClick={() => setReasonFor("paused")}>Pause…</MenuItem>
+          )}
+          {!closed && halted?.status !== "blocked" && (
+            <MenuItem onClick={() => setReasonFor("blocked")}>Mark blocked…</MenuItem>
+          )}
           {!closed && (
             <MenuItem
               onClick={() =>
@@ -588,7 +591,7 @@ export function GoalRow({
                 <span
                   className={cn(
                     "size-1.5 shrink-0 rounded-full",
-                    GOAL_DOT[status.kind] ?? "bg-muted-foreground/60",
+                    activityDot(status, halted !== null),
                   )}
                 />
               }
@@ -673,6 +676,7 @@ export function GoalRow({
         <h3 className="break-words font-medium">{goal.name}</h3>
         <div className="flex items-center gap-2">
           <SubgoalProgress subgoals={row.subgoals} />
+          {halted && <GoalStatusBadge status={halted.status}>{halted.status}</GoalStatusBadge>}
           <span
             className={
               status.kind === "on you" || status.kind === "blocked"
@@ -680,7 +684,8 @@ export function GoalRow({
                 : "text-muted-foreground"
             }
           >
-            {derivedStatusLabel(status)}
+            {/* Beside a recorded pause or block, say this is only what the threads are doing. */}
+            {halted ? `Threads: ${derivedStatusLabel(status)}` : derivedStatusLabel(status)}
           </span>
           {menu}
         </div>
