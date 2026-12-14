@@ -268,6 +268,14 @@ const program = Effect.gen(function* () {
           switchRunStatus: switchRun?.status,
           error: error?.type === "error" ? error.failure.message : undefined,
           delivered: record?.delivery?.status,
+          switchRecords: projection.contextHandoffs.filter(
+            (handoff) => handoff.history?.carry !== undefined,
+          ).length,
+          coveredItems: projection.turnItems.flatMap((item) =>
+            item.runId === switchRun?.id && "carry" in item && item.carry !== undefined
+              ? [item.carry.coveredItems]
+              : [],
+          ),
           // The stored run keeps the approval; the copy clients receive never does.
           runBound: switchRun?.approvedSwitch !== undefined,
           wireBound:

@@ -19,6 +19,8 @@ interface DeliverResult {
   readonly switchRunStatus?: string;
   readonly error?: string;
   readonly delivered?: string;
+  readonly switchRecords?: number;
+  readonly coveredItems?: ReadonlyArray<number>;
   readonly runBound?: boolean;
   readonly wireBound?: boolean;
   readonly continueRefused?: boolean;
@@ -62,6 +64,9 @@ describe("provider switch across a process restart", () => {
       // The upload reached the destination as the claimed copy, not the draft's pending file.
       assert.lengthOf(resumed.codexTurns[0]!.attachments, 1);
       assert.notInclude(resumed.codexTurns[0]!.attachments[0]!, "pending");
+      // Resuming reuses the switch's own record, so six requests and six answers count once each.
+      assert.equal(resumed.switchRecords, 1);
+      assert.deepEqual(resumed.coveredItems, [12]);
 
       const again = yield* phase("resume");
       assert.deepEqual(again.codexTurns, []);

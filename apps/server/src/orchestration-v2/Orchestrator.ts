@@ -3531,11 +3531,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         queuedProviderThread.id,
       );
+      const needsSwitchRecord =
+        !freshContext &&
+        !canResumeAcrossInstances &&
+        latestHandoffRun !== undefined &&
+        (workspaceChanged || latestHandoffRun.providerInstanceId !== queuedRun.providerInstanceId);
+      // A run parked by a restart already owns its switch record; resuming it adds no second one.
+      const ownsSwitchRecord =
+        needsSwitchRecord &&
+        (yield* projectionStore.getThreadRecords(threadId, ["contextHandoffs"]).pipe(
+          Effect.map(({ contextHandoffs }) =>
+            contextHandoffs.some(
+              (handoff) =>
+                handoff.targetRunId === queuedRun.id &&
+                handoff.status === "ready" &&
+                handoff.history?.carry !== undefined,
+            ),
+          ),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        ));
       const coveredRuns =
-        freshContext ||
-        canResumeAcrossInstances ||
-        latestHandoffRun === undefined ||
-        (!workspaceChanged && latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId)
+        !needsSwitchRecord || ownsSwitchRecord || latestHandoffRun === undefined
           ? []
           : projection.runs.filter(
               (run) =>

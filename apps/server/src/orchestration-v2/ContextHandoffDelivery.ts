@@ -278,10 +278,18 @@ const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContext
         ? `${coverage}\n${oldContext}`
         : coverage;
     // The carry answers a provider switch's records; other records ride along as before.
-    const switchIndexes = pending.flatMap((handoff, index) =>
+    // A switch record repeated by recovery counts once toward the carried totals.
+    const allSwitchIndexes = pending.flatMap((handoff, index) =>
       handoff.history?.carry === undefined ? [] : [index],
     );
-    const canonicalSwitchIndex = switchIndexes.at(-1);
+    const switchIndexes = allSwitchIndexes.filter(
+      (index) =>
+        !allSwitchIndexes.some(
+          (other) =>
+            other !== index && covers(other, index) && (!covers(index, other) || other > index),
+        ),
+    );
+    const canonicalSwitchIndex = allSwitchIndexes.at(-1);
     const carry: OrchestrationV2ContextCarry =
       canonicalSwitchIndex === undefined
         ? { mode: "messages" }

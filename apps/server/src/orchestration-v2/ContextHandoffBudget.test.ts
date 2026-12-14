@@ -576,6 +576,8 @@ describe("handoff delivery", () => {
     readonly reported?: Array<OrchestrationV2HandoffCarry>;
     /** The switch covers only these items, and a record without a carry covers the long thread. */
     readonly switchItems?: ReadonlyArray<OrchestrationV2TurnItem>;
+    /** A restart left a second switch record for the same items. */
+    readonly repeatedSwitch?: boolean;
   }) =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;
@@ -599,6 +601,9 @@ describe("handoff delivery", () => {
         });
       const prepared = yield* prepare(input.switchItems ?? longThread, input.carry);
       const riding = input.switchItems === undefined ? [] : [yield* prepare(longThread, undefined)];
+      if (input.repeatedSwitch === true) {
+        riding.push(yield* prepare(input.switchItems ?? longThread, input.carry));
+      }
       const target = { ...providerThread, nativeThreadRef: null };
       const delivery = yield* deliverContextHandoffs({
         handoffs: [...riding, prepared],
@@ -792,6 +797,25 @@ describe("handoff delivery", () => {
           estimatedTokens: reported[0]!.estimatedTokens,
         },
       ]);
+    }),
+  );
+
+  it.effect("counts a switch record repeated by a restart once", () =>
+    Effect.gen(function* () {
+      const reported: Array<OrchestrationV2HandoffCarry> = [];
+      const switchItems = longThread.slice(-6).filter((item) => item.type !== "command_execution");
+      yield* deliverLongThread({
+        modelContextWindow: 128_000,
+        storedItems: longThread,
+        carry: { mode: "whole" },
+        switchItems,
+        repeatedSwitch: true,
+        reported,
+      });
+      assert.deepEqual(
+        reported.map((carry) => carry.coveredItems),
+        [4],
+      );
     }),
   );
 
@@ -1675,11 +1699,13 @@ describe("handoff delivery", () => {
         assert.equal(settledFirst.delivery?.envelopeText, "");
         assert.include(settledSecond.delivery?.envelopeText ?? "", "omitted 2 items");
         assert.lengthOf(reported, 1);
+        // The second record repeats the first record's item, so the row counts two items, as the
+        // envelope does.
         assert.deepInclude(reported[0], {
           mode: "summary",
           fellBack: true,
-          coveredItems: 3,
-          omittedItems: 3,
+          coveredItems: 2,
+          omittedItems: 2,
         });
         const occupancy = yield* deliveredHandoffOccupancy({
           settledHandoffs: [settledFirst, settledSecond],
