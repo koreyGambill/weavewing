@@ -231,6 +231,8 @@ describe("command permissions", () => {
     { method: WS_METHODS.decisionsDiscard, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.decisionsWithdraw, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.decisionsRestore, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.decisionsAuthor, scope: AuthOrchestrationOperateScope },
+    { method: WS_METHODS.decisionsRescope, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.channelsPost, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.channelsDispatch, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.groupsDispatch, scope: AuthOrchestrationOperateScope },

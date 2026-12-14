@@ -1,20 +1,24 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type Decision,
+  DecisionError,
   type DecisionHistoryPage,
+  type DecisionList,
   type DecisionOverview,
   type EnvironmentId,
   ProjectId,
   ThreadId,
 } from "@weave/contracts";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { toastManager } from "../ui/toast";
+import { clearDecisionFocusRequest, openDecisionInPanel } from "./decisionReveal";
 import { DecisionsView } from "./DecisionsView";
 
 /** A fake environment: the overview and history it serves, and the commands it was sent. */
@@ -24,6 +28,7 @@ const server = vi.hoisted(() => {
     overview: null as DecisionOverview | null,
     overviewAt: 0,
     overviewError: null as string | null,
+    list: null as DecisionList | null,
     history: new Map<number, DecisionHistoryPage>(),
     /** Pages whose request has not answered yet, by their `before` (0 for the newest). */
     historyPending: new Set<number>(),
@@ -32,7 +37,7 @@ const server = vi.hoisted(() => {
     /** History queries mounted now that refresh on their own. */
     livePolls: 0,
     canWrite: true,
-    failure: null as string | null,
+    failure: null as string | Error | null,
     results: {} as Record<string, unknown>,
     sent: [] as Array<{ readonly command: string; readonly input: unknown }>,
     refreshes: 0,
@@ -55,6 +60,7 @@ vi.mock(import("../../state/query"), async (original) => {
   };
   type Query =
     | { readonly kind: "overview" }
+    | { readonly kind: "list" }
     | { readonly kind: "history"; readonly live: boolean; readonly before: number };
   return {
     ...(await original()),
@@ -70,6 +76,8 @@ vi.mock(import("../../state/query"), async (original) => {
       }, [live]);
       if (query?.kind === "history")
         server.historyQueries.add(`${query.live ? "live" : "page"}:${query.before}`);
+      if (query?.kind === "list")
+        return { data: server.list, dataUpdatedAt: 0, error: null, refresh: () => {} };
       if (query?.kind === "overview")
         return {
           data: server.overview,
@@ -103,7 +111,12 @@ vi.mock(import("../../state/use-atom-command"), async () => {
         server.sent.push({ command: command.label, input });
         return server.failure === null
           ? { _tag: "Success", value: server.results[command.label] }
-          : { _tag: "Failure", cause: Cause.fail(new Error(server.failure)) };
+          : {
+              _tag: "Failure",
+              cause: Cause.fail(
+                typeof server.failure === "string" ? new Error(server.failure) : server.failure,
+              ),
+            };
       }) as never,
   };
 });
@@ -114,12 +127,14 @@ vi.mock(import("./decisionState"), async () => {
     permissionAtom: () => Atom.make(server.canWrite),
   });
   return {
-    decisionsList: (() => null) as never,
+    decisionsList: (() => ({ kind: "list" })) as never,
     decisionsConfirm: command("confirm") as never,
     decisionsCorrect: command("correct") as never,
     decisionsDiscard: command("discard") as never,
     decisionsWithdraw: command("withdraw") as never,
     decisionsRestore: command("restore") as never,
+    decisionsAuthor: command("author") as never,
+    decisionsRescope: command("rescope") as never,
     decisionsOverview: (() => ({ kind: "overview" })) as never,
     decisionsHistory: (({ input }: { input: { before?: number } }) => ({
       kind: "history",
@@ -211,6 +226,7 @@ function setup(overview: DecisionOverview | null, canWrite = true) {
   server.overview = overview;
   server.overviewAt = overview ? BEFORE_ANY_CHANGE : 0;
   server.overviewError = null;
+  server.list = null;
   server.history = new Map([
     [0, { decisions: [d24, d23, d22, d12], sources: [archivedSource], next: null }],
   ]);
@@ -683,4 +699,447 @@ it("says plainly when there is nothing in each view", async () => {
   await expect
     .element(page.getByRole("button", { name: "Copy what a new thread receives" }))
     .toBeDisabled();
+});
+
+const d22Restored: Decision = { ...d22, state: "confirmed", updatedAt: "2026-12-10T11:00:00.000Z" };
+const historyRow = (name: string) => page.getByRole("tabpanel").getByRole("listitem", { name });
+
+it("restores a withdrawn decision from History and shows it in force", async () => {
+  setup(fullOverview());
+  server.results = { restore: d22Restored };
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect.element(historyRow("D-23, In force").getByRole("button")).not.toBeInTheDocument();
+  await historyRow("D-22, Withdrawn").getByRole("button", { name: "Restore" }).click();
+
+  await expect.element(historyRow("D-22, In force")).toBeVisible();
+  await expect
+    .element(historyRow("D-22, In force").getByRole("button", { name: "Restore" }))
+    .not.toBeInTheDocument();
+  expect(server.sent).toEqual([{ command: "restore", input: { id: "D-22" } }]);
+  expect(server.refreshes).toBe(1);
+});
+
+it("says inline why the server refused a Restore and keeps the row withdrawn", async () => {
+  setup(fullOverview());
+  server.failure =
+    "The thread or project this decision came from was deleted, so it can't be put back in force.";
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await historyRow("D-22, Withdrawn").getByRole("button", { name: "Restore" }).click();
+
+  await expect
+    .element(historyRow("D-22, Withdrawn").getByRole("alert"))
+    .toHaveTextContent(
+      "The thread or project this decision came from was deleted, so it can't be put back in force.",
+    );
+  expect(server.refreshes).toBe(0);
+});
+
+it("offers no Restore on a withdrawn decision that expired, and says why", async () => {
+  setup(fullOverview());
+  const expired = decision({
+    id: "D-21",
+    text: "Pin the SDK.",
+    state: "withdrawn",
+    expiry: { kind: "date", at: "2026-01-01T00:00:00.000Z" },
+  });
+  server.history = new Map([[0, { decisions: [expired], sources: [], next: null }]]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-21, Withdrawn").getByText("Can't restore: its end date has passed."))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+});
+
+it("disables Restore on a read-only connection", async () => {
+  setup(fullOverview(), false);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-22, Withdrawn").getByRole("button", { name: "Restore" }))
+    .toBeDisabled();
+});
+
+it("shows each History row's scope and end date", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-12, In force").getByText("project Checkout service", { exact: false }))
+    .toBeVisible();
+  await expect.element(historyRow("D-12, In force").getByText("Until replaced")).toBeVisible();
+});
+
+it("confirms a decision awaiting you from In force, with its scope and end date", async () => {
+  setup(fullOverview());
+  server.list = {
+    decisions: [d24, d23],
+    scopes: fullOverview().scopes,
+    replaced: [],
+  };
+  await using _screen = await render(view());
+
+  const awaiting = page.getByRole("region", { name: "Awaiting you" });
+  const card = awaiting.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card.getByRole("combobox", { name: "Applies to" })).toBeVisible();
+  await expect.element(card.getByRole("combobox", { name: "Until" })).toBeVisible();
+  await card.getByRole("button", { name: "Confirm" }).click();
+  expect(server.sent).toEqual([
+    {
+      command: "confirm",
+      input: { id: "D-24", scope: { kind: "thread" }, expiry: { kind: "replaced" } },
+    },
+  ]);
+  expect(server.refreshes).toBe(1);
+});
+
+it("sends History's Review to the awaiting card in In force", async () => {
+  setup(fullOverview());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await historyRow("D-24, Awaiting you").getByRole("button", { name: "Review" }).click();
+  await expect
+    .element(page.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
+    .toBeVisible();
+});
+
+it("keeps Waiting's focus request through a strict mount while the overview loads", async () => {
+  setup(null);
+  openDecisionInPanel(threadRef, "D-24");
+  await using screen = await render(
+    <StrictMode>
+      <DecisionsView threadRef={threadRef} />
+    </StrictMode>,
+  );
+  await screen.rerender(
+    <StrictMode>
+      <DecisionsView threadRef={{ ...threadRef }} />
+    </StrictMode>,
+  );
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await act(() => deliver(fullOverview()));
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).toBe(card.element().parentElement);
+});
+
+it("opens on a decision another surface asks for, focusing its awaiting card", async () => {
+  setup(fullOverview());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  openDecisionInPanel(threadRef, "D-24");
+
+  await expect
+    .element(page.getByRole("tab", { name: /In force/ }))
+    .toHaveAttribute("aria-selected", "true");
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).toBe(card.element().parentElement);
+});
+
+it("retires a request the fresh overview does not list, so a later card keeps its place", async () => {
+  setup(fullOverview({ awaiting: [] }));
+  await using _screen = await render(view());
+
+  openDecisionInPanel(threadRef, "D-24");
+  // The overview on screen was read before the request, so the panel reads it again.
+  await expect.poll(() => server.refreshes).toBeGreaterThan(0);
+  await act(() => deliver(fullOverview({ awaiting: [] })));
+
+  // D-24 comes to await the user later, on its own; no stale request focuses it.
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  deliver(fullOverview());
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).not.toBe(card.element().parentElement);
+});
+
+it("ignores a request for a decision that no longer awaits the user", async () => {
+  setup(fullOverview({ awaiting: [] }));
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  openDecisionInPanel(threadRef, "D-24");
+
+  await expect
+    .element(page.getByRole("tab", { name: /History/ }))
+    .toHaveAttribute("aria-selected", "true");
+  clearDecisionFocusRequest(threadRef);
+});
+
+const inForceRow = (name: string) => page.getByRole("listitem", { name });
+
+it("adds the user's own decision for this thread, in force at once", async () => {
+  setup(fullOverview());
+  const added = decision({ id: "D-25", text: "Use pnpm for scripts." });
+  server.results = { author: added };
+  using toasts = vi.spyOn(toastManager, "add").mockImplementation(() => "toast");
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm for scripts.");
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  expect(server.sent).toEqual([
+    {
+      command: "author",
+      input: {
+        threadId,
+        text: "Use pnpm for scripts.",
+        scope: { kind: "thread" },
+        expiry: { kind: "replaced" },
+      },
+    },
+  ]);
+  await expect.element(form).not.toBeInTheDocument();
+  expect(toasts).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "success", title: "D-25 added" }),
+  );
+  expect(server.refreshes).toBe(1);
+});
+
+it("asks before adding a decision beyond this thread, and sends the reach the user accepted", async () => {
+  setup(fullOverview());
+  server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+
+  await expect
+    .element(
+      form
+        .getByRole("alert")
+        .getByText(
+          "6 more threads, and threads created later, will receive this once you confirm it.",
+          { exact: false },
+        ),
+    )
+    .toBeVisible();
+  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  expect(server.sent).toEqual([
+    {
+      command: "author",
+      input: {
+        threadId,
+        text: "Use pnpm.",
+        scope: project,
+        expiry: { kind: "replaced" },
+        widening: { threadCount: 7 },
+      },
+    },
+  ]);
+});
+
+it("asks again when a widened scope's reach changes before Add, and sends the count accepted", async () => {
+  setup(fullOverview());
+  server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+
+  // A new thread joins the project before the user adds the decision.
+  const grown = fullOverview().scopes.map((option) =>
+    option.scope.kind === "project" ? { ...option, threadCount: 8 } : option,
+  );
+  deliver(fullOverview({ scopes: grown }));
+  await expect
+    .element(form.getByRole("alert").getByText("7 more threads", { exact: false }))
+    .toBeVisible();
+  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  expect(server.sent).toEqual([
+    {
+      command: "author",
+      input: {
+        threadId,
+        text: "Use pnpm.",
+        scope: project,
+        expiry: { kind: "replaced" },
+        widening: { threadCount: 8 },
+      },
+    },
+  ]);
+});
+
+it("asks for the reach again when the server says it changed", async () => {
+  setup(fullOverview());
+  server.failure = new DecisionError({ code: "widen" });
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  await expect
+    .element(form.getByRole("button", { name: "Widen to Project Checkout service" }))
+    .toBeVisible();
+  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+});
+
+it("keeps History open when the user picks it before a requested card loads", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  openDecisionInPanel(threadRef, "D-24");
+  await page.getByRole("tab", { name: /History/ }).click();
+  // The awaiting list arrives after the user moved on.
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  server.notify();
+  await expect
+    .element(page.getByRole("tab", { name: /History/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: /In force/ }).click();
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).not.toBe(card.element().parentElement);
+});
+
+it("still says a moved decision was withdrawn", async () => {
+  setup(fullOverview());
+  const old: Decision = { ...d23, state: "replaced", replacedBy: "D-25" };
+  const moved = decision({
+    id: "D-25",
+    text: d23.text,
+    scope: project,
+    replaces: "D-23",
+    state: "withdrawn",
+    updatedAt: "2026-12-10T10:01:00.000Z",
+  });
+  server.history = new Map([[0, { decisions: [moved, old], sources: [], next: null }]]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  const row = historyRow("D-25, Withdrawn");
+  await expect.element(row.getByText("moved from", { exact: false })).toBeVisible();
+  await expect.element(row.getByText("· withdrawn", { exact: false })).toBeVisible();
+});
+
+it("keeps the Add form open and says why the server refused it", async () => {
+  setup(fullOverview());
+  server.failure =
+    "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.";
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  await expect
+    .element(form.getByRole("alert"))
+    .toHaveTextContent(
+      "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.",
+    );
+  await expect.element(form.getByRole("textbox", { name: "Decision" })).toHaveValue("Use pnpm.");
+});
+
+it("widens this thread's decision only after the user accepts its reach, keeping Withdraw apart", async () => {
+  setup(fullOverview());
+  const moved = decision({ id: "D-25", text: d23.text, scope: project, replaces: "D-23" });
+  server.results = { rescope: moved };
+  await using _screen = await render(view());
+
+  await expect
+    .element(inForceRow("D-12, in force").getByRole("button", { name: "Change scope" }))
+    .not.toBeInTheDocument();
+  await inForceRow("D-23, in force").getByRole("button", { name: "Change scope" }).click();
+  const editor = page.getByRole("group", { name: "Change the scope of D-23" });
+  await expect.element(editor.getByRole("button", { name: "Change scope" })).toBeDisabled();
+  await editor.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+  await expect.element(editor.getByRole("button", { name: "Change scope" })).toBeDisabled();
+  await editor.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  await expect
+    .element(editor.getByText("Saved as a new decision that replaces D-23", { exact: false }))
+    .toBeVisible();
+  await editor.getByRole("button", { name: "Change scope" }).click();
+
+  expect(server.sent).toEqual([
+    {
+      command: "rescope",
+      input: {
+        id: "D-23",
+        from: { kind: "thread" },
+        scope: project,
+        widening: { threadCount: 7 },
+      },
+    },
+  ]);
+  await expect.element(editor).not.toBeInTheDocument();
+});
+
+it("says how many threads lose a decision moved to a narrower scope", async () => {
+  const own = decision({ id: "D-26", text: "Run the linter.", scope: project });
+  setup(fullOverview({ inForce: [own, d23] }));
+  server.results = {
+    rescope: decision({ id: "D-27", text: own.text, replaces: "D-26" }),
+  };
+  await using _screen = await render(view());
+
+  await inForceRow("D-26, in force").getByRole("button", { name: "Change scope" }).click();
+  const editor = page.getByRole("group", { name: "Change the scope of D-26" });
+  await editor.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^This thread/ }).click();
+
+  await expect
+    .element(editor.getByRole("alert"))
+    .toHaveTextContent("6 threads stop receiving it from their next turn.");
+  await editor.getByRole("button", { name: "Change scope" }).click();
+  expect(server.sent).toEqual([
+    { command: "rescope", input: { id: "D-26", from: project, scope: { kind: "thread" } } },
+  ]);
+});
+
+it("labels a scope change in History on both the old and the new decision", async () => {
+  setup(fullOverview());
+  const old: Decision = { ...d23, state: "replaced", replacedBy: "D-25" };
+  const moved = decision({ id: "D-25", text: d23.text, scope: project, replaces: "D-23" });
+  server.history = new Map([[0, { decisions: [moved, old], sources: [], next: null }]]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(
+      historyRow("D-25, In force").getByText("moved from this thread, replaces D-23", {
+        exact: false,
+      }),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      historyRow("D-23, Replaced").getByText("moved to project Checkout service as D-25", {
+        exact: false,
+      }),
+    )
+    .toBeVisible();
 });
