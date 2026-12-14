@@ -32,7 +32,10 @@ const listed = (id: number, status = "triage") => ({
   updated_at: "2026-12-02T00:00:00Z",
 });
 
-const answerWith = (input: ProcessRunner.ProcessRunInput, answer: Reply) => {
+const answerWith = (
+  input: ProcessRunner.ProcessRunInput,
+  answer: Reply,
+): Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError> => {
   if (answer.missing || answer.spawnError)
     return Effect.fail(
       new ProcessRunner.ProcessSpawnError({
