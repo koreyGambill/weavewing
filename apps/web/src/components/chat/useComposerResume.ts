@@ -20,7 +20,8 @@ import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
-import { threadEnvironment } from "../../state/threads";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { makeThreadErrorSetter } from "../ChatView.logic";
 import {
@@ -30,7 +31,11 @@ import {
 } from "./ComposerRuntimeModeChange";
 import { draftSendState } from "./chatViewSend";
 import { holdSwitchForReview } from "./holdSwitchForReview";
-import { type ProviderSwitchCurrent, switchSendPlan } from "./providerSwitchConsent";
+import {
+  type ProviderSwitchCurrent,
+  switchSendPlan,
+  threadRunsKeepBusy,
+} from "./providerSwitchConsent";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
@@ -174,7 +179,7 @@ export function useComposerResume(input: ComposerResumeInput) {
         startsWorktree: false,
         multipleModels: false,
         queuesBehindActiveRun: false,
-        threadBusy: false,
+        threadBusy: providerSwitch.threadBusy,
         freshSession: false,
         dispatchMode: "start",
         switchPending: providerSwitch.switchPending,
@@ -203,9 +208,11 @@ export function useComposerResume(input: ComposerResumeInput) {
               : { runtimeModeChange: runtimeModeChange.runtimeModeChange }),
             ...(hasHeldQueuedRuns ? { resumeQueue: true } : {}),
           },
-          // A server that cannot yet plan a manual continuation answers no_switch for one that
-          // does switch, so while a switch is shown that answer is held, never sent.
-          holdNoSwitch: () => providerSwitch.handoffShown,
+          holdNoSwitch: () =>
+            threadRunsKeepBusy(
+              appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
+                ?.runs ?? [],
+            ),
           prepareTurnCommand,
           previewProviderSwitch,
         });

@@ -11,7 +11,12 @@ import {
   threadSupportsActiveSteering,
 } from "@weave/client-runtime/state/thread-workflows";
 import { providerSwitchWaitPlaceholder } from "@weave/client-runtime/state/thread-requests";
-import { resolvePendingContextCarry, resolvePendingHandoff } from "@weave/client-runtime/handoff";
+import {
+  resolvePendingContextCarry,
+  resolvePendingHandoff,
+  switchSummaryAvailable,
+  threadHasUndeliveredSwitch,
+} from "@weave/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -416,7 +421,16 @@ export function useThreadComposerState(input: {
       projectWorkspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
     },
   );
-  const summaryCarryAvailable = serverConfig?.environment.capabilities.contextCarrySummary === true;
+  const summaryCarryAvailable = switchSummaryAvailable(
+    serverConfig?.environment.capabilities ?? {},
+  );
+  const switchPending =
+    pendingHandoff !== null ||
+    threadHasUndeliveredSwitch({
+      contextHandoffs: selectedThreadProjection?.projection.contextHandoffs ?? [],
+      activeProviderThreadId:
+        selectedThreadProjection?.projection.thread.activeProviderThreadId ?? null,
+    });
   // A send with no choice carries the whole conversation; startThreadTurn names it.
   const pendingContextCarry = resolvePendingContextCarry({
     pendingHandoff,
@@ -951,7 +965,8 @@ export function useThreadComposerState(input: {
             serverPreviewsSwitches:
               serverConfig?.environment.capabilities.providerSwitchConsent === true,
             threadHasRun: thread.latestRun != null,
-            pendingHandoff: pendingHandoff !== null,
+            pendingHandoff: switchPending,
+            freshContext,
             threadProviderInstanceId: thread.providerInstanceId,
             selectedProviderInstanceId: modelSelection.instanceId,
             threadBusy: activeThreadBusy || setupRunning || followUpDispatchMode === "queue",
@@ -1198,6 +1213,7 @@ export function useThreadComposerState(input: {
     onRemoveQueuedEditAttachment,
     modelSelection,
     pendingHandoff,
+    switchPending,
     pendingContextCarry,
     sendWaitPlaceholder,
     canSwitchThreadProvider,

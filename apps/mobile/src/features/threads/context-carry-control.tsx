@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { contextCarryLabel } from "@weave/client-runtime/handoff";
+import { contextCarryLabel, switchSummaryAvailable } from "@weave/client-runtime/handoff";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { Pressable, View } from "react-native";
 
@@ -30,7 +30,7 @@ export function ContextCarryControl(props: {
   // A queued message's edit keeps the carry it was queued with.
   const editingQueued = useQueuedRunEdit(draftKey) !== null;
   if (config?.environment.capabilities.contextCarry !== true || editingQueued) return null;
-  const summaryAvailable = config.environment.capabilities.contextCarrySummary === true;
+  const summaryAvailable = switchSummaryAvailable(config.environment.capabilities);
   const activeCarry = contextCarry ?? threadPendingCarry;
   const effectiveCarry =
     activeCarry?.mode === "summary" && !summaryAvailable ? undefined : activeCarry;

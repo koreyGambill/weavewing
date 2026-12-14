@@ -844,7 +844,7 @@ function ThreadRouteContent(
           routeEnvironmentRuntime?.serverConfig?.environment.capabilities.providerSwitchConsent ===
           true,
         threadHasRun: true,
-        pendingHandoff: composer.pendingHandoff !== null,
+        pendingHandoff: composer.switchPending,
         threadProviderInstanceId: selectedThread.providerInstanceId,
         selectedProviderInstanceId: composer.modelSelection.instanceId,
         threadBusy: false,

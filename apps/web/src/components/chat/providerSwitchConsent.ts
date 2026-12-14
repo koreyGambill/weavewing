@@ -6,10 +6,8 @@ import type {
   OrchestrationV2ProviderSwitchProvisional,
   OrchestrationV2ProviderSwitchSizing,
   OrchestrationV2RpcSchemas,
-  ProviderThreadId,
   RuntimeMode,
 } from "@weave/contracts";
-import { hasUndeliveredSwitchHandoff } from "@weave/client-runtime/handoff";
 import { modelSelectionsEqual } from "@weave/shared/model";
 import { Atom } from "effect/reactivity";
 
@@ -229,39 +227,6 @@ export function consentFromPreview(
         sent: held.sent,
       };
   }
-}
-
-/**
- * Whether a pending switch may offer the Summary carry. A summary is generated after the send, so
- * a server that sends only the switch the user approved cannot send one.
- */
-export function switchSummaryAvailable(capabilities: {
-  readonly contextCarrySummary?: boolean;
-  readonly providerSwitchConsent?: boolean;
-}): boolean {
-  return capabilities.contextCarrySummary === true && capabilities.providerSwitchConsent !== true;
-}
-
-/**
- * Whether a ready switch record waits for the provider thread the next send uses. A record left
- * for another provider thread is not carried by this send, as the server decides.
- */
-export function threadHasUndeliveredSwitch(input: {
-  readonly contextHandoffs: ReadonlyArray<
-    Parameters<typeof hasUndeliveredSwitchHandoff>[0][number] & {
-      readonly toProviderThreadId: ProviderThreadId;
-    }
-  >;
-  readonly activeProviderThreadId: ProviderThreadId | null;
-}): boolean {
-  return (
-    input.activeProviderThreadId !== null &&
-    hasUndeliveredSwitchHandoff(
-      input.contextHandoffs.filter(
-        (handoff) => handoff.toProviderThreadId === input.activeProviderThreadId,
-      ),
-    )
-  );
 }
 
 /**

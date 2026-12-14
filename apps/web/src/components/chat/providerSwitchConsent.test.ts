@@ -1,3 +1,4 @@
+import { switchSummaryAvailable, threadHasUndeliveredSwitch } from "@weave/client-runtime/handoff";
 import {
   CommandId,
   EnvironmentId,
@@ -18,8 +19,6 @@ import {
   type ProviderSwitchCurrent,
   switchDraftChanged,
   switchSendPlan,
-  switchSummaryAvailable,
-  threadHasUndeliveredSwitch,
   threadRunsKeepBusy,
 } from "./providerSwitchConsent";
 

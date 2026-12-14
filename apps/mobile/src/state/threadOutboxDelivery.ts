@@ -817,6 +817,7 @@ export function createThreadOutboxDelivery(): {
     }
     if (
       queuedSendNeedsSwitchReview({
+        freshContext: queuedMessage.freshContext === true,
         serverPreviewsSwitches:
           serverConfig.environment.capabilities.providerSwitchConsent === true,
         messageId: queuedMessage.messageId,

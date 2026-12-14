@@ -72,6 +72,7 @@ describe("switchSendStep", () => {
   };
   it.each([
     [{}, "preview"],
+    [{ freshContext: true }, "send"],
     [{ selectedProviderInstanceId: "codex", pendingHandoff: true }, "preview"],
     [{ threadBusy: true }, "after_active_turn"],
     [{ selectedProviderInstanceId: "codex" }, "send"],
@@ -93,6 +94,7 @@ describe("queuedSendNeedsSwitchReview", () => {
   };
   it("hands back an unpreviewed switch, including one queued behind a run that has ended", () => {
     expect(queuedSendNeedsSwitchReview(base)).toBe(true);
+    expect(queuedSendNeedsSwitchReview({ ...base, freshContext: true })).toBe(false);
     expect(queuedSendNeedsSwitchReview({ ...base, serverPreviewsSwitches: false })).toBe(false);
     expect(queuedSendNeedsSwitchReview({ ...base, selectedProviderInstanceId: "codex" })).toBe(
       false,

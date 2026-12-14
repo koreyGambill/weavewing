@@ -137,6 +137,8 @@ import {
   resolvePendingContextCarry,
   resolvePendingHandoff,
   shouldRevealPendingHandoff,
+  switchSummaryAvailable,
+  threadHasUndeliveredSwitch,
   type PendingHandoffRevealState,
 } from "@weave/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
@@ -145,8 +147,6 @@ import { ProviderSwitchConsentPanel } from "./chat/ProviderSwitchConsentPanel";
 import {
   providerSwitchConsentAtom,
   type ProviderSwitchCurrent,
-  switchSummaryAvailable,
-  threadHasUndeliveredSwitch,
   threadRunsKeepBusy,
 } from "./chat/providerSwitchConsent";
 import { useSideChatRefreshArmed } from "./chat/sideChatContextRefresh";

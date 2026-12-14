@@ -80,6 +80,7 @@ function ResumeButton(props: {
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
   readonly contextCarry?: OrchestrationV2ContextCarry;
   readonly switching?: boolean;
+  readonly busy?: boolean;
   readonly handoffShown?: boolean;
   readonly heldQueue?: boolean;
   readonly setThreadError?: (threadId: unknown, error: string | null) => void;
@@ -109,7 +110,7 @@ function ResumeButton(props: {
       serverPreviews: props.switching !== undefined,
       switchPending: props.switching === true,
       handoffShown: props.handoffShown ?? props.switching === true,
-      threadBusy: false,
+      threadBusy: props.busy ?? false,
       modelSelection: threadBModel,
       runtimeMode: "full-access",
       pendingRuntimeMode: null,
@@ -214,8 +215,8 @@ it("holds a resume that switches providers for review, releasing nothing yet", a
   );
 });
 
-it("holds a resume the server answers no_switch for while a switch is shown", async () => {
-  setup();
+it("resumes an idle thread when the selected provider needs no history transfer", async () => {
+  const { startedTurn } = setup();
   await using screen = await render(
     <ResumeButton
       composerRef={{ current: composerShowing(threadBModel) }}
@@ -224,11 +225,31 @@ it("holds a resume the server answers no_switch for while a switch is shown", as
     />,
   );
   await screen.getByRole("button", { name: "Resume" }).click();
+  await vi.waitFor(() => expect(state.previews).toHaveLength(1));
+  expect(appAtomRegistry.get(providerSwitchConsentAtom("environment:test:thread:a"))).toBeNull();
+  expect(await startedTurn.promise).toMatchObject({
+    manualContinuationOfRunId: "run:interrupted",
+    modelSelection: threadBModel,
+  });
+});
+
+it("holds a switch when the thread is already busy", async () => {
+  setup();
+  await using screen = await render(
+    <ResumeButton
+      composerRef={{ current: composerShowing(threadBModel) }}
+      persistSettings={async () => AsyncResult.success(undefined)}
+      switching
+      busy
+    />,
+  );
+  await screen.getByRole("button", { name: "Resume" }).click();
   await vi.waitFor(() =>
     expect(
       appAtomRegistry.get(providerSwitchConsentAtom("environment:test:thread:a")),
     ).toMatchObject({ phase: "blocked" }),
   );
+  expect(state.previews).toEqual([]);
   const started = await Promise.race([state.startedTurn!.promise, Promise.resolve("not started")]);
   expect(started).toBe("not started");
 });

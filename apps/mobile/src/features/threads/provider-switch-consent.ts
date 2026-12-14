@@ -125,6 +125,7 @@ export function forgetSendPreview(messageId: MessageId): void {
  * certain; a send that switches nothing previews as `no_switch` and goes ahead unchanged.
  */
 export function switchSendStep(input: {
+  readonly freshContext?: boolean;
   readonly serverPreviewsSwitches: boolean;
   readonly threadHasRun: boolean;
   readonly pendingHandoff: boolean;
@@ -133,6 +134,7 @@ export function switchSendStep(input: {
   readonly threadBusy: boolean;
 }): "send" | "preview" | "after_active_turn" {
   if (
+    input.freshContext === true ||
     !input.serverPreviewsSwitches ||
     !input.threadHasRun ||
     !(input.pendingHandoff || input.threadProviderInstanceId !== input.selectedProviderInstanceId)
@@ -149,6 +151,7 @@ export function switchSendStep(input: {
  * again.
  */
 export function queuedSendNeedsSwitchReview(input: {
+  readonly freshContext?: boolean;
   readonly serverPreviewsSwitches: boolean;
   readonly messageId: MessageId;
   readonly thread: ThreadSwitchState & { readonly active: boolean };
@@ -156,6 +159,7 @@ export function queuedSendNeedsSwitchReview(input: {
 }): boolean {
   const { thread } = input;
   if (
+    input.freshContext === true ||
     !input.serverPreviewsSwitches ||
     thread.latestRunId === null ||
     thread.providerInstanceId === input.selectedProviderInstanceId
