@@ -41,7 +41,10 @@ import {
 } from "../decisions/scopeOptions.ts";
 import {
   estimateRecordEntryTokens,
+  fingerprintKeys,
+  recordFingerprint,
   renderCompactionRestore,
+  renderRecordExpired,
   renderThreadRecord,
 } from "./renderThreadRecord.ts";
 
@@ -126,8 +129,8 @@ export class ThreadRecord extends Context.Service<
         readonly latest: number;
         readonly guidanceCovered: number | null;
         readonly guidanceDigest: string | null;
-        /** The `recordDigest` of the record text last delivered; null before digests existed. */
-        readonly recordDigest: string | null;
+        /** The `recordFingerprint` last delivered; null before fingerprints were kept. */
+        readonly recordFingerprint: string | null;
       },
       ThreadRecordError
     >;
@@ -136,14 +139,31 @@ export class ThreadRecord extends Context.Service<
     /** Threads holding live proposals, or whose thread row still counts some. */
     readonly draftThreads: Effect.Effect<ReadonlyArray<ThreadId>, ThreadRecordError>;
     /**
-     * Acknowledge the record text with this digest, through only the compactions known before the
-     * accepted prompt.
+     * Acknowledge the record entries this fingerprint names, through only the compactions known
+     * before the accepted prompt.
      */
     readonly notePromptDelivery: (
       key: PromptDeliveryKey,
       throughCompaction: number,
-      digest: string,
+      fingerprint: string,
     ) => Effect.Effect<void, ThreadRecordError>;
+    /**
+     * The record as a prompt carries it now, its fingerprint, the fingerprint of the thread's own
+     * entries in force, which builds before fingerprints delivered, and the notice for entries
+     * the `delivered` fingerprint names that have since reached their end date unchanged.
+     */
+    readonly promptRecord: (
+      threadId: ThreadId,
+      delivered: string | null,
+    ) => Effect.Effect<
+      {
+        readonly text: string;
+        readonly fingerprint: string;
+        readonly legacy: string;
+        readonly expired: string;
+      },
+      ThreadRecordError
+    >;
     /** Acknowledge channel guidance with this digest, through the compactions known before it. */
     readonly noteGuidanceDelivery: (
       key: PromptDeliveryKey,
@@ -392,7 +412,42 @@ const make = Effect.gen(function* () {
     return { inForce, proposed };
   });
 
+  const promptRecord = Effect.fn("ThreadRecord.promptRecord")(function* (
+    threadId: ThreadId,
+    delivered: string | null,
+  ) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const inForce = yield* reaching(threadId, nowMs);
+    const fingerprint = recordFingerprint(inForce);
+    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const keyOf = ([source, id, revision]: readonly [string, string, number]) =>
+      `${source}\n${id}\n${revision}`;
+    const current = new Set(fingerprintKeys(fingerprint).map(keyOf));
+    const ended: Array<ThreadRecordEntry> = [];
+    for (const key of fingerprintKeys(delivered ?? "")) {
+      if (current.has(keyOf(key))) continue;
+      const [source, id, revision] = key;
+      const [row] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM thread_record_revisions
+        WHERE thread_id = ${source} AND entry_id = ${id} AND is_current = 1
+      `.pipe(Effect.mapError(storage));
+      if (row === undefined) continue;
+      const entry = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+      // Only the delivered revision lapsing; a revision or withdrawal since is not an expiry.
+      if (entry.revision === revision && stateAt(entry, nowMs).state === "expired") {
+        ended.push(entry);
+      }
+    }
+    return {
+      text: renderThreadRecord(inForce).text,
+      fingerprint,
+      legacy: recordFingerprint(own),
+      expired: renderRecordExpired(ended),
+    };
+  });
+
   return ThreadRecord.of({
+    promptRecord,
     changes: Stream.fromPubSub(written),
     draftThreads: sql<{ thread_id: ThreadId }>`
       SELECT DISTINCT thread_id FROM thread_record_revisions
@@ -416,13 +471,13 @@ const make = Effect.gen(function* () {
         latest: number;
         guidance_covered: number | null;
         guidance_digest: string | null;
-        record_digest: string | null;
+        record_fingerprint: string | null;
       }>`
           SELECT
             delivered.compaction_ordinal AS covered,
             delivered.channel_guidance_ordinal AS guidance_covered,
             delivered.channel_guidance_digest AS guidance_digest,
-            delivered.record_digest,
+            delivered.record_fingerprint,
             CASE WHEN ${replayCompactions ? 1 : 0} = 1 THEN COALESCE((
               SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
               WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThreadId}
@@ -437,21 +492,21 @@ const make = Effect.gen(function* () {
         latest: row!.latest,
         guidanceCovered: row!.guidance_covered,
         guidanceDigest: row!.guidance_digest,
-        recordDigest: row!.record_digest,
+        recordFingerprint: row!.record_fingerprint,
       };
     }, Effect.mapError(storage)),
     notePromptDelivery: Effect.fn("ThreadRecord.notePromptDelivery")(function* (
       { providerThreadId, nativeThreadId },
       throughCompaction,
-      digest,
+      fingerprint,
     ) {
       yield* sql`
           INSERT INTO thread_record_prompt_deliveries
-            (provider_thread_id, native_thread_id, compaction_ordinal, record_digest)
-          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${digest})
+            (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
+          VALUES (${providerThreadId}, ${nativeThreadId}, ${throughCompaction}, ${fingerprint})
           ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
             compaction_ordinal = MAX(COALESCE(compaction_ordinal, 0), excluded.compaction_ordinal),
-            record_digest = excluded.record_digest
+            record_fingerprint = excluded.record_fingerprint
         `;
     }, Effect.mapError(storage)),
     noteGuidanceDelivery: Effect.fn("ThreadRecord.noteGuidanceDelivery")(function* (

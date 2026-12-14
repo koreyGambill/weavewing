@@ -475,3 +475,80 @@ it.effect("delivers every instruction that reaches a thread whole, without propo
     expect(after.entries.map(({ entry }) => entry.id)).toEqual([long.id, everywhere.id]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("names only delivered entries that reached their end date unchanged", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("expiry-reader");
+    const source = yield* createThread("expiry-source");
+    const at = (seconds: number) =>
+      Effect.map(DateTime.now, (now) => DateTime.formatIso(DateTime.add(now, { seconds })));
+    const until = yield* at(10);
+    const own = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Use Opus", text: "Use Opus.", until } },
+      "user",
+    );
+    const revised = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Revised", until } },
+      "user",
+    );
+    const withdrawn = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Withdrawn", until } },
+      "user",
+    );
+    const later = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Later", until: yield* at(60) } },
+      "user",
+    );
+    const sourced = yield* record.add(
+      { threadId: source, entry: { ...draft, label: "Project model", until } },
+      "user",
+    );
+    yield* record.rescope(
+      {
+        threadId: source,
+        id: sourced.id,
+        expectedRevision: sourced.revision,
+        scope: projectScope("project-a"),
+        widening: { threadCount: 2 },
+      },
+      "user",
+    );
+    // Never delivered to this conversation.
+    yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Unseen", until: yield* at(5) } },
+      "user",
+    );
+    yield* TestClock.adjust("6 seconds");
+
+    const delivered = (yield* record.promptRecord(reader, null)).fingerprint;
+    yield* record.revise(
+      {
+        threadId: reader,
+        id: revised.id,
+        expectedRevision: 1,
+        entry: { ...draft, label: "Revised" },
+      },
+      "user",
+    );
+    yield* record.retire({ threadId: reader, id: withdrawn.id, expectedRevision: 1 }, "user");
+
+    yield* TestClock.adjust("3 seconds");
+    const before = yield* record.promptRecord(reader, delivered);
+    // The end date itself is past: an entry ending now no longer applies.
+    yield* TestClock.adjust("1 second");
+    const atEnd = yield* record.promptRecord(reader, delivered);
+    const acknowledged = yield* record.promptRecord(reader, atEnd.fingerprint);
+
+    expect(before.expired).toBe("");
+    expect(atEnd.expired).toContain('"Use Opus" ended');
+    expect(atEnd.expired).toContain('"Project model" ended');
+    expect(atEnd.expired).not.toContain("Use Opus.");
+    expect(atEnd.expired).not.toMatch(/Revised|Withdrawn|Later|Unseen/);
+    expect(atEnd.text).not.toMatch(/Use Opus|Project model/);
+    expect(atEnd.text).toContain("Later");
+    expect(acknowledged.expired).toBe("");
+    expect(own.until).toBe(until);
+    expect(later.state).toBe("active");
+  }).pipe(Effect.provide(layer)),
+);

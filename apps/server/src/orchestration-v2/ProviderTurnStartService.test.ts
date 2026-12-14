@@ -36,7 +36,11 @@ import {
 } from "@weave/contracts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
-import { recordDigest, THREAD_RECORD_NONE_IN_FORCE } from "../threadRecord/renderThreadRecord.ts";
+import { THREAD_RECORD_NONE_IN_FORCE } from "../threadRecord/renderThreadRecord.ts";
+import { DECISIONS_NONE_IN_FORCE } from "../decisions/renderDecisions.ts";
+
+/** Stands in for a record's fingerprint: one per distinct record text. */
+const fingerprintOf = (text: string) => (text === "" ? "" : `entries of ${text}`);
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
@@ -552,14 +556,19 @@ function makeLocalCommandHarness(input: {
   readonly recordBefore?: {
     readonly covered: number | null;
     readonly latest: number;
-    /** The digest of the record text the conversation last received. */
-    readonly digest?: string | null;
+    /** The fingerprint the conversation last acknowledged; null before fingerprints. */
+    readonly fingerprint?: string | null;
+    /** The fingerprint of the thread's own entries in force, as builds before fingerprints sent. */
+    readonly legacy?: string;
+    /** The notice for delivered entries that have since ended. */
+    readonly expired?: string;
   };
   /** The decisions block Weave would deliver, and whether it is due in this conversation. */
   readonly decisions?: {
     readonly text: string;
     readonly due: boolean;
     readonly fingerprint: string;
+    readonly expired?: string;
   };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
@@ -1286,7 +1295,7 @@ function makeLocalCommandHarness(input: {
   );
   const compactThread = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
   const decisionDelivery = vi.fn<Decisions.Decisions["Service"]["promptDelivery"]>(() =>
-    Effect.succeed({ ...input.decisions!, compactionOrdinal: 3 }),
+    Effect.succeed({ expired: "", ...input.decisions!, compactionOrdinal: 3 }),
   );
   const sideChatThread = {
     ...providerThread,
@@ -1506,14 +1515,12 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         Layer.mock(ThreadRecord)({
-          preview: () =>
+          promptRecord: () =>
             Effect.succeed({
               text: input.threadRecord ?? "",
-              header: "",
-              entries: [],
-              headerTokens: 0,
-              estimatedTokens: 0,
-              budget: { maxTokens: 2_000, estimatedTokens: 0 },
+              fingerprint: fingerprintOf(input.threadRecord ?? ""),
+              legacy: input.recordBefore?.legacy ?? fingerprintOf(input.threadRecord ?? ""),
+              expired: input.recordBefore?.expired ?? "",
             }),
           promptDeliveryState: ({ replayCompactions }) =>
             Effect.succeed({
@@ -1521,7 +1528,7 @@ function makeLocalCommandHarness(input: {
               latest: replayCompactions ? (input.recordBefore?.latest ?? 0) : 0,
               guidanceCovered: input.guidanceBefore?.covered ?? null,
               guidanceDigest: input.guidanceBefore?.digest ?? null,
-              recordDigest: input.recordBefore?.digest ?? null,
+              recordFingerprint: input.recordBefore?.fingerprint ?? null,
             }),
           notePromptDelivery,
           noteGuidanceDelivery,
@@ -2719,10 +2726,44 @@ effectIt.effect.each([
         expect(prompt).toBe(withInlineContext(text, "Continue the release."));
         expect(harness.noteDecisionDelivery).toHaveBeenCalledWith(expect.anything(), {
           ...decisions,
+          expired: "",
           compactionOrdinal: 3,
         });
       }
     }),
+);
+
+effectIt.effect("tells the conversation that received a decision once it has ended", () =>
+  Effect.gen(function* () {
+    const expired =
+      '<weave_decisions_expired>\n- D-1 ended 2026-12-14T00:00:00Z: "Use Opus."\n</weave_decisions_expired>';
+    const turn = (decisions: {
+      readonly text: string;
+      readonly due: boolean;
+      readonly fingerprint: string;
+      readonly expired: string;
+    }) =>
+      Effect.gen(function* () {
+        const harness = makeLocalCommandHarness({
+          text: "Continue the release.",
+          threadRecord: "",
+          recordDriver: "opencode",
+          // The same conversation the decision was delivered in.
+          recordBefore: { covered: 0, latest: 0 },
+          questionTools: true,
+          decisions,
+        });
+        yield* harness.start;
+        return harness.startTurn.mock.calls[0]?.[0].message.text;
+      });
+
+    expect(yield* turn({ text: decisionsBlock, due: true, fingerprint: "D-2@x", expired })).toBe(
+      withInlineContext(`${expired}\n\n${decisionsBlock}`, "Continue the release."),
+    );
+    expect(
+      yield* turn({ text: DECISIONS_NONE_IN_FORCE, due: true, fingerprint: "", expired }),
+    ).toBe(withInlineContext(`${expired}\n\n${DECISIONS_NONE_IN_FORCE}`, "Continue the release."));
+  }),
 );
 
 effectIt.effect(
@@ -2758,7 +2799,7 @@ effectIt.effect(
           nativeThreadId: "side-chat-native",
         },
         12,
-        recordDigest(threadRecord),
+        fingerprintOf(threadRecord),
       );
     }),
 );
@@ -2769,13 +2810,21 @@ effectIt.effect(
     Effect.gen(function* () {
       const earlier = "A confirmed release record.";
       const later = "A confirmed release record, revised.";
-      const turn = (threadRecord: string, digest: string | null) =>
+      const turn = (
+        threadRecord: string,
+        fingerprint: string | null,
+        extra: {
+          readonly legacy?: string;
+          readonly expired?: string;
+          readonly latest?: number;
+        } = {},
+      ) =>
         Effect.gen(function* () {
           const harness = makeLocalCommandHarness({
             text: "Continue the release.",
             threadRecord,
             recordDriver: "opencode",
-            recordBefore: { covered: 4, latest: 4, digest },
+            recordBefore: { covered: 4, latest: extra.latest ?? 4, fingerprint, ...extra },
           });
           yield* harness.start;
           return {
@@ -2787,21 +2836,83 @@ effectIt.effect(
           };
         });
 
-      expect(yield* turn(earlier, recordDigest(earlier))).toEqual({
+      expect(yield* turn(earlier, fingerprintOf(earlier))).toEqual({
         prompt: "Continue the release.",
         notes: [],
       });
-      expect(yield* turn(later, recordDigest(earlier))).toEqual({
+      expect(yield* turn(later, fingerprintOf(earlier))).toEqual({
         prompt: withInlineContext(later, "Continue the release."),
-        notes: [[4, recordDigest(later)]],
+        notes: [[4, fingerprintOf(later)]],
       });
-      expect(yield* turn("", recordDigest(later))).toEqual({
+      expect(yield* turn("", fingerprintOf(later))).toEqual({
         prompt: withInlineContext(THREAD_RECORD_NONE_IN_FORCE, "Continue the release."),
         notes: [[4, ""]],
       });
       expect(yield* turn("", "")).toEqual({ prompt: "Continue the release.", notes: [] });
       expect(yield* turn("", null)).toEqual({ prompt: "Continue the release.", notes: [] });
+
+      // Delivered before fingerprints: the thread's own entries are what it was given.
+      expect(yield* turn(earlier, null, { legacy: fingerprintOf(earlier) })).toEqual({
+        prompt: "Continue the release.",
+        notes: [[4, fingerprintOf(earlier)]],
+      });
+      // A rule another thread scoped here since then is new to the conversation.
+      expect(yield* turn(later, null, { legacy: fingerprintOf(earlier) })).toEqual({
+        prompt: withInlineContext(later, "Continue the release."),
+        notes: [[4, fingerprintOf(later)]],
+      });
     }),
+);
+
+effectIt.effect("names an ended entry once, with the record or with its clearing note", () =>
+  Effect.gen(function* () {
+    const remaining = "A confirmed release record.";
+    const expired =
+      '<weave_record_expired>\n- "Model" ended 2026-12-14T00:00:00Z\n</weave_record_expired>';
+    const turn = (
+      threadRecord: string,
+      recordBefore: NonNullable<Parameters<typeof makeLocalCommandHarness>[0]["recordBefore"]>,
+    ) =>
+      Effect.gen(function* () {
+        const harness = makeLocalCommandHarness({
+          text: "Continue the release.",
+          threadRecord,
+          recordDriver: "opencode",
+          recordBefore,
+        });
+        yield* harness.start;
+        return {
+          prompt: harness.startTurn.mock.calls[0]?.[0].message.text,
+          notes: harness.notePromptDelivery.mock.calls.map(([, ordinal, sent]) => [ordinal, sent]),
+        };
+      });
+    const given = { covered: 4, latest: 4, fingerprint: "entries before the end date", expired };
+
+    expect(yield* turn(remaining, given)).toEqual({
+      prompt: withInlineContext(`${remaining}\n\n${expired}`, "Continue the release."),
+      notes: [[4, fingerprintOf(remaining)]],
+    });
+    expect(yield* turn("", given)).toEqual({
+      prompt: withInlineContext(
+        `${expired}\n\n${THREAD_RECORD_NONE_IN_FORCE}`,
+        "Continue the release.",
+      ),
+      notes: [[4, ""]],
+    });
+    // After a compaction the record goes again, but the notice only with a delivery naming it.
+    expect(yield* turn(remaining, { ...given, latest: 9, expired: "" })).toEqual({
+      prompt: withInlineContext(remaining, "Continue the release."),
+      notes: [[9, fingerprintOf(remaining)]],
+    });
+    // A conversation that never received the entry, or that predates fingerprints, is not told.
+    for (const before of [
+      { ...given, covered: null },
+      { ...given, fingerprint: null, legacy: fingerprintOf(remaining) },
+    ]) {
+      const { prompt } = yield* turn(remaining, before);
+      expect(prompt).not.toContain("weave_record_expired");
+    }
+  }),
 );
 
 effectIt.effect.each(
@@ -2843,7 +2954,7 @@ effectIt.effect.each(
         expect(harness.notePromptDelivery).toHaveBeenCalledWith(
           expect.anything(),
           shouldSend ? latest : 0,
-          recordDigest(threadRecord),
+          fingerprintOf(threadRecord),
         );
       }
     }),
@@ -3021,7 +3132,7 @@ effectIt.effect.each(["goal", "resume"] as const)(
       expect(followUp.notePromptDelivery).toHaveBeenCalledWith(
         expect.anything(),
         12,
-        recordDigest(common.threadRecord),
+        fingerprintOf(common.threadRecord),
       );
     }),
 );

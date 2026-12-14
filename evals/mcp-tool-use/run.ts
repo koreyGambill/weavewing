@@ -80,9 +80,13 @@ import { renderStaleGoalContext } from "../../apps/server/src/orchestration-v2/g
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import {
   renderCompactionRestore,
+  renderRecordExpired,
   renderThreadRecord,
 } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
-import { renderDecisions } from "../../apps/server/src/decisions/renderDecisions.ts";
+import {
+  renderDecisions,
+  renderDecisionsExpired,
+} from "../../apps/server/src/decisions/renderDecisions.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
 import {
   DECISION_TOOL_NAMES,
@@ -429,6 +433,10 @@ export const McpToolUseCase = Schema.Struct({
     recordCheck: Schema.optional(Schema.Boolean),
     /** Confirmed decisions in force, rendered as Weave delivers them at turn start. */
     decisions: Schema.optional(Schema.Array(Decision)),
+    /** Decisions this conversation was given that reached their end date since. */
+    endedDecisions: Schema.optional(Schema.Array(Decision)),
+    /** Record entries this conversation was given that reached their end date since. */
+    endedRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
     ),
@@ -1676,6 +1684,8 @@ export const buildMessages = (sample: Sample) => {
         })
       : "",
     renderStaleGoalContext(testCase.setup.staleGoalNames ?? []),
+    renderRecordExpired(testCase.setup.endedRecord ?? []),
+    renderDecisionsExpired(testCase.setup.endedDecisions ?? []),
     renderDecisions(testCase.setup.decisions ?? [], {
       canList: role === "top" && testCase.setup.questions !== undefined,
     }),

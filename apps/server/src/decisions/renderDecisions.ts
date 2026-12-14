@@ -53,6 +53,25 @@ function renderDecision(decision: Decision) {
 export const DECISIONS_NONE_IN_FORCE =
   "<weave_decisions>\nNo decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_decisions>";
 
+/**
+ * Tells a conversation, once, which decisions it was given have reached their end date. The
+ * wording is quoted so the agent can say which rule ended, framed as no longer applying.
+ */
+export function renderDecisionsExpired(decisions: ReadonlyArray<Decision>): string {
+  if (decisions.length === 0) return "";
+  const lines = decisions.map((decision) =>
+    escapeData(
+      `- ${decision.id} ended ${decision.expiry.kind === "date" ? oneLine(decision.expiry.at) : ""}: "${oneLine(decision.text)}"`,
+    ),
+  );
+  return [
+    "<weave_decisions_expired>",
+    "These decisions you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
+    ...lines,
+    "</weave_decisions_expired>",
+  ].join("\n");
+}
+
 const morePointer = (left: number) =>
   `${left} more ${left === 1 ? "decision is" : "decisions are"} in force; call decision_list to read them all.`;
 

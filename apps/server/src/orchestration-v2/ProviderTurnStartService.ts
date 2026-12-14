@@ -1248,13 +1248,6 @@ export const layer: Layer.Layer<
           ? ""
           : yield* readChannelGuidance(notifications);
       const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
-      const recordContext =
-        threadRecord === undefined
-          ? ""
-          : yield* threadRecord.preview(projection.thread.id).pipe(
-              Effect.map(({ text }) => text),
-              Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })),
-            );
       const brief = yield* workspaces
         .readBrief(projection.thread.id)
         .pipe(
@@ -1344,6 +1337,12 @@ export const layer: Layer.Layer<
                 replayCompactions: replaysRecordCompactions,
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      const recordPrompt =
+        threadRecord === undefined || deliveryState === undefined
+          ? undefined
+          : yield* threadRecord
+              .promptRecord(projection.thread.id, deliveryState.recordFingerprint)
+              .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
       const decisionDelivery =
         decisions === undefined
           ? undefined
@@ -1408,14 +1407,14 @@ export const layer: Layer.Layer<
           input.target.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId;
         const recordLatest = replaysRecordCompactions ? (deliveryState?.latest ?? 0) : 0;
         const recordDelivery =
-          deliveryState === undefined || deferred || input.resume
+          deliveryState === undefined || recordPrompt === undefined || deferred || input.resume
             ? undefined
             : recordToSend({
-                text: recordContext,
+                ...recordPrompt,
                 fresh: !sameConversation,
                 covered: deliveryState.covered,
                 latest: recordLatest,
-                delivered: deliveryState.recordDigest,
+                delivered: deliveryState.recordFingerprint,
               });
         const record = recordDelivery?.text ?? "";
         const briefBoundary = acceptedPromptAt.get(input.target.id) ?? -Infinity;
@@ -1448,7 +1447,11 @@ export const layer: Layer.Layer<
           decisionDelivery !== undefined &&
           (sameConversation ? decisionDelivery.due : decisionDelivery.fingerprint !== "");
         const decisionsContext =
-          deferred || input.resume || !decisionsDue ? "" : decisionDelivery.text;
+          deferred || input.resume || !decisionsDue
+            ? ""
+            : [sameConversation ? decisionDelivery.expired : "", decisionDelivery.text]
+                .filter((part) => part !== "")
+                .join("\n\n");
         // Inline guidance stays in the agent's history, so it is sent again only to a new
         // conversation, after a compaction the agent may have dropped it in, or once it changes.
         const guidanceDue =
@@ -1482,7 +1485,7 @@ export const layer: Layer.Layer<
           deliveredRecord:
             recordDelivery === undefined
               ? undefined
-              : { ordinal: recordLatest, digest: recordDelivery.digest },
+              : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
         };
@@ -2985,7 +2988,7 @@ export const layer: Layer.Layer<
                         .notePromptDelivery(
                           recordDeliveryKey(runningProviderThread),
                           deliveredRecord.ordinal,
-                          deliveredRecord.digest,
+                          deliveredRecord.fingerprint,
                         )
                         .pipe(
                           Effect.catch((cause) =>

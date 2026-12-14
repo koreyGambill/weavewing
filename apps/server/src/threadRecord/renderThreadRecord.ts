@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a digest tells whether delivered record text changed.
-import * as NodeCrypto from "node:crypto";
 import {
   THREAD_RECORD_MAX_PROPOSALS,
   type ThreadRecordEntry,
@@ -15,9 +13,59 @@ const closing = "\n</weave_thread_record>";
 export const THREAD_RECORD_NONE_IN_FORCE =
   "<weave_thread_record>\nNo standing instructions or record decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_thread_record>";
 
-/** Identifies record text as delivered; the empty record is the empty digest. */
-export const recordDigest = (text: string) =>
-  text === "" ? "" : NodeCrypto.createHash("sha256").update(text).digest("hex");
+type FingerprintKey = readonly [threadId: string, id: string, revision: number];
+
+/**
+ * The entries a delivery carried, by thread, id and revision, in a stable order and without their
+ * text; the empty record is the empty fingerprint.
+ */
+export function recordFingerprint(
+  entries: ReadonlyArray<Pick<ThreadRecordEntry, "threadId" | "id" | "revision">>,
+): string {
+  if (entries.length === 0) return "";
+  const keys = entries
+    .map(({ threadId, id, revision }): FingerprintKey => [threadId, id, revision])
+    .toSorted(([a, b, c], [d, e, f]) => a.localeCompare(d) || b.localeCompare(e) || c - f);
+  return JSON.stringify(keys);
+}
+
+/** The entries a fingerprint names; a malformed one names none. */
+export function fingerprintKeys(fingerprint: string): ReadonlyArray<FingerprintKey> {
+  if (fingerprint === "") return [];
+  try {
+    const keys: unknown = JSON.parse(fingerprint);
+    return Array.isArray(keys)
+      ? keys.filter(
+          (key): key is FingerprintKey =>
+            Array.isArray(key) &&
+            typeof key[0] === "string" &&
+            typeof key[1] === "string" &&
+            typeof key[2] === "number",
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Tells a conversation, once, which entries it was given have reached their end date. Labels
+ * only: an ended entry's text never reaches the agent again.
+ */
+export function renderRecordExpired(
+  entries: ReadonlyArray<Pick<ThreadRecordEntry, "label" | "until">>,
+): string {
+  if (entries.length === 0) return "";
+  const lines = entries.map((entry) =>
+    escapeRecordData(`- "${entry.label.replaceAll('"', "'")}" ended ${entry.until ?? ""}`),
+  );
+  return [
+    "<weave_record_expired>",
+    "These standing instructions or decisions you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
+    ...lines,
+    "</weave_record_expired>",
+  ].join("\n");
+}
 
 const escapeRecordData = (text: string) =>
   text
@@ -112,26 +160,33 @@ export function renderCompactionRestore(
 }
 
 /**
- * The record text a prompt carries and the digest to acknowledge, or undefined when none is due.
- * Within a conversation it is resent only once changed; an emptied record sends the clearing note.
- * A delivery from before digests is taken to match, so an empty `text` only acknowledges it.
+ * The record text a prompt carries and the fingerprint to acknowledge, or undefined when none is
+ * due. A conversation gets it again only once changed, with `expired` alongside. A delivery from
+ * before fingerprints counts as `legacy`; an empty `text` then only acknowledges it.
  */
 export function recordToSend(input: {
   readonly text: string;
+  readonly fingerprint: string;
+  readonly legacy: string;
+  readonly expired: string;
   readonly fresh: boolean;
   readonly covered: number | null;
   readonly latest: number;
   readonly delivered: string | null;
-}): { readonly text: string; readonly digest: string } | undefined {
-  const digest = recordDigest(input.text);
-  const given = input.fresh || input.covered === null ? null : input.delivered;
-  const compacted = input.covered !== null && input.latest > input.covered;
-  if (input.text === "") {
-    return given !== null && given !== ""
-      ? { text: THREAD_RECORD_NONE_IN_FORCE, digest }
-      : undefined;
+}): { readonly text: string; readonly fingerprint: string } | undefined {
+  const { fingerprint } = input;
+  const sent = (...parts: ReadonlyArray<string>) => ({
+    text: parts.filter((part) => part !== "").join("\n\n"),
+    fingerprint,
+  });
+  if (input.fresh || input.covered === null) {
+    return input.text === "" ? undefined : sent(input.text);
   }
-  if (input.fresh || input.covered === null || compacted) return { text: input.text, digest };
-  if (given === null) return { text: "", digest };
-  return given === digest ? undefined : { text: input.text, digest };
+  const given = input.delivered ?? input.legacy;
+  const expired = input.delivered === null ? "" : input.expired;
+  if (input.text === "") {
+    return given === "" ? undefined : sent(expired, THREAD_RECORD_NONE_IN_FORCE);
+  }
+  if (input.latest > input.covered || given !== fingerprint) return sent(input.text, expired);
+  return input.delivered === null ? { text: "", fingerprint } : undefined;
 }

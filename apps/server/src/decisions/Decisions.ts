@@ -7,7 +7,7 @@ import {
   type DecisionCreateInput,
   type DecisionDiscardInput,
   type DecisionExpiry,
-  type DecisionId,
+  DecisionId,
   type DecisionList,
   type DecisionHistoryInput,
   type DecisionHistoryPage,
@@ -38,6 +38,7 @@ import {
   DECISIONS_PROMPT_MAX_BYTES,
   renderDecisions,
   renderDecisionsBlock,
+  renderDecisionsExpired,
 } from "./renderDecisions.ts";
 import {
   chooseScope,
@@ -94,6 +95,11 @@ export class Decisions extends Context.Service<
         readonly due: boolean;
         readonly fingerprint: string;
         readonly compactionOrdinal: number;
+        /**
+         * The notice for decisions this conversation was given that have since reached their end
+         * date unchanged; empty when none. It belongs to this conversation alone.
+         */
+        readonly expired: string;
       },
       DecisionError
     >;
@@ -116,6 +122,7 @@ type Row = { readonly number: number; readonly payload_json: string };
 type ThreadRow = ScopeThread;
 
 const DecisionJson = Schema.fromJsonString(Decision);
+const isDecisionId = Schema.is(DecisionId);
 const encode = Schema.encodeEffect(DecisionJson);
 const decode = Schema.decodeEffect(DecisionJson);
 const storage = (cause: unknown) => new DecisionError({ code: "storage", cause });
@@ -585,11 +592,30 @@ const make = Effect.gen(function* () {
           : delivered !== null && delivered !== ""
             ? DECISIONS_NONE_IN_FORCE
             : "";
+      const current = new Set(fingerprint.split(";"));
+      const { nowMs } = yield* clock;
+      const ended: Array<Decision> = [];
+      for (const given of delivered === null || covered === null ? [] : delivered.split(";")) {
+        const at = given.indexOf("@");
+        const id = given.slice(0, at);
+        if (given === "" || current.has(given) || at < 0 || !isDecisionId(id)) continue;
+        const decision = yield* load(id, nowMs).pipe(
+          Effect.catchIf(
+            (error) => error.code === "not_found",
+            () => Effect.undefined,
+          ),
+        );
+        // Only the delivered version lapsing; a change since is not an expiry.
+        if (decision?.state === "expired" && decision.updatedAt === given.slice(at + 1)) {
+          ended.push(decision);
+        }
+      }
       return {
         text,
         fingerprint,
         compactionOrdinal: latest,
         due: text !== "" && (covered === null || latest > covered || delivered !== fingerprint),
+        expired: renderDecisionsExpired(ended),
       };
     }),
     notePromptDelivery: Effect.fn("Decisions.notePromptDelivery")(function* (
