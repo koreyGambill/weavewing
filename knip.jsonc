@@ -59,6 +59,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Restart tests run each phase in its own Node process.
+        "src/orchestration-v2/testkit/*.phase.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
