@@ -2215,15 +2215,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turnInput: ProviderAdapter.ProviderAdapterV2TurnInput | undefined,
           ) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            const record =
+            const restored =
               threadRecord === undefined || turnInput === undefined
-                ? ""
+                ? undefined
                 : yield* threadRecord
                     .compactionRestore(turnInput.threadId, {
-                      key: {
-                        providerThreadId: turnInput.providerThread.id,
-                        nativeThreadId: turnInput.providerThread.nativeThreadRef?.nativeId ?? "",
-                      },
                       check:
                         (yield* mcpSessions.read(turnInput.threadId)) !== undefined &&
                         ThreadRecord.asksForMissingInstructions(
@@ -2234,10 +2230,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     .pipe(
                       Effect.catch((cause) =>
                         Effect.logWarning("Could not read the Codex thread record", { cause }).pipe(
-                          Effect.as(""),
+                          Effect.as(undefined),
                         ),
                       ),
                     );
+            const record = restored?.text ?? "";
             const items = Object.entries(context ?? {}).map(([key, entry]) =>
               entry.kind === "untrusted"
                 ? {
@@ -2271,6 +2268,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         },
                       ],
               });
+            // Only an injection Codex accepted delivered the record.
+            if (threadRecord !== undefined && turnInput !== undefined && restored !== undefined)
+              yield* threadRecord
+                .noteRestoreDelivery(
+                  { providerThreadId: turnInput.providerThread.id, nativeThreadId: threadId },
+                  restored.fingerprint,
+                )
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not record the restored Codex thread record", {
+                      cause,
+                    }),
+                  ),
+                );
           },
           Effect.timeout("10 seconds"),
           Effect.catch((cause) =>

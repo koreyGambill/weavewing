@@ -20,13 +20,29 @@ type FingerprintKey = readonly [threadId: string, id: string, revision: number];
  * text; the empty record is the empty fingerprint.
  */
 export function recordFingerprint(
-  entries: ReadonlyArray<Pick<ThreadRecordEntry, "threadId" | "id" | "revision">>,
+  entries: ReadonlyArray<{
+    readonly threadId: string;
+    readonly id: string;
+    readonly revision: number;
+  }>,
 ): string {
   if (entries.length === 0) return "";
   const keys = entries
     .map(({ threadId, id, revision }): FingerprintKey => [threadId, id, revision])
     .toSorted(([a, b, c], [d, e, f]) => a.localeCompare(d) || b.localeCompare(e) || c - f);
   return JSON.stringify(keys);
+}
+
+/** The entries either fingerprint names, as one fingerprint. */
+export function mergeFingerprints(a: string, b: string): string {
+  return recordFingerprint(
+    [...fingerprintKeys(a), ...fingerprintKeys(b)]
+      .filter(
+        (key, index, keys) =>
+          keys.findIndex(([t, i, r]) => t === key[0] && i === key[1] && r === key[2]) === index,
+      )
+      .map(([threadId, id, revision]) => ({ threadId, id, revision })),
+  );
 }
 
 /** The entries a fingerprint names; a malformed one names none. */

@@ -18,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Decisions from "../decisions/Decisions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ThreadRecord from "./ThreadRecord.ts";
+import { recordToSend, THREAD_RECORD_NONE_IN_FORCE } from "./renderThreadRecord.ts";
 
 const layer = Decisions.layer.pipe(
   Layer.provideMerge(ThreadRecord.layer),
@@ -511,7 +512,7 @@ it.effect("delivers every instruction that reaches a thread whole, without propo
     yield* record.add({ threadId: reader, entry: { ...draft, label: "Pending idea" } }, "agent");
 
     const before = yield* record.preview(reader);
-    const restored = yield* record.compactionRestore(reader, { check: false });
+    const restored = (yield* record.compactionRestore(reader, { check: false })).text;
 
     yield* record.retire(
       { threadId: projectSource, id: project.id, expectedRevision: project.revision },
@@ -640,21 +641,82 @@ it.effect("names an entry that ends after only its scope changed", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("records what a compaction restore delivered for the conversation", () =>
+it.effect("keeps what a conversation holds through a compaction restore until its next turn", () =>
   Effect.gen(function* () {
     const record = yield* ThreadRecord.ThreadRecord;
+    const sql = yield* SqlClient.SqlClient;
     const threadId = yield* createThread("restore-delivery");
-    yield* record.add({ threadId, entry: draft }, "user");
-    const key = { providerThreadId: ProviderThreadId.make("restored"), nativeThreadId: "native" };
-
-    yield* record.compactionRestore(threadId, { check: false, key });
-    const state = yield* record.promptDeliveryState({
-      ...key,
-      threadId,
-      replayCompactions: false,
+    const conversation = (name: string) => ({
+      providerThreadId: ProviderThreadId.make(name),
+      nativeThreadId: "native",
     });
+    const stored = (key: ReturnType<typeof conversation>) =>
+      Effect.map(
+        record.promptDeliveryState({ ...key, threadId, replayCompactions: false }),
+        (state) => state.recordFingerprint,
+      );
+    // What the conversation's next ordinary turn sends, as turn start decides it.
+    const nextTurn = Effect.fn("nextTurn")(function* (key: ReturnType<typeof conversation>) {
+      const delivered = yield* stored(key);
+      const prompt = yield* record.promptRecord(threadId, delivered);
+      return recordToSend({
+        ...prompt,
+        fresh: false,
+        covered: 0,
+        latest: 0,
+        delivered,
+      })?.text;
+    });
+    const restore = Effect.fn("restore")(function* (key: ReturnType<typeof conversation>) {
+      const restored = yield* record.compactionRestore(threadId, { check: false });
+      yield* record.noteRestoreDelivery(key, restored.fingerprint);
+      return restored;
+    });
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 }));
+    const dated = yield* record.add(
+      { threadId, entry: { ...draft, label: "Use Opus", until } },
+      "user",
+    );
+    const given = conversation("given");
+    yield* record.notePromptDelivery(
+      given,
+      0,
+      (yield* record.promptRecord(threadId, null)).fingerprint,
+    );
 
-    expect(state.recordFingerprint).toBe((yield* record.promptRecord(threadId, null)).fingerprint);
+    // A rule added mid-turn reaches the conversation through the restore, then is withdrawn.
+    const added = yield* record.add({ threadId, entry: { ...draft, label: "Added" } }, "user");
+    const restored = yield* restore(given);
+    expect(restored.text).toContain("Added");
+    yield* record.retire({ threadId, id: added.id, expectedRevision: added.revision }, "user");
+    // The dated rule given before the compaction ends after it.
+    yield* TestClock.adjust("10 seconds");
+    const afterRestore = yield* nextTurn(given);
+    expect(afterRestore).toContain('"Use Opus" ended');
+    expect(afterRestore).toContain(THREAD_RECORD_NONE_IN_FORCE);
+
+    // Withdrawn before the compaction: the restore carries nothing, the next turn still clears.
+    const withdrawnThread = conversation("withdrawn");
+    const kept = yield* record.add({ threadId, entry: { ...draft, label: "Kept" } }, "user");
+    yield* record.notePromptDelivery(
+      withdrawnThread,
+      0,
+      (yield* record.promptRecord(threadId, null)).fingerprint,
+    );
+    yield* record.retire({ threadId, id: kept.id, expectedRevision: kept.revision }, "user");
+    expect((yield* restore(withdrawnThread)).text).toBe("");
+    expect(yield* nextTurn(withdrawnThread)).toBe(THREAD_RECORD_NONE_IN_FORCE);
+
+    // Delivered before fingerprints: the next turn still replays, whatever the restore carried.
+    const legacy = conversation("legacy");
+    yield* sql`
+      INSERT INTO thread_record_prompt_deliveries
+        (provider_thread_id, native_thread_id, compaction_ordinal)
+      VALUES (${legacy.providerThreadId}, ${legacy.nativeThreadId}, 0)
+    `;
+    yield* restore(legacy);
+    expect(yield* stored(legacy)).toBeNull();
+    expect(dated.state).toBe("active");
   }).pipe(Effect.provide(layer)),
 );
 

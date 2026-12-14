@@ -13645,20 +13645,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                               (yield* Ref.get(activeTurn))?.input ??
                               (yield* Ref.get(queryContext))?.lastTurn?.input ??
                               turnInput;
-                            return yield* threadRecord.compactionRestore(turnInput.threadId, {
-                              key: {
-                                providerThreadId: current.providerThread.id,
-                                nativeThreadId:
-                                  current.providerThread.nativeThreadRef?.nativeId ?? "",
+                            const restored = yield* threadRecord.compactionRestore(
+                              turnInput.threadId,
+                              {
+                                check:
+                                  mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined &&
+                                  claudeAllowsThreadRecordProposals(mcpOverrides.allowedTools) &&
+                                  ThreadRecord.asksForMissingInstructions(
+                                    current.appThread,
+                                    current.message,
+                                  ),
                               },
-                              check:
-                                mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined &&
-                                claudeAllowsThreadRecordProposals(mcpOverrides.allowedTools) &&
-                                ThreadRecord.asksForMissingInstructions(
-                                  current.appThread,
-                                  current.message,
-                                ),
-                            });
+                            );
+                            // The hook's output is the delivery: Claude adds it to the
+                            // compacted session's context as it returns.
+                            yield* threadRecord.noteRestoreDelivery(
+                              {
+                                providerThreadId: current.providerThread.id,
+                                nativeThreadId: hookInput.session_id,
+                              },
+                              restored.fingerprint,
+                            );
+                            return restored.text;
                           }).pipe(
                             Effect.map((text) =>
                               text === ""

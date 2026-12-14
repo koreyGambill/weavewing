@@ -110,14 +110,14 @@ it.effect(
       const record = yield* ThreadRecord.ThreadRecord;
       yield* createThread(threadId);
 
-      const empty = yield* record.compactionRestore(threadId, { check: true });
+      const empty = (yield* record.compactionRestore(threadId, { check: true })).text;
       expect(empty).toMatch(/^<weave_record_check>\n[\s\S]+\n<\/weave_record_check>$/);
       expect(empty).toContain("thread_record_add");
       expect(empty).toContain("reports the record's limit, retire, revise and shorten nothing");
       expect(empty).toContain("`search`");
       expect(empty).not.toContain("following `next`");
       expect(empty).not.toContain("unconfirmed proposals");
-      expect(yield* record.compactionRestore(threadId, { check: false })).toBe("");
+      expect((yield* record.compactionRestore(threadId, { check: false })).text).toBe("");
 
       yield* record.add({ threadId, entry: draft }, "user");
       const proposed = yield* record.add(
@@ -125,10 +125,10 @@ it.effect(
         "agent",
       );
       const { text: confirmed } = yield* record.preview(threadId);
-      const restored = yield* record.compactionRestore(threadId, { check: true });
+      const restored = (yield* record.compactionRestore(threadId, { check: true })).text;
       expect(restored.startsWith(`${confirmed}\n\n<weave_record_check>`)).toBe(true);
       expect(restored).not.toContain(proposed.label);
-      expect(yield* record.compactionRestore(threadId, { check: false })).toBe(confirmed);
+      expect((yield* record.compactionRestore(threadId, { check: false })).text).toBe(confirmed);
     }).pipe(Effect.provide(layer)),
 );
 
@@ -140,7 +140,7 @@ it.effect("tells the agent after compaction not to propose into a full proposal 
     for (let index = 0; index < THREAD_RECORD_MAX_PROPOSALS; index++) {
       yield* record.add({ threadId, entry: { ...draft, label: `Proposal ${index}` } }, "agent");
     }
-    const restored = yield* record.compactionRestore(threadId, { check: true });
+    const restored = (yield* record.compactionRestore(threadId, { check: true })).text;
     expect(restored).toContain(
       `already holds its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals, so do not call \`thread_record_add\``,
     );

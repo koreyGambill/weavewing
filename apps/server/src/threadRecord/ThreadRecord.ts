@@ -42,6 +42,7 @@ import {
 import {
   estimateRecordEntryTokens,
   fingerprintKeys,
+  mergeFingerprints,
   recordFingerprint,
   renderCompactionRestore,
   renderRecordExpired,
@@ -107,13 +108,23 @@ export class ThreadRecord extends Context.Service<
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
     /**
      * The text a provider's compaction hook delivers: the confirmed record and, with `check`, a
-     * request to propose standing instructions the summary kept but the record lacks. With `key`,
-     * it records the entries delivered, so the conversation's next turn compares against them.
+     * request to propose standing instructions the summary kept but the record lacks, with the
+     * fingerprint of the entries it carries for `noteRestoreDelivery` once it is delivered.
      */
     readonly compactionRestore: (
       threadId: ThreadId,
-      options: { readonly check: boolean; readonly key?: PromptDeliveryKey },
-    ) => Effect.Effect<string, ThreadRecordError>;
+      options: { readonly check: boolean },
+    ) => Effect.Effect<{ readonly text: string; readonly fingerprint: string }, ThreadRecordError>;
+    /**
+     * Add the entries a delivered restore carried to what the conversation holds. Entries it held
+     * before stay until its next ordinary turn acknowledges what it sends, so an ended or
+     * withdrawn one is still named or cleared there. A delivery from before fingerprints stays
+     * unknown, so that turn still replays the record.
+     */
+    readonly noteRestoreDelivery: (
+      key: PromptDeliveryKey,
+      fingerprint: string,
+    ) => Effect.Effect<void, ThreadRecordError>;
     /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
       transfer: Pick<OrchestrationV2ContextTransfer, "sourceThreadId" | "targetThreadId">,
@@ -780,15 +791,34 @@ const make = Effect.gen(function* () {
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
     }),
-    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (
-      threadId,
-      { check, key },
-    ) {
+    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
       const { inForce, proposed } = yield* overview(threadId);
-      // Ordinal 0 leaves the compactions the conversation's turns acknowledged as they were.
-      if (key !== undefined) yield* notePromptDelivery(key, 0, recordFingerprint(inForce));
-      return renderCompactionRestore([...inForce, ...proposed], check);
+      return {
+        text: renderCompactionRestore([...inForce, ...proposed], check),
+        fingerprint: recordFingerprint(inForce),
+      };
     }),
+    noteRestoreDelivery: Effect.fn("ThreadRecord.noteRestoreDelivery")(
+      function* ({ providerThreadId, nativeThreadId }, fingerprint) {
+        const [row] = yield* sql<{ covered: number | null; delivered: string | null }>`
+          SELECT compaction_ordinal AS covered, record_fingerprint AS delivered
+          FROM thread_record_prompt_deliveries
+          WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
+        `;
+        if (row !== undefined && row.covered !== null && row.delivered === null) return;
+        const held = mergeFingerprints(row?.delivered ?? "", fingerprint);
+        // A new row covers no compaction yet; an existing one keeps the compactions its turns
+        // acknowledged.
+        yield* sql`
+          INSERT INTO thread_record_prompt_deliveries
+            (provider_thread_id, native_thread_id, compaction_ordinal, record_fingerprint)
+          VALUES (${providerThreadId}, ${nativeThreadId}, 0, ${held})
+          ON CONFLICT (provider_thread_id, native_thread_id) DO UPDATE SET
+            record_fingerprint = excluded.record_fingerprint
+        `;
+      },
+      (effect) => sql.withTransaction(effect).pipe(Effect.mapError(storage)),
+    ),
   });
 });
 
