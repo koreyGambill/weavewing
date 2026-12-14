@@ -19,9 +19,13 @@ import {
   workTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
-import { useTileDetailsSetter } from "../threadToolsHost";
 import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
-import { resolveViewLayout, SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
+import {
+  resolveViewLayout,
+  SIDE_AREA_WIDE_MEDIA_QUERY,
+  WORK_LOCK_SUBJECT,
+  workTabFollowsThread,
+} from "../ToolSidebar.logic";
 import { SIDE_AREA_SETTLE_MS } from "../ToolSidebar";
 import { Button } from "../ui/button";
 import { moveTabPreferences } from "./tileTabPreferences";
@@ -51,23 +55,10 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
   const [deferred, setDeferred] = useState(() => settledWorkspaceKey !== ownerKey);
   const [width, setWidth] = useState(0);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const setTileDetails = useTileDetailsSetter();
   const [measure] = useState(() => (node: HTMLDivElement | null) => {
     if (!node) return;
     setWidth(node.clientWidth);
     return observeResize(node, () => setWidth(node.clientWidth));
-  });
-  const [setDetails] = useState(() => {
-    let registered: HTMLDivElement | null = null;
-    return (element: HTMLDivElement | null) => {
-      if (element && thread) {
-        registered = element;
-        setTileDetails({ threadRef: thread, element }, null);
-      } else if (!element) {
-        setTileDetails(null, registered);
-        registered = null;
-      }
-    };
   });
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A timer decides when a run of thread switches has stopped.
@@ -113,7 +104,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
         <LockedThreadBar
           state={lockedState}
           onUnlock={() => useRightPanelStore.getState().closeSurface(owner, surface.id)}
-          {...(tab && tab !== "work-map:activity" ? { subject: "Activity" } : {})}
+          {...(tab && !workTabFollowsThread(tab) ? { subject: WORK_LOCK_SUBJECT } : {})}
         />
       ) : null}
       {narrow ? (
@@ -141,7 +132,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             layout,
             host: "tile",
             width,
-            slots: { actions, setDetails },
+            slots: { actions },
             ...(tab ? { workTab: tab } : {}),
             onWorkTabChange: (next) => {
               const store = useRightPanelStore.getState();

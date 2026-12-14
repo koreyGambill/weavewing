@@ -10,13 +10,13 @@ function Panel({ followsPanelReveal = true }: { followsPanelReveal?: boolean }) 
   return (
     <div data-testid="scroller" style={{ height: 160, overflow: "auto" }}>
       <ViewSectionGroup
-        order={["details:thread", "details:environments"]}
+        order={["details:thread", "details:brief"]}
         followsPanelReveal={followsPanelReveal}
       >
         <ViewSection id="details:thread" title="Runs">
           {() => <div style={{ height: 600 }}>Runs body</div>}
         </ViewSection>
-        <ViewSection id="details:environments" title="Environments">
+        <ViewSection id="details:brief" title="Environments">
           {() => <p>Environments body</p>}
         </ViewSection>
       </ViewSectionGroup>
@@ -53,7 +53,7 @@ it("mounts nothing for a collapsed section and mounts it when expanded", async (
 
 it("reveals a section after a cold panel lays out the body above it", async () => {
   setup();
-  useThreadContextSidebarStore.getState().show("details", { section: "details:environments" });
+  useThreadContextSidebarStore.getState().show("details", { section: "details:brief" });
   await using screen = await render(<Panel />);
   await expect.element(screen.getByRole("button", { name: "Environments" })).toBeInViewport();
   await expect.element(screen.getByText("Environments body")).toBeInViewport();

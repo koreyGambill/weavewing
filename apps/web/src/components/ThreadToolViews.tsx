@@ -21,7 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { use, useLayoutEffect, useState, type ReactNode } from "react";
 import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
-import type { DetailsHostKind } from "./ToolSidebar.logic";
+import type { DetailsHostKind, DetailsPart } from "./ToolSidebar.logic";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { SidebarSearchField } from "./sidebar/SidebarSearchField";
 import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
@@ -79,7 +79,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { ThreadInspectPanel, type ThreadInspectSection } from "./insights/ThreadInspectPanel";
-import { ToolHeaderButton } from "./threadToolsHost";
+import { ToolHeaderButton, useRegisterDetails } from "./threadToolsHost";
 import { ArtifactsPanel } from "./reviews/ThreadWorkspacePanel";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -105,24 +105,34 @@ import { FileRemoteMenuSection } from "./files/FileRemoteActions";
  * Where the conversation's details card moves while the Details view shows its thread, with the
  * thread's summary in its place otherwise.
  */
+/**
+ * Where a part of the conversation's details card moves into a view. It shows `fallback` while
+ * the card is not here, such as for a thread whose conversation is not on screen, and points to
+ * the host that shows the part when another one does.
+ */
 export function ThreadDetailsSlot({
   threadRef,
-  detailsRef,
+  part,
   host,
+  fallback,
 }: {
   threadRef: ScopedThreadRef;
-  detailsRef: (element: HTMLDivElement | null) => void;
+  part: DetailsPart;
   host: DetailsHostKind;
+  fallback?: ReactNode;
 }) {
+  const register = useRegisterDetails();
+  const { environmentId, threadId } = threadRef;
+  // The compiler keeps this callback while its inputs hold, so the part registers once per host.
+  const ref = (element: HTMLDivElement) =>
+    register({ threadRef: { environmentId, threadId }, element, part, host });
   return (
     <div
-      ref={detailsRef}
-      className="@container group/details-destination mx-auto w-full max-w-4xl py-1"
+      ref={ref}
+      data-details-part={part}
+      className="@container group/details-destination mx-auto w-full max-w-4xl empty:hidden"
     >
-      <div className="px-2.5 text-xs [:where([class~='group/details-destination']):has([data-context-thread-details])_&]:hidden">
-        <ThreadSummary threadRef={threadRef} />
-        <DetailsElsewhere threadRef={threadRef} host={host} />
-      </div>
+      <DetailsElsewhere threadRef={threadRef} part={part} host={host} fallback={fallback} />
     </div>
   );
 }
@@ -132,38 +142,54 @@ const DETAILS_HOST_NAMES: Record<DetailsHostKind, string> = {
   panel: "the side panel",
 };
 
-/** Points a summary at the host that shows the same thread's full details card. */
+const DETAILS_PART_NAMES: Record<DetailsPart, string> = {
+  environment: "workspace, branch and changes",
+  lineage: "related threads",
+  automations: "thread's automations",
+  context: "full details",
+};
+
+/** A part's fallback, or a pointer to the host that shows the same thread's part of the card. */
 function DetailsElsewhere({
   threadRef,
+  part,
   host,
+  fallback,
 }: {
   threadRef: ScopedThreadRef;
+  part: DetailsPart;
   host: DetailsHostKind;
+  fallback: ReactNode;
 }) {
-  const destination = use(ThreadDetailsDestination);
-  if (
-    !destination ||
-    destination.host === host ||
-    destination.threadRef.environmentId !== threadRef.environmentId ||
-    destination.threadRef.threadId !== threadRef.threadId
-  ) {
-    return null;
-  }
-  const { element } = destination;
+  const destination = use(ThreadDetailsDestination)[part];
+  const elsewhere =
+    destination &&
+    destination.host !== host &&
+    destination.threadRef.environmentId === threadRef.environmentId &&
+    destination.threadRef.threadId === threadRef.threadId
+      ? destination
+      : null;
+  if (!elsewhere && !fallback) return null;
   return (
-    <Button
-      size="xs"
-      variant="link"
-      className="mt-1"
-      onClick={() => {
-        element.scrollIntoView({ block: "nearest" });
-        element
-          .querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])')
-          ?.focus({ preventScroll: true });
-      }}
-    >
-      Full details are in {DETAILS_HOST_NAMES[destination.host]}
-    </Button>
+    <div className="px-2.5 py-1 text-xs [:where([class~='group/details-destination']):has([data-context-thread-details])_&]:hidden">
+      {fallback}
+      {elsewhere ? (
+        <Button
+          size="xs"
+          variant="link"
+          className="mt-1"
+          onClick={() => {
+            const { element } = elsewhere;
+            element.scrollIntoView({ block: "nearest" });
+            element
+              .querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])')
+              ?.focus({ preventScroll: true });
+          }}
+        >
+          The {DETAILS_PART_NAMES[part]} are in {DETAILS_HOST_NAMES[elsewhere.host]}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -574,10 +600,10 @@ export function ThreadLinks({
       const label = mark.name ?? mark.url.replace(/^xwing-environment:/, "Xwing ");
       const openEnvironment = environmentId
         ? () =>
-            useThreadContextSidebarStore.getState().show("details", {
+            useThreadContextSidebarStore.getState().show("work-map", {
               thread: threadRef,
               environmentId,
-              section: "details:environments",
+              section: "work-map:map",
             })
         : null;
       const time = formatSideToolTime(mark.timestamp, preferences.utc);
@@ -1150,7 +1176,7 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
   );
 }
 
-function ThreadSummary({ threadRef }: { threadRef: ScopedThreadRef }) {
+export function ThreadSummary({ threadRef }: { threadRef: ScopedThreadRef }) {
   const shell = useThreadShell(threadRef);
   // Archived threads leave the shell list, so only then read the thread itself.
   const detail = useEnvironmentThread(
@@ -1195,23 +1221,19 @@ export function ThreadEnvironments({ threadRef }: { threadRef: ScopedThreadRef }
       />
     );
   }
-  return (
-    <div className="space-y-4 text-xs">
-      <ThreadWorkspaceSummary threadRef={threadRef} />
-      {supported && !usage.usage.isPending ? (
-        <section className="space-y-2">
-          <SectionHeading>Xwing</SectionHeading>
-          <p className="text-muted-foreground">No Xwing environment is attached to this thread.</p>
-          <Button variant="outline" size="sm" onClick={() => setBrowseXwing(true)}>
-            Browse Xwing
-          </Button>
-        </section>
-      ) : null}
-    </div>
-  );
+  return supported && !usage.usage.isPending ? (
+    <section className="space-y-2 text-xs">
+      <SectionHeading>Xwing</SectionHeading>
+      <p className="text-muted-foreground">No Xwing environment is attached to this thread.</p>
+      <Button variant="outline" size="sm" onClick={() => setBrowseXwing(true)}>
+        Browse Xwing
+      </Button>
+    </section>
+  ) : null;
 }
 
-function ThreadWorkspaceSummary({ threadRef }: { threadRef: ScopedThreadRef }) {
+/** The thread's folder and branch, for a view that cannot show its workspace controls. */
+export function ThreadWorkspaceSummary({ threadRef }: { threadRef: ScopedThreadRef }) {
   const shell = useThreadShell(threadRef);
   const project = useProject(
     shell ? { environmentId: threadRef.environmentId, projectId: shell.projectId } : null,

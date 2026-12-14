@@ -377,7 +377,8 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
-import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
+import { useThreadDetailsDestinations } from "./chat/ThreadDetailsDestination";
+import { DETAILS_PARTS } from "./ToolSidebar.logic";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { useThreadApiCost } from "./chat/useThreadApiCost";
 import { ComposerRow } from "./chat/ComposerRow";
@@ -1160,10 +1161,10 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.title ?? "",
   );
   const workspaceSupported = useWorkspaceSupport(activeThreadRef?.environmentId ?? null);
-  const detailsDestination = use(ThreadDetailsDestination);
-  const detailsInSidebar =
-    detailsDestination?.threadRef.environmentId === activeThreadRef?.environmentId &&
-    detailsDestination?.threadRef.threadId === activeThreadRef?.threadId;
+  const detailsDestinations = useThreadDetailsDestinations(activeThreadRef);
+  // Views that hold parts of the details card show them; the card keeps the rest.
+  const detailsInViews = DETAILS_PARTS.some((part) => detailsDestinations[part]);
+  const detailsAllInViews = DETAILS_PARTS.every((part) => detailsDestinations[part]);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
@@ -3845,7 +3846,7 @@ export default function ChatView(props: ChatViewProps) {
             enabled: threadFindEnabled,
           }}
           store={chatCanvasStore}
-          threadRef={embedded || detailsInSidebar ? null : activeThreadRef}
+          threadRef={embedded || detailsAllInViews ? null : activeThreadRef}
           preview={canvasPreview}
           detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
           composerOverlayElement={
@@ -3859,7 +3860,7 @@ export default function ChatView(props: ChatViewProps) {
           onDrop={workspaceFileDropHandlers.onDrop}
         >
           <ThreadFind onClose={focusComposerStable} />
-          {embedded && !detailsInSidebar ? null : (
+          {embedded && !detailsInViews ? null : (
             <>
               <BranchRestoreConfirmHost
                 threadKey={activeThreadKey}
@@ -3940,6 +3941,7 @@ export default function ChatView(props: ChatViewProps) {
                   contextWindow: activeContextWindow,
                   cost: activeThreadApiCost,
                 }}
+                cardless={embedded}
               />
 
               <PullRequestThreadDialogHost

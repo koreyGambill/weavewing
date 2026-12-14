@@ -123,10 +123,10 @@ it("promotes the side panel's view by keyboard into a tile beside the chat and f
   await userEvent.click(
     screen
       .getByRole("toolbar", { name: "Side panel views" })
-      .getByRole("button", { name: "Details", exact: true }),
+      .getByRole("button", { name: "Context", exact: true }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Details", level: 2 })).toHaveFocus();
+  await expect.element(panel.getByRole("heading", { name: "Context", level: 2 })).toHaveFocus();
   expect(document.querySelector("[data-thread-tiling]")!.getBoundingClientRect().width).toBe(
     before,
   );
@@ -145,7 +145,7 @@ it("promotes the side panel's view by keyboard into a tile beside the chat and f
   const [chat, beside] = groupsOf(thread);
   expect(chat?.tabs).toEqual([CONVERSATION_TAB_ID]);
   expect(beside?.tabs).toEqual(["view:details"]);
-  await expect.element(screen.getByRole("tab", { name: "Details", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Context", exact: true })).toBeVisible();
   await vi.waitFor(() => expect(focusedTile()).toBe("view:details"));
 
   // A pinned panel stays open and can show another view.
@@ -322,14 +322,14 @@ it("drops the side panel's view on a tile edge to split it, and cancels a drop e
   await vi.waitFor(() => expect(focusedTile()).toBe("view:timeline"));
 });
 
-it("shows Work's lock controls on Activity or under a lock, and promotes it beside a Work tile", async () => {
+it("shows Work's lock controls on Environments, Activity or under a lock, and promotes it beside a Work tile", async () => {
   const { stack, screen } = await mountApp(THREADS, () => {
     useRightPanelStore.getState().openView(refOf(here), "work-map", null, "tile-2");
   });
   await using _app = stack;
   await act(() => {
     const side = useToolSidebarStore.getState();
-    side.dispatch({ type: "show", view: "work-map", section: "work-map:map" });
+    side.dispatch({ type: "show", view: "work-map", section: "work-map:workmap" });
     side.dispatch({ type: "pin" });
     // Docked, the panel leaves the tiles' Work tabs uncovered.
     useToolSidebarStore.setState({ takesRoom: true });
@@ -343,7 +343,7 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   expect(lockToggle.elements()).toHaveLength(0);
 
   const tabs = panel.getByRole("tablist", { name: "Work tabs" });
-  await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
+  await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
   await expect.element(panel.getByRole("button", { name: "Lock to thread" })).toBeVisible();
   await act(() =>
     useToolSidebarStore.getState().dispatch({ type: "lock", thread: refOf(elsewhere) }),
@@ -351,12 +351,17 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   await expect
     .element(panel.getByText(`Locked to ${elsewhere.title}`, { exact: false }))
     .toBeVisible();
-  // A lock outlives the tab that set it, so its controls stay reachable on Environments.
-  await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
+  // A lock outlives the tab that set it, so its controls stay reachable on Pull requests.
+  await userEvent.click(tabs.getByRole("tab", { name: "Pull requests" }));
   await expect.element(panel.getByRole("button", { name: "Unlock from thread" })).toBeVisible();
   await expect
-    .element(panel.getByText(`Activity is locked to ${elsewhere.title}`, { exact: false }))
+    .element(
+      panel.getByText(`Environments and Activity are locked to ${elsewhere.title}`, {
+        exact: false,
+      }),
+    )
     .toBeVisible();
+  await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
   // Dragging Work from the rail carries the lock, as Open as tile does.
   const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
   grip.dispatchEvent(
@@ -395,20 +400,20 @@ it("shows Work's lock controls on Activity or under a lock, and promotes it besi
   ]);
   expect(useToolSidebarStore.getState().workTab).toBe("work-map:activity");
 
-  // Switched to Environments in its tile, the locked tile says the lock is Activity's.
+  // Switched to Pull requests in its tile, the locked tile names the tabs the lock holds.
   const tileTabs = document.querySelector<HTMLElement>(
     `[data-tile-content="view:timeline:${ENVIRONMENT_ID}:${elsewhere.id}"] [role="tablist"][aria-label="Work tabs"]`,
   )!;
-  await userEvent.click(page.elementLocator(tileTabs).getByRole("tab", { name: "Environments" }));
+  await userEvent.click(page.elementLocator(tileTabs).getByRole("tab", { name: "Pull requests" }));
   const switched = document.querySelector<HTMLElement>(
-    `[data-tile-content="view:work-map:${ENVIRONMENT_ID}:${elsewhere.id}"]`,
+    `[data-tile-content="view:pull-requests:${ENVIRONMENT_ID}:${elsewhere.id}"]`,
   );
   expect(switched).not.toBeNull();
   await expect
     .element(
       page
         .elementLocator(switched!)
-        .getByText(`Activity is locked to ${elsewhere.title}`, { exact: false }),
+        .getByText(`Environments and Activity are locked to ${elsewhere.title}`, { exact: false }),
     )
     .toBeVisible();
 });
@@ -545,7 +550,9 @@ it("offers no split of a tile too narrow to divide when a view is dragged onto i
   expect(useToolSidebarStore.getState().open).toBe(true);
 });
 
-const fullDetailsCards = () => [...document.querySelectorAll("[data-context-thread-details]")];
+const fullDetailsCards = () => [
+  ...document.querySelectorAll('[data-context-thread-details="context"]'),
+];
 
 /** Lays out the selected thread's Details and another thread's beside the chat, one hidden in the chat's tile. */
 function layOutTwoDetailsTiles(hidden: "own" | "other") {
@@ -585,7 +592,7 @@ it.each(["own", "other"] as const)(
     );
     await userEvent.click(
       screen.getByRole("tab", {
-        name: hidden === "own" ? "Details" : `Details · ${elsewhere.title}`,
+        name: hidden === "own" ? "Context" : `Context · ${elsewhere.title}`,
         exact: true,
       }),
     );
@@ -594,7 +601,7 @@ it.each(["own", "other"] as const)(
       expect(ownContent()?.contains(fullDetailsCards()[0]!)).toBe(true);
     });
     const otherTile = document.querySelector(`[data-tile-content="${ids.other}"]`)!;
-    expect(otherTile.textContent).not.toContain("Full details are in");
+    expect(otherTile.textContent).not.toContain("The full details are in");
   },
 );
 
@@ -609,6 +616,6 @@ it("names no place for the full details card when only another thread's Details 
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByText("Open conversation details")).toBeVisible();
-  expect(panel.element().textContent).not.toContain("Full details are in");
+  expect(panel.element().textContent).not.toContain("The full details are in");
   expect(fullDetailsCards()).toHaveLength(0);
 });

@@ -26,7 +26,7 @@ function hosted(width: number, layout: ViewLayout = "full") {
       layout={layout}
       host="panel"
       width={width}
-      slots={{ actions: null, setDetails: () => {} }}
+      slots={{ actions: null }}
     />
   );
 }

@@ -124,7 +124,7 @@ pick it from a task's menu. History covers every project on that environment,
 even when the settings filter names a project. Older servers show one task's
 runs at a time.
 
-On web and desktop, open a main conversation’s **Details** view and
+On web and desktop, open **Automations** beside a main conversation and
 choose **Enable idle work check-in**. Manage it here in Scheduled tasks. Every
 30 minutes it checks whether that thread is idle with at most one working
 subagent. Busy checks are skipped. Check-ins also skip the model turn when the
@@ -282,7 +282,7 @@ cannot receive the advisory.
 
 ## Context reviews
 
-Open **Details → Context and usage → Context** in the side panel to see each turn's instruction sizes,
+Open **Context → Context and usage → Context** in the side panel to see each turn's instruction sizes,
 injected tools, file and knowledge reads, repeated reads and reported token usage.
 Read counts from shell commands are inferred. Missing provider telemetry stays
 unknown. Use **Older turns** to page through the history.

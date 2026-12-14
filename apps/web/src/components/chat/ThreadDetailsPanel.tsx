@@ -1,5 +1,5 @@
 import { ThreadListSummary } from "../reviews/ThreadListView";
-import { ThreadDetailsLocation } from "./ThreadDetailsDestination";
+import { useThreadDetailsDestinations } from "./ThreadDetailsDestination";
 import type {
   EditorId,
   EnvironmentId,
@@ -21,7 +21,8 @@ import ProjectScriptsControl, {
   type NewProjectScriptInput,
   type ProjectScriptActionResult,
 } from "../ProjectScriptsControl";
-import { memo, useState, type ComponentProps } from "react";
+import { memo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -49,6 +50,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import { DETAILS_PARTS, type DetailsPart } from "../ToolSidebar.logic";
 
 const GitActionsControl = memo(BaseGitActionsControl);
 
@@ -96,6 +98,8 @@ interface ThreadDetailsPanelProps extends Pick<
   ) => Promise<ProjectScriptActionResult>;
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  /** Shows only the parts a view holds, with no card in the conversation for the rest. */
+  cardless?: boolean;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
@@ -109,6 +113,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const destinations = useThreadDetailsDestinations(activeThreadRef);
+  const cardParts = props.cardless ? [] : DETAILS_PARTS.filter((part) => !destinations[part]);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   const showHistoryControls =
@@ -149,7 +155,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       : {}),
   };
 
-  const renderItems = (density: "full" | "compact" | "essential") => {
+  const renderItems = (density: "full" | "compact" | "essential", part: DetailsPart | null) => {
     const show = {
       environment: density === "full" && visible.environment,
       openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
@@ -161,10 +167,28 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         props.activeProjectName !== undefined &&
         (visible.gitActions || (visible.changes && props.isGitRepo)),
     };
-    return (
-      <>
-        <div className="group/details-items">
-          <ThreadListSummary threadRef={activeThreadRef} />
+    const chooser = (
+      <div className="p-2 [:where([class~='group/details-items']):has(>section>:last-child:not(:empty))_&]:hidden">
+        <ThreadDetailsControl
+          size="xs"
+          variant="ghost"
+          part="row"
+          panel
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenuPosition({ x: rect.left, y: rect.bottom });
+          }}
+        >
+          <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+            Choose what to show
+          </span>
+        </ThreadDetailsControl>
+      </div>
+    );
+    const parts: Record<DetailsPart, ReactNode> = {
+      environment: (
+        <>
           {show.environment || show.openIn || show.scripts ? (
             <ThreadDetailsSection
               headingId="thread-details-workspace-card-heading"
@@ -256,20 +280,23 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           {density === "full" && !props.draftId && visible.servers ? (
             <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
           ) : null}
-
-          {density === "full" && !props.draftId && visible.automations ? (
-            <ThreadAutomationsPanel environmentId={props.environmentId} threadId={props.threadId} />
-          ) : null}
-
-          {!props.draftId && (visible.lineage || visible.sideChats) ? (
-            <ThreadRelationshipsPanel
-              environmentId={props.environmentId}
-              threadId={props.threadId}
-              showLineage={visible.lineage}
-              showSideChats={visible.sideChats}
-            />
-          ) : null}
-
+        </>
+      ),
+      automations:
+        density === "full" && !props.draftId && visible.automations ? (
+          <ThreadAutomationsPanel environmentId={props.environmentId} threadId={props.threadId} />
+        ) : null,
+      lineage:
+        !props.draftId && (visible.lineage || visible.sideChats) ? (
+          <ThreadRelationshipsPanel
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            showLineage={visible.lineage}
+            showSideChats={visible.sideChats}
+          />
+        ) : null,
+      context: (
+        <>
           {showHistoryControls ? <ThreadHistoryControls threadRef={activeThreadRef} /> : null}
 
           {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
@@ -282,75 +309,94 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ) : null}
 
           {visible.cost && props.usage.cost ? <ThreadDetailsCost cost={props.usage.cost} /> : null}
-
-          <div className="p-2 [:where([class~='group/details-items']):has(>section>:last-child:not(:empty))_&]:hidden">
-            <ThreadDetailsControl
-              size="xs"
-              variant="ghost"
-              part="row"
-              panel
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                setMenuPosition({ x: rect.left, y: rect.bottom });
-              }}
-            >
-              <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-              <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                Choose what to show
-              </span>
-            </ThreadDetailsControl>
-          </div>
+        </>
+      ),
+    };
+    const summary = <ThreadListSummary threadRef={activeThreadRef} />;
+    if (part !== null) {
+      return (
+        <div className="group/details-items">
+          {part === "context" ? summary : null}
+          {parts[part]}
+          {part === "context" ? chooser : null}
         </div>
-
-        <Menu open={menuPosition !== null} onOpenChange={(open) => !open && setMenuPosition(null)}>
-          <MenuPopup
-            anchor={
-              menuPosition
-                ? {
-                    getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
-                  }
-                : undefined
-            }
-            align="start"
-            side="bottom"
-          >
-            <ThreadDetailsItemsMenuItems />
-          </MenuPopup>
-        </Menu>
-      </>
+      );
+    }
+    return (
+      <div className="group/details-items">
+        {cardParts.includes("context") ? summary : null}
+        {cardParts.includes("environment") ? parts.environment : null}
+        {cardParts.includes("automations") ? parts.automations : null}
+        {cardParts.includes("lineage") ? parts.lineage : null}
+        {cardParts.includes("context") ? parts.context : null}
+        {chooser}
+      </div>
     );
+  };
+
+  // Popups the card opens bubble here through React; they, fields, links, and selected text keep
+  // their own menus.
+  const openItemsMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    const selection = window.getSelection();
+    if (
+      !(target instanceof Element) ||
+      !event.currentTarget.contains(target) ||
+      target.closest("input, textarea, [contenteditable], a[href]") ||
+      (selection &&
+        !selection.isCollapsed &&
+        (event.currentTarget.contains(selection.anchorNode) ||
+          event.currentTarget.contains(selection.focusNode)))
+    )
+      return;
+    event.preventDefault();
+    setMenuPosition({ x: event.clientX, y: event.clientY });
   };
 
   return (
     <>
-      <ThreadDetailsLocation
-        threadRef={activeThreadRef}
-        anchor={props.anchor}
-        handle={props.handle}
-        contentKey={THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
-          .map((item) => item.id)
-          .join(",")}
-        onContextMenu={(event) => {
-          // Popups the card opens bubble here through React; they, fields, links, and selected text
-          // keep their own menus.
-          const target = event.target;
-          const selection = window.getSelection();
-          if (
-            !(target instanceof Element) ||
-            !event.currentTarget.contains(target) ||
-            target.closest("input, textarea, [contenteditable], a[href]") ||
-            (selection &&
-              !selection.isCollapsed &&
-              (event.currentTarget.contains(selection.anchorNode) ||
-                event.currentTarget.contains(selection.focusNode)))
-          )
-            return;
-          event.preventDefault();
-          setMenuPosition({ x: event.clientX, y: event.clientY });
-        }}
-      >
-        {(density) => renderItems(density)}
-      </ThreadDetailsLocation>
+      {DETAILS_PARTS.map((part) => {
+        const destination = destinations[part];
+        return destination
+          ? createPortal(
+              <div data-context-thread-details={part} onContextMenu={openItemsMenu}>
+                {renderItems("full", part)}
+              </div>,
+              destination.element,
+              part,
+            )
+          : null;
+      })}
+      {cardParts.length > 0 ? (
+        <ThreadDetailsCard
+          threadRef={activeThreadRef}
+          anchor={props.anchor}
+          handle={props.handle}
+          contentKey={[
+            ...cardParts,
+            ...THREAD_DETAILS_ITEMS.filter((item) => visible[item.id]).map((item) => item.id),
+          ].join(",")}
+          onContextMenu={openItemsMenu}
+        >
+          {(density) => renderItems(density, null)}
+        </ThreadDetailsCard>
+      ) : null}
+
+      <Menu open={menuPosition !== null} onOpenChange={(open) => !open && setMenuPosition(null)}>
+        <MenuPopup
+          anchor={
+            menuPosition
+              ? {
+                  getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
+                }
+              : undefined
+          }
+          align="start"
+          side="bottom"
+        >
+          <ThreadDetailsItemsMenuItems />
+        </MenuPopup>
+      </Menu>
     </>
   );
 }

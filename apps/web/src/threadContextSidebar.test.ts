@@ -276,10 +276,10 @@ describe("thread views store", () => {
     ["palette: open artifacts", "artifacts", {}, {}, { view: "artifacts", locked: null }, {}],
     [
       "palette: open environments",
-      "details",
-      { thread: owner, section: "details:environments" },
+      "work-map",
+      { thread: owner, section: "work-map:map" },
       {},
-      { view: "details", locked: null, revealSection: "details:environments" },
+      { view: "work-map", workTab: "work-map:map", locked: null, revealSection: "work-map:map" },
       {},
     ],
     ["palette: open inbox", "inbox", {}, lockedElsewhere, { view: "inbox", locked: child }, {}],
@@ -357,11 +357,11 @@ describe("thread views store", () => {
       {},
     ],
     [
-      "links: open in details",
-      "details",
-      { thread: child, environmentId: "e", section: "details:environments" },
+      "links: open an Xwing environment in Work",
+      "work-map",
+      { thread: child, environmentId: "e", section: "work-map:map" },
       lockedElsewhere,
-      { view: "details", locked: child, revealSection: "details:environments" },
+      { view: "work-map", workTab: "work-map:map", locked: child, revealSection: "work-map:map" },
       { environmentSelection: { thread: child, id: "e" } },
     ],
   ] as const)("opens %s in the side panel", (_entry, view, target, before, after, remembered) => {
@@ -436,20 +436,20 @@ describe("thread views store", () => {
     vi.stubGlobal("document", { activeElement: null });
     vi.stubGlobal("HTMLElement", Object);
     const store = useThreadContextSidebarStore.getState();
-    store.toggleSection("details:environments");
+    store.toggleSection("details:brief");
     store.toggleSection("details:inspect");
     expect(useThreadContextSidebarStore.getState().collapsedSections).toEqual([
-      "details:environments",
+      "details:brief",
       "details:inspect",
     ]);
-    store.show("details", { section: "details:environments" });
+    store.show("details", { section: "details:brief" });
     expect(useThreadContextSidebarStore.getState()).toMatchObject({
       collapsedSections: ["details:inspect"],
     });
     const panel = useToolSidebarStore.getState();
     panel.consumeRevealSection("details:inspect");
-    expect(useToolSidebarStore.getState().revealSection).toBe("details:environments");
-    panel.consumeRevealSection("details:environments");
+    expect(useToolSidebarStore.getState().revealSection).toBe("details:brief");
+    panel.consumeRevealSection("details:brief");
     expect(useToolSidebarStore.getState().revealSection).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -469,7 +469,7 @@ describe("thread views store", () => {
       thread: child,
       id: "plan",
     });
-    store.show("details", { thread: child, environmentId: "e", section: "details:environments" });
+    store.show("work-map", { thread: child, environmentId: "e", section: "work-map:map" });
     expect(useThreadContextSidebarStore.getState().environmentSelection).toEqual({
       thread: child,
       id: "e",
