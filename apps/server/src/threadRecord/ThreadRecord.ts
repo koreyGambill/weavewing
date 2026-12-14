@@ -204,17 +204,21 @@ const make = Effect.gen(function* () {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
     if (entry.state !== "retired") {
+      if (renderThreadRecord([entry]).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "entry-tokens" });
+      }
       const entries = (yield* open(entry.threadId, nowMs)).filter(
         ({ id, state }) => id !== entry.id && state === entry.state,
       );
       entries.push(entry);
-      const entryLimit =
-        entry.state === "proposed" ? THREAD_RECORD_MAX_PROPOSALS : THREAD_RECORD_MAX_ENTRIES;
-      if (
-        entries.length > entryLimit ||
-        renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS
-      ) {
-        return yield* new ThreadRecordError({ code: "limit" });
+      if (entry.state === "proposed") {
+        if (entries.length > THREAD_RECORD_MAX_PROPOSALS) {
+          return yield* new ThreadRecordError({ code: "limit", limit: "proposals" });
+        }
+      } else if (entries.length > THREAD_RECORD_MAX_ENTRIES) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-entries" });
+      } else if (renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-tokens" });
       }
     }
     if (entry.revision > 1) {

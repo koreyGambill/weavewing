@@ -4,9 +4,12 @@ import {
   ProviderThreadId,
   ThreadId,
   ScheduledTaskId,
+  THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
+  THREAD_RECORD_MAX_TOKENS,
   ThreadRecordEntry,
   type ThreadRecordDraft,
+  type ThreadRecordPage,
 } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -346,7 +349,8 @@ it.effect("rejects an over-budget write without changing the record", () =>
     const error = yield* Effect.flip(
       record.add({ threadId, entry: { ...draft, text: "漢".repeat(2_200) } }, "agent"),
     );
-    expect(error.code).toBe("limit");
+    expect(error.limit).toBe("entry-tokens");
+    expect(error.message).toContain(`at most ${THREAD_RECORD_MAX_TOKENS} estimated tokens`);
     expect((yield* record.read({ threadId, history: true })).entries).toEqual([first]);
   }).pipe(Effect.provide(layer)),
 );
@@ -362,7 +366,9 @@ it.effect("caps confirmed entries and pages current entries and history across r
       (offset) =>
         record.add({ threadId, entry: { ...draft, text: `Release rule ${offset + 1}` } }, "user"),
     );
-    expect((yield* Effect.flip(record.add({ threadId, entry: draft }, "user"))).code).toBe("limit");
+    const full = yield* Effect.flip(record.add({ threadId, entry: draft }, "user"));
+    expect(full.limit).toBe("confirmed-entries");
+    expect(full.message).toContain(`already holds ${THREAD_RECORD_MAX_ENTRIES} confirmed entries`);
     const first = entries[0]!;
     expect(
       (yield* Effect.flip(
@@ -449,25 +455,105 @@ it.effect("returns the original addition on a retry and rejects reuse for differ
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("keeps space for confirmed instructions while the proposal budget is full", () =>
+const fillProposals = Effect.fn("ThreadRecord.test.fillProposals")(function* (
+  threadId: ThreadId,
+  count: number,
+) {
+  const record = yield* ThreadRecord.ThreadRecord;
+  return yield* Effect.forEach(
+    Array.from({ length: count }, (_, index) => index),
+    (index) =>
+      record.add(
+        // Large proposals fill no shared budget; only confirmed entries share one.
+        {
+          threadId,
+          entry: { ...draft, label: `Proposal ${index}`, text: `${index} ${"漢".repeat(500)}` },
+        },
+        "agent",
+      ),
+  );
+});
+
+it.effect("queues proposals up to their own limit and keeps every one readable", () =>
   Effect.gen(function* () {
-    const threadId = ThreadId.make("record-proposal-budget");
+    const threadId = ThreadId.make("record-proposal-queue");
     const record = yield* ThreadRecord.ThreadRecord;
     yield* createThread(threadId);
-    yield* record.add({ threadId, entry: { ...draft, text: "漢".repeat(1_400) } }, "agent");
-    for (let index = 0; index < 5; index++) {
-      yield* record.add({ threadId, entry: { ...draft, text: `Draft ${index}` } }, "agent");
+    const proposals = yield* fillProposals(threadId, THREAD_RECORD_MAX_PROPOSALS);
+
+    const full = yield* Effect.flip(record.add({ threadId, entry: draft }, "agent"));
+    expect(full.limit).toBe("proposals");
+    expect(full.message).toContain(
+      `already holds ${THREAD_RECORD_MAX_PROPOSALS} proposals waiting for the user`,
+    );
+    // A retry of a queued proposal returns it instead of reporting the full queue.
+    const [first] = proposals;
+    expect(yield* record.add({ threadId, id: first!.id, entry: first! }, "agent")).toEqual(first);
+    expect((yield* record.read({ threadId, view: "pending-count" })).pendingCount).toBe(
+      THREAD_RECORD_MAX_PROPOSALS,
+    );
+
+    const pages = [];
+    let after: number | null = 0;
+    while (after !== null) {
+      const page: ThreadRecordPage = yield* record.read({ threadId, after });
+      pages.push(page.entries.length);
+      expect(page.entries.length).toBeGreaterThan(0);
+      expect(page.entries).toEqual(proposals.slice(after, after + page.entries.length));
+      after = page.next;
     }
-    expect((yield* Effect.flip(record.add({ threadId, entry: draft }, "agent"))).code).toBe(
-      "limit",
-    );
-    const confirmed = yield* record.add(
-      { threadId, entry: { ...draft, text: "漢".repeat(1_400) } },
-      "user",
-    );
+    expect(pages.reduce((total, size) => total + size, 0)).toBe(THREAD_RECORD_MAX_PROPOSALS);
+    expect(pages.length).toBeGreaterThan(1);
+    // Proposals never reach the delivered record, and confirmed entries keep their own room.
+    expect((yield* record.preview(threadId)).text).toBe("");
+    const confirmed = yield* record.add({ threadId, entry: draft }, "user");
     expect((yield* record.preview(threadId)).entries.map(({ entry }) => entry.id)).toEqual([
       confirmed.id,
     ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("frees queue room when a proposal expires", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-proposal-expiry");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+    const expiring = yield* record.add({ threadId, entry: { ...draft, until } }, "agent");
+    yield* fillProposals(threadId, THREAD_RECORD_MAX_PROPOSALS - 1);
+    expect((yield* Effect.flip(record.add({ threadId, entry: draft }, "agent"))).limit).toBe(
+      "proposals",
+    );
+
+    yield* TestClock.adjust("1 second");
+    expect((yield* record.read({ threadId, view: "pending-count" })).pendingCount).toBe(
+      THREAD_RECORD_MAX_PROPOSALS - 1,
+    );
+    expect((yield* record.read({ threadId, view: "expired" })).entries.map(({ id }) => id)).toEqual(
+      [expiring.id],
+    );
+    yield* record.add({ threadId, entry: draft }, "agent");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("leaves a proposal waiting when confirming it would overfill the confirmed record", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-proposal-confirm-limit");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const [proposal] = yield* fillProposals(threadId, 1);
+    // Nearly half the confirmed budget each, so two fit and a third does not.
+    const large = { ...draft, text: "漢".repeat(900) };
+    yield* record.add({ threadId, entry: large }, "user");
+    yield* record.add({ threadId, entry: large }, "user");
+
+    const tokens = yield* Effect.flip(
+      record.revise({ threadId, id: proposal!.id, expectedRevision: 1, entry: proposal! }, "user"),
+    );
+    expect(tokens.limit).toBe("confirmed-tokens");
+    expect(tokens.message).toContain(`${THREAD_RECORD_MAX_TOKENS} estimated tokens together`);
+    expect((yield* record.read({ threadId, view: "current" })).entries[0]).toEqual(proposal);
+    expect((yield* record.read({ threadId, view: "pending-count" })).pendingCount).toBe(1);
   }).pipe(Effect.provide(layer)),
 );
 
