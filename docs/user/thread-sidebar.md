@@ -112,8 +112,11 @@ folder with the conversation carried over. Finish or stop any work before moving
 The thread's views open in the side panel on the right:
 
 - **Checklist**: the agent's checklist, your follow-up flags, and tracked answers.
-- **Waiting**: questions, answers to read and tasks waiting on you in every thread,
-  so you can answer from one list.
+- **Waiting**: questions, answers to read, tasks and decisions waiting on you in
+  every thread, so you can answer from one list. Its **Decisions** tab lists the
+  threads with decisions or standing instructions to confirm; choose one, or a
+  thread in the filter, to review, edit or withdraw what is in force there, see
+  its history and its thread record.
 - **Artifacts**: documents agents publish, with their questions.
 - **Links**: the ticket, pull requests, web links, files and the threads this
   one delegated to, forked, messaged or heard from.

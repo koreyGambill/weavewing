@@ -90,9 +90,9 @@ J and K move between rows, 1 to 9 choose an option, and N snoozes until you reop
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
-only when you send your message. The Waiting badge counts questions and tasks
-in every thread, not answers, and turns amber while a question blocks its
-thread.
+only when you send your message. The Waiting badge counts questions, tasks,
+decisions to confirm and record proposals in every thread, not answers; hover it
+to see each kind. It turns amber while a question blocks its thread.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.
