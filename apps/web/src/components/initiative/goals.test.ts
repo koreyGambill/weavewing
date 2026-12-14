@@ -10,12 +10,18 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   GOAL_CONFIRMATION_LIMIT_MS,
+  goalInitiative,
+  goalLinkedThreads,
   goalStale,
   goalStatus,
   initiativeGoals,
   goalStatusCounts,
   goalStripCounts,
   initiativeRequests,
+  subgoalFinishOffer,
+  subgoalProgress,
+  subgoalSummary,
+  visibleGoalRows,
   type GoalThread,
 } from "./goals";
 import type { GoalRequest } from "./goalRequests";
@@ -289,6 +295,53 @@ describe("initiative goals", () => {
     );
   });
 
+  it("counts an open grandchild under a finished parent once, apart from another initiative", () => {
+    const parentId = "00000000-0000-4000-8000-000000000011";
+    const childId = "00000000-0000-4000-8000-000000000012";
+    const otherInitiativeId = "00000000-0000-4000-8000-000000000013";
+    const otherGoalId = "00000000-0000-4000-8000-000000000014";
+    const nested: GroupProjection = {
+      sequence: 1,
+      memberships: [],
+      groups: [
+        initiative,
+        { ...group(parentId, "goal", initiativeId), status: "done" },
+        group(childId, "goal", parentId),
+        group(otherInitiativeId, "initiative", null),
+        group(otherGoalId, "goal", otherInitiativeId),
+      ],
+    };
+    const asker = shellOf(ThreadId.make("asker"), idle, [
+      { ref: "Q1", tag: childId },
+      { ref: "Q2", tag: otherGoalId },
+      { ref: "Q3", tag: initiativeId },
+    ]);
+    const rows = initiativeGoals(nested, environmentId, initiative, [asker], scope);
+    const byName = new Map(rows.map((row) => [row.goal.name, row]));
+    // The finished parent stays out of every count; its open child carries the question.
+    expect(byName.get(parentId)?.requests).toEqual([]);
+    expect(byName.get(childId)).toMatchObject({ depth: 1, status: { kind: "on you", count: 1 } });
+    expect(byName.get(childId)?.requests).toEqual([
+      expect.objectContaining({
+        ref: "Q1",
+        rowKey: `${environmentId}:asker:questions:key-Q1`,
+        questionId: "key-Q1",
+      }),
+    ]);
+    expect(goalStripCounts(rows).onYou).toBe(1);
+    expect(
+      initiativeRequests(nested, environmentId, initiative, [asker], scope)
+        .requests.map((request) => request.ref)
+        .toSorted(),
+    ).toEqual(["Q1", "Q3"]);
+    const other = nested.groups.find((entry) => entry.id === otherInitiativeId)!;
+    expect(
+      initiativeRequests(nested, environmentId, other, [asker], scope).requests.map(
+        (request) => request.ref,
+      ),
+    ).toEqual(["Q2"]);
+  });
+
   it("drops every tag of a finished initiative, even on its open goals", () => {
     const shipped = { ...initiative, status: "done" as const };
     const tagged = shellOf(ThreadId.make("tagged"), idle, [
@@ -408,5 +461,171 @@ describe("goal staleness", () => {
     });
     expect(row?.activityAt).toBe(later(hour));
     expect(goalStale(row!.goal, row!.activityAt, now)).toBe(true);
+  });
+});
+
+describe("nested goals", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const at = "2026-12-09T00:00:00.000Z";
+  const id = (n: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${n}`);
+  const group = (
+    n: number,
+    kind: Group["kind"],
+    parent: number | null,
+    order: number,
+    status: Group["status"] = null,
+  ): Group => ({
+    id: id(n),
+    name: `G${n}`,
+    parentId: parent === null ? null : id(parent),
+    homeProject: { environmentId, projectId: ProjectId.make("project-1") },
+    kind,
+    order,
+    notes: "",
+    notesEditedAt: null,
+    status,
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+  });
+  const initiative = group(1, "initiative", null, 0, "active");
+  const helper = ThreadId.make("nested-helper");
+  const projection = (groups: Group[]): GroupProjection => ({
+    sequence: 1,
+    groups,
+    memberships: [
+      {
+        id: GroupMembershipId.make("00000000-0000-4000-8000-000000000009"),
+        groupId: id(4),
+        thread: { environmentId, threadId: helper },
+        relation: "member",
+        order: 0,
+        addedBy: { kind: "user" },
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+  });
+  const tree = [
+    initiative,
+    group(5, "goal", 1, 1),
+    group(2, "goal", 1, 0),
+    group(4, "goal", 3, 0, "done"),
+    group(3, "goal", 2, 0),
+    group(6, "goal", 2, 1, "dropped"),
+  ];
+
+  it("lists subgoals after their parent with depth, keeping every open goal", () => {
+    const rows = initiativeGoals(projection(tree), environmentId, initiative, [], {
+      live: new Set([environmentId]),
+      questionsOn: [environmentId],
+    });
+    expect(rows.map(({ goal, depth }) => [goal.name, depth])).toEqual([
+      ["G2", 0],
+      ["G3", 1],
+      ["G4", 2],
+      ["G6", 1],
+      ["G5", 0],
+    ]);
+    expect(goalStatusCounts(rows.map(({ goal }) => goal))).toEqual([
+      { status: null, count: 3, label: "open" },
+      { status: "done", count: 1, label: "done" },
+      { status: "dropped", count: 1, label: "dropped" },
+    ]);
+    expect(goalLinkedThreads(projection(tree), initiative)).toEqual([
+      { environmentId, threadId: helper },
+    ]);
+    expect(goalInitiative(tree, tree[3]!)?.id).toBe(initiative.id);
+  });
+
+  it("offers to finish a parent only once every subgoal is finished, until dismissed", () => {
+    const rows = (groups: Group[]) =>
+      initiativeGoals(projection(groups), environmentId, initiative, [], {
+        live: new Set([environmentId]),
+        questionsOn: [environmentId],
+      });
+    const offer = (groups: Group[], goal: number, dismissed: string | null = null) =>
+      subgoalFinishOffer(
+        rows(groups).find((row) => row.goal.id === id(goal))!,
+        dismissed,
+      );
+    expect(offer(tree, 2)).toBeNull();
+    expect(offer(tree, 3)).toMatchObject({ count: 1, done: 1, dropped: 0 });
+    const finishedChildren = tree.map((goal) =>
+      goal.id === id(3) ? { ...goal, status: "done" as const } : goal,
+    );
+    const ready = offer(finishedChildren, 2);
+    expect(ready).toMatchObject({ count: 3, done: 2, dropped: 1 });
+    expect(offer(finishedChildren, 2, ready!.signature)).toBeNull();
+    // A finished child does not settle its parent while a grandchild is still open.
+    const openGrandchild = finishedChildren.map((goal) =>
+      goal.id === id(4) ? { ...goal, status: null } : goal,
+    );
+    expect(offer(openGrandchild, 2)).toBeNull();
+    // Reopening a subgoal and settling it again asks again despite the earlier Not yet.
+    const settledAgain = finishedChildren.map((goal) =>
+      goal.id === id(4) ? { ...goal, statusChangedAt: "2026-12-10T00:00:00.000Z" } : goal,
+    );
+    expect(offer(settledAgain, 2, ready!.signature)).toMatchObject({ count: 3 });
+    const droppedInstead = finishedChildren.map((goal) =>
+      goal.id === id(4) ? { ...goal, status: "dropped" as const } : goal,
+    );
+    expect(offer(droppedInstead, 2, ready!.signature)).toMatchObject({ done: 1, dropped: 2 });
+    expect(offer([...finishedChildren, group(7, "goal", 2, 2)], 2, ready!.signature)).toBeNull();
+    expect(offer(finishedChildren, 5)).toBeNull();
+    expect(
+      offer(
+        finishedChildren.map((goal) => (goal.id === id(2) ? { ...goal, status: "done" } : goal)),
+        2,
+      ),
+    ).toBeNull();
+  });
+  it("words subgoal progress and the finish offer without counting dropped as done", () => {
+    const goals = (...statuses: Group["status"][]) =>
+      statuses.map((status, index) => group(index + 2, "goal", 1, index, status));
+    expect(subgoalProgress(goals("done", null, "dropped"))).toEqual({
+      done: 1,
+      dropped: 1,
+      total: 3,
+      label: "1/3 done · 1 dropped",
+      detail: "1 of 3 subgoals done, 1 dropped, 1 open",
+    });
+    expect(subgoalProgress(goals("done", "done")).label).toBe("2/2 done");
+    expect(subgoalSummary({ done: 2, dropped: 0 })).toBe("Both subgoals are done.");
+    expect(subgoalSummary({ done: 1, dropped: 0 })).toBe("Its subgoal is done.");
+    expect(subgoalSummary({ done: 3, dropped: 0 })).toBe("All 3 subgoals are done.");
+    expect(subgoalSummary({ done: 1, dropped: 2 })).toBe(
+      "Its subgoals are settled: 1 done, 2 dropped.",
+    );
+    expect(subgoalSummary({ done: 0, dropped: 2 })).toBe(
+      "Its subgoals are settled: none done, 2 dropped.",
+    );
+  });
+
+  it("keeps open subgoals visible under dimmed finished ancestors when finished goals are hidden", () => {
+    const groups = [
+      initiative,
+      group(2, "goal", 1, 0, "done"),
+      group(3, "goal", 2, 0, "dropped"),
+      group(4, "goal", 3, 0),
+      group(5, "goal", 2, 1, "done"),
+      group(6, "goal", 1, 1),
+    ];
+    const rows = initiativeGoals(projection(groups), environmentId, initiative, [], {
+      live: new Set([environmentId]),
+      questionsOn: [environmentId],
+    });
+    const names = (showFinished: boolean) =>
+      visibleGoalRows(rows, showFinished).map(({ row, context }) => [row.goal.name, context]);
+    expect(names(false)).toEqual([
+      ["G2", true],
+      ["G3", true],
+      ["G4", false],
+      ["G6", false],
+    ]);
+    expect(names(true)).toEqual(rows.map(({ goal }) => [goal.name, false]));
   });
 });

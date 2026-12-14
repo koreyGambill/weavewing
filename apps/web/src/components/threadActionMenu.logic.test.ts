@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  threadActionRequiresOperate,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -97,5 +101,19 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "handoff-thread")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "change-folder")?.disabled).toBe(true);
+  });
+
+  it("offers Open in Workmap only for mappable threads, including to read-only clients", () => {
+    const ids = (state: ThreadActionMenuState) =>
+      buildThreadActionMenuItems(state).map((item) => [item.id, item.disabled === true]);
+    expect(ids({ ...baseState, canOpenInWorkmap: false })).not.toContainEqual([
+      "open-in-workmap",
+      false,
+    ]);
+    expect(ids({ ...baseState, canOperate: false, canOpenInWorkmap: true })).toContainEqual([
+      "open-in-workmap",
+      false,
+    ]);
+    expect(threadActionRequiresOperate("open-in-workmap")).toBe(false);
   });
 });

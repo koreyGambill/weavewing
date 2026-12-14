@@ -577,9 +577,20 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
     SELECT group_id FROM orchestration_group_projection
     WHERE kind = 'initiative' AND lead_thread_id = ${lead.threadId}
       AND lead_environment_id = ${lead.sourceId}`;
+  // Goals at any depth under a kept initiative, each with the initiative it belongs to.
+  yield* sql`CREATE TEMP TABLE lead_goals AS
+    WITH RECURSIVE tree (group_id, initiative_id) AS (
+      SELECT goal.group_id, goal.parent_id FROM orchestration_group_projection AS goal
+      WHERE goal.kind = 'goal' AND goal.parent_id IN (SELECT group_id FROM lead_initiatives)
+      UNION ALL
+      SELECT child.group_id, tree.initiative_id FROM orchestration_group_projection AS child
+      JOIN tree ON child.parent_id = tree.group_id
+      WHERE child.kind = 'goal'
+    )
+    SELECT group_id, initiative_id FROM tree`;
   yield* sql`DELETE FROM orchestration_group_projection
     WHERE group_id NOT IN (SELECT group_id FROM lead_initiatives)
-      AND (kind IS NOT 'goal' OR COALESCE(parent_id, '') NOT IN (SELECT group_id FROM lead_initiatives))`;
+      AND group_id NOT IN (SELECT group_id FROM lead_goals)`;
   yield* sql`DELETE FROM orchestration_group_membership_projection
     WHERE group_id NOT IN (SELECT group_id FROM orchestration_group_projection)
       OR thread_environment_id <> ${lead.sourceId} OR thread_id <> ${lead.threadId}`;
@@ -598,8 +609,9 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
         SELECT project_id FROM projection_projects))`;
   yield* sql`UPDATE orchestration_group_projection AS goal SET payload_json = json_set(goal.payload_json,
       '$.homeProject', json_extract(initiative.payload_json, '$.homeProject'))
-    FROM orchestration_group_projection AS initiative
-    WHERE goal.kind = 'goal' AND initiative.group_id = goal.parent_id`;
+    FROM lead_goals JOIN orchestration_group_projection AS initiative
+      ON initiative.group_id = lead_goals.initiative_id
+    WHERE goal.group_id = lead_goals.group_id`;
   for (const [table, fields] of [
     ["orchestration_group_projection", ["leadThread", "homeProject", "confirmed.by"]],
     ["orchestration_group_membership_projection", ["thread", "addedBy"]],

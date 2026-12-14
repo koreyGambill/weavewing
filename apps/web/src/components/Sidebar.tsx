@@ -207,6 +207,7 @@ import {
   buildThreadActionMenuItems,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
+import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import {
   applySidebarThreadDrop,
   isSidebarAutomationThreadShown,
@@ -3860,6 +3861,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   AuthOrchestrationOperateScope,
                 ),
                 branch: thread.branch ?? null,
+                canOpenInWorkmap: canOpenThreadInWorkmap(thread),
                 // An archived project is not a filter choice.
                 projectFilter:
                   threadProjectGroup && !threadProjectGroup.archived
@@ -3977,6 +3979,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "open-in-workmap":
+            openThreadInWorkmap(threadRef);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(
@@ -4129,10 +4134,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
-            let didArchive = false;
+            const archive = { done: false };
             const result = await archiveThread(threadRef, {
               onArchived: () => {
-                didArchive = true;
+                archive.done = true;
               },
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -4140,7 +4145,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: didArchive
+                  title: archive.done
                     ? "Thread archived, but navigation failed"
                     : "Failed to archive thread",
                   description: error instanceof Error ? error.message : "An error occurred.",
