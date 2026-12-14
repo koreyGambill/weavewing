@@ -130,7 +130,8 @@ import { providerSwitchNotApprovableMessage } from "@weave/client-runtime/handof
 import {
   consentFromPreview,
   providerSwitchConsentAtom,
-  sendNeedsSwitchPreview,
+  SWITCH_WAITS_FOR_RUN_MESSAGE,
+  switchSendPlan,
 } from "./providerSwitchConsent";
 import { type ComposerDispatchMode } from "@weave/client-runtime/state/composer-dispatch";
 import {
@@ -247,6 +248,10 @@ interface ComposerSendInput {
   readonly freshSessionAvailable: boolean;
   /** The pending switch's carry; undefined without a switch or a server that honors one. */
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
+  /** A provider switch the next send would carry: a shown handoff or an undelivered record. */
+  readonly providerSwitchPending: boolean;
+  /** The composer shows a pending handoff, so a send the server cannot preview is held. */
+  readonly providerSwitchHandoffShown: boolean;
   readonly waitingCardsEnabled?: boolean;
   readonly sideChatRefreshAvailable: boolean;
   readonly usageLimitsKey: string | null;
@@ -609,6 +614,15 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
+    const heldSwitch = appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey));
+    if (heldSwitch?.phase === "awaiting" && heldSwitch.sending) {
+      toastManager.add({
+        type: "info",
+        title: "A provider switch is still sending",
+        description: "Your draft is kept. Send it once the switch lands.",
+      });
+      return;
+    }
     if (activeEnvironmentUnavailable) {
       const context = composerRef.current?.getSendContext();
       const serverId =
@@ -626,7 +640,11 @@ export function useComposerSend(input: ComposerSendInput) {
               ? "This action needs a connection. Your draft is saved; send it after reconnecting."
               : runtimeMode !== activeThread.runtimeMode || localCheckoutBranchMismatch !== null
                 ? "Mode and workspace changes need a connection. Your draft is saved; send it after reconnecting."
-                : null;
+                : input.providerSwitchPending &&
+                    readEnvironmentPresentation(environmentId)?.serverConfig?.environment
+                      .capabilities.providerSwitchConsent === true
+                  ? "Switching models needs a connection to review the history it carries. Your draft is saved; send it after reconnecting."
+                  : null;
       if (reason || !context || !serverId) {
         toastManager.add(
           stackedThreadToast({
@@ -1522,23 +1540,19 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
     // A send that switches providers waits for the user's choice of history; the draft stays.
-    const switchProjection = appAtomRegistry.get(
-      environmentThreadDetails.quietThreadAtom({ environmentId, threadId: threadIdForSend }),
-    )?.projection;
-    if (
-      sendNeedsSwitchPreview({
-        serverPreviewsSwitches:
-          readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-            .providerSwitchConsent === true,
-        isServerThread: isServerThread && !isLocalDraftThread,
-        startsWorktree: Boolean(baseBranchForWorktree),
-        multipleModels: multipleModelSelections !== null,
-        queuesBehindActiveRun: shouldQueueBehindActiveRun,
-        dispatchMode: turnDispatchMode,
-        lastRunProviderInstanceId: switchProjection?.runs.at(-1)?.providerInstanceId,
-        selectedProviderInstanceId: ctxSelectedModelSelection.instanceId,
-      })
-    ) {
+    const switchPlan = switchSendPlan({
+      serverPreviewsSwitches:
+        readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+          .providerSwitchConsent === true,
+      isServerThread: isServerThread && !isLocalDraftThread,
+      startsWorktree: Boolean(baseBranchForWorktree),
+      multipleModels: multipleModelSelections !== null,
+      queuesBehindActiveRun: shouldQueueBehindActiveRun,
+      dispatchMode: turnDispatchMode,
+      switchPending: input.providerSwitchPending,
+    });
+    let previewedAttachments: Awaited<ReturnType<typeof prepareTurnAttachments>> | undefined;
+    if (switchPlan !== "ordinary") {
       const holdForSwitch = async (error: string | null) => {
         sendInFlightRef.current = false;
         if (error !== null) setThreadError(threadIdForSend, error);
@@ -1546,6 +1560,15 @@ export function useComposerSend(input: ComposerSendInput) {
           currentThreadKey === activeThreadKey ? null : currentThreadKey,
         );
       };
+      if (switchPlan === "hold") {
+        appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
+          phase: "blocked",
+          message: SWITCH_WAITS_FOR_RUN_MESSAGE,
+          sizing: undefined,
+          provisional: [],
+        });
+        return holdForSwitch(null);
+      }
       const failureText = (result: {
         readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
       }) => {
@@ -1568,6 +1591,20 @@ export function useComposerSend(input: ComposerSendInput) {
           "Draft changed while preparing this message. Review it and send again.",
         );
       }
+      await awaitPendingRuntimeModeApply(composerDraftTarget);
+      const switchRuntimeModeChange = readRuntimeModeChange(
+        composerDraftTarget,
+        activeThread.runtimeMode,
+      );
+      const settingsResult = await persistThreadSettingsForNextTurn({
+        threadId: threadIdForSend,
+        createdAt: messageCreatedAt,
+        ...(localCheckoutBranchMismatch
+          ? { branch: localCheckoutBranchMismatch.currentBranch }
+          : {}),
+        interactionMode: DEFAULT_INTERACTION_MODE,
+      });
+      if (settingsResult._tag === "Failure") return holdForSwitch(failureText(settingsResult));
       const prepared = await prepareTurnCommand({
         environmentId,
         input: {
@@ -1591,7 +1628,7 @@ export function useComposerSend(input: ComposerSendInput) {
             fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
           }),
           runtimeMode,
-          ...readRuntimeModeChange(composerDraftTarget, activeThread.runtimeMode),
+          ...switchRuntimeModeChange,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
@@ -1609,12 +1646,24 @@ export function useComposerSend(input: ComposerSendInput) {
         command: prepared.value,
         draftTarget: composerDraftTarget,
         draft: draftAtPreview,
+        runtimeMode,
+        contextCarry,
+        sent: {
+          ...(switchRuntimeModeChange === undefined
+            ? {}
+            : { runtimeModeChange: switchRuntimeModeChange.runtimeModeChange }),
+          ...(answerDraft === undefined ? {} : { answerDraft }),
+          ...(refreshArm === undefined ? {} : { refreshArm }),
+        },
+        handoffShown: input.providerSwitchHandoffShown,
         notApprovableMessage: providerSwitchNotApprovableMessage,
       });
       if (consent !== null) {
+        setThreadError(threadIdForSend, null);
         appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), consent);
         return holdForSwitch(null);
       }
+      previewedAttachments = attachmentsResult.value;
     }
     const pendingTurn =
       !shouldQueueBehindActiveRun && multipleModelSelections === null
@@ -1642,12 +1691,16 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     }
 
-    const turnAttachmentsPromise = prepareTurnAttachments({
-      environmentId,
-      attachments: composerAttachmentsSnapshot,
-      usesAttachmentUploads: turnUsesAttachmentUploads,
-      draftTarget: composerDraftTarget,
-    });
+    // A send previewed as switching nothing reuses the uploads its preview stored.
+    const turnAttachmentsPromise =
+      previewedAttachments === undefined
+        ? prepareTurnAttachments({
+            environmentId,
+            attachments: composerAttachmentsSnapshot,
+            usesAttachmentUploads: turnUsesAttachmentUploads,
+            draftTarget: composerDraftTarget,
+          })
+        : Promise.resolve(previewedAttachments);
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
         threadId: threadIdForSend,

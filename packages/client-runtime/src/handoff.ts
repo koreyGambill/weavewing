@@ -1,6 +1,7 @@
 import type {
   ModelSelection,
   OrchestrationV2ContextCarry,
+  OrchestrationV2ContextHandoff,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProviderSwitchError,
   OrchestrationV2ProviderSwitchPreview,
@@ -415,7 +416,27 @@ export function describeProviderSwitchCoverage(
     ...(coverage.unavailableItems === 0
       ? []
       : [`${countOf(coverage.unavailableItems, "item")} unreadable`]),
+    ...(carry.estimatedTokens === undefined
+      ? []
+      : [`~${formatContextWindowTokens(carry.estimatedTokens)} tokens`]),
   ];
+}
+
+/**
+ * Whether the thread holds a switch record that is ready but not yet delivered, as one deferred
+ * across a compaction or goal command, so the next send carries history even without a pick.
+ */
+export function hasUndeliveredSwitchHandoff(
+  contextHandoffs: ReadonlyArray<
+    Pick<OrchestrationV2ContextHandoff, "status" | "history" | "delivery">
+  >,
+): boolean {
+  return contextHandoffs.some(
+    (handoff) =>
+      handoff.history?.carry !== undefined &&
+      handoff.status === "ready" &&
+      (handoff.delivery === undefined || handoff.delivery.status === "pending"),
+  );
 }
 
 /** Whether a previewed switch leaves anything out, so the user must choose before it sends. */
@@ -438,6 +459,8 @@ const WINDOW_SOURCE_LABELS = {
 export function describeProviderSwitchWindow(input: {
   readonly sizing: OrchestrationV2ProviderSwitchSizing;
   readonly provisional?: ReadonlyArray<OrchestrationV2ProviderSwitchProvisional> | undefined;
+  /** The route's own budget when the prompt's length, not the window, limited history. */
+  readonly historyBudgetTokens?: number | undefined;
 }) {
   const { sizing } = input;
   const provisional = input.provisional?.includes("model_window") === true;
@@ -451,7 +474,7 @@ export function describeProviderSwitchWindow(input: {
     parts: [
       `${formatContextWindowTokens(sizing.reserveTokens)} kept for work`,
       `${formatContextWindowTokens(sizing.turnTokens + sizing.nativeTokens)} in use`,
-      `${formatContextWindowTokens(sizing.budgetTokens)} for history`,
+      `${formatContextWindowTokens(input.historyBudgetTokens ?? sizing.budgetTokens)} for history`,
     ],
   };
 }

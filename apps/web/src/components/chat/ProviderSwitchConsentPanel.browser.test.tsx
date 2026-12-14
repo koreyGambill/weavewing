@@ -19,6 +19,14 @@ const mocks = vi.hoisted(() => ({
   send: null as CommandMock | null,
   cancel: null as CommandMock | null,
   sendCommand: null as unknown,
+  released: [] as Array<readonly [unknown, unknown]>,
+}));
+
+vi.mock(import("./ComposerRuntimeModeChange"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  releaseRuntimeModeChange: ((_target: unknown, mode: unknown, sequence: unknown) => {
+    mocks.released.push([mode, sequence]);
+  }) as never,
 }));
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
@@ -37,6 +45,10 @@ vi.mock(import("../../state/threads"), async (original) => {
         ...actual.threadEnvironment.sendApprovedProviderSwitch,
         permissionAtom: () => Atom.make(true),
       },
+      cancelProviderSwitch: {
+        ...actual.threadEnvironment.cancelProviderSwitch,
+        permissionAtom: () => Atom.make(true),
+      },
     },
   };
 });
@@ -46,7 +58,8 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { ProviderSwitchConsentPanel } from "./ProviderSwitchConsentPanel";
-import { providerSwitchConsentAtom } from "./providerSwitchConsent";
+import { providerSwitchConsentAtom, type ProviderSwitchConsent } from "./providerSwitchConsent";
+import { readSideChatRefreshArm, toggleSideChatRefresh } from "./sideChatContextRefresh";
 
 const environmentId = EnvironmentId.make("environment-local");
 const preview = {
@@ -64,7 +77,12 @@ const preview = {
   },
 };
 
-function setup(name: string) {
+const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+
+function setup(
+  name: string,
+  overrides: Partial<Extract<ProviderSwitchConsent, { phase: "awaiting" }>> = {},
+) {
   const threadId = ThreadId.make(`thread-${name}`);
   const routeThreadKey = `route-${name}`;
   const draftTarget = scopeThreadRef(environmentId, threadId);
@@ -77,7 +95,7 @@ function setup(name: string) {
     messageId: MessageId.make(`message-${name}`),
     text: "Continue on Codex",
     attachments: [],
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt" },
+    modelSelection: codex,
     origin: { kind: "user" },
     createdBy: "user",
     creationSource: "web",
@@ -100,6 +118,10 @@ function setup(name: string) {
     sending: false,
     draftTarget,
     draft: useComposerDraftStore.getState().getComposerDraft(draftTarget),
+    runtimeMode: "full-access",
+    contextCarry: undefined,
+    sent: {},
+    ...overrides,
   });
   const send = vi.fn<CommandMock>();
   const cancel = vi.fn<CommandMock>(
@@ -108,18 +130,41 @@ function setup(name: string) {
   mocks.send = send;
   mocks.cancel = cancel;
   mocks.sendCommand = threadEnvironment.sendApprovedProviderSwitch;
+  mocks.released = [];
   const prompt = () => useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt;
   const consent = () => appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey));
-  return { routeThreadKey, send, cancel, prompt, consent };
+  return { routeThreadKey, draftTarget, send, cancel, prompt, consent };
+}
+
+const current = {
+  switchPending: true,
+  modelSelection: codex,
+  runtimeMode: "full-access" as const,
+  contextCarry: undefined,
+};
+
+function Panel(props: {
+  readonly routeThreadKey: string;
+  readonly current?: Partial<typeof current>;
+  readonly onStay?: () => void;
+  readonly onSent?: () => void;
+}) {
+  return (
+    <AppAtomRegistryProvider>
+      <ProviderSwitchConsentPanel
+        environmentId={environmentId}
+        routeThreadKey={props.routeThreadKey}
+        current={{ ...current, ...props.current }}
+        {...(props.onStay === undefined ? {} : { onStay: props.onStay })}
+        {...(props.onSent === undefined ? {} : { onSent: props.onSent })}
+      />
+    </AppAtomRegistryProvider>
+  );
 }
 
 it("shows what the switch leaves out and keeps the draft when the user cancels", async () => {
   const { routeThreadKey, cancel, prompt, consent } = setup("cancel");
-  await using _screen = await render(
-    <AppAtomRegistryProvider>
-      <ProviderSwitchConsentPanel environmentId={environmentId} routeThreadKey={routeThreadKey} />
-    </AppAtomRegistryProvider>,
-  );
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
   await expect.element(page.getByText("6 of 7 messages", { exact: false })).toBeVisible();
   await expect
     .element(page.getByText("estimate until the model starts", { exact: false }))
@@ -146,11 +191,7 @@ it("pauses on revised coverage instead of sending, keeping the draft", async () 
       },
     },
   } as never);
-  await using _screen = await render(
-    <AppAtomRegistryProvider>
-      <ProviderSwitchConsentPanel environmentId={environmentId} routeThreadKey={routeThreadKey} />
-    </AppAtomRegistryProvider>,
-  );
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
   await page.getByRole("button", { name: "Send with this history" }).click();
   await expect
     .element(page.getByText("different history than you approved", { exact: false }))
@@ -163,11 +204,7 @@ it("pauses on revised coverage instead of sending, keeping the draft", async () 
 it("clears the draft only once the approved send is accepted", async () => {
   const { routeThreadKey, send, prompt, consent } = setup("sent");
   send.mockResolvedValue({ _tag: "Success", value: { type: "sent", sequence: 7 } } as never);
-  await using _screen = await render(
-    <AppAtomRegistryProvider>
-      <ProviderSwitchConsentPanel environmentId={environmentId} routeThreadKey={routeThreadKey} />
-    </AppAtomRegistryProvider>,
-  );
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
   await page.getByRole("button", { name: "Send with this history" }).click();
   await vi.waitFor(() => expect(consent()).toBeNull());
   expect(prompt() ?? "").toBe("");
@@ -181,12 +218,102 @@ it("keeps the draft and says what to do when the approval went stale", async () 
       new OrchestrationV2ProviderSwitchError({ reason: "stale", staleReason: "coverage_changed" }),
     ),
   } as never);
-  await using _screen = await render(
-    <AppAtomRegistryProvider>
-      <ProviderSwitchConsentPanel environmentId={environmentId} routeThreadKey={routeThreadKey} />
-    </AppAtomRegistryProvider>,
-  );
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
   await page.getByRole("button", { name: "Send with this history" }).click();
   await expect.element(page.getByText("Send again to preview it", { exact: false })).toBeVisible();
   expect(prompt()).toBe("Continue on Codex");
+});
+
+it("keeps edits typed while the approved send was in flight", async () => {
+  const { routeThreadKey, draftTarget, send, prompt, consent } = setup("edited");
+  send.mockImplementation(async () => {
+    useComposerDraftStore.getState().setPrompt(draftTarget, "A follow-up typed meanwhile");
+    return { _tag: "Success", value: { type: "sent", sequence: 9 } } as never;
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await vi.waitFor(() => expect(consent()).toBeNull());
+  expect(prompt()).toBe("A follow-up typed meanwhile");
+});
+
+it("finishes the send the way an ordinary send does", async () => {
+  const arm = (() => {
+    toggleSideChatRefresh("route-cleanup");
+    return readSideChatRefreshArm("route-cleanup")!;
+  })();
+  const { routeThreadKey, send } = setup("cleanup", {
+    sent: { runtimeModeChange: "approval-required", refreshArm: arm },
+  });
+  send.mockResolvedValue({ _tag: "Success", value: { type: "sent", sequence: 11 } } as never);
+  const onSent = vi.fn();
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} onSent={onSent} />);
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
+  expect(mocks.released).toEqual([["approval-required", 11]]);
+  expect(readSideChatRefreshArm(routeThreadKey)).toBeUndefined();
+});
+
+it("cancels a preview whose target changed instead of sending it", async () => {
+  const { routeThreadKey, send, cancel, consent } = setup("retargeted");
+  await using _screen = await render(
+    <Panel
+      routeThreadKey={routeThreadKey}
+      current={{ modelSelection: { instanceId: ProviderInstanceId.make("gemini"), model: "pro" } }}
+    />,
+  );
+  await vi.waitFor(() => expect(consent()).toBeNull());
+  expect(cancel).toHaveBeenCalledWith({
+    environmentId,
+    input: { threadId: ThreadId.make("thread-retargeted"), planId: "plan-a" },
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("cancels a preview once no switch is pending any more", async () => {
+  const { routeThreadKey, cancel, consent } = setup("switched-back");
+  await using _screen = await render(
+    <Panel routeThreadKey={routeThreadKey} current={{ switchPending: false }} />,
+  );
+  await vi.waitFor(() => expect(consent()).toBeNull());
+  expect(cancel).toHaveBeenCalled();
+});
+
+it("cancels and returns the composer to the source model on Cancel and stay", async () => {
+  const { routeThreadKey, cancel, prompt, consent } = setup("stay");
+  const onStay = vi.fn();
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} onStay={onStay} />);
+  await page.getByRole("button", { name: "Cancel and stay" }).click();
+  await vi.waitFor(() => expect(consent()).toBeNull());
+  expect(onStay).toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalled();
+  expect(prompt()).toBe("Continue on Codex");
+});
+
+it("shows the estimated history size and the prompt-limited budget", async () => {
+  const { routeThreadKey } = setup("sized", {
+    preview: {
+      ...preview,
+      inlineLimitApplied: true,
+      historyBudgetTokens: 20_000,
+      carry: { ...preview.carry, estimatedTokens: 18_400 },
+    },
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await expect.element(page.getByText("~18k tokens", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("20k for history", { exact: false })).toBeVisible();
+});
+
+it("drops the first preview's window once a revision re-plans coverage", async () => {
+  const { routeThreadKey, send } = setup("revised-sizing");
+  send.mockResolvedValue({
+    _tag: "Success",
+    value: { type: "revised", preview: { ...preview, planId: "plan-b" } },
+  } as never);
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await expect.element(page.getByText("128k window", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await expect
+    .element(page.getByText("different history than you approved", { exact: false }))
+    .toBeVisible();
+  await expect.element(page.getByText("128k window", { exact: false })).not.toBeInTheDocument();
 });
