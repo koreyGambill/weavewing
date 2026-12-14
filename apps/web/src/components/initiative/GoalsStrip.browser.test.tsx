@@ -1118,17 +1118,22 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await dialog.getByRole("textbox").fill("Freeze until Monday");
       await dialog.getByRole("button", { name: "Save" }).click();
       await expect.element(strip.getByText("Paused: Freeze until Monday")).toBeVisible();
-      await strip.getByRole("button", { name: "Resume" }).click();
-      await expect.element(strip.getByText("Paused: Freeze until Monday")).not.toBeInTheDocument();
+      const dot = () => goalLine("First goal").element().querySelector(".rounded-full");
+      // A halted goal keeps its thread-activity dot, drawn hollow.
+      expect(dot()?.classList.contains("border")).toBe(true);
       await goalAction("First goal", "Mark blocked…");
       dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await expect.element(dialog.getByRole("textbox")).toHaveValue("");
       await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
       await dialog.getByRole("button", { name: "Mark blocked" }).click();
       await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
-      await goalAction("First goal", "Resume");
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Pause…" })).toBeVisible();
+      await page.getByRole("menuitem", { name: "Resume", exact: true }).click();
       await expect
         .element(strip.getByText("Blocked: Staging access from ops"))
         .not.toBeInTheDocument();
+      expect(dot()?.classList.contains("border")).toBe(false);
       expect(
         fixture.commands.map((command) =>
           command.type === "group.set-status" ? [command.status, command.reason] : [command.type],
@@ -1136,10 +1141,31 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       ).toEqual([
         ["paused", "Release freeze"],
         ["paused", "Freeze until Monday"],
-        ["active", undefined],
         ["blocked", "Staging access from ops"],
         ["active", undefined],
       ]);
+    });
+  }),
+);
+
+it.effect("labels a halted goal on the initiative page apart from its thread activity", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect
+        .element(page.getByRole("heading", { name: "Improve navigation", level: 1 }), {
+          timeout: 5000,
+        })
+        .toBeVisible();
+      await goalAction("First goal", "Mark blocked…");
+      const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+      await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+      await dialog.getByRole("button", { name: "Mark blocked" }).click();
+      const goal = page
+        .getByRole("heading", { name: "First goal", level: 3 })
+        .element().parentElement!;
+      await vi.waitFor(() => expect(goal.textContent).toMatch(/blocked.*Threads: /));
     });
   }),
 );

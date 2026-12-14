@@ -1,11 +1,10 @@
-import { goalStatusNeedsReason, type EnvironmentId, type Group } from "@weave/contracts";
+import type { EnvironmentId, Group } from "@weave/contracts";
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
+import { goalReason, type ReasonStatus } from "./goals";
 import { useGoalMutation } from "./state";
-
-export type ReasonStatus = "paused" | "blocked";
 
 const DIALOG_TITLE: Record<ReasonStatus, string> = {
   paused: "Pause goal",
@@ -18,13 +17,6 @@ const PROMPT: Record<ReasonStatus, string> = {
   paused: "Why is it paused?",
   blocked: "What is it waiting on?",
 };
-
-/** The recorded reason of a paused or blocked goal, or null when it has none to show. */
-export function goalReason(goal: Pick<Group, "status" | "statusReason">) {
-  return goalStatusNeedsReason(goal.status) && goal.statusReason
-    ? { status: goal.status, reason: goal.statusReason }
-    : null;
-}
 
 /** Records a goal as paused or blocked, or edits the reason while it stays so. */
 export function GoalReasonDialog({
@@ -102,10 +94,7 @@ export function GoalStatusReason({
   return (
     <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
       <p className="min-w-0 flex-1 break-words text-muted-foreground">
-        <span className="font-medium text-foreground/85">
-          {recorded.status === "paused" ? "Paused" : "Blocked"}:
-        </span>{" "}
-        {recorded.reason}
+        <span className="font-medium text-foreground/85">{recorded.label}:</span> {recorded.reason}
       </p>
       {actions && (
         <span className="flex shrink-0 gap-1">

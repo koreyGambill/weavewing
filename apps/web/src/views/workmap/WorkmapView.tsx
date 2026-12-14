@@ -53,6 +53,7 @@ import {
   useHiddenThreadKeys,
   useThreadShells,
 } from "../../state/entities";
+import { goalReason } from "../../components/initiative/goals";
 import { groupProjectionsAtom } from "../../state/groups";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
@@ -637,7 +638,7 @@ function GoalBox({
 }: {
   title: string;
   status?: string | null;
-  reason?: string | undefined;
+  reason?: ReturnType<typeof goalReason>;
   leadKey?: string | null;
   threads: InitiativeRowModel["unassigned"];
   selectedThreadKey: string | undefined;
@@ -655,9 +656,9 @@ function GoalBox({
         ) : null}
         <span className="min-w-0">{title}</span>
       </h4>
-      {status && reason ? (
+      {reason ? (
         <p className="mt-1 text-xs break-words text-muted-foreground">
-          {`${status === "blocked" ? "Blocked" : "Paused"}: ${reason}`}
+          {`${reason.label}: ${reason.reason}`}
         </p>
       ) : null}
       {threads.length > 0 ? (
@@ -744,7 +745,7 @@ function InitiativeRow({
               key={goal.id}
               title={goal.name}
               status={goal.status}
-              reason={goal.statusReason}
+              reason={goalReason(goal)}
               leadKey={leadKey}
               threads={threads}
               selectedThreadKey={selectedThreadKey}

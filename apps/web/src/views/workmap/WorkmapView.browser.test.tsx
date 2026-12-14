@@ -90,7 +90,10 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       name,
       parentId: initiatives[index < 3 ? 0 : index < 5 ? 1 : index < 6 ? 2 : 3]!.id,
       leadThread: index === 0 ? { environmentId: ENVIRONMENT_ID, threadId: helper.id } : null,
-      status: index === 1 ? "needs_you" : index === 2 ? null : "active",
+      status: index === 1 ? "needs_you" : index === 2 ? null : index === 5 ? "blocked" : "active",
+      // A reason on a status that takes none must not be labelled as a pause.
+      ...(index === 0 ? { statusReason: "Leftover note" } : {}),
+      ...(index === 5 ? { statusReason: "Waiting on crash logs" } : {}),
     }),
   );
   const done = group(20, {
@@ -172,6 +175,10 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   const needsYou = goal("Ship test channel").getByRole("img", { name: "needs you" });
   await expect.element(needsYou).toHaveClass("bg-warning");
   expect(goal("Verify upgrade").getByRole("img").elements()).toHaveLength(0);
+  expect(override.getByText(/Leftover note/).elements()).toHaveLength(0);
+  const blocked = canvas.getByRole("region", { name: "Trace startup" });
+  await expect.element(blocked.getByText("Blocked: Waiting on crash logs")).toBeVisible();
+  await expect.element(blocked.getByRole("img", { name: "blocked" })).toBeVisible();
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
   await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
