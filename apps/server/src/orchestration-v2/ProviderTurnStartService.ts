@@ -2927,6 +2927,7 @@ export const layer: Layer.Layer<
               ? undefined
               : yield* session.promptCharsLeft({ ...turnInput.message, text: measured });
           const deliver = Effect.gen(function* () {
+            let approvedDelivered = false;
             const delivery = yield* deliverContextHandoffs({
               handoffs: allHandoffs,
               deferInline: compact || goalCommand,
@@ -2954,8 +2955,21 @@ export const layer: Layer.Layer<
               persist: persistHandoff,
               ...(input.approvedSwitch === undefined
                 ? {}
-                : { authorize: authorizeApprovedSwitch(input.approvedSwitch, allHandoffs) }),
+                : {
+                    authorize: (
+                      proposal: ContextHandoffProposal,
+                      payload: ContextHandoffRenderedPayload,
+                    ) =>
+                      authorizeApprovedSwitch(input.approvedSwitch!, allHandoffs)(
+                        proposal,
+                        payload,
+                      ).pipe(Effect.tap(() => Effect.sync(() => (approvedDelivered = true)))),
+                  }),
             });
+            // A skipped or deferred delivery never reached the check, so the approval is unmet.
+            if (input.approvedSwitch !== undefined && (!approvedDelivered || delivery.deferred)) {
+              return yield* new ContextHandoffApprovalMismatchError();
+            }
             if (!(yield* isCurrentAttemptInStatus("running"))) {
               yield* settleRunningHandoffItems(allHandoffs, "failed");
               return;

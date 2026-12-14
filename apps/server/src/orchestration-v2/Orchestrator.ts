@@ -503,6 +503,12 @@ export interface OrchestratorV2DispatchResult {
   readonly replayed?: true;
 }
 
+/** Why the orchestrator refused an approved switch before writing anything. */
+export class ApprovedSwitchRefused extends Schema.TaggedError<ApprovedSwitchRefused>()(
+  "ApprovedSwitchRefused",
+  { reason: Schema.Literals(["queued_run", "not_started"]) },
+) {}
+
 export interface ApprovedProviderSwitch {
   readonly planId: string;
   /** Returns what the run's turn start must find again before it sends. */
@@ -18975,9 +18981,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return yield* cause;
           }
           // Resolving a turn's policy refuses the same way, from inside the decision.
-          // An approved switch records nothing until its approval verifies.
-          if (approvedSwitch !== undefined) return yield* cause;
           const ceiling = runtimePolicyCeilingCause(cause);
+          // An approved switch records nothing until its approval verifies.
+          if (approvedSwitch !== undefined && ceiling === undefined) return yield* cause;
           if (ceiling !== undefined) {
             const { threadId, runtimeMode, maxRuntimeMode, organization } = ceiling;
             return yield* new OrchestratorRuntimeModeAboveCeilingError({
@@ -19030,7 +19036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The approved switch no longer starts a run.",
+          cause: new ApprovedSwitchRefused({ reason: "not_started" }),
         });
       }
       // Under this thread's lock and before any write, so nothing commits on a stale approval.
@@ -19894,6 +19900,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {
+            // A retry of an accepted send replays its receipt whatever the thread holds now.
+            const receipt = yield* mapDispatchError(command)(
+              commandReceipts.getByCommandId(command.commandId),
+            );
+            if (Option.isSome(receipt)) return yield* replayCommandReceipt(command, receipt.value);
             const { runs } = yield* projectionStore
               .getThreadRecords(command.threadId, ["runs"])
               .pipe(mapDispatchError(command));
@@ -19902,7 +19913,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return yield* new OrchestratorDispatchError({
                 commandId: command.commandId,
                 commandType: command.type,
-                cause: "A queued run starts before the approved switch.",
+                cause: new ApprovedSwitchRefused({ reason: "queued_run" }),
               });
             }
             return yield* dispatchWithReceiptEffect(command, [], undefined, 0, approved);

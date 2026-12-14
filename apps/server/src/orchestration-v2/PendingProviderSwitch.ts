@@ -5,6 +5,7 @@ import {
   OrchestrationMessageContext,
   OrchestrationV2ContextCarry,
   OrchestrationV2HandoffCarry,
+  RuntimeMode,
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
@@ -42,7 +43,10 @@ const draftSchema = Schema.fromJsonString(
     attachments: Schema.Array(ChatAttachment),
     context: Schema.optional(OrchestrationMessageContext),
     target: ModelSelection,
-    carry: OrchestrationV2ContextCarry,
+    /** As sent: an omitted carry resolves differently from an explicit one. */
+    carry: Schema.optional(OrchestrationV2ContextCarry),
+    carryExplicit: Schema.optional(Schema.Boolean),
+    runtimeMode: Schema.optional(RuntimeMode),
   }),
 );
 const encodeDraft = Schema.encodeEffect(draftSchema);

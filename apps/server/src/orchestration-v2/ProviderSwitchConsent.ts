@@ -1,8 +1,14 @@
-import type { OrchestrationV2Command } from "@weave/contracts";
+import { ChatAttachmentId, type OrchestrationV2Command } from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { planAttachmentClaim } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import { attachmentIsPendingUpload } from "./AttachmentClaims.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
   fingerprintProviderSwitchDraft,
@@ -51,6 +57,8 @@ const isStale = Schema.is(ProviderSwitchConsentStaleError);
 const isRevised = Schema.is(ProviderSwitchConsentRevisedError);
 const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
 const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
+const isOrchestratorRefusal = Schema.is(Orchestrator.ApprovedSwitchRefused);
+const isCommitRefusal = Schema.is(EventSink.EventSinkProviderSwitchStaleError);
 
 const plannedRun = (planned: PlannedSend) => {
   const run = planned.events.find((event) => event.type === "run.created");
@@ -58,8 +66,10 @@ const plannedRun = (planned: PlannedSend) => {
 };
 
 /** The approval binds the exact send: its text, files, context, destination and carry. */
-const draftFingerprint = (command: SwitchCommand, planned: PlannedSend) => {
-  const target = plannedRun(planned)?.modelSelection ?? command.modelSelection;
+const draftFingerprint = (command: SwitchCommand, planned: PlannedSend | undefined) => {
+  const target =
+    (planned === undefined ? undefined : plannedRun(planned)?.modelSelection) ??
+    command.modelSelection;
   return target === undefined
     ? Effect.succeed("")
     : fingerprintProviderSwitchDraft({
@@ -67,7 +77,11 @@ const draftFingerprint = (command: SwitchCommand, planned: PlannedSend) => {
         attachments: command.attachments,
         ...(command.context === undefined ? {} : { context: command.context }),
         target,
-        carry: command.contextCarry ?? { mode: "whole" },
+        ...(command.contextCarry === undefined ? {} : { carry: command.contextCarry }),
+        ...(command.contextCarryExplicit === undefined
+          ? {}
+          : { carryExplicit: command.contextCarryExplicit }),
+        ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
       }).pipe(Effect.provide(Digest.layerWebCrypto));
 };
 
@@ -102,7 +116,21 @@ export const proposeProviderSwitch = Effect.fn("ProviderSwitchConsent.propose")(
   readonly planId: string;
 }) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const planned = yield* orchestrator.planProviderSwitch(input.command);
+  const config = yield* ServerConfig.ServerConfig;
+  // Sized with the IDs its uploads get once claimed, as the approved send will be.
+  const claimedSend = {
+    ...input.command,
+    attachments: input.command.attachments.map((attachment) => {
+      if (!attachmentIsPendingUpload(attachment)) return attachment;
+      const claim = planAttachmentClaim({
+        attachmentsDir: config.attachmentsDir,
+        threadId: input.command.threadId,
+        attachmentId: attachment.id,
+      });
+      return claim.ok ? { ...attachment, id: ChatAttachmentId.make(claim.finalId) } : attachment;
+    }),
+  };
+  const planned = yield* orchestrator.planProviderSwitch(claimedSend);
   if (planned === null) return { type: "no_switch" as const };
   const plan = yield* planFor(input.command.threadId, input.planId, planned);
   if (plan === null) return { type: "no_switch" as const };
@@ -202,30 +230,44 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           ),
         ),
     );
+    const dispatch = (send: SwitchCommand) =>
+      orchestrator.dispatchApprovedProviderSwitch(send, { planId: input.planId, verify }).pipe(
+        Effect.catchTags({
+          OrchestratorDispatchError: (
+            error,
+          ): Effect.Effect<
+            never,
+            | ProviderSwitchConsentStaleError
+            | ProviderSwitchConsentRevisedError
+            | Orchestrator.OrchestratorDispatchError
+          > =>
+            isStale(error.cause) || isRevised(error.cause)
+              ? Effect.fail(error.cause)
+              : isOrchestratorRefusal(error.cause) || isCommitRefusal(error.cause)
+                ? Effect.fail(new ProviderSwitchConsentStaleError({ reason: "reservation" }))
+                : Effect.fail(error),
+        }),
+      );
+    // A retry of an accepted send replays its receipt and claims nothing again.
+    const receipt = yield* (yield* CommandReceiptStore.CommandReceiptStoreV2)
+      .getByCommandId(command.commandId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(receipt)) return yield* dispatch(command);
+    // Refuse a stale approval before claiming any upload; the lock re-checks it.
+    const saved = yield* readPendingProviderSwitch(command.threadId);
+    if (saved?.status !== "awaiting_consent" || saved.planId !== input.planId) {
+      return yield* new ProviderSwitchConsentStaleError({ reason: "reservation" });
+    }
+    if (
+      command.modelSelection !== undefined &&
+      (yield* draftFingerprint(command, undefined)) !== saved.draftFingerprint
+    ) {
+      return yield* new ProviderSwitchConsentStaleError({ reason: "draft" });
+    }
     // Uploads are claimed as any send claims them; a refused approval releases the copies only.
     return yield* ThreadMessageIntake.dispatchClaimingUploads(
       command,
-      (claimed) =>
-        orchestrator
-          .dispatchApprovedProviderSwitch(claimed.type === "message.dispatch" ? claimed : command, {
-            planId: input.planId,
-            verify,
-          })
-          .pipe(
-            Effect.catchTags({
-              OrchestratorDispatchError: (
-                error,
-              ): Effect.Effect<
-                never,
-                | ProviderSwitchConsentStaleError
-                | ProviderSwitchConsentRevisedError
-                | Orchestrator.OrchestratorDispatchError
-              > =>
-                isStale(error.cause) || isRevised(error.cause)
-                  ? Effect.fail(error.cause)
-                  : Effect.fail(error),
-            }),
-          ),
+      (claimed) => dispatch(claimed.type === "message.dispatch" ? claimed : command),
       (error) =>
         isStale(error) ||
         isRevised(error) ||
