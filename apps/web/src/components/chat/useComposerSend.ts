@@ -132,9 +132,9 @@ import {
   type ProviderSwitchCurrent,
   threadRunsKeepBusy,
   providerSwitchConsentAtom,
-  SWITCH_WAITS_FOR_RUN_MESSAGE,
   switchSendPlan,
 } from "./providerSwitchConsent";
+import { holdBusySwitch } from "./holdSwitchForReview";
 import { type ComposerDispatchMode } from "@weave/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -1560,12 +1560,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       };
       if (switchPlan === "hold") {
-        appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
-          phase: "blocked",
-          message: SWITCH_WAITS_FOR_RUN_MESSAGE,
-          sizing: undefined,
-          provisional: [],
-        });
+        holdBusySwitch(routeThreadKey);
         return holdForSwitch(null);
       }
       const failureText = (result: {

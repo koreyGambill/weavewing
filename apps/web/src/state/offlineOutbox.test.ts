@@ -1,12 +1,39 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { AsyncResult, Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { environmentCatalog } from "../connection/catalog";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentSession } from "./session";
+import { environmentShell } from "./shell";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { enqueueOfflineSubmission, offlineOutbox, settleSentDraft } from "./offlineOutbox";
 
 const environmentId = EnvironmentId.make("environment-offline");
 const recent = { mode: "recent", tokens: 64_000 } as const;
+
+it("waits for a live thread list before draining on reconnect", () => {
+  const status = Atom.make<"cached" | "synchronizing" | "live">("cached");
+  using _state = vi
+    .spyOn(environmentCatalog, "stateAtom")
+    .mockReturnValue(Atom.make(AsyncResult.success({ phase: "connected" })) as never);
+  using _prepared = vi
+    .spyOn(environmentSession, "preparedConnectionValueAtom")
+    .mockReturnValue(Atom.make(Option.some({ environmentId })) as never);
+  using _status = vi.spyOn(environmentShell, "statusAtom").mockReturnValue(status);
+  using reconnect = vi.spyOn(offlineOutbox, "reconnect").mockResolvedValue(undefined);
+  const { submission } = queue("thread-resync");
+  try {
+    appAtomRegistry.set(status, "synchronizing");
+    expect(reconnect).not.toHaveBeenCalled();
+    appAtomRegistry.set(status, "live");
+    expect(reconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    offlineOutbox.cancel(submission.input.commandId);
+  }
+});
 
 function queue(name: string) {
   const threadRef = scopeThreadRef(environmentId, ThreadId.make(name));

@@ -81,7 +81,6 @@ function ResumeButton(props: {
   readonly contextCarry?: OrchestrationV2ContextCarry;
   readonly switching?: boolean;
   readonly busy?: boolean;
-  readonly handoffShown?: boolean;
   readonly heldQueue?: boolean;
   readonly setThreadError?: (threadId: unknown, error: string | null) => void;
 }) {
@@ -109,7 +108,6 @@ function ResumeButton(props: {
     providerSwitch: {
       serverPreviews: props.switching !== undefined,
       switchPending: props.switching === true,
-      handoffShown: props.handoffShown ?? props.switching === true,
       threadBusy: props.busy ?? false,
       modelSelection: threadBModel,
       runtimeMode: "full-access",
@@ -235,10 +233,11 @@ it("resumes an idle thread when the selected provider needs no history transfer"
 
 it("holds a switch when the thread is already busy", async () => {
   setup();
+  const persistSettings = vi.fn(async () => AsyncResult.success(undefined));
   await using screen = await render(
     <ResumeButton
       composerRef={{ current: composerShowing(threadBModel) }}
-      persistSettings={async () => AsyncResult.success(undefined)}
+      persistSettings={persistSettings}
       switching
       busy
     />,
@@ -250,6 +249,7 @@ it("holds a switch when the thread is already busy", async () => {
     ).toMatchObject({ phase: "blocked" }),
   );
   expect(state.previews).toEqual([]);
+  expect(persistSettings).not.toHaveBeenCalled();
   const started = await Promise.race([state.startedTurn!.promise, Promise.resolve("not started")]);
   expect(started).toBe("not started");
 });

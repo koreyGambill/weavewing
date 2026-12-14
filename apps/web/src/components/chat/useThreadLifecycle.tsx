@@ -87,7 +87,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { resolveThreadOpenRoute, revealWorkspaceThread } from "../../lib/sideChatPane";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
-import { holdSwitchForReview } from "./holdSwitchForReview";
+import { holdBusySwitch, holdSwitchForReview } from "./holdSwitchForReview";
 import {
   type ProviderSwitchCurrent,
   switchSendPlan,
@@ -588,85 +588,28 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       dispatchMode: "auto",
       switchPending: switchState.switchPending,
     });
-    if (switchPlan !== "ordinary") {
-      const settingsResult = await persistThreadSettingsForNextTurn({
-        threadId,
-        createdAt,
-        ...(localCheckoutBranchMismatch
-          ? { branch: localCheckoutBranchMismatch.currentBranch }
-          : {}),
-        interactionMode: DEFAULT_INTERACTION_MODE,
-      });
-      const threadRef = scopeThreadRef(environmentId, threadId);
-      await awaitPendingRuntimeModeApply(threadRef);
-      const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
-      const shownNow = composerRef.current?.getSendContext().selectedModelSelection;
-      const held =
-        settingsResult._tag === "Failure"
-          ? settingsResult
-          : shownNow === undefined ||
-              !modelSelectionsEqual(context.selectedModelSelection, shownNow)
-            ? null
-            : await holdSwitchForReview({
-                plan: switchPlan,
-                environmentId,
-                routeThreadKey,
-                kind: "command",
-                turn: {
-                  threadId,
-                  message: {
-                    messageId,
-                    origin: { kind: "system" as const, event: "command" },
-                    role: "user",
-                    text,
-                    attachments: [],
-                  },
-                  modelSelection: context.selectedModelSelection,
-                  ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
-                  runtimeMode,
-                  ...runtimeModeChange,
-                  interactionMode: DEFAULT_INTERACTION_MODE,
-                  createdAt,
-                },
-                draftTarget: composerDraftTarget,
-                baseline: switchState,
-                sent:
-                  runtimeModeChange === undefined
-                    ? {}
-                    : { runtimeModeChange: runtimeModeChange.runtimeModeChange },
-                holdNoSwitch: () =>
-                  threadRunsKeepBusy(
-                    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
-                      ?.projection?.runs ?? [],
-                  ),
-                prepareTurnCommand,
-                previewProviderSwitch,
-              });
-      if (held !== "send") {
-        sendInFlightRef.current = false;
-        if (held === null) {
-          setThreadError(threadId, "The model changed before the command was sent. Send it again.");
-        } else if (held !== "held" && held._tag === "Failure" && !isAtomCommandInterrupted(held)) {
-          const error = squashAtomCommandFailure(held);
-          setThreadError(threadId, error instanceof Error ? error.message : failureMessage);
-        }
-        return;
-      }
+    if (switchPlan === "hold") {
+      holdBusySwitch(routeThreadKey);
+      sendInFlightRef.current = false;
+      return;
     }
-    beginLocalDispatch();
-    setOptimisticUserMessages((messages) => [
-      ...messages,
-      {
-        id: messageId,
-        role: "user",
-        text,
-        runId: null,
-        createdAt,
-        updatedAt: createdAt,
-        streaming: false,
-      },
-    ]);
-    scrollToEnd();
+    const showCommand = () => {
+      beginLocalDispatch();
+      setOptimisticUserMessages((messages) => [
+        ...messages,
+        {
+          id: messageId,
+          role: "user",
+          text,
+          runId: null,
+          createdAt,
+          updatedAt: createdAt,
+          streaming: false,
+        },
+      ]);
+      scrollToEnd();
+    };
+    if (switchPlan === "ordinary") showCommand();
     // Commands settle into a result, so this always runs.
     const settingsResult = await persistThreadSettingsForNextTurn({
       threadId,
@@ -677,28 +620,65 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const threadRef = scopeThreadRef(environmentId, threadId);
     await awaitPendingRuntimeModeApply(threadRef);
     const runtimeModeChange = readRuntimeModeChange(threadRef, activeThread.runtimeMode);
+    const turn = {
+      threadId,
+      message: {
+        messageId,
+        origin: { kind: "system" as const, event: "command" },
+        role: "user" as const,
+        text,
+        attachments: [],
+      },
+      modelSelection: context.selectedModelSelection,
+      ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
+      runtimeMode,
+      ...runtimeModeChange,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+      createdAt,
+    };
+    if (switchPlan === "preview" && settingsResult._tag === "Success") {
+      const shownNow = composerRef.current?.getSendContext().selectedModelSelection;
+      if (
+        currentRouteThreadKeyRef.current === routeThreadKey &&
+        (shownNow === undefined || !modelSelectionsEqual(context.selectedModelSelection, shownNow))
+      ) {
+        sendInFlightRef.current = false;
+        setThreadError(threadId, "The model changed before the command was sent. Send it again.");
+        return;
+      }
+      const held = await holdSwitchForReview({
+        environmentId,
+        routeThreadKey,
+        kind: "command",
+        turn,
+        draftTarget: composerDraftTarget,
+        baseline: switchState,
+        sent:
+          runtimeModeChange === undefined
+            ? {}
+            : { runtimeModeChange: runtimeModeChange.runtimeModeChange },
+        holdNoSwitch: () =>
+          threadRunsKeepBusy(
+            appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
+              ?.runs ?? [],
+          ),
+        prepareTurnCommand,
+        previewProviderSwitch,
+      });
+      if (held !== "send") {
+        sendInFlightRef.current = false;
+        if (held !== "held" && held._tag === "Failure" && !isAtomCommandInterrupted(held)) {
+          const error = squashAtomCommandFailure(held);
+          setThreadError(threadId, error instanceof Error ? error.message : failureMessage);
+        }
+        return;
+      }
+      showCommand();
+    }
     const result =
       settingsResult._tag === "Failure"
         ? settingsResult
-        : await startThreadTurn({
-            environmentId,
-            input: {
-              threadId,
-              message: {
-                messageId,
-                origin: { kind: "system" as const, event: "command" },
-                role: "user",
-                text,
-                attachments: [],
-              },
-              modelSelection: context.selectedModelSelection,
-              ...(input.contextCarry === undefined ? {} : { contextCarry: input.contextCarry }),
-              runtimeMode,
-              ...runtimeModeChange,
-              interactionMode: DEFAULT_INTERACTION_MODE,
-              createdAt,
-            },
-          });
+        : await startThreadTurn({ environmentId, input: turn });
     if (result._tag === "Success" && runtimeModeChange !== undefined) {
       releaseRuntimeModeChange(
         threadRef,

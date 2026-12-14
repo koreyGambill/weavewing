@@ -1176,7 +1176,21 @@ describe("thread outbox", () => {
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "settled" })).toBe("remove");
   });
 
-  it("sends existing-thread messages whenever connected so queued messages can steer", () => {
+  it.each(["cached", "synchronizing"] as const)(
+    "waits for the current provider while the shell is %s",
+    (shellStatus) => {
+      expect(
+        resolveThreadOutboxDeliveryAction({
+          isCreation: false,
+          threadExists: true,
+          shellStatus,
+          environmentConnected: true,
+        }),
+      ).toBe("wait");
+    },
+  );
+
+  it("sends existing-thread messages once connected and synchronized", () => {
     expect(
       resolveThreadOutboxDeliveryAction({
         isCreation: false,

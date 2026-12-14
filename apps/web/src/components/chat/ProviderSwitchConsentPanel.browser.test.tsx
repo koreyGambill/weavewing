@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   released: [] as Array<readonly [unknown, unknown]>,
   detailRequests: [] as Array<unknown>,
   queueReleases: [] as Array<unknown>,
+  queueFailed: false,
   detail: { data: null, isPending: true, error: null } as {
     data: { item: unknown } | null;
     isPending: boolean;
@@ -34,6 +35,7 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
   ...(await importOriginal()),
   useOrchestrationCommand: (() => async (value: unknown) => {
     mocks.queueReleases.push(value);
+    if (mocks.queueFailed) return { _tag: "Failure" };
     return { _tag: "Success", value: undefined };
   }) as never,
 }));
@@ -113,7 +115,6 @@ const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
 const current: ProviderSwitchCurrent = {
   serverPreviews: true,
   switchPending: true,
-  handoffShown: true,
   threadBusy: false,
   modelSelection: codex,
   runtimeMode: "full-access",
@@ -176,6 +177,7 @@ function setup(
   mocks.released = [];
   mocks.detailRequests = [];
   mocks.queueReleases = [];
+  mocks.queueFailed = false;
   mocks.detail = { data: null, isPending: true, error: null };
   const prompt = () => useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt;
   const consent = () => appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey));
@@ -187,6 +189,7 @@ function Panel(props: {
   readonly current?: Partial<ProviderSwitchCurrent>;
   readonly onStay?: () => void;
   readonly onSent?: (sent: unknown, outcome: unknown) => void;
+  readonly onQueueError?: (threadId: ThreadId, message: string) => void;
 }) {
   return (
     <AppAtomRegistryProvider>
@@ -194,6 +197,7 @@ function Panel(props: {
         environmentId={environmentId}
         routeThreadKey={props.routeThreadKey}
         current={{ ...current, ...props.current }}
+        onQueueError={props.onQueueError ?? vi.fn()}
         {...(props.onStay === undefined ? {} : { onStay: props.onStay })}
         {...(props.onSent === undefined ? {} : { onSent: props.onSent })}
       />
@@ -575,21 +579,41 @@ it("spends the history choice even when the prompt was edited while sending", as
   expect(prompt()).toBe("Typed while sending");
 });
 
+it("reports a queue failure on the resumed thread after consent has cleared", async () => {
+  const { routeThreadKey, send, consent } = setup("queue-error", {
+    kind: "resume",
+    sent: { resumeQueue: true },
+  });
+  mocks.queueFailed = true;
+  send.mockResolvedValue({ _tag: "Success", value: { type: "sent", sequence: 3 } } as never);
+  const onQueueError = vi.fn();
+  await using _screen = await render(
+    <Panel routeThreadKey={routeThreadKey} onQueueError={onQueueError} />,
+  );
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await vi.waitFor(() => expect(mocks.queueReleases).toHaveLength(1));
+  expect(onQueueError).toHaveBeenCalledWith(
+    "thread-queue-error",
+    expect.stringContaining("stayed queued"),
+  );
+  expect(consent()).toBeNull();
+});
+
 it("drops a held notice once no switch is pending", async () => {
-  const routeThreadKey = "route-notice";
+  const { routeThreadKey, cancel } = setup("notice");
   appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
     phase: "blocked",
     message: "This message switches models, so it stays here until the current run ends.",
     sizing: undefined,
     provisional: [],
   });
-  setup("notice");
   await using _screen = await render(
     <Panel routeThreadKey={routeThreadKey} current={{ switchPending: false }} />,
   );
   await vi.waitFor(() =>
     expect(appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey))).toBeNull(),
   );
+  expect(cancel).not.toHaveBeenCalled();
 });
 
 it("cancels a preview once the side-chat refresh or a pending access level changes", async () => {

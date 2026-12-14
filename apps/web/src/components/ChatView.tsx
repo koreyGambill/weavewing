@@ -2644,7 +2644,6 @@ export default function ChatView(props: ChatViewProps) {
         contextHandoffs: serverProjection?.contextHandoffs ?? [],
         activeProviderThreadId: serverProjection?.thread.activeProviderThreadId ?? null,
       }),
-    handoffShown: pendingHandoff !== null,
     threadBusy:
       phase === "running" ||
       phase === "connecting" ||
@@ -3211,6 +3210,7 @@ export default function ChatView(props: ChatViewProps) {
       environmentId={environmentId}
       routeThreadKey={routeThreadKey}
       current={providerSwitch}
+      onQueueError={setThreadError}
       onStay={stayOnSourceModel}
       onSent={(sent, { draftCleared }) => {
         // As an ordinary send finishes: clear the error, limits notice and wake, then the cursor.

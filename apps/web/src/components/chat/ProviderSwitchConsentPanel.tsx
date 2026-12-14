@@ -11,6 +11,7 @@ import {
   OrchestrationV2ProviderSwitchError,
   type OrchestrationV2ProviderSwitchProvisional,
   type OrchestrationV2ProviderSwitchSizing,
+  type ThreadId,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { useEffect } from "react";
@@ -88,6 +89,7 @@ export function ProviderSwitchConsentPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly current: ProviderSwitchCurrent;
+  readonly onQueueError: (threadId: ThreadId, message: string) => void;
   /** Returns the composer to the model the thread is on, so the next send does not switch. */
   readonly onStay?: (() => void) | undefined;
   /** Runs once an approved send is accepted, as an ordinary send clears its error. */
@@ -252,12 +254,10 @@ export function ProviderSwitchConsentPanel(props: {
         input: { threadId: held.command.threadId },
       });
       if (released._tag === "Failure") {
-        appAtomRegistry.set(consentAtom, {
-          phase: "blocked",
-          message: "The run resumed, but its held messages stayed queued. Resume them again.",
-          sizing: undefined,
-          provisional: [],
-        });
+        props.onQueueError(
+          held.command.threadId,
+          "The run resumed, but its held messages stayed queued. Resume them again.",
+        );
       }
     }
   };

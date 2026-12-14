@@ -30,7 +30,7 @@ import {
   releaseRuntimeModeChange,
 } from "./ComposerRuntimeModeChange";
 import { draftSendState } from "./chatViewSend";
-import { holdSwitchForReview } from "./holdSwitchForReview";
+import { holdBusySwitch, holdSwitchForReview } from "./holdSwitchForReview";
 import {
   type ProviderSwitchCurrent,
   switchSendPlan,
@@ -140,6 +140,21 @@ export function useComposerResume(input: ComposerResumeInput) {
       if (resumableRunId === null) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
+      const switchPlan = switchSendPlan({
+        serverPreviewsSwitches: providerSwitch.serverPreviews,
+        isServerThread: true,
+        startsWorktree: false,
+        multipleModels: false,
+        queuesBehindActiveRun: false,
+        threadBusy: providerSwitch.threadBusy,
+        freshSession: false,
+        dispatchMode: "start",
+        switchPending: providerSwitch.switchPending,
+      });
+      if (switchPlan === "hold") {
+        holdBusySwitch(routeThreadKey);
+        return HELD;
+      }
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
       const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
@@ -173,17 +188,6 @@ export function useComposerResume(input: ComposerResumeInput) {
         interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "start" as const,
       };
-      const switchPlan = switchSendPlan({
-        serverPreviewsSwitches: providerSwitch.serverPreviews,
-        isServerThread: true,
-        startsWorktree: false,
-        multipleModels: false,
-        queuesBehindActiveRun: false,
-        threadBusy: providerSwitch.threadBusy,
-        freshSession: false,
-        dispatchMode: "start",
-        switchPending: providerSwitch.switchPending,
-      });
       if (switchPlan !== "ordinary") {
         // Still on this thread, a model picked while the resume prepared is a different switch.
         const shownNow = composerRef.current?.getSendContext().selectedModelSelection;
@@ -195,7 +199,6 @@ export function useComposerResume(input: ComposerResumeInput) {
           return switchRefused("The model changed while resuming. Resume again to review it.");
         }
         const held = await holdSwitchForReview({
-          plan: switchPlan,
           environmentId,
           routeThreadKey,
           kind: "resume",

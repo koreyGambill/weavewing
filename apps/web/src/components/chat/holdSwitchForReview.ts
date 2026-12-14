@@ -21,13 +21,21 @@ import {
 
 type PreviewOutput = (typeof OrchestrationV2RpcSchemas)["previewProviderSwitch"]["output"]["Type"];
 
+export function holdBusySwitch(routeThreadKey: string) {
+  appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
+    phase: "blocked",
+    message: SWITCH_WAITS_FOR_RUN_MESSAGE,
+    sizing: undefined,
+    provisional: [],
+  });
+}
+
 /**
  * Previews a resume or standalone command that would switch providers and, unless the server
  * finds no switch, holds it for the user's choice in the thread's consent panel. `send` means the
  * caller sends as before; `held` means nothing was sent; a failure is returned as it came.
  */
 export async function holdSwitchForReview(input: {
-  readonly plan: "preview" | "hold";
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly kind: Exclude<ProviderSwitchSendKind, "send">;
@@ -50,15 +58,6 @@ export async function holdSwitchForReview(input: {
   }) => Promise<AtomCommandResult<PreviewOutput, unknown>>;
 }): Promise<"send" | "held" | AtomCommandResult<unknown, unknown>> {
   const consentAtom = providerSwitchConsentAtom(input.routeThreadKey);
-  if (input.plan === "hold") {
-    appAtomRegistry.set(consentAtom, {
-      phase: "blocked",
-      message: SWITCH_WAITS_FOR_RUN_MESSAGE,
-      sizing: undefined,
-      provisional: [],
-    });
-    return "held";
-  }
   const prepared = await input.prepareTurnCommand({
     environmentId: input.environmentId,
     input: input.turn,

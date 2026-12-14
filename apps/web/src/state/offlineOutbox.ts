@@ -16,6 +16,7 @@ import { useSyncExternalStore } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
+import { environmentShell } from "./shell";
 import { threadEnvironment } from "./threads";
 import {
   clearSentTrackedAnswer,
@@ -50,6 +51,7 @@ const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => ({
     state: AsyncResult.getOrElse(get(environmentCatalog.stateAtom(environmentId)), () => null),
     generation: get(environmentCatalog.sessionGenerationAtom(environmentId)),
+    shellStatus: get(environmentShell.statusAtom(environmentId)),
     prepared: Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(environmentId))),
   })),
 );
@@ -124,8 +126,9 @@ offlineOutbox.subscribe(() => {
       state,
       prepared,
       generation,
+      shellStatus,
     }: Atom.Type<ReturnType<typeof connectionAtom>>) => {
-      if (state?.phase !== "connected" || prepared === null) return;
+      if (state?.phase !== "connected" || prepared === null || shellStatus !== "live") return;
       void offlineOutbox.reconnect(environmentId, prepared.environmentId, generation, send);
     };
     const unsubscribe = appAtomRegistry.subscribe(connectionAtom(environmentId), onConnection);

@@ -75,7 +75,6 @@ export interface ProviderSwitchCurrent {
   readonly serverPreviews: boolean;
   /** The next send carries a switch: a shown handoff or an undelivered record. */
   readonly switchPending: boolean;
-  readonly handoffShown: boolean;
   /** A run is working or waiting to start, so a send now would queue behind it. */
   readonly threadBusy: boolean;
   /** The composer's own pick, before dispatch fills in implicit options. */
@@ -248,7 +247,7 @@ export function offlineSendNeedsSwitchReview(input: {
 }
 
 export const OFFLINE_SWITCH_REVIEW_MESSAGE =
-  "The thread moved to another model while you were offline. Your draft is kept; send it again to review the switch.";
+  "The thread changed models while you were offline. Dismiss this notice, then send your saved draft again to review the switch.";
 
 const BUSY_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",

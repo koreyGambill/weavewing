@@ -200,6 +200,8 @@ function RestoreBranchHarness(props: {
   readonly focusComposer: () => void;
   readonly projection?: Parameters<typeof useThreadLifecycle>[0]["projection"];
   readonly switching?: boolean;
+  readonly busy?: boolean;
+  readonly onPersist?: () => void;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -236,8 +238,7 @@ function RestoreBranchHarness(props: {
     providerSwitch: {
       serverPreviews: props.switching !== undefined,
       switchPending: props.switching === true,
-      handoffShown: props.switching === true,
-      threadBusy: false,
+      threadBusy: props.busy ?? false,
       modelSelection: undefined,
       runtimeMode: "full-access",
       pendingRuntimeMode: null,
@@ -252,7 +253,10 @@ function RestoreBranchHarness(props: {
     beginLocalDispatch: () => undefined,
     resetLocalDispatch: () => undefined,
     scrollToEnd: () => undefined,
-    persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
+    persistThreadSettingsForNextTurn: async () => {
+      props.onPersist?.();
+      return { _tag: "Success", value: undefined } as never;
+    },
   });
   return (
     <>
@@ -398,12 +402,15 @@ it.each(["Success", "Failure"] as const)(
 );
 
 it.each([
-  { switching: true, expected: ["prepare", "preview"] },
-  { switching: false, expected: ["start"] },
+  { switching: true, outcome: "hold", expected: [] },
+  { switching: true, outcome: "no_switch", expected: ["prepare", "preview", "start"] },
+  { switching: true, outcome: "awaiting", expected: ["prepare", "preview"] },
+  { switching: false, outcome: "ordinary", expected: ["start"] },
 ])(
-  "sends a standalone command through a switch preview only when it switches ($switching)",
-  async ({ switching, expected }) => {
+  "saves standalone command settings once unless the command is held ($outcome)",
+  async ({ switching, outcome, expected }) => {
     setup();
+    const onPersist = vi.fn();
     const thread = threadInput("thread:command", "main");
     appAtomRegistry.set(providerSwitchConsentAtom(thread.routeThreadKey), null);
     const calls: string[] = [];
@@ -415,6 +422,7 @@ it.each([
       }
       if (command === threadEnvironment.previewProviderSwitch) {
         calls.push("preview");
+        if (outcome === "no_switch") return { _tag: "Success", value: { type: "no_switch" } };
         return {
           _tag: "Success",
           value: {
@@ -449,11 +457,19 @@ it.each([
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
         switching={switching}
+        busy={outcome === "hold"}
+        onPersist={onPersist}
       />,
     );
     await page.getByRole("button", { name: "Compact" }).click();
     await vi.waitFor(() => expect(calls).toEqual(expected));
-    if (switching) {
+    expect(onPersist).toHaveBeenCalledTimes(outcome === "hold" ? 0 : 1);
+    if (outcome === "hold") {
+      expect(appAtomRegistry.get(providerSwitchConsentAtom(thread.routeThreadKey))).toMatchObject({
+        phase: "blocked",
+      });
+    }
+    if (outcome === "awaiting") {
       expect(appAtomRegistry.get(providerSwitchConsentAtom(thread.routeThreadKey))).toMatchObject({
         phase: "awaiting",
         kind: "command",

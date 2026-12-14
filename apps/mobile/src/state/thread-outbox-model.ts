@@ -243,7 +243,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
       ? "remove"
       : "wait";
   }
-  return input.environmentConnected ? "send" : "wait";
+  // A different client may have switched this thread's provider while we were offline.
+  return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
 }
 
 export type ThreadOutboxDispatchStep =

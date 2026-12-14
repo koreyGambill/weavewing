@@ -52,7 +52,6 @@ const command: OrchestrationV2MessageDispatchCommand = {
 const baseline: ProviderSwitchCurrent = {
   serverPreviews: true,
   switchPending: true,
-  handoffShown: true,
   threadBusy: false,
   modelSelection: codex,
   runtimeMode: "full-access",
