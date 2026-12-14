@@ -6,6 +6,8 @@ import {
   type ComposerContextRecord,
   type ElementContextDetails,
   type EnvironmentId,
+  type GoalContextRecord,
+  type GroupId,
   type KnownComposerContextRecord,
   type ScopedThreadRef,
   type ThreadContextRecord,
@@ -153,6 +155,30 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
     environmentId: ref.environmentId,
     threadId: ref.threadId,
     title: label,
+  };
+}
+
+/**
+ * One record per goal on its machine, so citing the same goal twice reuses its chip. Only names
+ * and ids travel; the goal's notes stay out unless the user writes them.
+ */
+export function goalContextRecord(input: {
+  readonly environmentId: EnvironmentId;
+  readonly groupId: GroupId;
+  readonly name: string;
+  readonly initiative?: { readonly groupId: GroupId; readonly name: string } | undefined;
+}): GoalContextRecord {
+  return {
+    version: 1,
+    kind: "goal",
+    contextId: toKindScopedComposerContextId("goal", `${input.environmentId}_${input.groupId}`),
+    label: sanitizeComposerContextLabel(input.name, "goal"),
+    environmentId: input.environmentId,
+    groupId: input.groupId,
+    title: input.name,
+    ...(input.initiative
+      ? { initiative: { groupId: input.initiative.groupId, name: input.initiative.name } }
+      : {}),
   };
 }
 
@@ -547,6 +573,31 @@ export function composerContextPayloadFields(
         { key: "attachmentId", value: record.pageAttachmentId },
         { key: "text", value: record.text, block: true, shown: shownAs(null) },
       ];
+    case "goal":
+      return [
+        {
+          key: "goal",
+          value: record.title,
+          ...(record.title !== record.label ? { shown: shownAs("Goal") } : {}),
+        },
+        ...(record.initiative
+          ? [
+              {
+                key: "initiative",
+                value: record.initiative.name,
+                shown: shownAs("Initiative"),
+              },
+              { key: "initiativeId", value: record.initiative.groupId },
+            ]
+          : []),
+        { key: "goalId", value: record.groupId },
+        { key: "environmentId", value: record.environmentId },
+        {
+          key: null,
+          value:
+            "The user means this goal. Goal names repeat and change, so match it by goalId, never by name. weave_group_list lists your machine's goals with their current names; pass goalId as groupId to weave_thread_group_update. If weave_group_list has no goal with this id, it was deleted or lives on another machine: say so instead of choosing a goal by name.",
+        },
+      ];
     case "mention":
       return [{ key: "path", value: record.path }];
     case "skill":
@@ -763,6 +814,27 @@ export function threadContextsOutsideEnvironment(input: {
       referenced.has(record.contextId) &&
       record.environmentId !== input.environmentId &&
       !input.linkedEnvironments.has(record.environmentId),
+  );
+}
+
+/**
+ * Goal references the agent on `environmentId` cannot look up. Unlike threads, goals are read
+ * only on their own machine, so a linked machine does not help.
+ */
+export function goalContextsOutsideEnvironment(input: {
+  text: string;
+  records: ReadonlyArray<ComposerContextRecord>;
+  environmentId: EnvironmentId;
+}): GoalContextRecord[] {
+  const referenced = new Set(
+    collectComposerContextReferences(input.text).map((occurrence) => occurrence.contextId),
+  );
+  return input.records.filter(
+    (record): record is GoalContextRecord =>
+      record.kind === "goal" &&
+      "groupId" in record &&
+      referenced.has(record.contextId) &&
+      record.environmentId !== input.environmentId,
   );
 }
 

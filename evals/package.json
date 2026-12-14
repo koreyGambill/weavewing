@@ -14,6 +14,7 @@
     "message-summaries": "node --env-file-if-exists=../.env message-summaries/run.ts",
     "context-line-refs": "node context-line-refs/run.ts",
     "approval-discuss": "node approval-discuss/run.ts",
+    "goal-refs": "node goal-refs/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },

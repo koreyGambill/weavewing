@@ -2,6 +2,7 @@ import {
   ComposerContextId,
   type ComposerContextRecord,
   EnvironmentId,
+  GroupId,
   MessageId,
   ThreadId,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
@@ -15,6 +16,8 @@ import {
   collectComposerContextReferences,
   formatComposerContextHref,
   formatComposerContextReference,
+  goalContextRecord,
+  goalContextsOutsideEnvironment,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -827,5 +830,56 @@ describe("threadLinkContextReferences", () => {
       () => undefined,
     );
     expect(pasted).toEqual({ text, records: [] });
+  });
+});
+
+describe("goal references", () => {
+  const environmentId = EnvironmentId.make("env-local");
+  const goal = goalContextRecord({
+    environmentId,
+    groupId: GroupId.make("8f14e45f-ceea-4e67-a6b1-1b5c7c6a9d01"),
+    name: "Ship the docs",
+    initiative: { groupId: GroupId.make("c9f0f895-fb98-4b91-9f4b-2f2e6a1b7c02"), name: "Launch" },
+  });
+
+  it("sends the goal's ids and names, and tells the agent to match by id", () => {
+    const projected = projectComposerContextForProvider({
+      text: `${formatComposerContextReference(goal)} is it done?`,
+      records: [goal],
+    });
+    expect(projected).toContain("goalId: 8f14e45f-ceea-4e67-a6b1-1b5c7c6a9d01");
+    expect(projected).toContain("environmentId: env-local");
+    expect(projected).toContain("goal: Ship the docs");
+    expect(projected).toContain("initiative: Launch");
+    expect(projected).toContain("initiativeId: c9f0f895-fb98-4b91-9f4b-2f2e6a1b7c02");
+    expect(projected).toMatch(/match it by goalId, never by name/);
+    expect(projected).toMatch(/weave_group_list/);
+  });
+
+  it("gives the same goal on two machines two chips", () => {
+    const elsewhere = goalContextRecord({
+      environmentId: EnvironmentId.make("env-other"),
+      groupId: goal.groupId,
+      name: goal.title,
+    });
+    expect(elsewhere.contextId).not.toBe(goal.contextId);
+    expect(goalContextRecord({ ...goal, name: "Renamed" }).contextId).toBe(goal.contextId);
+  });
+
+  it("flags only referenced goals that live on another machine", () => {
+    const foreign = goalContextRecord({
+      environmentId: EnvironmentId.make("env-other"),
+      groupId: GroupId.make("1679091c-5a88-4faf-9fb5-e6087eb1b2dc"),
+      name: "Ship the docs",
+    });
+    const removed = goalContextRecord({
+      environmentId: EnvironmentId.make("env-other"),
+      groupId: GroupId.make("45c48cce-2e2d-4fbd-a9fe-6f2a7c4e8d1b"),
+      name: "Gone",
+    });
+    const text = [goal, foreign].map((record) => formatComposerContextReference(record)).join(" ");
+    expect(
+      goalContextsOutsideEnvironment({ text, records: [goal, foreign, removed], environmentId }),
+    ).toEqual([foreign]);
   });
 });

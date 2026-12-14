@@ -62,6 +62,7 @@ const KIND_NAMES: Record<string, string> = {
   thread: "Thread",
   "waiting-item": "Discussed item",
   "page-answer": "Page answer",
+  goal: "Goal",
 };
 
 const kindName = (block: SentContextBlock) => KIND_NAMES[block.kind] ?? block.kind;
