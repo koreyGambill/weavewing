@@ -644,6 +644,31 @@ it.layer(NodeServices.layer)("WingTools", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("claims the approval slot before checking which copy is installed", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true });
+      const gate = yield* h.holdBuild;
+      const build = yield* Effect.forkChild(h.installBitwing);
+      yield* gate.building;
+      const reason = yield* h.reason(h.approve("old-key"));
+      yield* gate.release;
+      yield* Fiber.join(build);
+      expect(reason).toBe("busy");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports an approval failure if the managed home cannot be prepared", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ go: true, noLedger: true });
+      const fs = yield* FileSystem.FileSystem;
+      yield* h.installBitwing;
+      yield* fs.writeFileString(h.appHome, "not a directory");
+      const key = (yield* h.bitwing).ledger?.key ?? "";
+      expect(yield* h.reason(h.approve(key))).toBe("ledger-approval-failed");
+      expect(yield* fs.exists(h.ledger())).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("records no approval while the ledger it names is still being created", () =>
     Effect.gen(function* () {
       const h = yield* harness({ go: true, noLedger: true });

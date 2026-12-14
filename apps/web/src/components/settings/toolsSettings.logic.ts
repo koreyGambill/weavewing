@@ -691,7 +691,7 @@ const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
     "The downloaded Bitwing source did not match the reviewed build, so nothing was installed.",
   "build-failed": "Go could not build Bitwing, so nothing was installed.",
   "not-owned": "Weavewing cannot prove it installed this Bitwing, so it left it as it is.",
-  busy: "Weavewing was already installing or removing Bitwing.",
+  busy: "Another Bitwing change is in progress. Try again when it finishes.",
   "still-on": "Turn Bitwing off before removing the copy Weavewing installed.",
   "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
   "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
@@ -699,13 +699,22 @@ const LIFECYCLE_FAILURES: Readonly<Record<WingToolLifecycleReason, string>> = {
     "Weavewing cannot tell which Bitwing ledger its copy would open, so it will not open one.",
   "ledger-missing": "No Bitwing ledger exists there, and Weavewing's copy never creates one.",
   "ledger-create-failed": "Weavewing's Bitwing could not create the ledger, so nothing changed.",
+  "ledger-approval-failed": "Weavewing could not save approval to use this ledger.",
 };
 
 /** Plain words for why installing, removing or allowing Bitwing failed, whatever the failure. */
 export function bitwingFailureMessage(error: unknown, machine: string): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "EnvironmentAuthorizationError"
+  ) {
+    return `You don't have permission to change Bitwing on ${machine}.`;
+  }
   const reason =
     typeof error === "object" && error !== null && "reason" in error ? error.reason : undefined;
-  return typeof reason === "string" && reason in LIFECYCLE_FAILURES
+  return typeof reason === "string" && Object.hasOwn(LIFECYCLE_FAILURES, reason)
     ? LIFECYCLE_FAILURES[reason as WingToolLifecycleReason]
     : `Weavewing could not reach ${machine} to change Bitwing. Check the connection and try again.`;
 }

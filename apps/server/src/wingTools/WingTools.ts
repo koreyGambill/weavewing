@@ -316,7 +316,7 @@ const make = Effect.gen(function* () {
       Effect.catchTags({
         PlatformError: (error) =>
           Effect.logWarning(what, { cause: error.message }).pipe(
-            Effect.andThen(new ManagedBitwingError({ reason: "build-failed" })),
+            Effect.andThen(new ManagedBitwingError({ reason: "ledger-approval-failed" })),
           ),
       }),
     );
@@ -353,17 +353,15 @@ const make = Effect.gen(function* () {
   });
 
   const approveBitwingLedger = Effect.fn("WingTools.approveBitwingLedger")(function* (key: string) {
-    // An approval belongs to Weavewing's copy in use; with none there is nothing to allow.
-    yield* refresh;
-    const found = yield* current;
-    if (found.executable === null || !found.managed) {
-      return yield* new ManagedBitwingError({ reason: "not-managed" });
-    }
-    const command = found.executable;
     yield* run(
       "approving",
       Effect.gen(function* () {
-        // Checked again inside the slot no install or removal can share.
+        // Hold the slot through the write so removal cannot revoke approval between checks.
+        yield* refresh;
+        const found = yield* current;
+        if (found.executable === null || !found.managed) {
+          return yield* new ManagedBitwingError({ reason: "not-managed" });
+        }
         const gate = yield* ledger.inspect();
         if (gate.kind === "blocked")
           return yield* new ManagedBitwingError({ reason: "ledger-unknown" });
@@ -372,7 +370,7 @@ const make = Effect.gen(function* () {
         if (gate.key !== key) return yield* new ManagedBitwingError({ reason: "ledger-changed" });
         // The approval is written only once the ledger it names exists, so an interrupted or
         // failed creation leaves nothing allowed.
-        const ready = gate.exists ? gate : yield* createLedger(command, gate);
+        const ready = gate.exists ? gate : yield* createLedger(found.executable, gate);
         yield* saving("The Bitwing ledger approval could not be saved", ledger.approve(ready));
       }),
     );

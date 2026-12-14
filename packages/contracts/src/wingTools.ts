@@ -31,7 +31,7 @@ export const WingToolLifecycleReason = Schema.Literals([
   "build-failed",
   /** Weavewing cannot prove it installed the copy, so it leaves it alone. */
   "not-owned",
-  /** An install or removal is already running. */
+  /** An install, removal or approval is already running. */
   "busy",
   /** A copy is removed only while the tool is turned off. */
   "still-on",
@@ -45,6 +45,7 @@ export const WingToolLifecycleReason = Schema.Literals([
   "ledger-missing",
   /** A person asked Weavewing's copy to create the ledger, and it could not. */
   "ledger-create-failed",
+  "ledger-approval-failed",
 ]);
 export type WingToolLifecycleReason = typeof WingToolLifecycleReason.Type;
 

@@ -95,13 +95,15 @@ export function bitwingThreadTickets(
 
 /**
  * Whether this connection may use the Bitwing panel on an environment: it may read Bitwing there
- * and Bitwing is found and turned on. Each machine answers for itself.
+ * and Bitwing is on, or the panel can offer a retry after a failed status check.
  */
 export const bitwingAvailable = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make(
     (get) =>
       environmentId !== null &&
       get(bitwingTickets.permissionAtom(environmentId)) &&
-      get(serverEnvironment.bitwingOn(environmentId)),
+      (get(serverEnvironment.bitwingOn(environmentId)) ||
+        (get(serverEnvironment.wingTools(environmentId)).kind === "unreachable" &&
+          get(serverEnvironment.refreshWingTools.permissionAtom(environmentId)))),
   ).pipe(Atom.withLabel("bitwing:available")),
 );

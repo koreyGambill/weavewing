@@ -663,6 +663,12 @@ describe("Wing tools", () => {
   });
 
   it("explains a failed change in plain words, typed or not", () => {
+    expect(bitwingFailureMessage({ reason: "ledger-approval-failed" }, "laptop")).toContain(
+      "save approval",
+    );
+    expect(bitwingFailureMessage({ _tag: "EnvironmentAuthorizationError" }, "laptop")).toContain(
+      "permission",
+    );
     expect(bitwingFailureMessage({ reason: "ledger-changed" }, "laptop")).toContain(
       "changed since it was shown",
     );

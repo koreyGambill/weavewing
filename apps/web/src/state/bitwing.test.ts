@@ -27,6 +27,7 @@ vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./server", () => ({
   serverEnvironment: {
     wingTools: () => statusView,
+    refreshWingTools: { permissionAtom: () => Atom.make(true) },
     bitwingOn: (environmentId: string) =>
       Atom.make(() => {
         state.onReads.push(environmentId);
@@ -62,6 +63,16 @@ const ready = (value: "on" | "off") => ({
   status: { bitwing: { state: value, version: "1" } },
 });
 const statusView = Atom.make(ready("on"));
+
+it("keeps the retry control reachable when the status check fails", () => {
+  const registry = AtomRegistry.make();
+  state.permitted.set(desktop, true);
+  state.on.set(desktop, false);
+  registry.set(statusView, { kind: "unreachable" } as never);
+  expect(registry.get(bitwingAvailable(desktop))).toBe(true);
+  registry.set(statusView, ready("off"));
+  expect(registry.get(bitwingAvailable(desktop))).toBe(false);
+});
 
 it("refreshes mounted queries when Bitwing comes back on, not when it goes off", () => {
   const registry = AtomRegistry.make();

@@ -45,7 +45,7 @@ const MESSAGES: Readonly<Record<ManagedBitwingError["reason"], string>> = {
     "The downloaded Bitwing source did not match the reviewed build, so nothing was installed.",
   "build-failed": "Go could not build Bitwing, so nothing was installed.",
   "not-owned": "Weavewing cannot prove it installed this Bitwing, so it was left as it is.",
-  busy: "Weavewing is already installing or removing Bitwing. Try again when that finishes.",
+  busy: "Another Bitwing change is in progress. Try again when it finishes.",
   "still-on": "Turn Bitwing off before removing the copy Weavewing installed.",
   "not-managed": "This Bitwing was installed outside Weavewing, so Weavewing leaves it alone.",
   "ledger-changed": "The Bitwing ledger or build changed since it was shown. Review it again.",
@@ -53,6 +53,7 @@ const MESSAGES: Readonly<Record<ManagedBitwingError["reason"], string>> = {
     "Weavewing cannot tell which Bitwing ledger this copy would open, so it will not open one.",
   "ledger-missing": "No Bitwing ledger exists there, and Weavewing's copy never creates one.",
   "ledger-create-failed": "Weavewing's Bitwing could not create the ledger, so nothing changed.",
+  "ledger-approval-failed": "Weavewing could not save approval to use this ledger.",
 };
 
 const STAGING_MARKER = ".weave-bitwing-staging";
