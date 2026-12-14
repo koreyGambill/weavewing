@@ -309,6 +309,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     <Tabs.Root value={tab} onValueChange={chooseTab} className="@container/side-tool min-w-0">
       <SideToolStrip
         name="Decisions"
+        wideActions
         views={
           <SideToolTabs
             label="Decisions views"

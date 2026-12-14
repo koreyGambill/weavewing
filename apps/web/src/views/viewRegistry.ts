@@ -117,7 +117,10 @@ export interface ViewDefinition {
    * The view's attention indicator, from data held by other readers. Hosts defer queries.
    */
   readonly PickerCount?: ComponentType<ViewCountProps>;
-  /** What `PickerCount` counts, in words, under the view's name in its rail tooltip. */
+  /**
+   * What `PickerCount` counts, in words: under the view's name in its rail tooltip, and as the rail
+   * button's accessible description.
+   */
   readonly CountHint?: ComponentType;
   /**
    * Whether a connection may use the view on an environment. Hosts, the picker and the command
@@ -215,7 +218,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.questions,
     icon: VIEW_ICONS.questions,
     about:
-      "What waits on you in every thread and project: questions to decide, tracked answers to read, tasks only you can do, and decisions and standing instructions agents proposed. Open a row to answer it there; an answer goes into its thread's composer. Decisions shows one thread's standing instructions and decisions in force, their history and its thread record, to confirm, edit or withdraw. Agents ask with question_ask and propose with decision_record and thread_record_add; you answer here.",
+      "Collaboration with agents in every thread and project: questions to decide, tracked answers to read, tasks only you can do, and decisions and standing instructions agents proposed. Open a row to answer it there; an answer goes into its thread's composer. Decisions shows one thread's standing instructions and decisions in force, their history and its thread record, to confirm, edit or withdraw. Agents ask with question_ask and propose with decision_record and thread_record_add; you answer here.",
     scope: "global",
     minWidthPx: 280,
     PickerCount: WaitingCount,

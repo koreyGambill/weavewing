@@ -36,6 +36,21 @@ export const waitingCardsEnvironmentIdsAtom = Atom.make((get) => {
     : next;
 });
 
+/**
+ * Whether every environment's settings have loaded with waiting cards off. False while any
+ * environment's settings are still unknown, unlike an empty `waitingCardsEnvironmentIdsAtom`.
+ */
+export const waitingCardsKnownOffAtom = Atom.make((get) => {
+  const environmentIds = get(environmentSummaries.environmentIdsAtom);
+  return (
+    environmentIds.length > 0 &&
+    environmentIds.every((environmentId) => {
+      const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+      return settings != null && !settings.waitingCardsEnabled;
+    })
+  );
+});
+
 // The latest workspace a question command returned, so a choice shows before the query refetches.
 const returnedWorkspaceAtom = Atom.family((_threadKey: string) =>
   Atom.make<ThreadWorkspace | null>(null),

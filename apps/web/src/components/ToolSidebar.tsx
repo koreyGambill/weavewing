@@ -1285,6 +1285,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
             return <RailBreak key={`break:${item.group.id}`} item={item} expanded={expanded} />;
           }
           const entry = viewDefinition(item.id);
+          const hintId = entry.CountHint ? `side-area-strip-hint-${entry.id}` : undefined;
           return (
             <div key={entry.id} className="contents">
               <div
@@ -1294,12 +1295,14 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                     : "contents"
                 }
               >
-                <Tooltip disabled={expanded}>
+                {/* An expanded rail shows names, but a count's breakdown still needs a hover. */}
+                <Tooltip disabled={expanded && !entry.CountHint}>
                   <TooltipTrigger
                     render={
                       <Button
                         data-strip-view={entry.id}
                         aria-label={entry.title}
+                        aria-describedby={hintId}
                         aria-pressed={active === entry.id}
                         size={expanded ? "sm" : "icon-sm"}
                         variant="ghost-toggle"
@@ -1321,6 +1324,11 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                     {entry.CountHint ? <entry.CountHint /> : null}
                   </TooltipPopup>
                 </Tooltip>
+                {entry.CountHint ? (
+                  <span id={hintId} className="sr-only">
+                    <entry.CountHint />
+                  </span>
+                ) : null}
                 {entry.id === "inbox" && expanded ? <ChannelRailToggle /> : null}
               </div>
               {entry.id === "inbox" ? (

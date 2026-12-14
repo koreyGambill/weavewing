@@ -50,6 +50,7 @@ export function SideToolStrip({
   filter,
   actions,
   overflowActions,
+  wideActions = false,
 }: {
   name: string;
   views?: ReactNode;
@@ -58,6 +59,8 @@ export function SideToolStrip({
   filter: ReactNode;
   actions: ReactNode;
   overflowActions: ReactNode;
+  /** Keeps `actions` in the overflow menu until the host is 640px wide, for a strip with many tabs. */
+  wideActions?: boolean;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -128,14 +131,21 @@ export function SideToolStrip({
       {filter}
       <div
         className={cn(
-          "hidden shrink-0 items-center gap-1 @min-[400px]/side-tool:flex",
+          "hidden shrink-0 items-center gap-1",
+          wideActions ? "@min-[640px]/side-tool:flex" : "@min-[400px]/side-tool:flex",
           !search && "ml-auto",
         )}
       >
         {actions}
       </div>
       {overflowActions ? (
-        <div className="shrink-0 @min-[400px]/side-tool:hidden">
+        <div
+          className={cn(
+            "shrink-0",
+            wideActions ? "@min-[640px]/side-tool:hidden" : "@min-[400px]/side-tool:hidden",
+            wideActions && !search && "ml-auto",
+          )}
+        >
           <Menu>
             <MenuTrigger
               render={<Button variant="ghost" size="icon-sm" aria-label={`${name} actions`} />}

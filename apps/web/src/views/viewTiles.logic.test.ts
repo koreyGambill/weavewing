@@ -163,6 +163,24 @@ it("reopens a Waiting tile stored locked to a thread as the unlocked Waiting til
   expect(viewTileThread(opened, owner)).toBeNull();
 });
 
+it("reopens a Decisions or Thread record tile, locked or not, as the one unlocked Collaboration tile", () => {
+  const collaboration = { id: "view:questions", kind: "view", viewId: "questions" };
+  for (const viewId of ["decisions", "thread-record"]) {
+    const unlocked = { id: `view:${viewId}`, kind: "view", viewId };
+    const locked = { ...unlocked, id: `view:${viewId}:env:other`, threadRef: other };
+    for (const stored of [unlocked, locked]) {
+      expect(normalizeStoredViewTabId(stored.id)).toBe(collaboration.id);
+      expect(restoreViewSurface(stored)).toEqual(collaboration);
+      // A Collaboration tile already open keeps its place; the retired tile adds no second one.
+      expect(restoreViewSurface(stored, new Set([collaboration.id]))).toBeNull();
+    }
+    // A saved layout names the view's area without a thread.
+    expect(viewIdFromArea(unlocked.id)).toBe("questions");
+    expect(viewAreaTitle(`view:${viewId}`)).toBe("Collaboration");
+  }
+  expect(viewTileTitle("questions", undefined)).toBe("Collaboration");
+});
+
 it("keeps a migrated Activity tile locked to its original thread", () => {
   const restored = restoreViewSurface({
     id: "view:activity:env:other",

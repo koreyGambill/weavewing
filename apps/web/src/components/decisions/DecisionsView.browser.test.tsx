@@ -269,6 +269,26 @@ async function withdrawD12() {
   await expect.element(row("D-12, withdrawn")).toBeVisible();
 }
 
+it("keeps both Add buttons whole in the strip at every panel width", async () => {
+  setup(fullOverview());
+  await using screen = await render(view("w-[400px]"));
+  const strip = page.getByRole("group", { name: "Decisions controls" });
+  await expect.element(strip).toBeVisible();
+  for (let width = 400; width <= 760; width += 20) {
+    (screen.container.firstElementChild as HTMLElement).style.width = `${width}px`;
+    await vi.waitFor(() => {
+      const bounds = strip.element().getBoundingClientRect();
+      for (const name of ["Add decision", "Add instruction"]) {
+        const button = page.getByRole("button", { name, exact: true }).query();
+        if (button === null || button.getBoundingClientRect().width === 0) continue;
+        expect(button.getBoundingClientRect().right, `${name} at ${width}px`).toBeLessThanOrEqual(
+          bounds.right,
+        );
+      }
+    });
+  }
+});
+
 it("groups In force by reach and names where a received decision came from", async () => {
   setup(fullOverview());
   await using _screen = await render(view());

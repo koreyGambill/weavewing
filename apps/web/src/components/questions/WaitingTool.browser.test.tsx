@@ -34,8 +34,11 @@ const commands = vi.hoisted(() => vi.fn());
 const permission = vi.hoisted(() => ({ allowed: true }));
 // While set, every draft save is refused, as a server that cannot store one does.
 const refusal = vi.hoisted(() => ({ drafts: false }));
-// Sets which environments have waiting cards on, in the app registry.
-const cards = vi.hoisted(() => ({ set: (_ids: ReadonlyArray<EnvironmentId>) => {} }));
+// Sets which environments have waiting cards on, in the app registry; `known` is false while
+// any environment's settings are still loading.
+const cards = vi.hoisted(() => ({
+  set: (_ids: ReadonlyArray<EnvironmentId>, _known = true) => {},
+}));
 
 const { ENV, here, elsewhere, designing } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
@@ -114,10 +117,15 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
   const { appAtomRegistry } = await import("../../rpc/atomRegistry");
   const actual = await original();
   const enabled = Atom.make<ReadonlyArray<EnvironmentId>>([ENV]).pipe(Atom.keepAlive);
-  cards.set = (ids) => appAtomRegistry.set(enabled, ids);
+  const knownOff = Atom.make(false).pipe(Atom.keepAlive);
+  cards.set = (ids, known = true) => {
+    appAtomRegistry.set(enabled, ids);
+    appAtomRegistry.set(knownOff, known && ids.length === 0);
+  };
   return {
     ...actual,
     waitingCardsEnvironmentIdsAtom: enabled,
+    waitingCardsKnownOffAtom: knownOff,
     threadQuestionDraft: {
       ...actual.threadQuestionDraft,
       permissionAtom: () => Atom.make(permission.allowed),
@@ -565,7 +573,7 @@ it("closes on Escape once a thread switch hides the open row", async () => {
   await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
   await screen.rerender(tool(elsewhere, onClose));
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
-  screen.container.querySelector<HTMLElement>('[aria-label="Waiting"]')?.focus();
+  screen.container.querySelector<HTMLElement>('[aria-label="Collaboration"]')?.focus();
   await userEvent.keyboard("{Escape}");
   expect(onClose).toHaveBeenCalledTimes(1);
 });
@@ -613,7 +621,7 @@ it("counts each thread's decisions and proposals once on the Decisions tab", asy
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   await using screen = await render(tool(here), { router: "/env-1/thread-a" });
-  await screen.getByRole("button", { name: /^Waiting tabs: / }).click();
+  await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
   await expect.element(page.getByRole("menuitemradio", { name: "Decisions 3" })).toBeVisible();
 });
 
@@ -625,7 +633,31 @@ it("shows only Decisions while no environment has waiting cards on", async () =>
     { router: "/env-1/thread-a" },
   );
   await expect.element(screen.getByText("Decisions of thread-a")).toBeVisible();
-  await screen.getByRole("button", { name: "Waiting tabs: Decisions 0" }).click();
+  await screen.getByRole("button", { name: "Collaboration tabs: Decisions 0" }).click();
   await expect.element(page.getByRole("menuitemradio")).toHaveTextContent("Decisions 0");
   expect(document.body.textContent).not.toContain("Keep the retry cap");
+});
+
+it("keeps every tab and the chosen one while settings load, and only then folds to Decisions", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  cards.set([], false);
+  useWaitingToolStore.setState({ tab: "answers" });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>{tool(here)}</RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+  const picker = screen.getByRole("button", { name: /^Collaboration tabs: / });
+  const offNote = "Turn on agent questions for an environment";
+  await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
+  expect(document.body.textContent).not.toContain(offNote);
+
+  act(() => cards.set([]));
+  await expect.element(picker).toHaveAccessibleName("Collaboration tabs: Decisions 3");
+  await expect.element(screen.getByText(offNote, { exact: false })).toBeVisible();
+  expect(useWaitingToolStore.getState().tab).toBe("answers");
+
+  act(() => cards.set([ENV]));
+  await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
+  expect(document.body.textContent).not.toContain(offNote);
 });

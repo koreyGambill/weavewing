@@ -34,7 +34,7 @@ import {
   threadQuestionUpdate,
   useSaveQuestionDraft,
   useThreadQuestionsWorkspace,
-  waitingCardsEnvironmentIdsAtom,
+  waitingCardsKnownOffAtom,
 } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
@@ -120,8 +120,8 @@ type DetailKeys = (key: string) => boolean;
 /**
  * What waits on you: questions, tracked answers, tasks and decisions, opening on `threadRef` or
  * every thread. A question's answer goes into its thread's composer. Decisions acts only on the
- * one thread the filter names, so a change never lands on the wrong thread; without waiting
- * cards, it is the only tab.
+ * one thread the filter names, so a change never lands on the wrong thread; once every
+ * environment's settings say waiting cards are off, it is the only tab.
  */
 export function WaitingTool({
   threadRef,
@@ -144,10 +144,11 @@ export function WaitingTool({
     if (active && root && !root.contains(document.activeElement))
       root.focus({ preventScroll: true });
   }, [active]);
-  const enabled = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  // Until every environment's settings load, waiting cards may be on, so every tab stays.
+  const questionsOff = useAtomValue(waitingCardsKnownOffAtom);
   const lists = useAtomValue(waitingToolListsAtom);
   const storedTab = useWaitingToolStore((state) => state.tab);
-  const shownTabs: ReadonlyArray<WaitingTab> = enabled.length === 0 ? ["decisions"] : WAITING_TABS;
+  const shownTabs: ReadonlyArray<WaitingTab> = questionsOff ? ["decisions"] : WAITING_TABS;
   const tab = shownTabs.includes(storedTab) ? storedTab : "decisions";
   const revealDecisions = useToolSidebarStore(
     (state) => state.revealSection === "questions:decisions",
@@ -232,7 +233,7 @@ export function WaitingTool({
       ref={rootRef}
       className="flex h-full min-h-0 min-w-0 flex-col outline-none"
       tabIndex={-1}
-      aria-label="Waiting"
+      aria-label="Collaboration"
       aria-keyshortcuts={QUESTION_PANEL_KEY_SHORTCUTS}
       onKeyDown={onKeyDown}
     >
@@ -244,10 +245,10 @@ export function WaitingTool({
         className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <SideToolStrip
-          name="Waiting"
+          name="Collaboration"
           views={
             <SideToolTabs
-              label="Waiting tabs"
+              label="Collaboration tabs"
               tabs={tabs}
               value={tab}
               onChange={(value) =>
@@ -339,7 +340,7 @@ export function WaitingTool({
                 rows={shown.decisions}
                 currentKey={currentKey}
                 places={places}
-                questionsOff={enabled.length === 0}
+                questionsOff={questionsOff}
               />
             )
           ) : rows.length === 0 ? (
