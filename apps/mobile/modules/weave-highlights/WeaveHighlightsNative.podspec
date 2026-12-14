@@ -28,7 +28,7 @@ Pod::Spec.new do |s|
     'HEADER_SEARCH_PATHS' => '$(inherited) "${PODS_TARGET_SRCROOT}/cpp" "${PODS_TARGET_SRCROOT}/Vendor" "${PODS_TARGET_SRCROOT}/Vendor/highlights" "${PODS_TARGET_SRCROOT}/Vendor/wasm2c"',
   }
 
-  load 'nitrogen/generated/ios/T3HighlightsNative+autolinking.rb'
+  load 'nitrogen/generated/ios/WeaveHighlightsNative+autolinking.rb'
   add_nitrogen_files(s)
 
   s.dependency 'React-jsi'
