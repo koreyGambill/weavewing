@@ -79,7 +79,7 @@ const asUserSend = (command: SwitchCommand): SwitchCommand => {
 export const switchPreview = (
   planId: string,
   proposal: Omit<ContextHandoffProposal, "carriedItemIds">,
-  planning?: Pick<OrchestrationV2ProviderSwitchPreview, "sizing" | "provisional">,
+  planning?: Pick<OrchestrationV2ProviderSwitchPreview, "sizing" | "provisional" | "sources">,
 ): OrchestrationV2ProviderSwitchPreview => ({
   planId,
   route: proposal.route,
@@ -89,6 +89,7 @@ export const switchPreview = (
   coverage: proposal.coverage,
   ...(planning?.sizing === undefined ? {} : { sizing: planning.sizing }),
   ...(planning?.provisional === undefined ? {} : { provisional: planning.provisional }),
+  ...(planning?.sources === undefined ? {} : { sources: planning.sources }),
 });
 
 /** Maps a consent failure to what the client can act on: preview again, re-attach, or retry. */
@@ -144,7 +145,11 @@ const make = Effect.fn("ProviderSwitchConsentService.make")(function* () {
           if (first?.outcome !== "ready") return { type: "no_switch" as const };
           return {
             type: "awaiting_consent" as const,
-            preview: switchPreview(input.planId, first.proposal, proposed.plan),
+            preview: switchPreview(input.planId, first.proposal, {
+              sizing: proposed.plan.sizing,
+              provisional: proposed.plan.provisional,
+              sources: first.sources,
+            }),
           };
         }
       }
@@ -167,9 +172,10 @@ const make = Effect.fn("ProviderSwitchConsentService.make")(function* () {
             if (saved?.status !== "awaiting_consent" || saved.planId !== revised.planId) {
               return yield* new ProviderSwitchConsentStaleError({ reason: "revision_not_saved" });
             }
+            // The revision's sizing and sample come from the plan it was saved from.
             return {
               type: "revised" as const,
-              preview: switchPreview(saved.planId, saved.proposal),
+              preview: switchPreview(saved.planId, saved.proposal, revised),
             };
           }),
         ),

@@ -23,6 +23,7 @@ import {
   selectHistory,
   selectRecentHistory,
 } from "@weave/provider-core/server/handoffBudget";
+import { sampleSwitchSources } from "./ProviderSwitchSources.ts";
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
@@ -424,6 +425,13 @@ const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContext
       persistedOmittedItemIds,
       describe,
       select: (route: ContextHandoffRoute) => select(limitFor(route)),
+      sources: (selected: Selected, threadId: ThreadId) =>
+        sampleSwitchSources({
+          threadId,
+          messages,
+          carriedItemIds: new Set(selected.messages.map((message) => message.itemId)),
+          omittedItemIds: new Set(selected.omittedItemIds),
+        }),
       proposal: (selected: Selected, route: ContextHandoffRoute): ContextHandoffProposal => {
         const omitted = new Set(selected.omittedItemIds);
         const omittedMessages = messages.filter((message) => omitted.has(message.itemId));
@@ -470,6 +478,8 @@ export const previewContextHandoffs = Effect.fn("orchestrationV2.previewContextH
     return {
       type: "ready" as const,
       ...plan.proposal(selected, input.route),
+      /** A text-free sample of what the route carries and omits, for review only. */
+      sources: (threadId: ThreadId) => plan.sources(selected, threadId),
       /** What the route would send, rendered as delivery renders it. */
       payload: (): ContextHandoffRenderedPayload =>
         input.route === "native"
