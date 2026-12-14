@@ -113,7 +113,9 @@ it.effect(
       const empty = yield* record.compactionRestore(threadId, { check: true });
       expect(empty).toMatch(/^<weave_record_check>\n[\s\S]+\n<\/weave_record_check>$/);
       expect(empty).toContain("thread_record_add");
-      expect(empty).toContain("reports the record's limit, retire and shorten nothing");
+      expect(empty).toContain("reports the record's limit, retire, revise and shorten nothing");
+      expect(empty).toContain("`search`");
+      expect(empty).not.toContain("following `next`");
       expect(empty).not.toContain("unconfirmed proposals");
       expect(yield* record.compactionRestore(threadId, { check: false })).toBe("");
 
@@ -256,6 +258,24 @@ it.effect("binds an MCP proposal to its caller and previews the confirmed entry 
     expect((yield* call("thread_record_preview", {})).structuredContent).toEqual(
       yield* record.preview(threadId),
     );
+
+    // A search finds this thread's discarded proposal and never another thread's entries.
+    const discarded = yield* record.add(
+      { threadId, entry: { ...draft, label: "Deploy freeze" } },
+      "agent",
+    );
+    yield* record.retire({ threadId, id: discarded.id, expectedRevision: 1 }, "user");
+    const elsewhere = yield* record.add(
+      { threadId: otherId, entry: { ...draft, label: "Deploy freeze elsewhere" } },
+      "user",
+    );
+    yield* record.retire({ threadId: otherId, id: elsewhere.id, expectedRevision: 1 }, "user");
+    const found = yield* call("thread_record_read", { search: "deploy freeze" });
+    expect(found.isError).not.toBe(true);
+    const page = found.structuredContent as {
+      entries: ReadonlyArray<{ id: string; state: string }>;
+    };
+    expect(page.entries.map(({ id, state }) => [id, state])).toEqual([[discarded.id, "retired"]]);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadRecordToolkit.pipe(
@@ -470,6 +490,7 @@ it.effect("queues proposals up to their own limit and keeps every one readable",
     expect(full.message).toContain(
       `already holds ${THREAD_RECORD_MAX_PROPOSALS} proposals waiting for the user`,
     );
+    expect(full.message).toContain("never retire, revise or shorten one to make room");
     // A retry of a queued proposal returns it instead of reporting the full queue.
     const [first] = proposals;
     expect(yield* record.add({ threadId, id: first!.id, entry: first! }, "agent")).toEqual(first);

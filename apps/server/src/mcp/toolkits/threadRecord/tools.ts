@@ -28,10 +28,11 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("thread_record_read", {
     ...common,
     description:
-      "Read your thread's standing instructions and decisions, including expired entries. Set history to read revisions. Pass next back as after to read the next page.",
+      "Read your thread's standing instructions and decisions, including expired, withdrawn and discarded entries. Set search to a few words to list only entries whose label, text or applies-to contains them. Set history to read revisions. Pass next back as after to read the next page.",
     parameters: Schema.Struct({
       history: ThreadRecordReadInput.fields.history,
       after: ThreadRecordReadInput.fields.after,
+      search: ThreadRecordReadInput.fields.search,
     }),
     success: ThreadRecordPage,
   })
