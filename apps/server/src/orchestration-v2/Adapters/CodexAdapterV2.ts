@@ -2160,20 +2160,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
 
-  const codexPromptText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+  const codexPromptTextWith = (
+    message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+    resolveExtractedTextPath: (path: string) => Effect.Effect<string | undefined>,
+  ) =>
     providerMessageTextWithAttachmentPaths({
       text: codexSkillMentionText(message.text),
       attachments: message.attachments,
-      resolveExtractedTextPath: (path) =>
-        DocumentText.resolveExtractedTextPath(path).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-        ),
+      resolveExtractedTextPath,
       resolveAttachmentPath: (attachment) =>
         resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
     });
+  const codexPromptText = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
+    codexPromptTextWith(message, (path) =>
+      DocumentText.resolveExtractedTextPath(path).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      ),
+    );
   // `turn/start` rejects longer input as input_too_large; `thread/inject_items` has no such limit.
+  // A document's extracted text appears once its upload is claimed, so sizing counts it either way
+  // and a switch measures the same room before and after the claim.
   const codexPromptCharsLeft = (message: ProviderAdapter.ProviderAdapterV2TurnMessage) =>
-    codexPromptText(message).pipe(Effect.map((text) => 1_048_576 - text.length));
+    codexPromptTextWith(message, (path) =>
+      Effect.succeed(DocumentText.extractedTextPathFor(path)),
+    ).pipe(Effect.map((text) => 1_048_576 - text.length));
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,

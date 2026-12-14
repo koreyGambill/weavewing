@@ -9,6 +9,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
   CommandId,
   CheckpointId,
   CodexSettings,
@@ -51,7 +52,11 @@ import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@weave/shared/mcpApp";
 import { toolOutputImages } from "@weave/shared/toolOutput";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import {
+  createAttachmentId,
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -1776,6 +1781,30 @@ describe("CodexAdapterV2 session initialize", () => {
         }),
         1_048_576 - 1_000,
       );
+      // A claim extracts a document's text after the switch was sized; the room stays the same.
+      const document = {
+        type: "file" as const,
+        id: ChatAttachmentId.make(createAttachmentId("thread-sizing", "docx")!),
+        name: "notes.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        sizeBytes: 1,
+      };
+      const withDocument = {
+        messageId: MessageId.make("switch-planning-document"),
+        text: "Read the notes",
+        attachments: [document],
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      };
+      const beforeClaim = yield* planning.promptCharsLeft!(withDocument);
+      const documentPath = resolveAttachmentPath({
+        attachmentsDir: services.serverConfig.attachmentsDir,
+        attachment: document,
+      })!;
+      yield* fs.makeDirectory(services.serverConfig.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(documentPath, "x");
+      yield* fs.writeFileString(`${documentPath}.txt`, "Extracted notes");
+      assert.equal(yield* planning.promptCharsLeft!(withDocument), beforeClaim);
     }).pipe(
       Effect.scoped,
       Effect.provide(

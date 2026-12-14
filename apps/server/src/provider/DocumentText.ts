@@ -24,13 +24,19 @@ class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("Documen
   }
 }
 
+/** Where a document's extracted text is kept once extracted; undefined for other files. */
+export function extractedTextPathFor(path: string): string | undefined {
+  const extension = path.split(".").at(-1)?.toLowerCase();
+  return extension && extensions.has(extension) ? path + ".txt" : undefined;
+}
+
 export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtractedTextPath")(
   function* (path: string) {
-    const extension = path.split(".").at(-1)?.toLowerCase();
-    if (!extension || !extensions.has(extension)) return;
+    const extracted = extractedTextPathFor(path);
+    if (extracted === undefined) return;
     const fs = yield* FileSystem.FileSystem;
-    return yield* fs.exists(path + ".txt").pipe(
-      Effect.map((exists) => (exists ? path + ".txt" : undefined)),
+    return yield* fs.exists(extracted).pipe(
+      Effect.map((exists) => (exists ? extracted : undefined)),
       Effect.orElseSucceed(() => undefined),
     );
   },
