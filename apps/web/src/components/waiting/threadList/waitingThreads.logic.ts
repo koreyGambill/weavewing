@@ -116,6 +116,24 @@ export function selectWaitingThreads(
   return { waiting: waiting.sort(newestFirst), onAgent: onAgent.sort(newestFirst) };
 }
 
+/**
+ * The list with an archived current thread put first, as the strip's counts include it, so
+ * opening "All threads" always shows what "This thread" counts.
+ */
+export function withArchivedCurrent(
+  threads: WaitingThreads,
+  current: WaitingThreadSource | null,
+  enabledEnvironmentIds: ReadonlyArray<EnvironmentId>,
+): WaitingThreads {
+  if (current === null || current.archivedAt === null) return threads;
+  const own = selectWaitingThreads([{ ...current, archivedAt: null }], enabledEnvironmentIds);
+  if (own.waiting.length === 0 && own.onAgent.length === 0) return threads;
+  return {
+    waiting: [...own.waiting, ...threads.waiting],
+    onAgent: [...own.onAgent, ...threads.onAgent],
+  };
+}
+
 const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.key === b.key &&
   a.title === b.title &&
@@ -152,17 +170,26 @@ export function waitingRowLabel(threads: number): string {
     : `Waiting: ${threads} ${threads === 1 ? "thread" : "threads"} waiting on you`;
 }
 
-/** Each connected machine's name, or null while only one is connected and names add nothing. */
+/**
+ * Each enabled machine's name, marked while it is offline, since its threads still list from
+ * their last known shells; null while only one machine is enabled and names add nothing.
+ */
 export function machineLabels(
   environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
+    readonly enabled: boolean;
     readonly connected: boolean;
   }>,
 ): ReadonlyMap<EnvironmentId, string> | null {
-  const connected = environments.filter((environment) => environment.connected);
-  return connected.length > 1
-    ? new Map(connected.map((environment) => [environment.environmentId, environment.label]))
+  const enabled = environments.filter((environment) => environment.enabled);
+  return enabled.length > 1
+    ? new Map(
+        enabled.map((environment) => [
+          environment.environmentId,
+          environment.connected ? environment.label : `${environment.label} (offline)`,
+        ]),
+      )
     : null;
 }
 

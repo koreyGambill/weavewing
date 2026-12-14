@@ -4,8 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupWaitingItems,
   hasLiveQuestions,
+  nothingToListHere,
   trackedAnswerCountLabel,
   waitingChipLabel,
+  waitingStripCounts,
   waitingStripSummary,
 } from "./waitingStrip.logic";
 
@@ -171,5 +173,35 @@ describe("waitingChipLabel", () => {
     expect(waitingChipLabel(counts({ question: 1, task: 2 }))).toBe(
       "3 waiting on you: 1 question, 2 tasks",
     );
+  });
+});
+
+describe("waitingStripCounts", () => {
+  it("counts decisions an older server listed but did not mirror, as one more waiting thread", () => {
+    expect(
+      waitingStripCounts({
+        attention: { thisThread: 0, allThreads: 4, threads: 2 },
+        pendingDecisionCount: undefined,
+        listedDecisions: 2,
+      }),
+    ).toEqual({ decisions: 2, thisThread: 2, allThreads: 6, threads: 3 });
+  });
+
+  it("adds nothing when the mirrored count already covers the listed decisions", () => {
+    expect(
+      waitingStripCounts({
+        attention: { thisThread: 3, allThreads: 5, threads: 2 },
+        pendingDecisionCount: 2,
+        listedDecisions: 1,
+      }),
+    ).toEqual({ decisions: 2, thisThread: 3, allThreads: 5, threads: 2 });
+  });
+});
+
+describe("nothingToListHere", () => {
+  it("lists a thread whose only waiting is an answer owed to someone else", () => {
+    const owedOnly = waitingStripSummary([], counts({ owed: 1 }))!;
+    expect(nothingToListHere(0, owedOnly)).toBe(false);
+    expect(nothingToListHere(0, { ...owedOnly, owedAnswers: 0 })).toBe(true);
   });
 });

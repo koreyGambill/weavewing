@@ -48,6 +48,34 @@ export function decisionCountLabel(count: number): string {
   return `${count} ${count === 1 ? "decision" : "decisions"} to confirm`;
 }
 
+/**
+ * The strip's numbers. An older server mirrors no decision count, so the decisions this client
+ * listed for the thread stand in for it, in both counts and in the number of threads waiting.
+ */
+export function waitingStripCounts(input: {
+  readonly attention: {
+    readonly thisThread: number;
+    readonly allThreads: number;
+    readonly threads: number;
+  };
+  readonly pendingDecisionCount: number | undefined;
+  readonly listedDecisions: number;
+}) {
+  const mirrored = input.pendingDecisionCount ?? 0;
+  const decisions = Math.max(mirrored, input.listedDecisions);
+  const unmirrored = decisions - mirrored;
+  return {
+    decisions,
+    thisThread: input.attention.thisThread + unmirrored,
+    allThreads: input.attention.allThreads + unmirrored,
+    threads: input.attention.threads + (unmirrored > 0 && input.attention.thisThread === 0 ? 1 : 0),
+  };
+}
+
+/** Nothing in the thread to list: no count, discussion or owed answer. */
+export const nothingToListHere = (thisThread: number, summary: WaitingStripSummary) =>
+  thisThread === 0 && summary.total === 0 && summary.discussing === 0 && !summary.owedAnswers;
+
 export function proposalCountLabel(count: number): string {
   return `${count} ${count === 1 ? "record proposal" : "record proposals"} to review`;
 }

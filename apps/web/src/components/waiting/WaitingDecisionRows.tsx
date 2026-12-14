@@ -67,7 +67,7 @@ export function WaitingDecisionRows({
   );
 }
 
-/** The thread record's proposals awaiting review, as one row that opens the record. */
+/** The thread record's proposals awaiting review, as one row that opens them in Decisions. */
 export function WaitingProposalRow({
   threadRef,
   count,
@@ -77,18 +77,18 @@ export function WaitingProposalRow({
 }) {
   if (count === 0) return null;
   return (
-    <section aria-label="Thread record" className="min-w-0">
-      <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Thread record</h4>
+    <section aria-label="Record proposals" className="min-w-0">
+      <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Record proposals</h4>
       <div data-waiting-row className="min-w-0">
         <Button
           size="xs"
           variant="ghost-muted"
           onClick={() =>
-            useThreadContextSidebarStore.getState().show("thread-record", { thread: threadRef })
+            useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef })
           }
         >
           <WaitingProposalIcon aria-hidden="true" />
-          {proposalCountLabel(count)}
+          {proposalCountLabel(count)} in Decisions
         </Button>
       </div>
     </section>
