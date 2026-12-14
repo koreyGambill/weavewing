@@ -26,7 +26,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { GroupDecision } from "./GroupDecision.ts";
-import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
+import type { HelperActivity, InventoryGoal, OutsideEdit } from "./goalCurationContext.ts";
 
 const readSnapshot = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -167,9 +167,10 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
     Schema.Array(
       Schema.Struct({
         initiative: Schema.String,
+        parent: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
         goal: Group,
         status: Schema.NullOr(Schema.String),
-        reason: Schema.NullOr(Schema.String),
+        lastEditor: Schema.NullOr(Schema.fromJsonString(GroupHistoryActor)),
         helpers: Schema.Array(
           Schema.Struct({
             title: Schema.String,
@@ -183,6 +184,20 @@ const decodeGoalInventory = Schema.decodeUnknownEffect(
     ),
   ),
 );
+
+/**
+ * How far back the inventory looks for each goal's latest editor. A goal whose last edit is older
+ * than this many initiative changes reads as last edited by the lead.
+ */
+const HISTORY_SCAN_LIMIT = 500;
+
+function outsideEdit(editor: GroupHistoryActor | null, lead: ScopedThreadRef): OutsideEdit | null {
+  if (editor === null) return null;
+  if (editor.kind !== "thread") return editor.kind;
+  return editor.threadId === lead.threadId && editor.environmentId === lead.environmentId
+    ? null
+    : "thread";
+}
 
 function helperActivity(status: string | null): HelperActivity {
   switch (status) {
@@ -213,11 +228,53 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
   lead: ScopedThreadRef,
 ) {
   const [row] = yield* sql<{ readonly goals: string }>`
+    WITH RECURSIVE tree (group_id, payload_json, initiative_id, initiative_name, path) AS (
+      SELECT goal.group_id, goal.payload_json, initiative.group_id,
+        json_extract(initiative.payload_json, '$.name'),
+        printf('%010d %s/%010d %s', json_extract(initiative.payload_json, '$.order'),
+          initiative.group_id, json_extract(goal.payload_json, '$.order'), goal.group_id)
+      FROM orchestration_group_projection AS initiative
+      JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
+      WHERE initiative.kind = 'initiative'
+        AND initiative.lead_thread_id = ${lead.threadId}
+        AND initiative.lead_environment_id = ${lead.environmentId}
+        AND goal.kind = 'goal'
+      UNION ALL
+      SELECT child.group_id, child.payload_json, tree.initiative_id, tree.initiative_name,
+        tree.path || printf('/%010d %s', json_extract(child.payload_json, '$.order'), child.group_id)
+      FROM tree
+      JOIN orchestration_group_projection AS child ON child.parent_id = tree.group_id
+      WHERE child.kind = 'goal'
+    )
     SELECT json_group_array(json_object(
-      'initiative', json_extract(initiative.payload_json, '$.name'),
+      'initiative', goal.initiative_name,
+      'parent', CASE WHEN json_extract(goal.payload_json, '$.parentId') = goal.initiative_id
+        THEN NULL ELSE json_object(
+        'id', json_extract(goal.payload_json, '$.parentId'),
+        'name', (
+          SELECT json_extract(parent.payload_json, '$.name')
+          FROM orchestration_group_projection AS parent
+          WHERE parent.group_id = json_extract(goal.payload_json, '$.parentId')
+        )
+      ) END,
       'goal', json(goal.payload_json),
       'status', json_extract(goal.payload_json, '$.status'),
-      'reason', json_extract(goal.payload_json, '$.statusReason'),
+      'lastEditor', (
+        SELECT event.actor_json
+        FROM (
+          SELECT sequence, changes_json FROM orchestration_initiative_history
+          WHERE initiative_id = goal.initiative_id
+          ORDER BY sequence DESC LIMIT ${HISTORY_SCAN_LIMIT}
+        ) AS history
+        JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+        WHERE EXISTS (
+          SELECT 1 FROM json_each(history.changes_json) AS change
+          WHERE json_extract(change.value, '$.entity') = 'group'
+            AND COALESCE(json_extract(change.value, '$.after.id'),
+              json_extract(change.value, '$.before.id')) = goal.group_id
+        )
+        ORDER BY history.sequence DESC LIMIT 1
+      ),
       'helpers', json((
         SELECT json_group_array(json_object(
           'title', thread.title,
@@ -239,15 +296,9 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
           AND membership.thread_environment_id = ${lead.environmentId}
           AND membership.thread_id <> ${lead.threadId}
       ))
-    ) ORDER BY json_extract(initiative.payload_json, '$.order'), initiative.group_id,
-      json_extract(goal.payload_json, '$.order'), goal.group_id) AS goals
-    FROM orchestration_group_projection AS initiative
-    JOIN orchestration_group_projection AS goal ON goal.parent_id = initiative.group_id
-    WHERE initiative.kind = 'initiative'
-      AND initiative.lead_thread_id = ${lead.threadId}
-      AND initiative.lead_environment_id = ${lead.environmentId}
-      AND goal.kind = 'goal'
-      AND COALESCE(json_extract(goal.payload_json, '$.status'), 'active') NOT IN ('done', 'dropped')
+    ) ORDER BY goal.path) AS goals
+    FROM tree AS goal
+    WHERE COALESCE(json_extract(goal.payload_json, '$.status'), 'active') NOT IN ('done', 'dropped')
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
         WHERE thread_id = ${lead.threadId}
@@ -256,9 +307,11 @@ export const readGoalInventory = Effect.fn("GroupStore.readGoalInventory")(funct
       )
   `.pipe(NodeSqliteClient.readOnly);
   const goals = yield* decodeGoalInventory(row!.goals);
-  return goals.map(({ initiative, goal, status, reason, helpers }): InventoryGoal => ({
+  return goals.map(({ initiative, parent, goal, status, lastEditor, helpers }): InventoryGoal => ({
     initiative,
-    goal: { ...goal, status, reason },
+    parent,
+    outsideEdit: outsideEdit(lastEditor, lead),
+    goal: { ...goal, status, reason: goal.statusReason ?? null },
     helpers: helpers.map((helper) => {
       const activity = helperActivity(helper.status);
       return {

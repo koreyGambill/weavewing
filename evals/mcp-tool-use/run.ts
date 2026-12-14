@@ -491,6 +491,10 @@ export const McpToolUseCase = Schema.Struct({
           name: Schema.String,
           status: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
+          /** The `id` of an earlier goal in this list that encloses this one. */
+          parent: Schema.optional(Schema.String),
+          /** Someone other than the lead made the goal's latest change. */
+          editedBy: Schema.optional(Schema.Literals(["user", "thread", "system"])),
           notes: Schema.String,
           curatedHoursAgo: Schema.Number,
           helpers: Schema.optional(
@@ -1595,9 +1599,18 @@ const goalsHoursAgo = (hours: number) =>
 
 /** Weave's goal context for the case's goals, as the lead's turn would get it. */
 const goalContext = (testCase: McpToolUseCase) => {
+  const fixtures = testCase.setup.goals ?? [];
   const goals = renderGoalCurationContext(
-    (testCase.setup.goals ?? []).map((goal) => ({
+    fixtures.map((goal) => ({
       initiative: goal.initiative,
+      parent:
+        goal.parent === undefined
+          ? null
+          : {
+              id: goal.parent,
+              name: fixtures.find((candidate) => candidate.id === goal.parent)?.name ?? "",
+            },
+      outsideEdit: goal.editedBy ?? null,
       goal: {
         id: GroupId.make(goal.id),
         name: goal.name,

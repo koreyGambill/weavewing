@@ -1391,30 +1391,35 @@ const seedRun = Effect.fn("groupTest.seedRun")(function* (
   `;
 });
 
+const asLead = { kind: "thread", threadId: parentThread, environmentId } as const;
+
 const seedCurationGoals = Effect.fn("groupTest.seedCurationGoals")(function* () {
   yield* createProject(projectId);
   for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
   const groups = yield* Groups.GroupService;
-  yield* groups.dispatch({
-    commandId: CommandId.make("seed-curation-goals"),
-    commands: [
-      {
-        type: "group.create",
-        groupId: first,
-        name: "Checkout rollout",
-        homeProjectId: projectId,
-        kind: "initiative",
-      },
-      { type: "membership.add", groupId: first, threadId: parentThread },
-      { type: "group.set-lead", groupId: first, threadId: parentThread },
-      { type: "group.create", groupId: second, kind: "goal", parentId: first, name: "Payments" },
-      { type: "group.set-notes", groupId: second, notes: "Retry fix in progress." },
-      { type: "membership.add", groupId: second, threadId: memberThread },
-      { type: "membership.add", groupId: second, threadId: parentThread },
-      { type: "group.create", groupId: third, kind: "goal", parentId: first, name: "Rollback" },
-      { type: "group.set-notes", groupId: third, notes: "Plan drafted." },
-    ],
-  });
+  yield* groups.dispatch(
+    {
+      commandId: CommandId.make("seed-curation-goals"),
+      commands: [
+        {
+          type: "group.create",
+          groupId: first,
+          name: "Checkout rollout",
+          homeProjectId: projectId,
+          kind: "initiative",
+        },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        { type: "group.create", groupId: second, kind: "goal", parentId: first, name: "Payments" },
+        { type: "group.set-notes", groupId: second, notes: "Retry fix in progress." },
+        { type: "membership.add", groupId: second, threadId: memberThread },
+        { type: "membership.add", groupId: second, threadId: parentThread },
+        { type: "group.create", groupId: third, kind: "goal", parentId: first, name: "Rollback" },
+        { type: "group.set-notes", groupId: third, notes: "Plan drafted." },
+      ],
+    },
+    asLead,
+  );
   yield* TestClock.adjust("1 minute");
   return groups;
 });
@@ -1455,10 +1460,13 @@ it.effect("lists a goal as changed when a member helper finishes after the last 
     assert.equal(checkpoint.match(/^ {2}changed:/gm)?.length, 1);
 
     yield* TestClock.adjust("1 minute");
-    yield* groups.dispatch({
-      commandId: CommandId.make("confirm-payments"),
-      commands: [{ type: "group.confirm", groupId: second }],
-    });
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("confirm-payments"),
+        commands: [{ type: "group.confirm", groupId: second }],
+      },
+      asLead,
+    );
     assert.equal(yield* changes(groups), "");
   }).pipe(Effect.provide(layer)),
 );
@@ -1468,10 +1476,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const groups = yield* seedCurationGoals();
-      yield* groups.dispatch({
-        commandId: CommandId.make("payments-needs-you"),
-        commands: [{ type: "group.set-status", groupId: second, status: "needs_you" }],
-      });
+      yield* groups.dispatch(
+        {
+          commandId: CommandId.make("payments-needs-you"),
+          commands: [{ type: "group.set-status", groupId: second, status: "needs_you" }],
+        },
+        asLead,
+      );
       yield* TestClock.adjust("1 minute");
       assert.equal(yield* changes(groups, false), "");
       assert.include(yield* changes(groups), "changed: waits on the user, who just wrote");
@@ -1488,7 +1499,7 @@ it.effect("checkpoints every open goal and leaves out closed goals and other env
     yield* TestClock.adjust("3 days");
     const quiet = yield* groups.goalCurationContext(parentThread, turn);
     assert.equal(quiet.changes, "");
-    assert.equal(quiet.checkpoint.match(/^- goal /gm)?.length, 2);
+    assert.equal(quiet.checkpoint.match(/^ *- [0-9a-f-]{36} /gm)?.length, 2);
     assert.notMatch(quiet.checkpoint, /^ {2}changed:/m);
 
     // A status newer than this build still reads as open and shows as stored.
@@ -1501,13 +1512,16 @@ it.effect("checkpoints every open goal and leaves out closed goals and other env
       WHERE group_id = ${third}
     `;
     const blocked = (yield* groups.goalCurationContext(parentThread, turn)).checkpoint;
-    assert.include(blocked, `${third} "Rollback" [blocked,`);
+    assert.include(blocked, `${third} "Rollback" [blocked] reason:`);
     assert.include(blocked, String.raw`reason: "Vendor \u003cdown\u003e"`);
 
-    yield* groups.dispatch({
-      commandId: CommandId.make("drop-rollback"),
-      commands: [{ type: "group.set-status", groupId: third, status: "dropped" }],
-    });
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("drop-rollback"),
+        commands: [{ type: "group.set-status", groupId: third, status: "dropped" }],
+      },
+      asLead,
+    );
     assert.notInclude((yield* groups.goalCurationContext(parentThread, turn)).checkpoint, third);
 
     yield* sql`
@@ -1519,6 +1533,80 @@ it.effect("checkpoints every open goal and leaves out closed goals and other env
       checkpoint: "",
       changes: "",
     });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "checkpoints nested goals under their parent and lists a changed subgoal with its parent",
+  () =>
+    Effect.gen(function* () {
+      const groups = yield* seedCurationGoals();
+      yield* groups.dispatch(
+        {
+          commandId: CommandId.make("nest-subgoal"),
+          commands: [
+            {
+              type: "group.create",
+              groupId: fourth,
+              kind: "goal",
+              parentId: second,
+              name: "Card retries",
+            },
+            { type: "membership.remove", groupId: second, threadId: memberThread },
+            { type: "membership.add", groupId: fourth, threadId: memberThread },
+          ],
+        },
+        asLead,
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* seedRun(memberThread, 1, "waiting");
+      const { checkpoint, changes } = yield* groups.goalCurationContext(parentThread, {
+        userTurn: false,
+      });
+      const lines = checkpoint.split("\n");
+      const payments = lines.findIndex((line) => line.startsWith(`- ${second} `));
+      const card = lines.findIndex((line) => line.startsWith(`  - ${fourth} "Card retries"`));
+      assert.isAtLeast(payments, 0);
+      assert.isAbove(card, payments);
+      assert.include(changes, `- ${fourth} "Card retries"`);
+      assert.include(changes, `under "Payments"`);
+      assert.include(changes, `changed: helper "${memberThread}" waiting`);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("lists a goal another actor edited last until the lead touches it", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    assert.equal(yield* changes(groups, false), "");
+    yield* groups.dispatch({
+      commandId: CommandId.make("user-blocks-rollback"),
+      commands: [{ type: "group.set-notes", groupId: third, notes: "Waiting on legal." }],
+    });
+    const edited = yield* changes(groups, false);
+    assert.include(edited, `- ${third} "Rollback"`);
+    assert.include(edited, "changed: edited by the user");
+    assert.notInclude(edited, second);
+
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("helper-edits-payments"),
+        commands: [{ type: "group.confirm", groupId: second }],
+      },
+      { kind: "thread", threadId: memberThread, environmentId },
+    );
+    assert.include(yield* changes(groups, false), "changed: edited by another thread");
+
+    yield* groups.dispatch(
+      {
+        commandId: CommandId.make("lead-confirms"),
+        commands: [
+          { type: "group.confirm", groupId: second },
+          { type: "group.confirm", groupId: third },
+        ],
+      },
+      asLead,
+    );
+    assert.equal(yield* changes(groups, false), "");
   }).pipe(Effect.provide(layer)),
 );
 
