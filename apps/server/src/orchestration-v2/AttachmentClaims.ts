@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import { isSvgAttachment } from "@weave/shared/image";
 
 import {
@@ -17,6 +18,41 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+
+/** An upload as claiming stores it under its final ID; planning predicts a send with the same. */
+export function claimedAttachment(attachment: ChatAttachment, finalId: string): ChatAttachment {
+  return {
+    ...attachment,
+    id: ChatAttachmentId.make(finalId),
+    name:
+      attachment.type === "file" && isSvgAttachment(attachment) && !/\.svg$/i.test(attachment.name)
+        ? `${attachment.name}.svg`
+        : attachment.name,
+    mimeType: attachment.mimeType.toLowerCase(),
+  };
+}
+
+/** A send's attachments replaced by their claimed copies, with composer references following. */
+export function withClaimedAttachments<
+  C extends {
+    readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+    readonly context?: import("@weave/contracts").OrchestrationMessageContext | undefined;
+  },
+>(command: C, claimed: ReadonlyArray<ChatAttachment>): C {
+  return {
+    ...command,
+    attachments: claimed,
+    ...(command.context
+      ? {
+          context: remapComposerContextAttachments(
+            command.context,
+            command.attachments ?? [],
+            claimed,
+          ),
+        }
+      : {}),
+  };
+}
 
 export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimError>()(
   "AttachmentClaimError",
@@ -145,17 +181,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               message: `Attachment '${attachment.name}' cannot be sent: stored size does not match.`,
             });
           }
-          const normalized: ChatAttachment = {
-            ...attachment,
-            id: ChatAttachmentId.make(claim.finalId),
-            name:
-              attachment.type === "file" &&
-              isSvgAttachment(attachment) &&
-              !/\.svg$/i.test(attachment.name)
-                ? `${attachment.name}.svg`
-                : attachment.name,
-            mimeType: attachment.mimeType.toLowerCase(),
-          };
+          const normalized = claimedAttachment(attachment, claim.finalId);
           const expectedPath = resolveAttachmentPath({
             attachmentsDir: serverConfig.attachmentsDir,
             attachment: normalized,

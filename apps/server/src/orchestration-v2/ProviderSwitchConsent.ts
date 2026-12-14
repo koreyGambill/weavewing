@@ -6,7 +6,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { planAttachmentClaim } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { attachmentIsPendingUpload } from "./AttachmentClaims.ts";
+import {
+  attachmentIsPendingUpload,
+  claimedAttachment,
+  withClaimedAttachments,
+} from "./AttachmentClaims.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -86,21 +90,23 @@ const draftFingerprint = (command: SwitchCommand, planned: PlannedSend | undefin
       }).pipe(Effect.provide(Digest.layerWebCrypto));
 };
 
-/** The send with the IDs its uploads get once claimed, so it is sized as it will be sent. */
-const asClaimed = Effect.fn("ProviderSwitchConsent.asClaimed")(function* (command: SwitchCommand) {
+/** The send as claiming its uploads will make it, so it is sized as it will be sent. */
+export const asClaimed = Effect.fn("ProviderSwitchConsent.asClaimed")(function* (
+  command: SwitchCommand,
+) {
   const config = yield* ServerConfig.ServerConfig;
-  return {
-    ...command,
-    attachments: command.attachments.map((attachment) => {
+  return withClaimedAttachments(
+    command,
+    command.attachments.map((attachment) => {
       if (!attachmentIsPendingUpload(attachment)) return attachment;
       const claim = planAttachmentClaim({
         attachmentsDir: config.attachmentsDir,
         threadId: command.threadId,
         attachmentId: attachment.id,
       });
-      return claim.ok ? { ...attachment, id: ChatAttachmentId.make(claim.finalId) } : attachment;
+      return claim.ok ? claimedAttachment(attachment, claim.finalId) : attachment;
     }),
-  };
+  );
 });
 
 const planFor = Effect.fn("ProviderSwitchConsent.planFor")(function* (

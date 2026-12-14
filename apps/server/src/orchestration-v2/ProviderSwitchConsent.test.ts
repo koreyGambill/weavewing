@@ -3,7 +3,13 @@ import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ChatAttachmentId, CommandId, MessageId, ThreadId } from "@weave/contracts";
+import {
+  ChatAttachmentId,
+  CommandId,
+  ComposerContextId,
+  MessageId,
+  ThreadId,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,7 +21,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
-import { approvalNotAccepted } from "./ProviderSwitchConsent.ts";
+import { approvalNotAccepted, asClaimed } from "./ProviderSwitchConsent.ts";
 import { dispatchClaimingUploads } from "./ThreadMessageIntake.ts";
 
 const layerTest = Layer.mergeAll(
@@ -99,6 +105,81 @@ it.layer(layerTest)("approved provider switch uploads", (it) => {
         error: null,
       });
       assert.equal(yield* failApprovedSend(commandId), 1);
+    }),
+  );
+
+  it.effect("plans a send with exactly the attachments and references claiming gives it", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const pendingId = createPendingAttachmentId("svg")!;
+      NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
+      NodeFS.writeFileSync(`${config.attachmentsDir}/${pendingId}.svg`, "<svg/>");
+      // Uploaded without its extension and with an uppercase type, and referenced by the composer.
+      const command = {
+        type: "message.dispatch" as const,
+        commandId: CommandId.make("consent-svg"),
+        threadId,
+        messageId: MessageId.make("message:consent-svg"),
+        text: "Draw this",
+        attachments: [
+          {
+            type: "file" as const,
+            id: ChatAttachmentId.make(pendingId),
+            name: "icon",
+            mimeType: "IMAGE/SVG+XML",
+            sizeBytes: 6,
+          },
+        ],
+        context: {
+          version: 1 as const,
+          records: [
+            {
+              version: 1 as const,
+              contextId: ComposerContextId.make("ctx_icon"),
+              kind: "file" as const,
+              label: "icon",
+              attachmentId: pendingId,
+              name: "icon",
+              mimeType: "IMAGE/SVG+XML",
+              sizeBytes: 6,
+            },
+          ],
+        },
+        origin: { kind: "user" as const },
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        dispatchMode: { type: "start_immediately" as const },
+      };
+      const planned = yield* asClaimed(command);
+      let sent: unknown;
+      yield* dispatchClaimingUploads(
+        command,
+        (claimed) =>
+          Effect.sync(() => {
+            sent = claimed;
+          }).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Stop after claiming.",
+                }),
+              ),
+            ),
+          ),
+        approvalNotAccepted(command.commandId),
+      ).pipe(Effect.ignore);
+      // Each claim draws a fresh ID of the same shape, so IDs are compared by their thread prefix.
+      const shape = (value: unknown) =>
+        JSON.parse(
+          JSON.stringify(value).replaceAll(
+            new RegExp(`${threadId}-[0-9a-f-]{36}`, "g"),
+            "<claimed>",
+          ),
+        );
+      assert.include(JSON.stringify(sent), "icon.svg");
+      assert.deepEqual(shape(planned), shape(sent));
     }),
   );
 });

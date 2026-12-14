@@ -371,19 +371,7 @@ export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchCl
       threadId: command.threadId,
       attachments: command.attachments ?? [],
     });
-    return yield* send({
-      ...command,
-      attachments: claimed.attachments,
-      ...(command.context
-        ? {
-            context: remapComposerContextAttachments(
-              command.context,
-              command.attachments ?? [],
-              claimed.attachments,
-            ),
-          }
-        : {}),
-    }).pipe(
+    return yield* send(AttachmentClaims.withClaimedAttachments(command, claimed.attachments)).pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
