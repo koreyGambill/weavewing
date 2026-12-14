@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { CommandId, MessageId, type ModelSelection, type RunId } from "@weave/contracts";
 
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import { send, type SwitchCommand, threadId, withConsent } from "./ProviderSwitchConsentHarness.ts";
@@ -82,7 +83,7 @@ describe("provider switch consent service", () => {
           };
           const preview = yield* h.provide(h.consent.preview({ command, planId: "plan-a" }));
           assert.equal(preview.type, "awaiting_consent");
-          yield* h.lowerCodexWindow;
+          yield* h.lowerCodexWindow();
           const before = yield* h.messages;
 
           const revised = yield* h.provide(
@@ -179,5 +180,204 @@ describe("provider switch consent service", () => {
         assert.lengthOf(yield* h.codexTurns, 0);
       }),
     ),
+  );
+});
+
+/** The send a client's Resume makes for a stopped run, choosing `modelSelection`. */
+const resume = (runId: RunId, modelSelection: ModelSelection, attempt = "a"): SwitchCommand => ({
+  ...send("", modelSelection),
+  commandId: CommandId.make(`switch-consent:resume-${attempt}`),
+  messageId: MessageId.make(`switch-consent:resume-${attempt}`),
+  origin: { kind: "system", event: "manual continuation" },
+  manualContinuationOfRunId: runId,
+});
+
+describe("provider switch consent for a manual resume", () => {
+  it.live.each([
+    { stop: "unsent", label: "before its provider took the prompt" },
+    { stop: "accepted", label: "while its provider was running" },
+  ] as const)(
+    "previews a resume that switches provider for a run stopped $label, then sends it once",
+    ({ stop }) =>
+      withConsent(
+        `resume-approve-${stop}`,
+        (h) =>
+          Effect.gen(function* () {
+            const command = resume(h.stoppedRunId!, CODEX_MODEL_SELECTION);
+            const runsBefore = (yield* h.projection).runs.length;
+            const preview = yield* h.provide(h.consent.preview({ command, planId: "resume-a" }));
+            assert.equal(preview.type, "awaiting_consent");
+            assert.deepInclude(yield* h.pending, {
+              planId: "resume-a",
+              status: "awaiting_consent",
+            });
+            // Previewing starts nothing.
+            assert.lengthOf((yield* h.projection).runs, runsBefore);
+            assert.lengthOf(yield* h.codexTurns, 0);
+
+            const sent = yield* h.provide(
+              h.consent.send({ command, planId: "resume-a", revisedPlanId: "resume-b" }),
+            );
+            assert.equal(sent.type, "sent");
+            yield* h.settle;
+            const replayed = yield* h.provide(
+              h.consent.send({ command, planId: "resume-a", revisedPlanId: "resume-b" }),
+            );
+            assert.deepEqual(replayed, sent);
+            // Another Resume of the same stopped run is refused once this one ran.
+            const again = yield* Effect.exit(
+              h.dispatch(resume(h.stoppedRunId!, CODEX_MODEL_SELECTION, "again")),
+            );
+            assert.isTrue(Exit.isFailure(again));
+            yield* h.settle;
+
+            const projection = yield* h.projection;
+            const resumed = projection.runs.filter(
+              (run) => run.manualContinuationOfRunId === h.stoppedRunId,
+            );
+            assert.lengthOf(resumed, 1);
+            assert.deepInclude(resumed[0]!, {
+              status: "completed",
+              providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
+            });
+            assert.equal(resumed[0]!.approvedSwitch?.planId, "resume-a");
+            const codexTurns = yield* h.codexTurns;
+            assert.lengthOf(codexTurns, 1);
+            assert.include(codexTurns[0]!.text, "ANSWER-5 ");
+            if (stop === "unsent") {
+              // The stopped prompt never reached Claude, so the resume sends it.
+              assert.isTrue(codexTurns[0]!.text.endsWith("Request 6"));
+            }
+            assert.isNull(yield* h.pending);
+          }),
+        { stopLastRun: stop },
+      ),
+  );
+
+  it.live("refuses a resume approval sent for another send or with changed runtime settings", () =>
+    withConsent(
+      "resume-refused",
+      (h) =>
+        Effect.gen(function* () {
+          const command = resume(h.stoppedRunId!, CODEX_MODEL_SELECTION);
+          yield* h.provide(h.consent.preview({ command, planId: "resume-a" }));
+          const runsBefore = (yield* h.projection).runs.length;
+          const { manualContinuationOfRunId: _resumed, ...ordinary } = command;
+          for (const other of [
+            ordinary,
+            { ...command, runtimeMode: "approval-required" as const },
+          ]) {
+            const refused = yield* Effect.exit(
+              h.provide(
+                h.consent.send({ command: other, planId: "resume-a", revisedPlanId: "resume-b" }),
+              ),
+            );
+            assert.include(failureOf(refused), '"staleReason":"draft"');
+          }
+          assert.lengthOf((yield* h.projection).runs, runsBefore);
+          assert.lengthOf(yield* h.codexTurns, 0);
+          assert.deepInclude(yield* h.pending, { planId: "resume-a", status: "awaiting_consent" });
+        }),
+      { stopLastRun: "unsent" },
+    ),
+  );
+
+  it.live(
+    "returns a revision for a resume whose coverage drifted, then sends it once approved",
+    () =>
+      withConsent(
+        "resume-revision",
+        (h) =>
+          Effect.gen(function* () {
+            const command = resume(h.stoppedRunId!, CODEX_MODEL_SELECTION);
+            yield* h.provide(h.consent.preview({ command, planId: "resume-a" }));
+            yield* h.lowerCodexWindow(12_000);
+            const runsBefore = (yield* h.projection).runs.length;
+            const revised = yield* h.provide(
+              h.consent.send({ command, planId: "resume-a", revisedPlanId: "resume-b" }),
+            );
+            assert.equal(revised.type, "revised");
+            assert.lengthOf((yield* h.projection).runs, runsBefore);
+            assert.lengthOf(yield* h.codexTurns, 0);
+
+            assert.equal(
+              (yield* h.provide(
+                h.consent.send({ command, planId: "resume-b", revisedPlanId: "resume-c" }),
+              )).type,
+              "sent",
+            );
+            yield* h.settle;
+            const resumed = (yield* h.projection).runs.filter(
+              (run) => run.manualContinuationOfRunId === h.stoppedRunId,
+            );
+            assert.deepEqual(
+              resumed.map((run) => run.approvedSwitch?.planId),
+              ["resume-b"],
+            );
+            assert.lengthOf(yield* h.codexTurns, 1);
+          }),
+        { stopLastRun: "unsent" },
+      ),
+  );
+
+  it.live("leaves a held queued run held when an approved resume switches provider", () =>
+    withConsent(
+      "resume-queued",
+      (h) =>
+        Effect.gen(function* () {
+          const queued = () =>
+            h.projection.pipe(
+              Effect.map((projection) =>
+                projection.runs
+                  .filter((run) => run.status === "queued")
+                  .map((run) => run.queueHeld === true),
+              ),
+            );
+          assert.deepEqual(yield* queued(), [true]);
+          const command = resume(h.stoppedRunId!, CODEX_MODEL_SELECTION);
+          const preview = yield* h.provide(h.consent.preview({ command, planId: "resume-a" }));
+          assert.equal(preview.type, "awaiting_consent");
+          yield* h.provide(
+            h.consent.send({ command, planId: "resume-a", revisedPlanId: "resume-b" }),
+          );
+          yield* h.settle;
+          assert.lengthOf(yield* h.codexTurns, 1);
+          // The client releases the queue after a resume, as it does without a switch.
+          assert.deepEqual(yield* queued(), [true]);
+        }),
+      { stopLastRun: "unsent", queueBehindStop: true },
+    ),
+  );
+
+  it.live(
+    "resumes on the same provider without consent and leaves automatic resumes unplanned",
+    () =>
+      withConsent(
+        "resume-same-provider",
+        (h) =>
+          Effect.gen(function* () {
+            const runId = h.stoppedRunId!;
+            const { manualContinuationOfRunId: _manual, ...switching } = resume(
+              runId,
+              CODEX_MODEL_SELECTION,
+            );
+            assert.isNull(yield* h.planSwitch({ ...switching, restartContinuationOfRunId: runId }));
+            assert.isNull(
+              yield* h.planSwitch({ ...switching, usageLimitContinuationOfRunId: runId }),
+            );
+            const command = resume(runId, CLAUDE_MODEL_SELECTION);
+            assert.deepEqual(yield* h.provide(h.consent.preview({ command, planId: "resume-a" })), {
+              type: "no_switch",
+            });
+            assert.isNull(yield* h.pending);
+            const claudeBefore = (yield* h.claudeTurns).length;
+            yield* h.dispatch(command);
+            yield* h.settle;
+            assert.lengthOf(yield* h.claudeTurns, claudeBefore + 1);
+            assert.include((yield* h.claudeTurns).at(-1)!.text, "Request 6");
+            assert.lengthOf(yield* h.codexTurns, 0);
+          }),
+        { stopLastRun: "unsent" },
+      ),
   );
 });
