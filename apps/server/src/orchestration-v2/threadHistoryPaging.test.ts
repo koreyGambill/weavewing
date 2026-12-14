@@ -20,6 +20,7 @@ import {
   encodeThreadHistoryCursor,
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
+  olderHistoryPagePolicy,
   selectHistoryPageFromCursor,
   selectDeferredWorkPage,
   selectRecentTimelineWindow,
@@ -284,7 +285,7 @@ describe("threadHistoryPaging", () => {
       expect(page.items.length).toBeLessThanOrEqual(
         page.items[0]?.item.type === "user_message"
           ? THREAD_HISTORY_PAGE_POLICY.maxTurnItems
-          : THREAD_HISTORY_PAGE_POLICY.maxItems,
+          : olderHistoryPagePolicy({ items, cursor }).maxItems,
       );
       loaded.unshift(...page.items);
       cursor = page.nextCursor;
@@ -458,6 +459,27 @@ describe("threadHistoryPaging", () => {
     });
     expect(older.items[0]?.item.type).toBe("user_message");
     expect([...older.items, ...recent.items]).toHaveLength(items.length);
+  });
+
+  it("reads earlier pages of a long agent-driven run deeper than its opening window", () => {
+    const items = [
+      makeTurnStart(0, "agent"),
+      ...Array.from({ length: 1_200 }, (_, index) => makeRow(index + 1)),
+    ];
+    const recent = selectRecentTimelineWindow({ items, snapshotSequence: 1 });
+    expect(recent.items).toHaveLength(THREAD_HISTORY_PAGE_POLICY.maxItems);
+
+    const loaded = [...recent.items];
+    const pageSizes: number[] = [];
+    for (let cursor = recent.nextCursor; cursor !== null;) {
+      const page = selectHistoryPageFromCursor({ items, cursor, snapshotSequence: 1 });
+      pageSizes.push(page.items.length);
+      loaded.unshift(...page.items);
+      cursor = page.nextCursor;
+    }
+    expect(pageSizes[0]).toBeGreaterThan(THREAD_HISTORY_PAGE_POLICY.maxItems * 2);
+    expect(pageSizes.length).toBeLessThan(items.length / THREAD_HISTORY_PAGE_POLICY.maxItems / 2);
+    expect(loaded.map((row) => row.sourceItemId)).toEqual(items.map((row) => row.sourceItemId));
   });
 
   it("always includes at least one pathological oversized item", () => {

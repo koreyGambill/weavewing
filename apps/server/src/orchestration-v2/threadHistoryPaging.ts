@@ -24,6 +24,13 @@ export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
 export const OLDER_THREAD_USER_TURN_LIMIT = 20;
 
+/**
+ * Rows in an earlier page outside a user turn. An agent-driven run is mostly
+ * tool rows, so a page of `maxItems` rows can hold only a few messages; the
+ * opening window keeps `maxItems` so a thread still opens cheaply.
+ */
+const OLDER_THREAD_ITEM_LIMIT = 300;
+
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
 }
@@ -441,9 +448,9 @@ export function findCursorEndIndex(
 }
 
 /**
- * Older pages allow twice the turns, and a targeted page widens further so it
- * reaches `throughEntryId`. Callers that re-bound a page must reuse this policy
- * or they drop the target again.
+ * Older pages allow twice the turns and more rows outside a user turn, and a
+ * targeted page widens further so it reaches `throughEntryId`. Callers that
+ * re-bound a page must reuse this policy or they drop the target again.
  */
 export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
@@ -454,6 +461,7 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   const policy = input.policy ?? {
     ...THREAD_HISTORY_PAGE_POLICY,
     maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
+    maxItems: OLDER_THREAD_ITEM_LIMIT,
   };
   if (input.throughEntryId === undefined) return policy;
   const anchorIndex = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
