@@ -3375,10 +3375,15 @@ export const layer: Layer.Layer<
         numberedTurnOrigins(inputMessages).map(({ message, index }) => [message.id, index]),
       );
       const mcpSession = yield* mcpSessions.read(projection.thread.id);
-      const capabilities = mcpSession?.capabilities;
-      const available = {
-        questions: capabilities?.has("questions") === true,
-        lists: capabilities?.has("orchestration") === true,
+      // A cold plan has no session yet; the one turn start opens will carry the predicted tools.
+      const predicted =
+        mcpSession === undefined && workspacePreview !== undefined
+          ? yield* providerSessions.predictMcpTools(projection.thread.id)
+          : undefined;
+      const weaveTools = mcpSession !== undefined || predicted !== undefined;
+      const available = predicted ?? {
+        questions: mcpSession?.capabilities?.has("questions") === true,
+        lists: mcpSession?.capabilities?.has("orchestration") === true,
       };
       const tracked =
         workspacePreview?.asks ??
@@ -3500,7 +3505,7 @@ export const layer: Layer.Layer<
       // Adapters without their own channel for the owner's notes get them inline, and only where
       // the Weave tools the notes name are attached.
       const channelGuidance =
-        mcpSession === undefined ||
+        !weaveTools ||
         session.providerSession.capabilities.context.deliversChannelGuidance === true ||
         isDelegatedAppThread(projection.thread)
           ? ""

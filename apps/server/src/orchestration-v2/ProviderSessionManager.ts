@@ -234,6 +234,14 @@ export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error
 
 export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
+  /**
+   * The Weave tools a session opened for this thread now would carry, decided as opening decides
+   * them but without issuing a credential; undefined when sessions get no Weave tools. Lets a
+   * cold turn be sized as it will start.
+   */
+  readonly predictMcpTools: (
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly questions: boolean; readonly lists: boolean } | undefined>;
   readonly open: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -672,6 +680,20 @@ export const layerWithOptions = (
       };
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
+      // A delegated child reports to its parent instead of asking the user, so a thread whose
+      // lineage cannot be read gets no question tools either.
+      const questionToolsFor = Effect.fn("ProviderSessionManagerV2.questionToolsFor")(function* (
+        threadId: ThreadId,
+      ) {
+        const lineage = yield* projectionStore.getThread(threadId).pipe(
+          Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+          Effect.option,
+        );
+        return {
+          subagent: Option.getOrElse(lineage, () => false),
+          questions: Option.isSome(lineage) && !lineage.value && (yield* waitingCardsEnabled),
+        };
+      });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -699,15 +721,7 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const lineage = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.option,
-                );
-                const subagent = Option.getOrElse(lineage, () => false);
-                // A delegated child reports to its parent instead of asking the user, so a
-                // thread whose lineage cannot be read gets no question tools either.
-                const questionTools =
-                  Option.isSome(lineage) && !lineage.value && (yield* waitingCardsEnabled);
+                const { subagent, questions: questionTools } = yield* questionToolsFor(threadId);
                 if (questionTools) capabilities.add("questions");
                 const contextRewind = yield* registry.get(providerInstanceId).pipe(
                   Effect.map((adapter) => adapter.offersContextRewind),
@@ -3382,6 +3396,13 @@ export const layerWithOptions = (
 
       return ProviderSessionManagerV2.of({
         shutdown,
+        // Every issued session holds the list tools; questions follow `questionToolsFor`.
+        predictMcpTools: (threadId) =>
+          options.configureMcp === false
+            ? Effect.undefined
+            : questionToolsFor(threadId).pipe(
+                Effect.map(({ questions }) => ({ questions, lists: true })),
+              ),
         open: (input) =>
           sessionOpen.withLock(
             input.providerSessionId,
