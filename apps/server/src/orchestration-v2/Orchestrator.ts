@@ -46,6 +46,7 @@ import {
   type OrchestrationV2DevelopmentEnvironmentCheckout,
   type OrchestrationV2ContextCarry,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2HandoffCarry,
   type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ContextTransferResolution,
@@ -513,6 +514,8 @@ export class ApprovedSwitchRefused extends Schema.TaggedError<ApprovedSwitchRefu
 export interface ApprovedProviderSwitchAdoption {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  /** What the switch delivered, for its handoff row. */
+  readonly carry?: OrchestrationV2HandoffCarry;
 }
 
 export interface ApprovedProviderSwitch {
@@ -19165,6 +19168,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...(adoption.providerThread.nativeMetadata === undefined
                     ? {}
                     : { nativeMetadata: adoption.providerThread.nativeMetadata }),
+                },
+              };
+            }
+            // The run's handoff row reports the delivery as turn start would have.
+            if (
+              adoption?.carry !== undefined &&
+              event.type === "turn-item.updated" &&
+              event.payload.type === "handoff" &&
+              event.payload.runId === run.payload.id &&
+              event.payload.carry !== undefined
+            ) {
+              return {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  status: "completed" as const,
+                  completedAt: event.payload.completedAt ?? event.occurredAt,
+                  carry: adoption.carry,
                 },
               };
             }

@@ -1027,7 +1027,11 @@ describe("context carry on a provider switch", () => {
         candidate.runId === run.id,
     );
     assert.equal(item?.type, "handoff");
-    return { record: record!, carry: item?.type === "handoff" ? item.carry : undefined };
+    return {
+      record: record!,
+      carry: item?.type === "handoff" ? item.carry : undefined,
+      status: item?.status,
+    };
   };
   const latestRunOf = (projection: OrchestrationV2ThreadProjection) =>
     projection.runs.filter((run) => run.status !== "queued").at(-1)!;
@@ -1445,9 +1449,13 @@ describe("context carry on a provider switch", () => {
       assert.lengthOf(result.codexTurns, 1);
       assert.equal(result.codexTurns[0]!.nativeThreadId, result.prepared[0]);
       assert.notInclude(result.codexTurns[0]!.text, "ANSWER-6 ");
-      const { record } = handoffOf(result.projection);
+      const { record, carry, status } = handoffOf(result.projection);
       assert.equal(record.delivery?.status, "injected");
       assert.equal(latestRunOf(result.projection).status, "completed");
+      // The handoff row reports what was delivered at dispatch, as one delivered at turn start.
+      assert.equal(status, "completed");
+      assert.isAbove(carry?.estimatedTokens ?? 0, 0);
+      assert.isNumber(carry?.omittedItems);
     }),
   );
 

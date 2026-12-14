@@ -345,7 +345,11 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
         });
         switch (prepared.type) {
           case "adopt":
-            adoption = { providerThread: prepared.providerThread, handoffs: prepared.handoffs };
+            adoption = {
+              providerThread: prepared.providerThread,
+              handoffs: prepared.handoffs,
+              ...(prepared.carry === undefined ? {} : { carry: prepared.carry }),
+            };
             break;
           case "existing_native":
             continuesNative = true;

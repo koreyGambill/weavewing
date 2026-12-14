@@ -286,6 +286,8 @@ export type PreparedApprovedSwitch =
       readonly type: "adopt";
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+      /** What the switch delivered, for its handoff row. */
+      readonly carry?: OrchestrationV2HandoffCarry;
     }
   | {
       readonly type: "existing_native" | "not_native" | "refused" | "mismatch" | "uncertain";
@@ -4022,6 +4024,7 @@ export const layer: Layer.Layer<
             ? undefined
             : yield* session.promptCharsLeft(providerTurnMessage(message, measured.text));
         const persisted = new Map<string, OrchestrationV2ContextHandoff>();
+        let reportedCarry: OrchestrationV2HandoffCarry | undefined;
         let refused = false;
         const authorize = authorizeApproved({
           approved: input.approved,
@@ -4052,6 +4055,10 @@ export const layer: Layer.Layer<
             Effect.sync(() => {
               persisted.set(handoff.id, handoff);
             }),
+          reportCarry: (_handoff, carry) =>
+            Effect.sync(() => {
+              reportedCarry = carry;
+            }),
           // After a definitive refusal the approved native payload no longer applies.
           authorize: (
             proposal,
@@ -4070,6 +4077,7 @@ export const layer: Layer.Layer<
                 : { nativeMetadata: loaded.nativeMetadata }),
             },
             handoffs: [...persisted.values()],
+            ...(reportedCarry === undefined ? {} : { carry: reportedCarry }),
           };
         }
         yield* discard;
