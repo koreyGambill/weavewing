@@ -6,7 +6,7 @@ import {
   type DecisionCorrectInput,
   type DecisionCreateInput,
   type DecisionDiscardInput,
-  type DecisionExpiry,
+  DecisionExpiry,
   DecisionId,
   type DecisionList,
   type DecisionHistoryInput,
@@ -110,7 +110,7 @@ export class Decisions extends Context.Service<
       key: PromptDeliveryKey,
       delivered: { readonly fingerprint: string; readonly compactionOrdinal: number },
     ) => Effect.Effect<void, DecisionError>;
-    /** A completed compact command clears what this native conversation was given. */
+    /** A completed compact command makes the decisions due again in this native conversation. */
     readonly resetPromptDelivery: (key: PromptDeliveryKey) => Effect.Effect<void, DecisionError>;
     /** The source thread of each committed write that can change what awaits the user. */
     readonly changes: Stream.Stream<ThreadId>;
@@ -131,6 +131,10 @@ type ThreadRow = ScopeThread;
 
 const DecisionJson = Schema.fromJsonString(Decision);
 const isDecisionId = Schema.is(DecisionId);
+const sameExpiry = Schema.toEquivalence(DecisionExpiry);
+/** The same rule, whatever its scope: wording, condition and end date. */
+const sameRule = (a: Decision, b: Decision) =>
+  a.text === b.text && a.condition === b.condition && sameExpiry(a.expiry, b.expiry);
 const encode = Schema.encodeEffect(DecisionJson);
 const decode = Schema.decodeEffect(DecisionJson);
 const storage = (cause: unknown) => new DecisionError({ code: "storage", cause });
@@ -612,23 +616,38 @@ const make = Effect.gen(function* () {
         const at = given.indexOf("@");
         const id = given.slice(0, at);
         if (given === "" || current.has(given) || at < 0 || !isDecisionId(id)) continue;
-        const decision = yield* load(id, nowMs).pipe(
-          Effect.catchIf(
-            (error) => error.code === "not_found",
-            () => Effect.undefined,
-          ),
-        );
-        // Only the delivered version lapsing; a change since is not an expiry.
-        if (decision?.state === "expired" && decision.updatedAt === given.slice(at + 1)) {
-          ended.push(decision);
+        const loadIfAny = (decisionId: DecisionId) =>
+          load(decisionId, nowMs).pipe(
+            Effect.catchIf(
+              (error) => error.code === "not_found",
+              () => Effect.undefined,
+            ),
+          );
+        const decision = yield* loadIfAny(id);
+        if (decision === undefined) continue;
+        // A rescope replaces a decision with the same rule at another scope; follow those, so the
+        // rule still ends once here. A replacement with other wording or dates is a new rule.
+        let rule = decision;
+        for (
+          let hop = 0;
+          rule.state === "replaced" && rule.replacedBy !== undefined && hop < 16;
+          hop++
+        ) {
+          const next = yield* loadIfAny(rule.replacedBy);
+          if (next === undefined || !sameRule(next, decision)) break;
+          rule = next;
         }
+        if (rule.state === "expired") ended.push(decision);
       }
+      const expired = renderDecisionsExpired(ended);
       return {
         text,
         fingerprint,
         compactionOrdinal: latest,
-        due: text !== "" && (covered === null || latest > covered || delivered !== fingerprint),
-        expired: renderDecisionsExpired(ended),
+        due:
+          (text !== "" || expired !== "") &&
+          (covered === null || latest > covered || delivered !== fingerprint),
+        expired,
       };
     }),
     notePromptDelivery: Effect.fn("Decisions.notePromptDelivery")(function* (
@@ -648,8 +667,10 @@ const make = Effect.gen(function* () {
       providerThreadId,
       nativeThreadId,
     }) {
+      // -1 covers no compaction, so the next turn delivers again; the set it was given stays
+      // known, so decisions that ended meanwhile are still named once.
       yield* sql`
-        DELETE FROM decision_prompt_deliveries
+        UPDATE decision_prompt_deliveries SET compaction_ordinal = -1
         WHERE provider_thread_id = ${providerThreadId} AND native_thread_id = ${nativeThreadId}
       `.pipe(Effect.mapError(storage));
     }),

@@ -481,6 +481,122 @@ it.effect("names a delivered decision once when its date passes, and no other", 
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps what a conversation was given across a compact command's reset", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-reset-reader");
+    const key = {
+      providerThreadId: ProviderThreadId.make("decision-reset-conversation"),
+      nativeThreadId: "native",
+    };
+    yield* createThread(threadId);
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 }));
+    const { id } = yield* decisions.create({
+      ...proposal(threadId),
+      text: "Use Opus.",
+      expiry: { kind: "date", at: until },
+    });
+    yield* decisions.confirm({ id });
+    yield* decisions.notePromptDelivery(
+      key,
+      yield* decisions.promptDelivery({ ...key, threadId, canList: true }),
+    );
+
+    yield* TestClock.adjust("10 seconds");
+    yield* decisions.resetPromptDelivery(key);
+    const afterReset = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+
+    expect(afterReset).toMatchObject({ due: true, text: DECISIONS_NONE_IN_FORCE });
+    expect(afterReset.expired).toContain(`- ${id} ended`);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("delivers an expiry notice even when no decision block fits beside it", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-notice-alone");
+    const key = {
+      providerThreadId: ProviderThreadId.make("decision-notice-alone-conversation"),
+      nativeThreadId: "native",
+    };
+    yield* createThread(threadId);
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 }));
+    const dated = yield* decisions.create({
+      ...proposal(threadId),
+      text: "Use Opus.",
+      expiry: { kind: "date", at: until },
+    });
+    yield* decisions.confirm({ id: dated.id });
+    // Past the block's byte cap alone, so without decision_list nothing of it is shown.
+    const large = yield* decisions.create({
+      ...proposal(threadId),
+      text: "字".repeat(1_000),
+      condition: "字".repeat(1_000),
+    });
+    yield* decisions.confirm({ id: large.id });
+    const read = decisions.promptDelivery({ ...key, threadId, canList: false });
+    yield* decisions.notePromptDelivery(key, yield* read);
+
+    yield* TestClock.adjust("10 seconds");
+    const next = yield* read;
+
+    expect(next.text).toBe("");
+    expect(next.due).toBe(true);
+    expect(next.expired).toContain(`- ${dated.id} ended`);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("names a decision that ends after only its scope changed, not one replaced", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("decision-rescope-reader");
+    const key = {
+      providerThreadId: ProviderThreadId.make("decision-rescope-conversation"),
+      nativeThreadId: "native",
+    };
+    yield* createThread(threadId);
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 }));
+    const dated = (text: string) =>
+      Effect.gen(function* () {
+        const { id } = yield* decisions.create({
+          ...proposal(threadId),
+          text,
+          expiry: { kind: "date", at: until },
+        });
+        return yield* decisions.confirm({ id });
+      });
+    const widened = yield* dated("Use Opus.");
+    const superseded = yield* dated("Ship on Fridays.");
+    yield* decisions.notePromptDelivery(
+      key,
+      yield* decisions.promptDelivery({ ...key, threadId, canList: true }),
+    );
+
+    const project = { kind: "project" as const, projectId: ProjectId.make("project"), label: "" };
+    const rescoped = yield* decisions.rescope({
+      id: widened.id,
+      from: { kind: "thread" },
+      scope: project,
+      widening: { threadCount: 1 },
+    });
+    const replacement = yield* decisions.create({
+      ...proposal(threadId),
+      text: "Ship on Thursdays.",
+      expiry: { kind: "date", at: until },
+      replaces: superseded.id,
+    });
+    yield* decisions.confirm({ id: replacement.id });
+
+    yield* TestClock.adjust("10 seconds");
+    const next = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
+
+    expect(rescoped.replaces).toBe(widened.id);
+    expect(next.expired).toContain(`- ${widened.id} ended`);
+    expect(next.expired).not.toContain(superseded.id);
+    expect(next.expired).not.toContain(replacement.id);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("hands a thread a restored decision again on its next turn", () =>
   Effect.gen(function* () {
     const decisions = yield* Decisions.Decisions;
