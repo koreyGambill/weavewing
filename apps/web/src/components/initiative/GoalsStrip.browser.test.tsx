@@ -1361,7 +1361,8 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await dialog.getByRole("textbox").fill("Freeze until Monday");
       await dialog.getByRole("button", { name: "Save" }).click();
       await expect.element(strip.getByText("Paused: Freeze until Monday")).toBeVisible();
-      const dot = () => goalLine("First goal").element().querySelector(".rounded-full");
+      const dot = () =>
+        goalLine("First goal").element().closest("li")?.querySelector(".rounded-full");
       // A halted goal keeps its thread-activity dot, drawn hollow.
       expect(dot()?.classList.contains("border")).toBe(true);
       await goalAction("First goal", "Mark blocked…");
@@ -1389,6 +1390,38 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       ]);
     });
   }),
+);
+
+it.effect(
+  "keeps a blocked goal's reason beside its tagged question without counting it twice",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ requests: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(
+          `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+        );
+        const strip = page.getByRole("region", { name: "Initiative goals" });
+        await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+        await page.getByRole("button", { name: "Actions for First goal" }).click();
+        await expect.element(page.getByRole("menuitem", { name: "Copy name" })).toBeVisible();
+        await expect.element(page.getByRole("menuitem", { name: /Cite in chat/ })).toBeVisible();
+        await page.getByRole("menuitem", { name: "Mark blocked…" }).click();
+        const dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
+        await dialog.getByLabelText("What is it waiting on?").fill("Staging access from ops");
+        await dialog.getByRole("button", { name: "Mark blocked" }).click();
+        await expect.element(strip.getByText("Blocked: Staging access from ops")).toBeVisible();
+        await expect
+          .element(goalLine("First goal"))
+          .toHaveAccessibleName("First goal, 1 question on you, blocked: Staging access from ops");
+        const first = await goalRow("First goal");
+        await expect
+          .element(first.getByText("Q1 Which callback host?", { exact: true }))
+          .toBeVisible();
+        const summary = strip.getByRole("button", { name: /^Goals/ });
+        await expect.element(summary.getByText("1 on you", { exact: true })).toBeVisible();
+      });
+    }),
 );
 
 it.effect("labels a halted goal on the initiative page apart from its thread activity", () =>

@@ -732,7 +732,7 @@ export function GoalRow({
             size="icon-xs"
             variant="ghost-muted"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon

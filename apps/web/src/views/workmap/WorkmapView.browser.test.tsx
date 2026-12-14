@@ -68,8 +68,16 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
           title: "An untagged question",
           state: "open" as const,
         },
+        {
+          kind: "question" as const,
+          ref: "Q3",
+          key: "key-Q3",
+          title: "Which crash logs should I collect?",
+          state: "open" as const,
+          targetGroupId: GroupId.make("00000000-0000-4000-8000-000000000015"),
+        },
       ],
-      waitingCounts: { question: 2, task: 0 },
+      waitingCounts: { question: 3, task: 0 },
     },
   };
   const project = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
@@ -212,8 +220,16 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   expect(goal("Verify upgrade").getByRole("img").elements()).toHaveLength(0);
   expect(override.getByText(/Leftover note/).elements()).toHaveLength(0);
   const blocked = canvas.getByRole("region", { name: "Trace startup" });
+  // A blocked goal keeps its recorded reason beside a question tagged to it, and the question
+  // decides the dot once.
   await expect.element(blocked.getByText("Blocked: Waiting on crash logs")).toBeVisible();
-  await expect.element(blocked.getByRole("img", { name: "blocked" })).toBeVisible();
+  await expect
+    .element(blocked.getByRole("button", { name: "Q3 Which crash logs should I collect?" }))
+    .toBeVisible();
+  await expect
+    .element(blocked.getByRole("img", { name: "1 question on you" }))
+    .toHaveClass("bg-warning");
+  expect(blocked.getByRole("img").elements()).toHaveLength(1);
   const finished = release.getByText(done.name, { exact: true });
   expect(finished.elements()).toHaveLength(0);
   await userEvent.click(release.getByRole("button", { name: "1 finished goal", exact: true }));
