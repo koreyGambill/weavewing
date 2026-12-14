@@ -1634,6 +1634,24 @@ it("puts Feed first and opens it at full width and as a tile", async () => {
   await expect.element(panel).not.toBeInTheDocument();
 });
 
+it("keeps the view name toggle and settings under the same pointer when the strip expands", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("strip-controls", 1)], 1280);
+  await using _app = stack;
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const show = toolbar.getByRole("button", { name: "Show view names" });
+  const hide = toolbar.getByRole("button", { name: "Hide view names" });
+  const settings = toolbar.getByRole("button", { name: "Side panel settings" });
+  const toggleBounds = show.element().getBoundingClientRect();
+  const settingsBounds = settings.element().getBoundingClientRect();
+  await show.click();
+  await expect.element(hide).toBeVisible();
+  expect(hide.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
+  expect(settings.element().getBoundingClientRect().toJSON()).toEqual(settingsBounds.toJSON());
+  await hide.click();
+  await expect.element(show).toBeVisible();
+  expect(show.element().getBoundingClientRect().toJSON()).toEqual(toggleBounds.toJSON());
+});
+
 it("names the strip's views beside their icons and keeps the open panel beside the strip", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("named-strip", 1)], 1280);
   await using _app = stack;

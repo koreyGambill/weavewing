@@ -377,11 +377,12 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     const stopObserving = observeResize(node, () => setAvailableWidth(node.clientWidth));
     setAvailableWidth(node.clientWidth);
     const stopContext = provideSideAreaContext(readContext);
-    let requests = sideAreaOpenRequests();
+    const drawer = { requests: sideAreaOpenRequests() };
     const stopDrawer = useToolSidebarStore.subscribe((state) => {
-      const requested = requests !== sideAreaOpenRequests();
-      requests = sideAreaOpenRequests();
-      if (state.open && requested) closeDrawer(node);
+      const requests = sideAreaOpenRequests();
+      if (requests === drawer.requests) return;
+      drawer.requests = requests;
+      if (state.open) closeDrawer(node);
     });
     const toggle = toggleSideArea;
     const stopMenu = registerMenuAction("toolSidebar.toggle", toggle);
@@ -609,8 +610,7 @@ function SideArea({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- An unpinned side area closes on a click outside it, which only a document listener sees.
   useEffect(() => {
     if (pinned || floating || !panel || !open) return;
-    let pending: number | undefined;
-    let startedOutside = false;
+    const pointer: { startedOutside: boolean; pending?: number } = { startedOutside: false };
     const isOutside = (event: Event) =>
       !event
         .composedPath()
@@ -618,17 +618,17 @@ function SideArea({
           (node) => node === panel || (node instanceof Element && node.matches(LAYER_SELECTOR)),
         );
     const onPointerDown = (event: PointerEvent) => {
-      startedOutside = event.isPrimary && event.button === 0 && isOutside(event);
+      pointer.startedOutside = event.isPrimary && event.button === 0 && isOutside(event);
     };
     const onClick = (event: MouseEvent) => {
-      const outside = startedOutside;
-      startedOutside = false;
+      const outside = pointer.startedOutside;
+      pointer.startedOutside = false;
       if (!outside || event.detail === 0 || !isOutside(event)) return;
-      window.clearTimeout(pending);
+      window.clearTimeout(pointer.pending);
       const requests = sideAreaOpenRequests();
       // Clicks in popups opened from inside the side area reach its React tree first, and a click
       // whose own handler opened a view asked for the side area, so neither dismisses it.
-      pending = window.setTimeout(() => {
+      pointer.pending = window.setTimeout(() => {
         if (!insideClicks.current.has(event) && sideAreaOpenRequests() === requests) {
           useToolSidebarStore.getState().dispatch({ type: "dismiss" });
         }
@@ -637,7 +637,7 @@ function SideArea({
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
     return () => {
-      window.clearTimeout(pending);
+      window.clearTimeout(pointer.pending);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("click", onClick, true);
     };
@@ -1271,16 +1271,13 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
       aria-label="Side panel views"
       aria-orientation="vertical"
       data-strip-expanded={expanded || undefined}
-      className={cn(
-        "workspace-tools-rail absolute inset-y-0 right-0 z-[31] flex w-[var(--side-area-strip-width)] flex-col pb-1 [-webkit-app-region:no-drag]",
-        expanded ? "items-stretch px-1.5" : "items-center",
-      )}
+      className="workspace-tools-rail absolute inset-y-0 right-0 z-[31] flex w-[var(--side-area-strip-width)] flex-col pb-1 [-webkit-app-region:no-drag]"
     >
       <div
         ref={available}
         className={cn(
           "flex min-h-0 w-full flex-1 flex-col gap-1 bg-inherit",
-          expanded ? "items-stretch" : "items-center",
+          expanded ? "items-stretch px-1.5" : "items-center",
         )}
       >
         {displayed.map((item) => {
@@ -1374,10 +1371,8 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
       </div>
       <div
         ref={controls}
-        className={cn(
-          "flex shrink-0 gap-1 pt-1",
-          expanded ? "flex-row items-center justify-between" : "flex-col items-center",
-        )}
+        className="flex shrink-0 flex-col items-center gap-1 self-end pt-1"
+        style={{ width: STRIP_WIDTH_PX }}
       >
         <Tooltip>
           <TooltipTrigger
