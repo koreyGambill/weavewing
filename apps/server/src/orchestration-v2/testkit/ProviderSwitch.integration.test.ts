@@ -1446,6 +1446,49 @@ describe("context carry on a provider switch", () => {
     }),
   );
 
+  it.live("keeps the native conversation a switch back to Codex continues", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-return",
+        codexWindow: 128_000,
+        // Codex, then Claude, then an approved switch back to Codex.
+        sends: [{ mode: "whole" }, { mode: "whole" }, { mode: "whole" }],
+        laterSendsToEach: [CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+        consentOnSwitch: 3,
+      });
+      assert.isTrue(Exit.isSuccess(result.consent!.approval));
+      // No detached thread replaces the conversation Codex already has.
+      assert.lengthOf(result.prepared, 0);
+      const [first, last] = [result.codexTurns[0]!, result.codexTurns.at(-1)!];
+      assert.equal(last.nativeThreadId, first.nativeThreadId);
+      assert.include(last.text, "Switch 3");
+      assert.equal(latestRunOf(result.projection).status, "completed");
+    }),
+  );
+
+  it.live("records nothing when an approved native destination cannot be prepared", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-unpreparable",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        // Codex takes injected history but has no detached destination to prepare.
+        codexInjects: true,
+        consent: "approve",
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isFailure(consent.approval));
+      assert.isFalse(result.projection.messages.some((message) => message.text === "Switch 1"));
+      assert.lengthOf(result.codexTurns, 0);
+      // Only the inline route remains, offered for fresh consent.
+      assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
+      assert.equal(consent.pending?.proposal.route, "inline");
+    }),
+  );
+
   it.live.each([
     { label: "refuses history outright", decline: true },
     { label: "fails without saying whether history landed", decline: false },

@@ -218,6 +218,16 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           first.payloadDigest === saved.proposal.payloadDigest &&
           plan.sourceDigest === saved.historyRevision
         ) {
+          // Native history goes out before the send only into a prepared destination, or into the
+          // conversation the destination already has.
+          if (
+            first.route === "native" &&
+            !plan.deferred &&
+            adoption === undefined &&
+            !continuesNative
+          ) {
+            return yield* stale("coverage_changed");
+          }
           const binding = {
             planId: input.planId,
             carriedItemIds: saved.proposal.carriedItemIds,
@@ -298,6 +308,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
     // A native destination is prepared now, after approval and outside the dispatch lock, so
     // nothing is recorded until it took the approved history; the lock then re-checks the plan.
     let adoption: Orchestrator.ApprovedProviderSwitchAdoption | undefined;
+    let continuesNative = false;
     if (saved.proposal.route === "native") {
       const planned = yield* orchestrator.planProviderSwitch(yield* asClaimed(command));
       const plan =
@@ -308,14 +319,19 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
               Effect.provideService(ProviderAdapterRegistry.ProviderAdapterRegistryV2, registry),
             );
       const [first] = plan?.routes ?? [];
+      // A native approval is never sent without the destination it was approved for.
       if (
-        planned !== null &&
-        plan !== null &&
-        first?.outcome === "ready" &&
-        first.route === "native" &&
-        first.payloadDigest === saved.proposal.payloadDigest &&
-        plan.sourceDigest === saved.historyRevision
+        planned === null ||
+        plan === null ||
+        first?.outcome !== "ready" ||
+        first.route !== "native" ||
+        first.payloadDigest !== saved.proposal.payloadDigest ||
+        plan.sourceDigest !== saved.historyRevision
       ) {
+        return yield* new ProviderSwitchConsentStaleError({ reason: "coverage_changed" });
+      }
+      // A deferred carry, such as a goal command's, has nothing to deliver before the send.
+      if (!plan.deferred) {
         const prepared = yield* turnStart.prepareApprovedSwitch({
           threadId: command.threadId,
           runId: planned.runId,
@@ -331,12 +347,14 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
           case "adopt":
             adoption = { providerThread: prepared.providerThread, handoffs: prepared.handoffs };
             break;
-          case "not_native":
+          case "existing_native":
+            continuesNative = true;
             break;
           case "uncertain":
             return yield* new ProviderSwitchConsentStaleError({ reason: "uncertain_delivery" });
           case "mismatch":
             return yield* new ProviderSwitchConsentStaleError({ reason: "coverage_changed" });
+          case "not_native":
           case "refused": {
             // Only inline remains: save that plan for fresh consent, bound to the same draft.
             const revised = yield* planFor(

@@ -287,7 +287,9 @@ export type PreparedApprovedSwitch =
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     }
-  | { readonly type: "not_native" | "refused" | "mismatch" | "uncertain" };
+  | {
+      readonly type: "existing_native" | "not_native" | "refused" | "mismatch" | "uncertain";
+    };
 
 class PreparedSwitchRefused extends Schema.TaggedError<PreparedSwitchRefused>()(
   "PreparedSwitchRefused",
@@ -3910,6 +3912,9 @@ export const layer: Layer.Layer<
           policy,
           threadCompaction,
         } = yield* plannedRunContext(input);
+        // A destination with its own native conversation keeps it: history joins that
+        // conversation when the turn starts, under the same approval, never a fresh copy.
+        if (providerThread.nativeThreadRef !== null) return { type: "existing_native" as const };
         const providerSessionId = providerThread.providerSessionId;
         if (providerSessionId === null) return { type: "not_native" as const };
         const threadId = projection.thread.id;
