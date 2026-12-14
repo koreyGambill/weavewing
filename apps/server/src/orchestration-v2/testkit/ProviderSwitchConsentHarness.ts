@@ -116,6 +116,11 @@ export const withConsent = <A, E, R>(
     readonly recordText?: string;
     /** Codex continues a stopped turn natively; otherwise only its history can carry it. */
     readonly codexResumesTurns?: boolean;
+    /**
+     * The first two runs go to Codex, which reports this much of its 32k window used, so a
+     * later switch back resumes that native conversation.
+     */
+    readonly codexFirstUsedTokens?: number;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -154,6 +159,14 @@ export const withConsent = <A, E, R>(
         capturedTurns,
         readModelContextWindow: () => Effect.succeed(CODEX_WINDOW),
         resumesTurns: options.codexResumesTurns === true,
+        ...(options.codexFirstUsedTokens === undefined
+          ? {}
+          : {
+              canReuseContextUsage: () => true,
+              tokenUsageByRunOrdinal: {
+                2: { usedTokens: options.codexFirstUsedTokens, maxTokens: CODEX_WINDOW },
+              },
+            }),
         cachedModelContextWindow: { tokens: CODEX_WINDOW, provisional: false },
       }),
     ]);
@@ -229,7 +242,9 @@ export const withConsent = <A, E, R>(
             run === 6 && options.lastRequestText !== undefined
               ? options.lastRequestText
               : `Request ${run}`,
-            CLAUDE_MODEL_SELECTION,
+            options.codexFirstUsedTokens !== undefined && run <= 2
+              ? CODEX_MODEL_SELECTION
+              : CLAUDE_MODEL_SELECTION,
           ),
         );
         if (run === 6 && options.stopLastRun !== undefined) yield* Deferred.await(lastRunHeld);

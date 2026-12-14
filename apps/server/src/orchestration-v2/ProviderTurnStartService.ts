@@ -957,6 +957,11 @@ export const layer: Layer.Layer<
       const resumeSource = manualResume
         ? unsentManualContinuationSource(run, projection)
         : undefined;
+      // Resume sends an unsent run's message; a Resume of an accepted turn continues that turn
+      // without new input, so its prompt carries no per-prompt blocks.
+      const unsentResumeMessage =
+        resumeSource === undefined ? undefined : messagesById.get(resumeSource.userMessageId);
+      const resume = manualResume && unsentResumeMessage === undefined;
       // Resume sends an unsent run's whole input, each message it batched included.
       const inputIds = resumeSource?.inputMessageIds ?? run.inputMessageIds ?? [run.userMessageId];
       const inputMessages = inputIds.flatMap((id) => {
@@ -1048,8 +1053,9 @@ export const layer: Layer.Layer<
         attempt,
         providerThread,
         message,
-        manualResume,
+        resume,
         resumeSource,
+        unsentResumeMessage,
         inputMessages,
         checkpointScope,
         rewind,
@@ -1495,8 +1501,9 @@ export const layer: Layer.Layer<
         attempt,
         providerThread,
         message,
-        manualResume,
+        resume,
         resumeSource,
+        unsentResumeMessage,
         inputMessages,
         checkpointScope,
         rewind,
@@ -1526,10 +1533,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      const unsentResumeMessage =
-        resumeSource !== undefined
-          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
-          : undefined;
       const providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
@@ -2279,7 +2282,7 @@ export const layer: Layer.Layer<
           const compact = isCompactionCommandMessage(providerMessage);
           // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
           const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
-            measuredPrompt({ target, compact, resume: false, refresh: undefined });
+            measuredPrompt({ target, compact, resume, refresh: undefined });
           const fits = yield* previewContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
@@ -2467,18 +2470,12 @@ export const layer: Layer.Layer<
       // A provider that cannot resume natively continues an approved switch's stopped turn with
       // the approved history sent inline; without that history it has nothing to send.
       const continuesInline =
-        manualResume &&
-        unsentResumeMessage === undefined &&
+        resume &&
         session.resumeTurn === undefined &&
         run.approvedSwitch !== undefined &&
         session.injectHistory === undefined &&
         effectiveHandoffs.some((handoff) => handoff.history?.carry !== undefined);
-      if (
-        manualResume &&
-        unsentResumeMessage === undefined &&
-        session.resumeTurn === undefined &&
-        !continuesInline
-      ) {
+      if (resume && session.resumeTurn === undefined && !continuesInline) {
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
@@ -3333,7 +3330,7 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: manualResume && unsentResumeMessage === undefined,
+        resume,
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&
@@ -3819,58 +3816,36 @@ export const layer: Layer.Layer<
         const plannedMessage = input.planned.findLast(
           (event) => event.type === "message.updated" && event.payload.runId === runId,
         );
-        const planned = withPlannedEvents(
+        const plannedRun = input.planned.findLast(
+          (event) =>
+            (event.type === "run.created" || event.type === "run.updated") &&
+            event.payload.id === runId,
+        );
+        // The store reads the planned run's inputs, a Resume's stopped prompt included, as it
+        // will read them once the run is recorded.
+        const projection = withPlannedEvents(
           yield* projectionStore
             .getTurnStartContext(
               input.threadId,
               runId,
-              plannedMessage?.type === "message.updated"
-                ? { plannedMessageAt: plannedMessage.payload.createdAt }
+              plannedMessage?.type === "message.updated" &&
+                (plannedRun?.type === "run.created" || plannedRun?.type === "run.updated")
+                ? { plannedMessageAt: plannedMessage.payload.createdAt, run: plannedRun.payload }
                 : undefined,
             )
             .pipe(Effect.mapError(failPlan)),
           input.planned,
           runId,
         );
-        const run = planned.runs.find((candidate) => candidate.id === runId);
+        const run = projection.runs.find((candidate) => candidate.id === runId);
         if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
-        // The store reads a Resume's unsent messages only for a stored run, so a planned Resume
-        // loads them here, as turn start will find them.
-        const unsentSource = unsentManualContinuationSource(run, planned);
-        const missingIds = (
-          unsentSource === undefined
-            ? []
-            : [unsentSource.userMessageId, ...(unsentSource.inputMessageIds ?? [])]
-        ).filter((id) => !planned.messages.some((message) => message.id === id));
-        const projection =
-          missingIds.length === 0
-            ? planned
-            : {
-                ...planned,
-                messages: [
-                  ...planned.messages,
-                  ...(yield* projectionStore
-                    .getMessagesById(input.threadId, missingIds)
-                    .pipe(Effect.mapError(failPlan))).values(),
-                ].toSorted(
-                  (a, b) =>
-                    DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt) ||
-                    a.id.localeCompare(b.id),
-                ),
-              };
         const inputs = turnHandoffInputs(projection, run);
-        const { attempt, providerThread, message, manualResume, resumeSource } = inputs;
+        const { attempt, providerThread, message, resume, unsentResumeMessage } = inputs;
         if (attempt === undefined || providerThread === undefined || message === undefined) {
           return yield* failPlan(`Run ${runId} is missing its planned projection state.`);
         }
-        // As turn start sends it: a Resume of an unsent run sends that run's message, and a
-        // Resume of an accepted turn continues it without per-prompt blocks.
-        const unsentResumeMessage =
-          resumeSource === undefined
-            ? undefined
-            : projection.messages.find((source) => source.id === resumeSource.userMessageId);
+        // As turn start sends it: a Resume of an unsent run sends that run's message.
         const providerMessage = unsentResumeMessage ?? message;
-        const resume = manualResume && unsentResumeMessage === undefined;
         const policy = yield* runtimePolicy
           .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
           .pipe(Effect.mapError(failPlan));

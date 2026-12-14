@@ -719,3 +719,142 @@ it.effect("dates the user's previous own message only while a question has a use
     );
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect(
+  "reads a planned Resume's stopped prompt and earlier message as its stored run does",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:planned-resume");
+      const instanceId = ProviderInstanceId.make("codex");
+      const at = (minute: number) =>
+        DateTime.makeUnsafe(`2026-09-04T12:${String(minute).padStart(2, "0")}:00.000Z`);
+      yield* store.apply({
+        id: EventId.make("event:thread:planned-resume"),
+        type: "thread.created",
+        threadId,
+        occurredAt: at(0),
+        payload: {
+          id: threadId,
+          projectId: ProjectId.make("project:planned-resume"),
+          title: "Planned resume",
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "test" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: at(0),
+          updatedAt: at(0),
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+          // The user changed the question after their typed message and before the stopped one.
+          waiting: [
+            {
+              kind: "question",
+              ref: "Q1",
+              key: "Q1",
+              title: "Ship?",
+              state: "open",
+              userChangedAt: "2026-09-04T12:15:00Z",
+            },
+          ],
+          waitingCounts: { question: 1, task: 0, discussing: 0, liveQuestions: 1, live: 1 },
+        },
+      });
+      const run = (ordinal: number, message: string, fields: Partial<OrchestrationV2Run>) =>
+        ({
+          id: RunId.make(`run:planned-resume:${ordinal}`),
+          threadId,
+          ordinal,
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "test" },
+          providerThreadId: null,
+          userMessageId: MessageId.make(message),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "interrupted",
+          requestedAt: at(ordinal * 10),
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+          ...fields,
+        }) satisfies OrchestrationV2Run;
+      const message = (id: string, minute: number, runId: RunId, extra: object = {}) =>
+        store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: at(minute),
+          payload: {
+            id: MessageId.make(id),
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: id,
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: at(minute),
+            updatedAt: at(minute),
+            ...extra,
+          },
+        });
+      const earlier = run(1, "message:typed", { status: "completed" });
+      const stopped = run(2, "message:stopped", {});
+      for (const stored of [earlier, stopped]) {
+        yield* store.apply({
+          id: EventId.make(`event:${stored.id}`),
+          type: "run.updated",
+          threadId,
+          runId: stored.id,
+          occurredAt: at(stored.ordinal * 10),
+          payload: stored,
+        });
+      }
+      yield* message("message:typed", 10, earlier.id);
+      yield* message("message:stopped", 20, stopped.id);
+      const resumed = run(3, "message:resume", {
+        status: "starting",
+        manualContinuationOfRunId: stopped.id,
+      });
+
+      const planned = yield* store.getTurnStartContext(threadId, resumed.id, {
+        plannedMessageAt: at(30),
+        run: resumed,
+      });
+      yield* store.apply({
+        id: EventId.make("event:run:resume"),
+        type: "run.updated",
+        threadId,
+        runId: resumed.id,
+        occurredAt: at(30),
+        payload: resumed,
+      });
+      yield* message("message:resume", 30, resumed.id, {
+        origin: { kind: "system", event: "manual continuation" },
+      });
+      const stored = yield* store.getTurnStartContext(threadId, resumed.id);
+
+      for (const context of [planned, stored]) {
+        // The stopped prompt is the Resume's input, so the change since the typed message shows.
+        assert.deepEqual(context.previousUserMessageAt, at(10));
+        assert.include(
+          context.messages.map((each) => each.id),
+          MessageId.make("message:stopped"),
+        );
+      }
+    }).pipe(Effect.provide(layerDatabase)),
+);
