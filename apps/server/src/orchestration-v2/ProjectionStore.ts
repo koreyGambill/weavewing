@@ -1834,8 +1834,12 @@ const waitingShellFields = (
         ...(thread.waitingAnswers === undefined ? {} : { waitingAnswers: thread.waitingAnswers }),
       };
 
-const recordDraftShellField = (thread: Pick<OrchestrationV2AppThread, "recordDraftCount">) =>
-  thread.recordDraftCount ? { recordDraftCount: thread.recordDraftCount } : {};
+const proposalShellFields = (
+  thread: Pick<OrchestrationV2AppThread, "recordDraftCount" | "pendingDecisionCount">,
+) => ({
+  ...(thread.recordDraftCount ? { recordDraftCount: thread.recordDraftCount } : {}),
+  ...(thread.pendingDecisionCount ? { pendingDecisionCount: thread.pendingDecisionCount } : {}),
+});
 
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
@@ -2084,7 +2088,7 @@ export function threadShellFromProjection(
       ? { discussingApproval: true }
       : {}),
     ...waitingShellFields(projection.thread),
-    ...recordDraftShellField(projection.thread),
+    ...proposalShellFields(projection.thread),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -2441,7 +2445,7 @@ function shellFromState(input: {
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     ...(input.state.discussingApproval ? { discussingApproval: true } : {}),
     ...waitingShellFields(input.state.thread),
-    ...recordDraftShellField(input.state.thread),
+    ...proposalShellFields(input.state.thread),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,

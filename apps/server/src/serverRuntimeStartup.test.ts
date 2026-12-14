@@ -47,6 +47,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
 import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
+import * as PendingDecisionCounts from "./decisions/PendingDecisionCounts.ts";
 import * as DevelopmentEnvironmentHolds from "./developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -84,6 +85,10 @@ it.effect.each([
         follow: Effect.void,
       }),
       Layer.mock(ThreadRecordDrafts.ThreadRecordDrafts)({
+        reconcile: Effect.succeed(0),
+        follow: Effect.void,
+      }),
+      Layer.mock(PendingDecisionCounts.PendingDecisionCounts)({
         reconcile: Effect.succeed(0),
         follow: Effect.void,
       }),

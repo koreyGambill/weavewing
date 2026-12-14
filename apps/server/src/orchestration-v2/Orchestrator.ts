@@ -744,6 +744,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.delete":
     case "thread.waiting.sync":
     case "thread.record-drafts.sync":
+    case "thread.pending-decisions.sync":
     case "thread.settle":
     case "thread.auto-settle":
     case "thread.delegate.settle":
@@ -5008,14 +5009,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  const dispatchRecordDraftsSync = Effect.fn("orchestrationV2.dispatch.recordDraftsSync")(
+  const dispatchProposalCountSync = Effect.fn("orchestrationV2.dispatch.proposalCountSync")(
     function* (
       command: Extract<
         OrchestrationV2ServerCommand,
-        { readonly type: "thread.record-drafts.sync" }
+        { readonly type: "thread.record-drafts.sync" | "thread.pending-decisions.sync" }
       >,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
+      const field =
+        command.type === "thread.record-drafts.sync" ? "recordDraftCount" : "pendingDecisionCount";
       const thread = yield* projectionStore
         .getThread(command.threadId)
         .pipe(
@@ -5023,7 +5026,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      if (thread.deletedAt !== null || (thread.recordDraftCount ?? 0) === command.count) return;
+      if (thread.deletedAt !== null || (thread[field] ?? 0) === command.count) return;
       yield* emit(
         events,
         command,
@@ -5033,7 +5036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         providerInstanceId: thread.providerInstanceId,
         occurredAt: yield* DateTime.now,
-        payload: { ...thread, recordDraftCount: command.count },
+        payload: { ...thread, [field]: command.count },
       });
     },
   );
@@ -18463,7 +18466,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchWaitingSync(command, events);
         break;
       case "thread.record-drafts.sync":
-        yield* dispatchRecordDraftsSync(command, events);
+      case "thread.pending-decisions.sync":
+        yield* dispatchProposalCountSync(command, events);
         break;
       case "provider-session.detach":
         yield* dispatchProviderSessionDetach(command, events, effects);
@@ -18923,6 +18927,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A repaired mirror may already match.
           command.type === "thread.waiting.sync" ||
           command.type === "thread.record-drafts.sync" ||
+          command.type === "thread.pending-decisions.sync" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

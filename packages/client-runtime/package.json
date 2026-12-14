@@ -127,6 +127,10 @@
       "types": "./src/designGroups.ts",
       "default": "./src/designGroups.ts"
     },
+    "./waiting-attention": {
+      "types": "./src/waitingAttention.ts",
+      "default": "./src/waitingAttention.ts"
+    },
     "./automations": {
       "types": "./src/automations.ts",
       "default": "./src/automations.ts"

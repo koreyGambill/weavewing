@@ -33,6 +33,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
 import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
+import * as PendingDecisionCounts from "./decisions/PendingDecisionCounts.ts";
 import * as DevelopmentEnvironmentHolds from "./developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -442,6 +443,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const threadWorkspace = yield* ThreadWorkspace.ThreadWorkspace;
   const waitingItems = yield* WaitingItems.WaitingItems;
   const recordDrafts = yield* ThreadRecordDrafts.ThreadRecordDrafts;
+  const pendingDecisions = yield* PendingDecisionCounts.PendingDecisionCounts;
   const developmentEnvironmentHolds =
     yield* DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds;
 
@@ -565,6 +567,10 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     // Proposals can also expire without a write, so each start corrects every mirrored count.
     yield* forkParked(recordDrafts.follow);
     yield* runStartupPhase("record-drafts.reconcile", recordDrafts.reconcile).pipe(forkParked);
+    yield* forkParked(pendingDecisions.follow);
+    yield* runStartupPhase("pending-decisions.reconcile", pendingDecisions.reconcile).pipe(
+      forkParked,
+    );
     // Keeps Xwing's holds on the environments threads use, so its automatic cleanup skips them.
     yield* forkParked(developmentEnvironmentHolds.follow(orchestrator.streamDomainEvents));
     yield* forkParked(threadWorkspace.followQuestionDeliveries);
