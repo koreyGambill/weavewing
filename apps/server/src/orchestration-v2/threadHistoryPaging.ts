@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
  */
 export const THREAD_HISTORY_PAGE_POLICY = {
   maxUserTurns: 10,
-  maxItems: 75,
+  maxItems: 300,
   maxTurnItems: 500,
   maxEncodedBytes: 1_048_576,
 } as const;
