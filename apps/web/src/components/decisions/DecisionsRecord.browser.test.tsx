@@ -218,6 +218,33 @@ it("leaves a record proposal awaiting until the user confirms it, then sends its
   expect(writes[0]?.entry.text).toBe(proposal.text);
 });
 
+it("returns from History to pending proposals when Waiting opens the same panel", async () => {
+  const { thread, proposal, overview } = fixture("review-again");
+  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
+    Effect.succeed(overview({ inForce: [], proposed: [proposal] })),
+  );
+  using _history = answerRpc(WS_METHODS.decisionsHistory, () =>
+    Effect.succeed({ decisions: [], sources: [], next: null }),
+  );
+  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
+    Effect.succeed({ entries: [], next: null }),
+  );
+  const { stack, rail, panel } = await mount({
+    ...thread,
+    shell: { ...thread.shell, recordDraftCount: 1 },
+  });
+  await using _app = stack;
+  await rail.click();
+  const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
+  await expect.element(card).toBeVisible();
+  await panel.getByRole("button", { name: /^Decisions views:/ }).click();
+  await page.getByRole("menuitemradio", { name: "History" }).click();
+  await expect.element(card).not.toBeInTheDocument();
+  await page.getByRole("button", { name: /^Show Waiting in this thread/ }).click();
+  await page.getByRole("button", { name: "1 record proposal to review in Decisions" }).click();
+  await expect.element(card).toBeVisible();
+});
+
 it("discards a record proposal without applying it", async () => {
   const { thread, proposal, overview } = fixture("record-discard");
   let proposed = [proposal];

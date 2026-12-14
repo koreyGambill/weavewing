@@ -8,7 +8,8 @@ import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../../toolSideba
 
 /** A request to show one decision, and when it was made, so a panel can tell stale data from it. */
 export interface DecisionFocusRequest {
-  readonly id: DecisionId;
+  /** Null opens the pending list when Waiting has a count but no individual ID. */
+  readonly id: DecisionId | null;
   readonly at: number;
 }
 
@@ -64,8 +65,14 @@ function clearEntryRequest(key: string) {
   });
 }
 
-/** Asks the thread's open Decisions panel to show one awaiting decision's card. */
-export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId) {
+/** Waiting may open the list while the panel is already showing History. */
+export function openPendingDecisions(thread: ScopedThreadRef, arriving = false) {
+  clearRecordEntryFocusRequest(thread);
+  focusDecision(thread, null);
+  useThreadContextSidebarStore.getState().show("decisions", { thread, arriving });
+}
+
+export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId | null) {
   useDecisionFocusStore.setState(({ requests }) => ({
     requests: { ...requests, [scopedThreadKey(threadRef)]: { id, at: Date.now() } },
   }));

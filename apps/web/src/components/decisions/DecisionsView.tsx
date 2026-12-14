@@ -146,7 +146,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     focusRequest !== null && awaiting.some(({ id }) => id === focusRequest.id)
       ? focusRequest.id
       : null;
-  if (focusId !== null && tab !== "in-force") setTab("in-force");
+  if ((focusId !== null || focusRequest?.id === null) && tab !== "in-force") setTab("in-force");
   const entryFocusId = useRecordEntryFocusRequest(threadRef);
   const recordOverview = query.data?.record;
   // An entry in force or awaiting shows in In force; any other entry, or one from a server
@@ -196,7 +196,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
       if (!overviewRead.busy) refreshOverview();
       return;
     }
-    if (overviewData.awaiting.includes(focusRequest.id) && listRead.at < focusRequest.at) {
+    if (
+      focusRequest.id !== null &&
+      overviewData.awaiting.includes(focusRequest.id) &&
+      listRead.at < focusRequest.at
+    ) {
       if (!listRead.busy) refreshList();
       return;
     }

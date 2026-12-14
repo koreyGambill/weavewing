@@ -1,7 +1,6 @@
 import { withoutInvisibleCharacters, type Decision, type ScopedThreadRef } from "@weave/contracts";
 
-import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
-import { openDecisionInPanel } from "../decisions/decisionReveal";
+import { openDecisionInPanel, openPendingDecisions } from "../decisions/decisionReveal";
 import { Button } from "../ui/button";
 import { WaitingDecisionIcon, WaitingProposalIcon } from "./waitingKindIcon";
 import { decisionCountLabel, proposalCountLabel } from "./waitingStrip.logic";
@@ -48,13 +47,7 @@ export function WaitingDecisionRows({
         })}
         {unlisted > 0 ? (
           <li data-waiting-row className="min-w-0">
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() =>
-                useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef })
-              }
-            >
+            <Button size="xs" variant="ghost-muted" onClick={() => openPendingDecisions(threadRef)}>
               <WaitingDecisionIcon aria-hidden="true" />
               {decisions.length === 0
                 ? `${decisionCountLabel(unlisted)} in Decisions`
@@ -80,13 +73,7 @@ export function WaitingProposalRow({
     <section aria-label="Record proposals" className="min-w-0">
       <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">Record proposals</h4>
       <div data-waiting-row className="min-w-0">
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          onClick={() =>
-            useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef })
-          }
-        >
+        <Button size="xs" variant="ghost-muted" onClick={() => openPendingDecisions(threadRef)}>
           <WaitingProposalIcon aria-hidden="true" />
           {proposalCountLabel(count)} in Decisions
         </Button>

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { registerCommands } from "../../../shortcuts/dispatcher";
+import { openPendingDecisions } from "../../decisions/decisionReveal";
 import { openThreadQuestions, openWaitingTool } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
 import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
@@ -209,10 +210,7 @@ function useOpenWaitingThread(onDone?: () => void) {
                 ? "decision"
                 : null;
     if (target === "question") openThreadQuestions(thread.ref, true);
-    else if (target === "decision")
-      useThreadContextSidebarStore
-        .getState()
-        .show("decisions", { thread: thread.ref, arriving: true });
+    else if (target === "decision") openPendingDecisions(thread.ref, true);
     else if (target !== null)
       useThreadContextSidebarStore.getState().show("checklist", {
         thread: thread.ref,
