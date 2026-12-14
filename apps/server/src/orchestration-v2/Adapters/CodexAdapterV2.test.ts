@@ -32,6 +32,7 @@ import {
   RunAttemptId,
   type RuntimeRequestId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   ThreadRecordError,
   TurnItemId,
@@ -4700,6 +4701,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "rejected",
     "duplicate completion",
     "deleted thread",
+    "delegated thread",
+    "no Weave MCP",
+    "scheduled turn",
   ] as const)("attempts one post-compaction restore with %s", (outcome) => {
     const warnings: Array<string> = [];
     const logger = Logger.make(({ logLevel, message }) => {
@@ -4712,6 +4716,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const rejected = outcome === "rejected";
       const duplicate = outcome === "duplicate completion";
       const deleted = outcome === "deleted thread";
+      const withoutWeaveMcp = outcome === "no Weave MCP";
       // An explicit Standard must reach Codex, or Codex falls back to Daybreak.
       const modelSelection = {
         ...CODEX_TEST_MODEL_SELECTION,
@@ -4722,13 +4727,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         codexInput: [{ type: "text", text: "work" }],
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
-        hasWeaveMcp: true,
+        hasWeaveMcp: !withoutWeaveMcp,
         cyberAccess: { defaultProgram: "daybreakBlue" },
       });
-      assert.include(
-        params.additionalContext?.weave_orchestration_01?.value ?? "",
-        "delegate_task",
-      );
+      if (!withoutWeaveMcp)
+        assert.include(
+          params.additionalContext?.weave_orchestration_01?.value ?? "",
+          "delegate_task",
+        );
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
       const recordText = outcome === "empty record" ? "" : "The current standing instruction.";
       const recordItem = {
@@ -4828,6 +4834,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
+      const restoreChecks: Array<boolean> = [];
       const duplicateHandled = yield* Deferred.make<void>();
       let completionCount = 0;
       const harness = yield* makeCodexReplayHarness(
@@ -4879,37 +4886,55 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ).pipe(
         Effect.provide(
           Layer.mock(ThreadRecord)({
-            preview: () =>
-              deleted
+            compactionRestore: (_threadId, { check }) => {
+              restoreChecks.push(check);
+              return deleted
                 ? Effect.fail(new ThreadRecordError({ code: "not_found" }))
-                : Effect.succeed({
-                    text: recordText,
-                    header: "",
-                    estimatedTokens: 11,
-                    headerTokens: 0,
-                    entries: [],
-                    budget: { maxTokens: 2_000, estimatedTokens: 11 },
-                  }),
+                : Effect.succeed(recordText);
+            },
           }),
         ),
       );
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test"),
+      if (!withoutWeaveMcp)
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: harness.threadId,
+          providerSessionId: "context-session",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+      const base = makeCodexTestTurnInput({
         threadId: harness.threadId,
-        providerSessionId: "context-session",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer test",
-        browserToolsAvailable: true,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("context-attempt"),
+        text: "work",
       });
       const turn = {
-        ...makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("context-attempt"),
-          text: "work",
-        }),
+        ...base,
+        ...(outcome === "delegated thread"
+          ? {
+              appThread: {
+                ...base.appThread,
+                lineage: {
+                  ...base.appThread.lineage,
+                  parentThreadId: ThreadId.make("context-parent"),
+                  relationshipToParent: "subagent" as const,
+                },
+              },
+            }
+          : {}),
+        ...(outcome === "scheduled turn"
+          ? {
+              message: {
+                ...base.message,
+                scheduledTaskId: ScheduledTaskId.make("context-nightly"),
+                origin: { kind: "scheduled-task" as const, title: "Nightly check" },
+              },
+            }
+          : {}),
         modelSelection,
       };
       yield* harness.runtime.startTurn(turn);
@@ -4933,6 +4958,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       if (rejected)
         assert.include(warnings, "Failed to restore Codex additional context after compaction.");
       if (deleted) assert.include(warnings, "Could not read the Codex thread record");
+      // Only a top-level thread with Weave's MCP server attached can propose what its summary kept.
+      assert.deepEqual(restoreChecks, [
+        outcome !== "delegated thread" &&
+          outcome !== "no Weave MCP" &&
+          outcome !== "scheduled turn",
+      ]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

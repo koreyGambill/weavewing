@@ -2905,6 +2905,19 @@ export const CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__weave__question_update",
 ];
 
+const CLAUDE_THREAD_RECORD_PROPOSAL_TOOLS = [
+  "mcp__weave__thread_record_read",
+  "mcp__weave__thread_record_add",
+];
+
+/** Whether the session may read the record and propose to it without being denied. */
+export const claudeAllowsThreadRecordProposals = (
+  allowedTools: ReadonlyArray<string> | undefined,
+) =>
+  allowedTools !== undefined &&
+  (allowedTools.includes(CLAUDE_WEAVE_MCP_TOOL_WILDCARD) ||
+    CLAUDE_THREAD_RECORD_PROPOSAL_TOOLS.every((tool) => allowedTools.includes(tool)));
+
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_WEAVE_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
@@ -13625,8 +13638,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   onCompactedSessionStart: (hookInput, _toolUseId, { signal }) =>
                     runPromise(
                       hookInput.hook_event_name === "SessionStart" && hookInput.source === "compact"
-                        ? threadRecord.preview(turnInput.threadId).pipe(
-                            Effect.map(({ text }) =>
+                        ? Effect.gen(function* () {
+                            // This process outlives the turn that opened it, so judge the turn
+                            // compacting now, or the latest one when compaction runs between turns.
+                            const current =
+                              (yield* Ref.get(activeTurn))?.input ??
+                              (yield* Ref.get(queryContext))?.lastTurn?.input ??
+                              turnInput;
+                            return yield* threadRecord.compactionRestore(turnInput.threadId, {
+                              check:
+                                mcpOverrides.mcpServers?.[WEAVE_MCP_SERVER_NAME] !== undefined &&
+                                claudeAllowsThreadRecordProposals(mcpOverrides.allowedTools) &&
+                                ThreadRecord.asksForMissingInstructions(
+                                  current.appThread,
+                                  current.message,
+                                ),
+                            });
+                          }).pipe(
+                            Effect.map((text) =>
                               text === ""
                                 ? {}
                                 : {

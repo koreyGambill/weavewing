@@ -2,9 +2,14 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, MessageId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
+/** Confirmed entries delivered to the model, and the estimated tokens they may use together. */
 export const THREAD_RECORD_MAX_ENTRIES = 24;
-export const THREAD_RECORD_MAX_PROPOSALS = 6;
 export const THREAD_RECORD_MAX_TOKENS = 2_000;
+/**
+ * Proposals waiting for the user. They never reach the model's context, so they have no shared
+ * token budget; each must fit the confirmed budget on its own so the user can confirm it.
+ */
+export const THREAD_RECORD_MAX_PROPOSALS = 50;
 
 const EntryId = Schema.String.check(Schema.isUUID());
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
@@ -104,6 +109,10 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
   "ThreadRecordError",
   {
     code: Schema.Literals(["not_found", "conflict", "permission", "limit", "invalid", "storage"]),
+    /** Which limit a `limit` failure hit. */
+    limit: Schema.optionalKey(
+      Schema.Literals(["proposals", "confirmed-entries", "confirmed-tokens", "entry-tokens"]),
+    ),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
@@ -116,7 +125,18 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       case "permission":
         return "The user manages confirmed entries. Agents can edit or retire proposed entries.";
       case "limit":
-        return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries and ${THREAD_RECORD_MAX_PROPOSALS} proposals, with ${THREAD_RECORD_MAX_TOKENS} estimated tokens for each group. Shorten or retire entries before adding more.`;
+        switch (this.limit) {
+          case "proposals":
+            return `The record already holds ${THREAD_RECORD_MAX_PROPOSALS} proposals waiting for the user. Ask the user to confirm or dismiss some, or retire your own, before proposing more.`;
+          case "confirmed-entries":
+            return `The record already holds ${THREAD_RECORD_MAX_ENTRIES} confirmed entries. Retire one before confirming or adding another.`;
+          case "confirmed-tokens":
+            return `Confirmed entries can use ${THREAD_RECORD_MAX_TOKENS} estimated tokens together, and this change would exceed that. Shorten or retire confirmed entries first.`;
+          case "entry-tokens":
+            return `One entry can use at most ${THREAD_RECORD_MAX_TOKENS} estimated tokens, the budget all confirmed entries share. Shorten this entry.`;
+          case undefined:
+            return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries using ${THREAD_RECORD_MAX_TOKENS} estimated tokens together, and ${THREAD_RECORD_MAX_PROPOSALS} proposals. Shorten or retire entries before adding more.`;
+        }
       case "invalid":
         return "Enter a valid expiration timestamp in the future.";
       case "storage":

@@ -4,6 +4,9 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
+  isDelegatedAppThread,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextTransfer,
   ThreadRecordEntry,
   ThreadRecordDraft,
@@ -27,7 +30,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { estimateRecordEntryTokens, renderThreadRecord } from "./renderThreadRecord.ts";
+import {
+  estimateRecordEntryTokens,
+  renderCompactionRestore,
+  renderThreadRecord,
+} from "./renderThreadRecord.ts";
 
 type Author = ThreadRecordEntry["author"];
 
@@ -35,6 +42,22 @@ type PromptDeliveryKey = {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string;
 };
+
+/**
+ * Whether a compaction restore asks for missing standing instructions: only during a turn in a
+ * thread the user works in directly, never a delegated, side-chat or archived context thread, and
+ * never a scheduled, automation or wake turn, which no one is present to confirm.
+ */
+export const asksForMissingInstructions = (
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  message: Pick<OrchestrationV2ConversationMessage, "origin" | "scheduledTaskId">,
+): boolean =>
+  !isDelegatedAppThread(thread) &&
+  thread.lineage.sideChat !== true &&
+  thread.lineage.contextArchive === undefined &&
+  message.scheduledTaskId === undefined &&
+  message.origin?.kind !== "scheduled-task" &&
+  message.origin?.kind !== "wake";
 
 export class ThreadRecord extends Context.Service<
   ThreadRecord,
@@ -56,6 +79,14 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
     /** The model-facing text as of now, with each entry's contribution to its estimated cost. */
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
+    /**
+     * The text a provider's compaction hook delivers: the confirmed record and, with `check`, a
+     * request to propose standing instructions the summary kept but the record lacks.
+     */
+    readonly compactionRestore: (
+      threadId: ThreadId,
+      options: { readonly check: boolean },
+    ) => Effect.Effect<string, ThreadRecordError>;
     /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
       transfer: Pick<OrchestrationV2ContextTransfer, "sourceThreadId" | "targetThreadId">,
@@ -173,17 +204,21 @@ const make = Effect.gen(function* () {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
     if (entry.state !== "retired") {
+      if (renderThreadRecord([entry]).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "entry-tokens" });
+      }
       const entries = (yield* open(entry.threadId, nowMs)).filter(
         ({ id, state }) => id !== entry.id && state === entry.state,
       );
       entries.push(entry);
-      const entryLimit =
-        entry.state === "proposed" ? THREAD_RECORD_MAX_PROPOSALS : THREAD_RECORD_MAX_ENTRIES;
-      if (
-        entries.length > entryLimit ||
-        renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS
-      ) {
-        return yield* new ThreadRecordError({ code: "limit" });
+      if (entry.state === "proposed") {
+        if (entries.length > THREAD_RECORD_MAX_PROPOSALS) {
+          return yield* new ThreadRecordError({ code: "limit", limit: "proposals" });
+        }
+      } else if (entries.length > THREAD_RECORD_MAX_ENTRIES) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-entries" });
+      } else if (renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-tokens" });
       }
     }
     if (entry.revision > 1) {
@@ -448,6 +483,11 @@ const make = Effect.gen(function* () {
         ...delivered,
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
+    }),
+    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
+      yield* requireThread(threadId);
+      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
+      return renderCompactionRestore(entries, check);
     }),
   });
 });
