@@ -39,6 +39,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ThreadHistoryStatusRow } from "./ThreadHistoryStatusRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
@@ -626,23 +627,24 @@ function InlineSideChatConversation(props: {
         )
       ) : (
         <View className="gap-2">
-          {threadState.history.hasMoreHistory ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Load earlier messages in ${child.title}`}
-              disabled={threadState.history.loading}
-              onPress={() =>
+          {threadState.history.hasMoreHistory || threadState.history.error !== null ? (
+            <ThreadHistoryStatusRow
+              align="start"
+              subject={child.title}
+              status={
+                threadState.history.error !== null
+                  ? "failed"
+                  : threadState.history.loading
+                    ? "loading"
+                    : "paused"
+              }
+              onLoad={() =>
                 void loadEarlierHistory({
                   environmentId,
                   input: { threadId: child.id },
                 })
               }
-              className="min-h-9 self-start rounded-full bg-subtle px-3 py-1.5 active:opacity-70 disabled:opacity-50"
-            >
-              <Text className="font-weave-medium text-xs text-foreground-secondary">
-                {threadState.history.loading ? "Loading earlier…" : "Load earlier"}
-              </Text>
-            </Pressable>
+            />
           ) : null}
 
           {feedEntries.length === 0 &&
