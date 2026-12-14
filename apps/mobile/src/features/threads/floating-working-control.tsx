@@ -115,7 +115,7 @@ export function FloatingWorkingControl(props: {
     ? CONTROL_HEIGHT +
       32 +
       (previousPrompt !== null ? previousPromptWidth + 16 : 0) +
-      (nextPrompt ? CONTROL_HEIGHT + CONTROL_ROW_GAP : 0)
+      (nextPrompt ? CONTROL_HEIGHT + 16 : 0)
     : 16;
   const measurePreviousPrompt = (event: LayoutChangeEvent) =>
     setPreviousPromptWidth(settleWidth(event.nativeEvent.layout.width));
@@ -179,14 +179,17 @@ export function FloatingWorkingControl(props: {
   ) : null;
   const nextControl =
     nextButton && glassArrows ? (
-      <UniwindGlassView
+      <AnimatedGlassView
         colorScheme={props.colorScheme}
         glassEffectStyle="regular"
         isInteractive
+        style={hasCapsule ? arrowTransformStyle : undefined}
         className="h-11 w-11 items-center justify-center overflow-hidden rounded-full"
       >
         {nextButton}
-      </UniwindGlassView>
+      </AnimatedGlassView>
+    ) : nextButton && hasCapsule ? (
+      <Animated.View style={[arrowTransformStyle, arrowContentStyle]}>{nextButton}</Animated.View>
     ) : (
       nextButton
     );

@@ -1085,6 +1085,7 @@ function ThreadDetailBody(
     },
     announce: (message) => AccessibilityInfo.announceForAccessibility(message),
   });
+  const updatePromptViewport = previousPrompt.updateViewport;
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1402,7 +1403,7 @@ function ThreadDetailBody(
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
     promptOverlayHeight.current = questionInFlow ? 0 : event.nativeEvent.layout.height;
-    previousPrompt.updateViewport(isAtEnd);
+    updatePromptViewport(isAtEnd);
     if (!questionInFlow) onComposerLayout(event);
     if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;
@@ -1896,7 +1897,7 @@ function ThreadDetailBody(
                   onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
                   onIsAtEndChange={(atEnd) => {
                     setIsAtEnd(atEnd);
-                    previousPrompt.updateViewport(atEnd);
+                    updatePromptViewport(atEnd);
                   }}
                   skills={selectedProviderSkills}
                   onUseArtifactTemplate={handleUseArtifactTemplate}

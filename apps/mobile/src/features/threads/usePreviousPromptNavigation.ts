@@ -179,10 +179,14 @@ class PromptSearch {
 }
 
 /** The top of the list the reader can see, in LegendList's item coordinates. */
-function visibleTop(list: LegendListRef, coveredTop: number): number | undefined {
+function visibleTop(
+  list: LegendListRef,
+  state: ReturnType<LegendListRef["getState"]>,
+  coveredTop: number,
+): number | undefined {
   const anchor = list.anchorVisibleContent({ hold: false });
   if (!anchor) return undefined;
-  const top = list.getState().positionByKey(anchor.key);
+  const top = state.positionByKey(anchor.key);
   return top === undefined ? undefined : top + anchor.offset + coveredTop;
 }
 
@@ -200,7 +204,7 @@ export function usePreviousPromptNavigation(input: {
   readonly pendingJumpId: MessageId | null;
   /** Height at the top of the list that a bar covers. */
   readonly coveredTop: number;
-  /** Read the overlay's measured height without rendering on every keyboard frame. */
+  /** Read the latest overlay height without rendering on every layout change. */
   readonly coveredBottom: () => number;
   readonly requestJump: (messageId: MessageId) => void;
   readonly announce: (message: string) => void;
@@ -264,10 +268,11 @@ export function usePreviousPromptNavigation(input: {
       searchFrom = from;
     } else {
       const list = listRef.current;
-      const top = list ? visibleTop(list, coveredTop) : undefined;
+      const state = list?.getState();
+      const top = list && state ? visibleTop(list, state, coveredTop) : undefined;
       target =
-        list && top !== undefined
-          ? promptAboveVisibleTop(prompts, (id) => list.getState().positionByKey(id), top)
+        state && top !== undefined
+          ? promptAboveVisibleTop(prompts, state.positionByKey, top)
           : null;
       searchFrom = prompts[0]?.id ?? feed[0]?.id ?? null;
     }
@@ -282,10 +287,10 @@ export function usePreviousPromptNavigation(input: {
     search.start(threadKey, searchFrom, "jump");
   };
 
-  const viewportBottom = (list: LegendListRef) => {
-    const top = visibleTop(list, 0);
+  const viewportBottom = (list: LegendListRef, state: ReturnType<LegendListRef["getState"]>) => {
+    const top = visibleTop(list, state, 0);
     if (top === undefined) return undefined;
-    return top + list.getState().scrollLength - input.coveredBottom();
+    return top + state.scrollLength - input.coveredBottom();
   };
 
   // Scrolling only needs to check the last prompt. Find the nearest one on tap.
@@ -296,18 +301,19 @@ export function usePreviousPromptNavigation(input: {
       setNextFor(null);
       return;
     }
-    const bottom = viewportBottom(list);
+    const state = list.getState();
+    const bottom = viewportBottom(list, state);
     if (bottom === undefined) return;
-    const position = list.getState().positionByKey(last.id);
+    const position = state.positionByKey(last.id);
     setNextFor(position !== undefined && position >= bottom ? threadKey : null);
   };
 
   const goToNext = () => {
     const list = listRef.current;
     if (!list || pendingJumpId !== null) return;
-    const bottom = viewportBottom(list);
-    if (bottom === undefined) return;
     const state = list.getState();
+    const bottom = viewportBottom(list, state);
+    if (bottom === undefined) return;
     const target = prompts.find((prompt) => {
       const position = state.positionByKey(prompt.id);
       return position !== undefined && position >= bottom;

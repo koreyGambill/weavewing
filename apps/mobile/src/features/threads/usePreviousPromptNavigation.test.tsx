@@ -242,7 +242,9 @@ describe("usePreviousPromptNavigation", () => {
     let inset = IOS.trailingInset;
     using view = render(model, () => inset);
     model.scrollRowTo("u2", IOS.scrollLength - IOS.leadingInset - inset - 50);
+    using reads = vi.spyOn(model.list, "getState");
     act(() => view.nav().updateViewport(false));
+    expect(reads).toHaveBeenCalledTimes(1);
     expect(view.nav().hasNext).toBe(false);
     inset += 100;
     act(() => view.nav().updateViewport(false));
