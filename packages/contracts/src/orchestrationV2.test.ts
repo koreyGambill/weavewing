@@ -18,6 +18,7 @@ import {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
+  OrchestrationV2ProviderSwitchPreview,
   OrchestrationV2RpcSchemas,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShellJson,
@@ -1068,5 +1069,42 @@ describe("OrchestrationV2ProviderTurn context breakdown", () => {
     });
     expect(turn.ordinal).toBe(1);
     expect("contextBreakdown" in turn).toBe(false);
+  });
+});
+
+describe("provider switch preview sources", () => {
+  const decodePreview = Schema.decodeUnknownSync(OrchestrationV2ProviderSwitchPreview);
+  const preview = {
+    planId: "plan-a",
+    route: "inline",
+    carry: { mode: "whole", coveredItems: 3, omittedItems: 1 },
+    historyBudgetTokens: 1000,
+    inlineLimitApplied: false,
+    coverage: {
+      carriedMessages: 2,
+      carriedToolItems: 0,
+      omittedMessages: 1,
+      omittedToolItems: 0,
+      unavailableItems: 0,
+    },
+  };
+  const source = (index: number) => ({
+    threadId: "thread-1",
+    itemId: `item-${index}`,
+    kind: "user_message",
+    disposition: index % 2 === 0 ? "carried" : "omitted",
+  });
+
+  it("reads a preview from a server that sends no sources", () => {
+    expect("sources" in decodePreview(preview)).toBe(false);
+  });
+
+  it("reads up to the sampled maximum and refuses more or tool output", () => {
+    const twelve = Array.from({ length: 12 }, (_, index) => source(index));
+    expect(decodePreview({ ...preview, sources: twelve }).sources).toHaveLength(12);
+    expect(() => decodePreview({ ...preview, sources: [...twelve, source(12)] })).toThrow();
+    expect(() =>
+      decodePreview({ ...preview, sources: [{ ...source(0), kind: "command_execution" }] }),
+    ).toThrow();
   });
 });
