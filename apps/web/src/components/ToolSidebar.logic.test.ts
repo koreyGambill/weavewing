@@ -794,8 +794,56 @@ describe("tool groups", () => {
         "usage",
       ]),
     ];
-    expect(restoreToolGroups(previous, undefined)).toEqual(groups);
-    expect(restoreToolGroups(undefined, toolOrderOf(previous))).toEqual(groups);
+    const legacy = [
+      previous[0]!,
+      {
+        ...previous[1]!,
+        tools: ["checklist", "initiative", "decisions", "artifacts", "links", "details"],
+      },
+      {
+        ...previous[2]!,
+        tools: [
+          "questions",
+          "automations",
+          "calendar",
+          "throughput",
+          "work-map",
+          "thread-map",
+          "bitwing",
+          "usage",
+        ],
+      },
+    ];
+    expect(restoreToolGroups(legacy, undefined)).toEqual(groups);
+    const named = restoreToolGroups(
+      [{ ...legacy[0]!, label: "Feed" }, ...legacy.slice(1)],
+      undefined,
+    );
+    expect(named[0]!.label).toBe("Feed");
+    expect(named[1]!.tools).toEqual([
+      "checklist",
+      "initiative",
+      "questions",
+      "artifacts",
+      "links",
+      "details",
+    ]);
+    expect(named[2]!.tools).toEqual([
+      "automations",
+      "calendar",
+      "throughput",
+      "work-map",
+      "bitwing",
+      "usage",
+    ]);
+    const flat = [group("g1", toolOrderOf(previous))];
+    expect(restoreToolGroups(undefined, toolOrderOf(previous))).toEqual(flat);
+    for (const layout of [previous, flat]) {
+      expect(run(INITIAL_SIDE_AREA, { type: "arrangeTools", groups: layout }).toolGroups).toEqual(
+        layout,
+      );
+      expect(restoreToolGroups(layout, undefined)).toEqual(layout);
+    }
     const custom = [group("g1", ["inbox"], "Feed"), ...previous.slice(1)];
     expect(restoreToolGroups(custom, undefined)).toEqual(custom);
     const reordered = [
@@ -867,6 +915,7 @@ describe("tool groups", () => {
     expect(toolOrderOf(restored)).toEqual(expect.arrayContaining(["questions", "automations"]));
     const groups = defaultToolGroups();
     expect(groups[1]!.tools).not.toContain("questions");
+    expect(groups[1]!.tools).toContain("automations");
     expect(groups[0]!.tools).toContain("questions");
   });
 

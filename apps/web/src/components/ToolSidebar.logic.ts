@@ -64,7 +64,7 @@ const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = [
 
 // Compare before retired tools move, so a custom order never looks like the old default.
 function isPreviousDefault(groups: ReadonlyArray<StoredToolGroup>) {
-  if (groups.length !== 1 && groups.length !== 3) return false;
+  if (groups.length !== 3) return false;
   if (groups.some((group, i) => group.id !== `g${i + 1}` || group.label || group.mark))
     return false;
   const previous = [
@@ -81,13 +81,9 @@ function isPreviousDefault(groups: ReadonlyArray<StoredToolGroup>) {
       "usage",
     ],
   ];
-  const actual = groups.map((group) => group.tools);
-  const expected = groups.length === 1 ? [previous.flat()] : previous;
-  return expected.every((tools, i) => {
-    const ids = tools.filter(
-      (id) => (id !== "decisions" && id !== "thread-map") || actual[i]!.includes(id),
-    );
-    return ids.length === actual[i]!.length && ids.every((id, index) => actual[i]![index] === id);
+  return previous.every((tools, i) => {
+    const stored = groups[i]!.tools;
+    return tools.length === stored.length && tools.every((id, index) => stored[index] === id);
   });
 }
 
@@ -164,7 +160,7 @@ export function restoreToolGroups(groups: unknown, order: unknown): ReadonlyArra
   }
   if (Array.isArray(order)) {
     const flat = [{ id: "g1", label: "", mark: "", tools: order }];
-    return isPreviousDefault(flat) ? DEFAULT_TOOL_GROUPS : settleToolGroups(flat);
+    return settleToolGroups(flat);
   }
   return DEFAULT_TOOL_GROUPS;
 }
@@ -993,7 +989,10 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
       };
     }
     case "arrangeTools":
-      return { ...state, toolGroups: restoreToolGroups(action.groups, null) };
+      return {
+        ...state,
+        toolGroups: action.groups.length ? settleToolGroups(action.groups) : DEFAULT_TOOL_GROUPS,
+      };
     case "pin":
       return { ...state, pinned: !state.pinned };
     case "takeRoom":

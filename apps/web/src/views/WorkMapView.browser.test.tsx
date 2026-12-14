@@ -439,7 +439,7 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
   await userEvent.click(side.getByRole("button", { name: "Refresh work map" }));
   await expect.element(side.getByText("Deterministic piece card")).toBeVisible();
   const tabs = side.getByRole("tablist", { name: "Work tabs" });
-  for (const width of [280, 360, 300]) {
+  for (const width of [280, 360, 390, 300]) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
     expect(side.element().getBoundingClientRect().width).toBe(width);
     expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
