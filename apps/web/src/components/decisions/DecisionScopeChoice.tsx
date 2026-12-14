@@ -81,7 +81,9 @@ export function useDecisionScopeChoice(
     },
     /** The server refused the chosen scope's reach as out of date: ask the user again. */
     reconfirm() {
-      setAccepted(({ [chosenKey]: _refused, ...rest }) => rest);
+      setAccepted((current) =>
+        Object.fromEntries(Object.entries(current).filter(([key]) => key !== chosenKey)),
+      );
     },
   };
 }
