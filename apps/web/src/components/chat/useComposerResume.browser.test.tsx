@@ -105,9 +105,17 @@ function ResumeButton(props: {
     clearUsageLimitsFor: () => undefined,
     scrollToEnd: () => undefined,
     setThreadError: (props.setThreadError ?? (() => undefined)) as never,
-    serverPreviewsSwitches: props.switching !== undefined,
-    providerSwitchPending: props.switching === true,
-    providerSwitchHandoffShown: props.handoffShown ?? props.switching === true,
+    providerSwitch: {
+      serverPreviews: props.switching !== undefined,
+      switchPending: props.switching === true,
+      handoffShown: props.handoffShown ?? props.switching === true,
+      threadBusy: false,
+      modelSelection: threadBModel,
+      runtimeMode: "full-access",
+      pendingRuntimeMode: null,
+      contextCarry: props.contextCarry,
+      refreshArmed: false,
+    },
   });
   return (
     <button type="button" onClick={() => void onResume()}>

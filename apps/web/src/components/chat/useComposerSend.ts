@@ -129,6 +129,8 @@ import { useMultipleModelSend } from "./useMultipleModelSend";
 import { providerSwitchNotApprovableMessage } from "@weave/client-runtime/handoff";
 import {
   consentFromPreview,
+  type ProviderSwitchCurrent,
+  threadRunsKeepBusy,
   providerSwitchConsentAtom,
   SWITCH_WAITS_FOR_RUN_MESSAGE,
   switchSendPlan,
@@ -248,10 +250,8 @@ interface ComposerSendInput {
   readonly freshSessionAvailable: boolean;
   /** The pending switch's carry; undefined without a switch or a server that honors one. */
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
-  /** A provider switch the next send would carry: a shown handoff or an undelivered record. */
-  readonly providerSwitchPending: boolean;
-  /** The composer shows a pending handoff, so a send the server cannot preview is held. */
-  readonly providerSwitchHandoffShown: boolean;
+  /** The composer's provider-switch state, which a held preview is checked against. */
+  readonly providerSwitch: ProviderSwitchCurrent;
   readonly waitingCardsEnabled?: boolean;
   readonly sideChatRefreshAvailable: boolean;
   readonly usageLimitsKey: string | null;
@@ -640,9 +640,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ? "This action needs a connection. Your draft is saved; send it after reconnecting."
               : runtimeMode !== activeThread.runtimeMode || localCheckoutBranchMismatch !== null
                 ? "Mode and workspace changes need a connection. Your draft is saved; send it after reconnecting."
-                : input.providerSwitchPending &&
-                    readEnvironmentPresentation(environmentId)?.serverConfig?.environment
-                      .capabilities.providerSwitchConsent === true
+                : input.providerSwitch.switchPending && input.providerSwitch.serverPreviews
                   ? "Switching models needs a connection to review the history it carries. Your draft is saved; send it after reconnecting."
                   : null;
       if (reason || !context || !serverId) {
@@ -1540,16 +1538,17 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
     // A send that switches providers waits for the user's choice of history; the draft stays.
+    const switchState = input.providerSwitch;
     const switchPlan = switchSendPlan({
-      serverPreviewsSwitches:
-        readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-          .providerSwitchConsent === true,
+      serverPreviewsSwitches: switchState.serverPreviews,
       isServerThread: isServerThread && !isLocalDraftThread,
       startsWorktree: Boolean(baseBranchForWorktree),
       multipleModels: multipleModelSelections !== null,
       queuesBehindActiveRun: shouldQueueBehindActiveRun,
+      threadBusy: switchState.threadBusy,
+      freshSession: freshArm !== undefined,
       dispatchMode: turnDispatchMode,
-      switchPending: input.providerSwitchPending,
+      switchPending: switchState.switchPending,
     });
     let previewedAttachments: Awaited<ReturnType<typeof prepareTurnAttachments>> | undefined;
     if (switchPlan !== "ordinary") {
@@ -1646,8 +1645,7 @@ export function useComposerSend(input: ComposerSendInput) {
         command: prepared.value,
         draftTarget: composerDraftTarget,
         draft: draftAtPreview,
-        runtimeMode,
-        contextCarry,
+        baseline: switchState,
         sent: {
           ...(switchRuntimeModeChange === undefined
             ? {}
@@ -1655,13 +1653,24 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(answerDraft === undefined ? {} : { answerDraft }),
           ...(refreshArm === undefined ? {} : { refreshArm }),
         },
-        handoffShown: input.providerSwitchHandoffShown,
+        // An idle thread's no_switch needs no review; one that started a run meanwhile would
+        // queue this send, which could then switch without it.
+        holdNoSwitch: threadRunsKeepBusy(
+          appAtomRegistry.get(
+            environmentThreadDetails.quietThreadAtom({ environmentId, threadId: threadIdForSend }),
+          )?.projection?.runs ?? [],
+        ),
         notApprovableMessage: providerSwitchNotApprovableMessage,
       });
       if (consent !== null) {
         setThreadError(threadIdForSend, null);
         appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), consent);
         return holdForSwitch(null);
+      }
+      if (draftChangedDuringPreparation()) {
+        return holdForSwitch(
+          "Draft changed while preparing this message. Review it and send again.",
+        );
       }
       previewedAttachments = attachmentsResult.value;
     }

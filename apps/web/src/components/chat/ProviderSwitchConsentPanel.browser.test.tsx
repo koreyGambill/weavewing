@@ -84,7 +84,12 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { ProviderSwitchConsentPanel } from "./ProviderSwitchConsentPanel";
-import { providerSwitchConsentAtom, type ProviderSwitchConsent } from "./providerSwitchConsent";
+import {
+  providerSwitchConsentAtom,
+  type ProviderSwitchConsent,
+  type ProviderSwitchCurrent,
+} from "./providerSwitchConsent";
+import { draftSendState } from "./chatViewSend";
 import { readSideChatRefreshArm, toggleSideChatRefresh } from "./sideChatContextRefresh";
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -104,6 +109,18 @@ const preview = {
 };
 
 const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+
+const current: ProviderSwitchCurrent = {
+  serverPreviews: true,
+  switchPending: true,
+  handoffShown: true,
+  threadBusy: false,
+  modelSelection: codex,
+  runtimeMode: "full-access",
+  pendingRuntimeMode: null,
+  contextCarry: undefined,
+  refreshArmed: false,
+};
 
 function setup(
   name: string,
@@ -145,8 +162,7 @@ function setup(
     sending: false,
     draftTarget,
     draft: useComposerDraftStore.getState().getComposerDraft(draftTarget),
-    runtimeMode: "full-access",
-    contextCarry: undefined,
+    baseline: current,
     sent: {},
     ...overrides,
   });
@@ -166,18 +182,11 @@ function setup(
   return { routeThreadKey, draftTarget, send, cancel, prompt, consent };
 }
 
-const current = {
-  switchPending: true,
-  modelSelection: codex,
-  runtimeMode: "full-access" as const,
-  contextCarry: undefined,
-};
-
 function Panel(props: {
   readonly routeThreadKey: string;
-  readonly current?: Partial<typeof current>;
+  readonly current?: Partial<ProviderSwitchCurrent>;
   readonly onStay?: () => void;
-  readonly onSent?: () => void;
+  readonly onSent?: (sent: unknown, outcome: unknown) => void;
 }) {
   return (
     <AppAtomRegistryProvider>
@@ -495,7 +504,119 @@ it("releases a held queue only once the approved resume is accepted, leaving the
     environmentId,
     input: { threadId: "thread-resume-accepted" },
   });
-  expect(onSent).toHaveBeenCalledWith(expect.objectContaining({ kind: "resume" }));
+  expect(onSent).toHaveBeenCalledWith(expect.objectContaining({ kind: "resume" }), {
+    draftCleared: false,
+  });
   expect(accepted.prompt()).toBe("Unrelated draft");
   expect(prompt()).toBe("Unrelated draft");
+});
+
+it("keeps a preview whose sent model carries options the composer's pick leaves implicit", async () => {
+  const { routeThreadKey, cancel, consent } = setup("fast-mode", {});
+  const held = consent();
+  if (held?.phase !== "awaiting") throw new Error("expected a held preview");
+  appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
+    ...held,
+    command: {
+      ...held.command,
+      modelSelection: { ...codex, options: [{ id: "fastMode", value: false }] },
+    },
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await expect.element(page.getByRole("button", { name: "Send with this history" })).toBeVisible();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(consent()).toMatchObject({ phase: "awaiting" });
+});
+
+it("clears the sent prompt and its tracked answer together", async () => {
+  const name = "tracked";
+  const draftTarget = scopeThreadRef(environmentId, ThreadId.make(`thread-${name}`));
+  const answerDraft = { track: true, discuss: [] };
+  useComposerDraftStore.getState().setTrackedAnswer(draftTarget, answerDraft);
+  const { routeThreadKey, send, prompt } = setup(name, { sent: { answerDraft } });
+  send.mockResolvedValue({ _tag: "Success", value: { type: "sent", sequence: 4 } } as never);
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await vi.waitFor(() => expect(prompt() ?? "").toBe(""));
+  expect(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.trackedAnswer).toBe(
+    undefined,
+  );
+});
+
+it("spends the history choice even when the prompt was edited while sending", async () => {
+  const name = "carry-spent";
+  const draftTarget = scopeThreadRef(environmentId, ThreadId.make(`thread-${name}`));
+  useComposerDraftStore.getState().setContextCarry(draftTarget, { mode: "messages" });
+  const { routeThreadKey, send, prompt } = setup(name);
+  send.mockImplementation(async () => {
+    useComposerDraftStore.getState().setPrompt(draftTarget, "Typed while sending");
+    return { _tag: "Success", value: { type: "sent", sequence: 5 } } as never;
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.contextCarry).toBe(
+      undefined,
+    ),
+  );
+  expect(prompt()).toBe("Typed while sending");
+});
+
+it("drops a held notice once no switch is pending", async () => {
+  const routeThreadKey = "route-notice";
+  appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), {
+    phase: "blocked",
+    message: "This message switches models, so it stays here until the current run ends.",
+    sizing: undefined,
+    provisional: [],
+  });
+  setup("notice");
+  await using _screen = await render(
+    <Panel routeThreadKey={routeThreadKey} current={{ switchPending: false }} />,
+  );
+  await vi.waitFor(() =>
+    expect(appAtomRegistry.get(providerSwitchConsentAtom(routeThreadKey))).toBeNull(),
+  );
+});
+
+it("cancels a preview once the side-chat refresh or a pending access level changes", async () => {
+  for (const [name, changed] of [
+    ["refresh-armed", { refreshArmed: true }],
+    ["access-applied", { pendingRuntimeMode: "approval-required" as const }],
+  ] as const) {
+    const { routeThreadKey, cancel, consent, send } = setup(name);
+    await using _screen = await render(<Panel routeThreadKey={routeThreadKey} current={changed} />);
+    await vi.waitFor(() => expect(consent()).toBeNull());
+    expect(cancel).toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  }
+});
+
+it("sends nothing while another send on the thread is in flight", async () => {
+  const { routeThreadKey, send, consent } = setup("in-flight");
+  const lock = draftSendState(routeThreadKey).sendInFlight;
+  lock.current = true;
+  try {
+    await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+    await page.getByRole("button", { name: "Send with this history" }).click();
+    expect(send).not.toHaveBeenCalled();
+    expect(consent()).toMatchObject({ phase: "awaiting", sending: false });
+  } finally {
+    lock.current = false;
+  }
+});
+
+it("holds the thread's send lock while the approved send is in flight", async () => {
+  const { routeThreadKey, send } = setup("locks");
+  const lock = draftSendState(routeThreadKey).sendInFlight;
+  let lockedDuringSend = false;
+  send.mockImplementation(async () => {
+    lockedDuringSend = lock.current;
+    return { _tag: "Success", value: { type: "sent", sequence: 6 } } as never;
+  });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  await page.getByRole("button", { name: "Send with this history" }).click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalled());
+  expect(lockedDuringSend).toBe(true);
+  await vi.waitFor(() => expect(lock.current).toBe(false));
 });

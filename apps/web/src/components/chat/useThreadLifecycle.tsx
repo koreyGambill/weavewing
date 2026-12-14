@@ -88,7 +88,11 @@ import { resolveThreadOpenRoute, revealWorkspaceThread } from "../../lib/sideCha
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import { holdSwitchForReview } from "./holdSwitchForReview";
-import { switchSendPlan } from "./providerSwitchConsent";
+import {
+  type ProviderSwitchCurrent,
+  switchSendPlan,
+  threadRunsKeepBusy,
+} from "./providerSwitchConsent";
 import { modelSelectionsEqual } from "@weave/shared/model";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
@@ -102,10 +106,8 @@ interface ThreadLifecycleInput {
   readonly environmentId: EnvironmentId;
   /** The carry chosen on the pending handoff row, for commands that switch providers. */
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
-  /** The server sends only switches the user approved, so a switching command is previewed. */
-  readonly serverPreviewsSwitches: boolean;
-  readonly providerSwitchPending: boolean;
-  readonly providerSwitchHandoffShown: boolean;
+  /** The composer's provider-switch state, which a held command is checked against. */
+  readonly providerSwitch: ProviderSwitchCurrent;
   readonly routeThreadKey: string;
   readonly workspaceThreadRef: ScopedThreadRef;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -574,14 +576,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
     setThreadError(threadId, null);
+    const switchState = input.providerSwitch;
     const switchPlan = switchSendPlan({
-      serverPreviewsSwitches: input.serverPreviewsSwitches,
+      serverPreviewsSwitches: switchState.serverPreviews,
       isServerThread: true,
       startsWorktree: false,
       multipleModels: false,
       queuesBehindActiveRun: isWorking,
+      threadBusy: switchState.threadBusy,
+      freshSession: false,
       dispatchMode: "auto",
-      switchPending: input.providerSwitchPending,
+      switchPending: switchState.switchPending,
     });
     if (switchPlan !== "ordinary") {
       const settingsResult = await persistThreadSettingsForNextTurn({
@@ -624,13 +629,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
                   createdAt,
                 },
                 draftTarget: composerDraftTarget,
-                runtimeMode,
-                contextCarry: input.contextCarry,
+                baseline: switchState,
                 sent:
                   runtimeModeChange === undefined
                     ? {}
                     : { runtimeModeChange: runtimeModeChange.runtimeModeChange },
-                handoffShown: input.providerSwitchHandoffShown,
+                holdNoSwitch: () =>
+                  threadRunsKeepBusy(
+                    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                      ?.projection?.runs ?? [],
+                  ),
                 prepareTurnCommand,
                 previewProviderSwitch,
               });

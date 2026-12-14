@@ -1,3 +1,10 @@
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import {
+  OFFLINE_SWITCH_REVIEW_MESSAGE,
+  offlineSendNeedsSwitchReview,
+} from "../components/chat/providerSwitchConsent";
+import { readThreadShell } from "./entities";
+import { environmentServerConfigsAtom } from "./server";
 import { createOfflineOutbox, type OfflineSubmission } from "@weave/client-runtime/state/threads";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "@weave/client-runtime/rpc";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
@@ -48,6 +55,22 @@ const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 const send = async (submission: OfflineSubmission) => {
+  // Queued while the thread was on one provider, a message for a thread that moved to another
+  // meanwhile would switch it back unreviewed; the draft stays for the user to send and review.
+  const thread = readThreadShell(
+    scopeThreadRef(submission.environmentId, submission.input.threadId),
+  );
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(submission.environmentId);
+  if (
+    offlineSendNeedsSwitchReview({
+      serverPreviewsSwitches: config?.environment.capabilities.providerSwitchConsent === true,
+      threadHasRun: thread?.latestRun != null,
+      threadProviderInstanceId: thread?.providerInstanceId,
+      queuedProviderInstanceId: submission.input.modelSelection?.instanceId,
+    })
+  ) {
+    return { error: OFFLINE_SWITCH_REVIEW_MESSAGE };
+  }
   const result = await threadEnvironment.startTurn.run(appAtomRegistry, {
     environmentId: submission.environmentId,
     input: { ...submission.input, expectedEnvironmentId: submission.serverId },

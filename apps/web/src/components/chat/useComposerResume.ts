@@ -30,7 +30,7 @@ import {
 } from "./ComposerRuntimeModeChange";
 import { draftSendState } from "./chatViewSend";
 import { holdSwitchForReview } from "./holdSwitchForReview";
-import { switchSendPlan } from "./providerSwitchConsent";
+import { type ProviderSwitchCurrent, switchSendPlan } from "./providerSwitchConsent";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
@@ -62,10 +62,8 @@ interface ComposerResumeInput {
   readonly clearUsageLimitsFor: ReturnType<typeof useUsageLimitsPanel>["clearFor"];
   readonly scrollToEnd: ReturnType<typeof useTimelineFollow>["scrollToEnd"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
-  /** The server sends only switches the user approved, so a switching resume is previewed. */
-  readonly serverPreviewsSwitches: boolean;
-  readonly providerSwitchPending: boolean;
-  readonly providerSwitchHandoffShown: boolean;
+  /** The composer's provider-switch state, which a held resume is checked against. */
+  readonly providerSwitch: ProviderSwitchCurrent;
 }
 
 /**
@@ -94,9 +92,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     clearUsageLimitsFor,
     scrollToEnd,
     setThreadError,
-    serverPreviewsSwitches,
-    providerSwitchPending,
-    providerSwitchHandoffShown,
+    providerSwitch,
   } = input;
   const prepareTurnCommand = useAtomCommand(threadEnvironment.prepareTurnCommand, {
     reportFailure: false,
@@ -173,13 +169,15 @@ export function useComposerResume(input: ComposerResumeInput) {
         dispatchMode: "start" as const,
       };
       const switchPlan = switchSendPlan({
-        serverPreviewsSwitches,
+        serverPreviewsSwitches: providerSwitch.serverPreviews,
         isServerThread: true,
         startsWorktree: false,
         multipleModels: false,
         queuesBehindActiveRun: false,
+        threadBusy: false,
+        freshSession: false,
         dispatchMode: "start",
-        switchPending: providerSwitchPending,
+        switchPending: providerSwitch.switchPending,
       });
       if (switchPlan !== "ordinary") {
         // Still on this thread, a model picked while the resume prepared is a different switch.
@@ -198,15 +196,16 @@ export function useComposerResume(input: ComposerResumeInput) {
           kind: "resume",
           turn,
           draftTarget: composerDraftTarget,
-          runtimeMode,
-          contextCarry,
+          baseline: providerSwitch,
           sent: {
             ...(runtimeModeChange === undefined
               ? {}
               : { runtimeModeChange: runtimeModeChange.runtimeModeChange }),
             ...(hasHeldQueuedRuns ? { resumeQueue: true } : {}),
           },
-          handoffShown: providerSwitchHandoffShown,
+          // A server that cannot yet plan a manual continuation answers no_switch for one that
+          // does switch, so while a switch is shown that answer is held, never sent.
+          holdNoSwitch: () => providerSwitch.handoffShown,
           prepareTurnCommand,
           previewProviderSwitch,
         });

@@ -6,8 +6,10 @@ import type {
   OrchestrationV2ProviderSwitchProvisional,
   OrchestrationV2ProviderSwitchSizing,
   OrchestrationV2RpcSchemas,
+  ProviderThreadId,
   RuntimeMode,
 } from "@weave/contracts";
+import { hasUndeliveredSwitchHandoff } from "@weave/client-runtime/handoff";
 import { modelSelectionsEqual } from "@weave/shared/model";
 import { Atom } from "effect/reactivity";
 
@@ -53,9 +55,8 @@ export type ProviderSwitchConsent =
       readonly sending: boolean;
       readonly draftTarget: ComposerThreadTarget;
       readonly draft: ComposerThreadDraftState | null;
-      /** The access level and history choice the preview was made for. */
-      readonly runtimeMode: RuntimeMode;
-      readonly contextCarry: OrchestrationV2ContextCarry | undefined;
+      /** The composer as it stood when the user pressed send, which the preview describes. */
+      readonly baseline: ProviderSwitchCurrent;
       readonly sent: ProviderSwitchSentState;
     }
   | {
@@ -67,13 +68,29 @@ export type ProviderSwitchConsent =
 
 export type AwaitingProviderSwitch = Extract<ProviderSwitchConsent, { phase: "awaiting" }>;
 
-/** The composer's target, access level and history choice as they stand now. */
+/**
+ * The composer's switch-relevant state as the user sees it. A held preview compares this against
+ * its own snapshot, never against the command it sends, whose model options dispatch normalizes.
+ */
 export interface ProviderSwitchCurrent {
+  /** The server sends only switches the user approved. */
+  readonly serverPreviews: boolean;
+  /** The next send carries a switch: a shown handoff or an undelivered record. */
   readonly switchPending: boolean;
+  readonly handoffShown: boolean;
+  /** A run is working or waiting to start, so a send now would queue behind it. */
+  readonly threadBusy: boolean;
+  /** The composer's own pick, before dispatch fills in implicit options. */
   readonly modelSelection: ModelSelection | undefined;
   readonly runtimeMode: RuntimeMode;
+  /** An access level picked for the thread but not applied yet. */
+  readonly pendingRuntimeMode: RuntimeMode | null;
   readonly contextCarry: OrchestrationV2ContextCarry | undefined;
+  readonly refreshArmed: boolean;
 }
+
+const sameSelection = (left: ModelSelection | undefined, right: ModelSelection | undefined) =>
+  left === undefined || right === undefined ? left === right : modelSelectionsEqual(left, right);
 
 export const providerSwitchConsentAtom = Atom.family((_routeThreadKey: string) =>
   Atom.make<ProviderSwitchConsent | null>(null).pipe(Atom.keepAlive),
@@ -106,15 +123,15 @@ export function consentNoLongerMatches(
   current: ProviderSwitchCurrent,
   draft: ComposerThreadDraftState | null,
 ): boolean {
-  const target = consent.command.modelSelection;
+  const { baseline } = consent;
   return (
     !current.switchPending ||
-    target === undefined ||
-    current.modelSelection === undefined ||
-    !modelSelectionsEqual(target, current.modelSelection) ||
-    current.runtimeMode !== consent.runtimeMode ||
-    JSON.stringify(current.contextCarry) !== JSON.stringify(consent.contextCarry) ||
-    (consent.kind === "send" && switchDraftChanged(consent.draft, draft))
+    !sameSelection(baseline.modelSelection, current.modelSelection) ||
+    current.runtimeMode !== baseline.runtimeMode ||
+    current.pendingRuntimeMode !== baseline.pendingRuntimeMode ||
+    JSON.stringify(current.contextCarry) !== JSON.stringify(baseline.contextCarry) ||
+    (consent.kind === "send" &&
+      (current.refreshArmed !== baseline.refreshArmed || switchDraftChanged(consent.draft, draft)))
   );
 }
 
@@ -130,6 +147,9 @@ export function switchSendPlan(input: {
   readonly startsWorktree: boolean;
   readonly multipleModels: boolean;
   readonly queuesBehindActiveRun: boolean;
+  readonly threadBusy: boolean;
+  /** `/clear` starts a fresh session, which carries no history to review. */
+  readonly freshSession: boolean;
   readonly dispatchMode: string;
   readonly switchPending: boolean;
 }): "ordinary" | "preview" | "hold" {
@@ -138,10 +158,12 @@ export function switchSendPlan(input: {
     !input.isServerThread ||
     input.startsWorktree ||
     input.multipleModels ||
+    input.freshSession ||
     !input.switchPending
   )
     return "ordinary";
   return !input.queuesBehindActiveRun &&
+    !input.threadBusy &&
     (input.dispatchMode === "auto" || input.dispatchMode === "start")
     ? "preview"
     : "hold";
@@ -155,11 +177,13 @@ export function consentFromPreview(
     readonly kind?: ProviderSwitchSendKind;
     readonly draftTarget: ComposerThreadTarget;
     readonly draft: ComposerThreadDraftState | null;
-    readonly runtimeMode: RuntimeMode;
-    readonly contextCarry: OrchestrationV2ContextCarry | undefined;
+    readonly baseline: ProviderSwitchCurrent;
     readonly sent: ProviderSwitchSentState;
-    /** A handoff the composer shows, so a `no_switch` answer is held rather than sent. */
-    readonly handoffShown?: boolean;
+    /**
+     * Holds a `no_switch` answer instead of sending: the server could not plan the switch now
+     * (a run started meanwhile, or it cannot plan this kind of send), not that none is needed.
+     */
+    readonly holdNoSwitch: boolean;
     readonly notApprovableMessage: (
       outcome: Extract<PreviewResult, { type: "not_approvable" }>["outcome"],
     ) => string;
@@ -167,7 +191,7 @@ export function consentFromPreview(
 ): ProviderSwitchConsent | null {
   switch (result.type) {
     case "no_switch":
-      return held.handoffShown === true
+      return held.holdNoSwitch
         ? {
             phase: "blocked",
             message: SWITCH_NOT_PREVIEWABLE_MESSAGE,
@@ -201,8 +225,7 @@ export function consentFromPreview(
         sending: false,
         draftTarget: held.draftTarget,
         draft: held.draft,
-        runtimeMode: held.runtimeMode,
-        contextCarry: held.contextCarry,
+        baseline: held.baseline,
         sent: held.sent,
       };
   }
@@ -217,4 +240,64 @@ export function switchSummaryAvailable(capabilities: {
   readonly providerSwitchConsent?: boolean;
 }): boolean {
   return capabilities.contextCarrySummary === true && capabilities.providerSwitchConsent !== true;
+}
+
+/**
+ * Whether a ready switch record waits for the provider thread the next send uses. A record left
+ * for another provider thread is not carried by this send, as the server decides.
+ */
+export function threadHasUndeliveredSwitch(input: {
+  readonly contextHandoffs: ReadonlyArray<
+    Parameters<typeof hasUndeliveredSwitchHandoff>[0][number] & {
+      readonly toProviderThreadId: ProviderThreadId;
+    }
+  >;
+  readonly activeProviderThreadId: ProviderThreadId | null;
+}): boolean {
+  return (
+    input.activeProviderThreadId !== null &&
+    hasUndeliveredSwitchHandoff(
+      input.contextHandoffs.filter(
+        (handoff) => handoff.toProviderThreadId === input.activeProviderThreadId,
+      ),
+    )
+  );
+}
+
+/**
+ * Whether a message queued offline would now switch providers: the thread moved to another
+ * provider while it waited, so sending it would carry history nobody reviewed.
+ */
+export function offlineSendNeedsSwitchReview(input: {
+  readonly serverPreviewsSwitches: boolean;
+  readonly threadHasRun: boolean;
+  readonly threadProviderInstanceId: string | undefined;
+  readonly queuedProviderInstanceId: string | undefined;
+}): boolean {
+  return (
+    input.serverPreviewsSwitches &&
+    input.threadHasRun &&
+    input.queuedProviderInstanceId !== undefined &&
+    input.queuedProviderInstanceId !== input.threadProviderInstanceId
+  );
+}
+
+export const OFFLINE_SWITCH_REVIEW_MESSAGE =
+  "The thread moved to another model while you were offline. Your draft is kept; send it again to review the switch.";
+
+const BUSY_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/** Whether a run is working or a queued run will start first, so a send now would queue. */
+export function threadRunsKeepBusy(
+  runs: ReadonlyArray<{ readonly status: string; readonly queueHeld?: boolean | undefined }>,
+): boolean {
+  return runs.some(
+    (run) =>
+      BUSY_RUN_STATUSES.has(run.status) || (run.status === "queued" && run.queueHeld !== true),
+  );
 }

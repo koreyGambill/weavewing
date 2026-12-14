@@ -3,10 +3,8 @@ import type { StartThreadTurnInput } from "@weave/client-runtime/operations";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import type {
   EnvironmentId,
-  OrchestrationV2ContextCarry,
   OrchestrationV2MessageDispatchCommand,
   OrchestrationV2RpcSchemas,
-  RuntimeMode,
 } from "@weave/contracts";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
@@ -14,6 +12,7 @@ import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   consentFromPreview,
+  type ProviderSwitchCurrent,
   type ProviderSwitchSendKind,
   type ProviderSwitchSentState,
   providerSwitchConsentAtom,
@@ -34,10 +33,10 @@ export async function holdSwitchForReview(input: {
   readonly kind: Exclude<ProviderSwitchSendKind, "send">;
   readonly turn: StartThreadTurnInput;
   readonly draftTarget: ComposerThreadTarget;
-  readonly runtimeMode: RuntimeMode;
-  readonly contextCarry: OrchestrationV2ContextCarry | undefined;
+  readonly baseline: ProviderSwitchCurrent;
   readonly sent: ProviderSwitchSentState;
-  readonly handoffShown: boolean;
+  /** Read after the preview, so a `no_switch` reflects the thread as it now stands. */
+  readonly holdNoSwitch: () => boolean;
   readonly prepareTurnCommand: (value: {
     readonly environmentId: EnvironmentId;
     readonly input: StartThreadTurnInput;
@@ -75,10 +74,9 @@ export async function holdSwitchForReview(input: {
     kind: input.kind,
     draftTarget: input.draftTarget,
     draft: null,
-    runtimeMode: input.runtimeMode,
-    contextCarry: input.contextCarry,
+    baseline: input.baseline,
     sent: input.sent,
-    handoffShown: input.handoffShown,
+    holdNoSwitch: previewed.value.type === "no_switch" && input.holdNoSwitch(),
     notApprovableMessage: providerSwitchNotApprovableMessage,
   });
   if (consent === null) return "send";
