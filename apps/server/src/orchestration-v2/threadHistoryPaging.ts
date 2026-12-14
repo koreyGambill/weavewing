@@ -20,6 +20,12 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   maxEncodedBytes: 1_048_576,
 } as const;
 
+/** An expanded work group loads in smaller pages than the conversation around it. */
+export const THREAD_HISTORY_WORK_PAGE_POLICY = {
+  ...THREAD_HISTORY_PAGE_POLICY,
+  maxItems: 75,
+} as const;
+
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
 export const OLDER_THREAD_USER_TURN_LIMIT = 20;
@@ -298,7 +304,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     exclusiveEndIndex: items.length,
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
-    policy: THREAD_HISTORY_PAGE_POLICY,
+    policy: THREAD_HISTORY_WORK_PAGE_POLICY,
   });
 }
 

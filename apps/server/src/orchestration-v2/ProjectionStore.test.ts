@@ -5031,7 +5031,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           false,
           "work",
         );
-        assert.isAtMost(page.items.length, THREAD_HISTORY_PAGE_POLICY.maxItems);
+        assert.isAtMost(page.items.length, 75);
         for (const row of page.items) workIds.add(row.sourceItemId);
         workCursor = page.nextCursor;
       }
