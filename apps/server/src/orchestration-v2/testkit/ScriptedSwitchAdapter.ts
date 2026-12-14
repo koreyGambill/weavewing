@@ -65,6 +65,8 @@ export function makeTestAdapter(input: {
   readonly responseByThreadId?: Readonly<Record<string, Readonly<Record<number, string>>>>;
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
   readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
+  /** Offers detached destinations and records each one prepared. */
+  readonly preparedThreads?: Ref.Ref<ReadonlyArray<string>>;
   readonly failStartOnce?: Ref.Ref<boolean>;
   readonly releaseRunningStartFailure?: Deferred.Deferred<void>;
   readonly refuseStarts?: Ref.Ref<number>;
@@ -228,6 +230,40 @@ export function makeTestAdapter(input: {
                 updatedAt: createdAt,
               } satisfies OrchestrationV2ProviderThread;
             }),
+          ...(input.preparedThreads === undefined
+            ? {}
+            : {
+                prepareDetachedHandoffThread: (threadInput: { readonly threadId: ThreadId }) =>
+                  Effect.gen(function* () {
+                    const prepared = input.preparedThreads!;
+                    const count = (yield* Ref.get(prepared)).length;
+                    const nativeThreadId = `${input.driver}:${threadInput.threadId}:prepared:${count}`;
+                    yield* Ref.update(prepared, (ids) => [...ids, nativeThreadId]);
+                    const createdAt = yield* DateTime.now;
+                    return {
+                      id: ProviderThreadId.make(`provider-thread:${nativeThreadId}`),
+                      driver: input.driver,
+                      providerInstanceId: input.instanceId,
+                      providerSessionId: sessionInput.providerSessionId,
+                      appThreadId: threadInput.threadId,
+                      ownerNodeId: null,
+                      nativeThreadRef: {
+                        driver: input.driver,
+                        nativeId: nativeThreadId,
+                        strength: "strong",
+                      },
+                      nativeConversationHeadRef: null,
+                      status: "idle",
+                      firstRunOrdinal: null,
+                      lastRunOrdinal: null,
+                      handoffIds: [],
+                      contextUsage: null,
+                      forkedFrom: null,
+                      createdAt,
+                      updatedAt: createdAt,
+                    } satisfies OrchestrationV2ProviderThread;
+                  }),
+              }),
           resumeThread: ({ providerThread }) =>
             Effect.gen(function* () {
               if (

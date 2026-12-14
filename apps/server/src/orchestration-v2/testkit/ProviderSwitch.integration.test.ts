@@ -569,10 +569,13 @@ describe("context carry on a provider switch", () => {
     readonly failFirstInjection?: boolean;
     /** Codex refuses injected history outright. */
     readonly codexDeclinesInjection?: boolean;
+    /** Codex can prepare a detached destination before the send is recorded. */
+    readonly codexPrepares?: boolean;
   }) {
     const cwd = yield* checkpointWorkspace(`context-carry-${input.name}`);
     const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const layerDatabase = SqlitePersistence.layerMemory;
+    const preparedThreads = yield* Ref.make<ReadonlyArray<string>>([]);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const backgroundWork = yield* Ref.make(true);
     const closedSessions = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -606,6 +609,7 @@ describe("context carry on a provider switch", () => {
         ...(input.codexInjects === true ? { injectedHistory } : {}),
         ...(input.failFirstInjection === true ? { failInjectionOnce: yield* Ref.make(true) } : {}),
         ...(input.codexDeclinesInjection === true ? { declineInjection: true } : {}),
+        ...(input.codexPrepares === true ? { preparedThreads } : {}),
         ...(input.planKnowsWindow === false
           ? {}
           : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
@@ -861,10 +865,12 @@ describe("context carry on a provider switch", () => {
               Effect.gen(function* () {
                 const saved = (yield* readPendingProviderSwitch(carryThreadId))!;
                 return {
-                  planId: "consent-a",
-                  carriedItemIds: saved.proposal.carriedItemIds,
-                  sourceDigest: saved.historyRevision,
-                  payloadDigest: "tampered",
+                  binding: {
+                    planId: "consent-a",
+                    carriedItemIds: saved.proposal.carriedItemIds,
+                    sourceDigest: saved.historyRevision,
+                    payloadDigest: "tampered",
+                  },
                 };
               }).pipe(Effect.provideService(SqlClient.SqlClient, sql), services, Effect.orDie),
           });
@@ -946,6 +952,7 @@ describe("context carry on a provider switch", () => {
         planned,
         consent,
         injected: yield* Ref.get(injectedHistory),
+        prepared: yield* Ref.get(preparedThreads),
         projection: yield* orchestrator.getThreadProjection(carryThreadId),
         codexTurns: (yield* Ref.get(capturedTurns)).filter((turn) => turn.driver === CODEX_DRIVER),
         claudeTurnsAfterFirst: (yield* Ref.get(capturedTurns))
@@ -1371,6 +1378,65 @@ describe("context carry on a provider switch", () => {
       assert.lengthOf(result.codexTurns, 0);
       const switched = latestRunOf(result.projection);
       assert.equal(switched.status, "failed");
+    }),
+  );
+
+  it.live("prepares a native destination after approval and adopts it once", () =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: "consent-native-adopt",
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        consent: "approve",
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isSuccess(consent.approval));
+      assert.lengthOf(result.prepared, 1);
+      // Injected once, into the prepared destination, which the turn then resumed.
+      const injected = result.injected.map((item) => JSON.stringify(item));
+      assert.equal(new Set(injected).size, injected.length);
+      assert.isAbove(injected.length, 0);
+      assert.lengthOf(result.codexTurns, 1);
+      assert.equal(result.codexTurns[0]!.nativeThreadId, result.prepared[0]);
+      assert.notInclude(result.codexTurns[0]!.text, "ANSWER-6 ");
+      const { record } = handoffOf(result.projection);
+      assert.equal(record.delivery?.status, "injected");
+      assert.equal(latestRunOf(result.projection).status, "completed");
+    }),
+  );
+
+  it.live.each([
+    { label: "refuses history outright", decline: true },
+    { label: "fails without saying whether history landed", decline: false },
+  ])("records nothing when the prepared destination $label", ({ decline }) =>
+    Effect.gen(function* () {
+      const result = yield* runCarry({
+        name: `consent-native-${decline ? "refused" : "uncertain"}`,
+        codexWindow: 32_000,
+        sends: [{ mode: "whole" }],
+        codexInjects: true,
+        codexPrepares: true,
+        ...(decline ? { codexDeclinesInjection: true } : { failFirstInjection: true }),
+        consent: "approve",
+      });
+      const consent = result.consent!;
+      assert.isTrue(Exit.isFailure(consent.approval));
+      // No visible turn: the send's message and run were never recorded.
+      assert.isFalse(result.projection.messages.some((message) => message.text === "Switch 1"));
+      assert.lengthOf(result.projection.runs, 6);
+      assert.lengthOf(result.codexTurns, 0);
+      assert.lengthOf(result.prepared, 1);
+      if (decline) {
+        // A revised inline plan awaits fresh consent, bound to the same draft.
+        assert.include(JSON.stringify(consent.approval), "ProviderSwitchConsentRevisedError");
+        assert.deepInclude(consent.pending, { planId: "consent-b", status: "awaiting_consent" });
+        assert.equal(consent.pending?.proposal.route, "inline");
+      } else {
+        assert.include(JSON.stringify(consent.approval), "uncertain_delivery");
+        assert.deepInclude(consent.pending, { planId: "consent-a", status: "awaiting_consent" });
+      }
     }),
   );
 
