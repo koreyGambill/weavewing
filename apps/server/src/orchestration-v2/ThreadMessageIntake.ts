@@ -363,7 +363,9 @@ export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchCl
   function* <E, R>(
     command: ClaimingSend,
     send: (claimed: ClaimingSend) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E, R>,
-    notAccepted: (error: E | Orchestrator.OrchestratorDispatchError) => boolean,
+    notAccepted: (
+      error: E | Orchestrator.OrchestratorDispatchError,
+    ) => boolean | Effect.Effect<boolean, never, R>,
   ) {
     const claimed = yield* AttachmentClaims.claimPendingAttachments({
       threadId: command.threadId,
@@ -411,11 +413,13 @@ export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchCl
           ),
         ),
       ),
-      Effect.tapError((error) =>
-        notAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void,
-      ),
+      Effect.tapError((error) => {
+        const verdict = notAccepted(error);
+        return Effect.when(
+          AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths),
+          typeof verdict === "boolean" ? Effect.succeed(verdict) : verdict,
+        );
+      }),
     );
   },
 );

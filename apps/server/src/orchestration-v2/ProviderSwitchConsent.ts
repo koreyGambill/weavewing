@@ -1,4 +1,4 @@
-import { ChatAttachmentId, type OrchestrationV2Command } from "@weave/contracts";
+import { ChatAttachmentId, type CommandId, type OrchestrationV2Command } from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -154,6 +154,21 @@ export const proposeProviderSwitch = Effect.fn("ProviderSwitchConsent.propose")(
   });
   return saved ? { type: "awaiting_consent" as const, plan } : { type: "not_saved" as const, plan };
 });
+
+/**
+ * Whether an approved send failed before anything was recorded, so its claimed upload copies can
+ * go. The commit writes the receipt with the events, so a failure that left none recorded nothing;
+ * an unreadable receipt keeps the copies.
+ */
+export const approvalNotAccepted = (commandId: CommandId) => (error: unknown) =>
+  isStale(error) ||
+  isRevised(error) ||
+  (isOrchestratorError(error) && ThreadMessageIntake.dispatchWasNotAccepted(error))
+    ? Effect.succeed(true)
+    : Effect.gen(function* () {
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        return Option.isNone(yield* receipts.getByCommandId(commandId));
+      }).pipe(Effect.orElseSucceed(() => false));
 
 /**
  * Sends an approved switch. Under the dispatch lock and before any write, the send must match the
@@ -350,10 +365,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
     return yield* ThreadMessageIntake.dispatchClaimingUploads(
       command,
       (claimed) => dispatch(claimed.type === "message.dispatch" ? claimed : command),
-      (error) =>
-        isStale(error) ||
-        isRevised(error) ||
-        (isOrchestratorError(error) && ThreadMessageIntake.dispatchWasNotAccepted(error)),
+      approvalNotAccepted(command.commandId),
     );
   },
 );
