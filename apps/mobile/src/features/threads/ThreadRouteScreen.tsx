@@ -53,6 +53,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -121,6 +122,11 @@ import {
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
+import {
+  previewProviderSwitchSend,
+  providerSwitchConsentAtom,
+  sendNeedsSwitchPreview,
+} from "./provider-switch-consent";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -421,6 +427,12 @@ function ThreadRouteContent(
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
   const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
+    reportFailure: false,
+  });
+  const prepareTurnCommand = useAtomCommand(threadEnvironment.prepareTurnCommand, {
+    reportFailure: false,
+  });
+  const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
     reportFailure: false,
   });
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
@@ -804,11 +816,64 @@ function ThreadRouteContent(
   const handleResumeQueue = async () => {
     if (!selectedThread) return;
     const contextCarry = composer.pendingContextCarry;
+    const resumeRuntimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
+    // Continuing a stopped run on another provider waits for the user's choice of history too.
+    if (
+      composer.resumableRunId !== null &&
+      composer.modelSelection !== null &&
+      sendNeedsSwitchPreview({
+        serverPreviewsSwitches:
+          routeEnvironmentRuntime?.serverConfig?.environment.capabilities.providerSwitchConsent ===
+          true,
+        threadHasRun: true,
+        pendingHandoff: composer.pendingHandoff !== null,
+        threadProviderInstanceId: selectedThread.providerInstanceId,
+        selectedProviderInstanceId: composer.modelSelection.instanceId,
+        queuesBehindActiveRun: false,
+      })
+    ) {
+      const threadKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+      const outcome = await previewProviderSwitchSend({
+        environmentId: selectedThread.environmentId,
+        turn: {
+          creationSource: "mobile",
+          threadId: selectedThread.id,
+          manualContinuationOfRunId: composer.resumableRunId,
+          modelSelection: composer.modelSelection,
+          ...(contextCarry ? { contextCarry } : {}),
+          message: {
+            messageId: MessageId.make(uuidv4()),
+            origin: { kind: "system" as const, event: "manual continuation" },
+            role: "user",
+            text: "",
+            attachments: [],
+          },
+          runtimeMode: resumeRuntimeMode,
+          ...(resumeRuntimeMode === selectedThread.runtimeMode
+            ? {}
+            : {
+                runtimeModeChange: resumeRuntimeMode,
+                expectedRuntimeMode: selectedThread.runtimeMode,
+              }),
+          interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
+          dispatchMode: "start",
+        },
+        planId: uuidv4(),
+        draft: null,
+        afterSend: composer.queueHeld ? "resume_queue" : "continue",
+        prepareTurnCommand,
+        previewProviderSwitch,
+      });
+      if (outcome.type === "hold") {
+        appAtomRegistry.set(providerSwitchConsentAtom(threadKey), outcome.consent);
+        return;
+      }
+    }
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
-      runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
+      runtimeMode: resumeRuntimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
       modelSelection: composer.modelSelection,
       contextCarry,

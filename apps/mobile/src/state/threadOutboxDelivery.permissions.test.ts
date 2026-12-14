@@ -850,6 +850,35 @@ describe("side-chat newest context", () => {
     expect(remaining()).toEqual([]);
   });
 
+  it("hands an unpreviewed provider switch back to the draft on a server that sends only approved switches", async () => {
+    setOperateGrant("secondary", true);
+    state.config.environment = { capabilities: { providerSwitchConsent: true } };
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestRun: { id: "run" }, providerInstanceId: "claude" },
+    ]);
+    await state.manager.enqueue(
+      message({
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
+  });
+
+  it("delivers a queued send that keeps the thread's provider on a server that previews switches", async () => {
+    setOperateGrant("secondary", true);
+    state.config.environment = { capabilities: { providerSwitchConsent: true } };
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestRun: { id: "run" }, providerInstanceId: "codex" },
+    ]);
+    await state.manager.enqueue(message());
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
   it("hands a refresh the server cannot honor back to the draft, still armed", async () => {
     setOperateGrant("secondary", true);
     await state.manager.enqueue(message({ refreshSideChatContext: true }));

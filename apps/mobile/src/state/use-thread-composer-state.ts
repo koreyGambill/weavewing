@@ -50,7 +50,12 @@ import {
 import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
 import { upgradeLegacyContextMessage } from "@weave/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
-import { composerContextSendBlockReason, reidentifyComposerContext } from "../lib/composerContext";
+import {
+  composerContextSendBlockReason,
+  reidentifyComposerContext,
+  serializeComposerMessageForServer,
+  uploadedComposerContext,
+} from "../lib/composerContext";
 import { uuidv4 } from "../lib/uuid";
 
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
@@ -149,6 +154,14 @@ import {
   withDiscussNotes,
 } from "@weave/client-runtime/state/waiting-item-references";
 import { APP_BASE_NAME } from "../lib/mobileBranding";
+import { deriveThreadTitleSeed } from "@weave/client-runtime/operations";
+import {
+  blockedProviderSwitch,
+  markSendPreviewedWithoutSwitch,
+  previewProviderSwitchSend,
+  providerSwitchConsentAtom,
+  sendNeedsSwitchPreview,
+} from "../features/threads/provider-switch-consent";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -237,6 +250,12 @@ export function useThreadComposerState(input: {
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
   const uploadThreadFeedback = useAtomCommand(threadEnvironment.uploadFeedback, {
+    reportFailure: false,
+  });
+  const prepareTurnCommand = useAtomCommand(threadEnvironment.prepareTurnCommand, {
+    reportFailure: false,
+  });
+  const previewProviderSwitch = useAtomCommand(threadEnvironment.previewProviderSwitch, {
     reportFailure: false,
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
@@ -913,6 +932,93 @@ export function useThreadComposerState(input: {
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
     if (appAtomRegistry.get(threadSubmissionAtom(threadKey))?.kind === "rewind") return null;
+    // A send that switches providers waits for the user's choice of history; the draft stays.
+    if (
+      beforeDispatch === undefined &&
+      sendNeedsSwitchPreview({
+        serverPreviewsSwitches:
+          serverConfig?.environment.capabilities.providerSwitchConsent === true,
+        threadHasRun: thread.latestRun != null,
+        pendingHandoff: pendingHandoff !== null,
+        threadProviderInstanceId: thread.providerInstanceId,
+        selectedProviderInstanceId: modelSelection.instanceId,
+        queuesBehindActiveRun: followUpDispatchMode === "queue",
+      })
+    ) {
+      const consentAtom = providerSwitchConsentAtom(threadKey);
+      if (selectedEnvironmentRuntime?.connectionState !== "connected") {
+        appAtomRegistry.set(
+          consentAtom,
+          blockedProviderSwitch(
+            "Reconnect to switch models. Your message stays here until you can review what the new model will receive.",
+          ),
+        );
+        return null;
+      }
+      const uploads = await settlePromise(() =>
+        prepareTurnAttachments({
+          environmentId: thread.environmentId,
+          attachments,
+          supportsImageUploads: true,
+        }),
+      );
+      if (AsyncResult.isFailure(uploads)) {
+        const error = squashAtomCommandFailure(uploads);
+        appAtomRegistry.set(
+          consentAtom,
+          blockedProviderSwitch(
+            error instanceof Error ? error.message : "An attachment could not upload.",
+          ),
+        );
+        return null;
+      }
+      if (uploads.value.status !== "ready") return null;
+      const sendContext = contextForSend(draft.context, savedNotes);
+      const outcome = await previewProviderSwitchSend({
+        environmentId: thread.environmentId,
+        turn: {
+          commandId: CommandId.make(metadata.commandId),
+          createdAt: metadata.createdAt,
+          creationSource: "mobile",
+          threadId: thread.id,
+          message: {
+            messageId,
+            origin: { kind: "user" as const },
+            role: "user",
+            ...serializeComposerMessageForServer(
+              text,
+              uploadedComposerContext(sendContext, attachments, uploads.value.attachments),
+            ),
+            attachments: uploads.value.attachments,
+          },
+          modelSelection,
+          titleSeed: deriveThreadTitleSeed({ text, attachments }),
+          runtimeMode: pendingRuntimeMode ?? effectiveThreadRuntimeMode,
+          ...(pendingRuntimeMode === undefined
+            ? {}
+            : {
+                runtimeModeChange: pendingRuntimeMode,
+                expectedRuntimeMode: effectiveThreadRuntimeMode,
+              }),
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          dispatchMode: followUpDispatchMode ?? "start",
+          ...(freshContext ? { freshContext: true } : {}),
+          ...(contextCarry ? { contextCarry } : {}),
+          ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
+        },
+        planId: uuidv4(),
+        draft,
+        afterSend: "clear_draft",
+        prepareTurnCommand,
+        previewProviderSwitch,
+      });
+      if (outcome.type === "hold") {
+        appAtomRegistry.set(consentAtom, outcome.consent);
+        return null;
+      }
+      appAtomRegistry.set(consentAtom, null);
+      markSendPreviewedWithoutSwitch(messageId);
+    }
     onWillEnqueue?.();
     clearRenderedThreadComposerError(threadKey, renderedComposerError);
     const enqueuePromise = enqueueThreadOutboxMessage({
