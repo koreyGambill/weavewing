@@ -4,6 +4,9 @@ import {
   THREAD_RECORD_MAX_ENTRIES,
   THREAD_RECORD_MAX_PROPOSALS,
   THREAD_RECORD_MAX_TOKENS,
+  isDelegatedAppThread,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextTransfer,
   ThreadRecordEntry,
   ThreadRecordDraft,
@@ -15,6 +18,9 @@ import {
   type ThreadRecordReadInput,
   type ThreadRecordRetireInput,
   type ThreadRecordReviseInput,
+  type ThreadRecordRescopeInput,
+  type ThreadRecordRestoreInput,
+  type DecisionRecordOverview,
   type ProviderThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
@@ -27,7 +33,17 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { estimateRecordEntryTokens, renderThreadRecord } from "./renderThreadRecord.ts";
+import {
+  chooseScope,
+  readScopeThread,
+  sameScope,
+  scopeOptionsQuery,
+} from "../decisions/scopeOptions.ts";
+import {
+  estimateRecordEntryTokens,
+  renderCompactionRestore,
+  renderThreadRecord,
+} from "./renderThreadRecord.ts";
 
 type Author = ThreadRecordEntry["author"];
 
@@ -35,6 +51,22 @@ type PromptDeliveryKey = {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string;
 };
+
+/**
+ * Whether a compaction restore asks for missing standing instructions: only during a turn in a
+ * thread the user works in directly, never a delegated, side-chat or archived context thread, and
+ * never a scheduled, automation or wake turn, which no one is present to confirm.
+ */
+export const asksForMissingInstructions = (
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  message: Pick<OrchestrationV2ConversationMessage, "origin" | "scheduledTaskId">,
+): boolean =>
+  !isDelegatedAppThread(thread) &&
+  thread.lineage.sideChat !== true &&
+  thread.lineage.contextArchive === undefined &&
+  message.scheduledTaskId === undefined &&
+  message.origin?.kind !== "scheduled-task" &&
+  message.origin?.kind !== "wake";
 
 export class ThreadRecord extends Context.Service<
   ThreadRecord,
@@ -54,8 +86,30 @@ export class ThreadRecord extends Context.Service<
       input: ThreadRecordRetireInput,
       author: Author,
     ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    /** Put a withdrawn entry back in force; the user's alone. */
+    readonly restore: (
+      input: ThreadRecordRestoreInput,
+      author: Author,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    /** Move an entry in force to another scope; the user's alone. */
+    readonly rescope: (
+      input: ThreadRecordRescopeInput,
+      author: Author,
+    ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>;
+    /** The entries in force for a thread, from it or scoped to reach it, and its proposals. */
+    readonly overview: (
+      threadId: ThreadId,
+    ) => Effect.Effect<DecisionRecordOverview, ThreadRecordError>;
     /** The model-facing text as of now, with each entry's contribution to its estimated cost. */
     readonly preview: (threadId: ThreadId) => Effect.Effect<ThreadRecordPreview, ThreadRecordError>;
+    /**
+     * The text a provider's compaction hook delivers: the confirmed record and, with `check`, a
+     * request to propose standing instructions the summary kept but the record lacks.
+     */
+    readonly compactionRestore: (
+      threadId: ThreadId,
+      options: { readonly check: boolean },
+    ) => Effect.Effect<string, ThreadRecordError>;
     /** Copy the entries in force when the fork commits, regardless of its conversation checkpoint. */
     readonly snapshotFork: (
       transfer: Pick<OrchestrationV2ContextTransfer, "sourceThreadId" | "targetThreadId">,
@@ -104,6 +158,16 @@ const sameDraft = Schema.toEquivalence(ThreadRecordDraft);
 const storage = (cause: unknown) => new ThreadRecordError({ code: "storage", cause });
 const expiry = (entry: ThreadRecordDraft) =>
   entry.until === undefined ? null : Date.parse(entry.until);
+
+/** Only the draft's own fields, so a caller can never set scope or status through a draft. */
+const draftFields = (draft: ThreadRecordDraft): ThreadRecordDraft => ({
+  kind: draft.kind,
+  label: draft.label,
+  text: draft.text,
+  appliesTo: draft.appliesTo,
+  ...(draft.until === undefined ? {} : { until: draft.until }),
+  ...(draft.source === undefined ? {} : { source: draft.source }),
+});
 
 const validUntil = (until: string) => {
   const date = until.slice(0, 10);
@@ -173,17 +237,21 @@ const make = Effect.gen(function* () {
       return yield* new ThreadRecordError({ code: "invalid" });
     }
     if (entry.state !== "retired") {
+      if (renderThreadRecord([entry]).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "entry-tokens" });
+      }
       const entries = (yield* open(entry.threadId, nowMs)).filter(
         ({ id, state }) => id !== entry.id && state === entry.state,
       );
       entries.push(entry);
-      const entryLimit =
-        entry.state === "proposed" ? THREAD_RECORD_MAX_PROPOSALS : THREAD_RECORD_MAX_ENTRIES;
-      if (
-        entries.length > entryLimit ||
-        renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS
-      ) {
-        return yield* new ThreadRecordError({ code: "limit" });
+      if (entry.state === "proposed") {
+        if (entries.length > THREAD_RECORD_MAX_PROPOSALS) {
+          return yield* new ThreadRecordError({ code: "limit", limit: "proposals" });
+        }
+      } else if (entries.length > THREAD_RECORD_MAX_ENTRIES) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-entries" });
+      } else if (renderThreadRecord(entries).estimatedTokens > THREAD_RECORD_MAX_TOKENS) {
+        return yield* new ThreadRecordError({ code: "limit", limit: "confirmed-tokens" });
       }
     }
     if (entry.revision > 1) {
@@ -196,15 +264,29 @@ const make = Effect.gen(function* () {
     return stateAt(entry, nowMs);
   });
 
-  const change = Effect.fn("ThreadRecord.change")(
-    function* (input: ThreadRecordRetireInput, author: Author, draft?: ThreadRecordDraft) {
+  /**
+   * Write the next revision of a current entry. `next` gets the entry as it stands, without the
+   * retirement status, and returns the revision to save or a refusal.
+   */
+  const mutate = Effect.fn("ThreadRecord.mutate")(
+    function* (
+      input: ThreadRecordRetireInput,
+      author: Author,
+      next: (
+        current: Omit<ThreadRecordEntry, "retiredAs">,
+        retiredAs: ThreadRecordEntry["retiredAs"],
+        nowMs: number,
+      ) => Effect.Effect<ThreadRecordEntry, ThreadRecordError>,
+    ) {
       yield* requireThread(input.threadId);
       const [row] = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM thread_record_revisions
         WHERE thread_id = ${input.threadId} AND entry_id = ${input.id} AND is_current = 1
       `.pipe(Effect.mapError(storage));
       if (row === undefined) return yield* new ThreadRecordError({ code: "not_found" });
-      const current = yield* decode(row.payload_json).pipe(Effect.mapError(storage));
+      const { retiredAs, ...current } = yield* decode(row.payload_json).pipe(
+        Effect.mapError(storage),
+      );
       if (current.revision !== input.expectedRevision) {
         return yield* new ThreadRecordError({ code: "conflict" });
       }
@@ -212,23 +294,94 @@ const make = Effect.gen(function* () {
         return yield* new ThreadRecordError({ code: "permission" });
       }
       const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      const entry = yield* next(current, retiredAs, nowMs);
       return yield* save(
-        {
-          ...(draft ?? current),
-          id: current.id,
-          threadId: current.threadId,
-          position: current.position,
-          ...(current.inheritedFrom === undefined ? {} : { inheritedFrom: current.inheritedFrom }),
-          revision: current.revision + 1,
-          writtenAt: DateTime.formatIso(now),
-          author,
-          state: draft === undefined ? "retired" : author === "user" ? "active" : "proposed",
-        },
-        DateTime.toEpochMillis(now),
+        { ...entry, revision: current.revision + 1, writtenAt: DateTime.formatIso(now), author },
+        nowMs,
       );
     },
     (effect) => sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
   );
+
+  /** The entry's identity and the scope only the user changes, which every revision keeps. */
+  const kept = (current: Omit<ThreadRecordEntry, "retiredAs">) => ({
+    id: current.id,
+    threadId: current.threadId,
+    position: current.position,
+    revision: current.revision,
+    author: current.author,
+    writtenAt: current.writtenAt,
+    ...(current.inheritedFrom === undefined ? {} : { inheritedFrom: current.inheritedFrom }),
+    ...(current.scope === undefined ? {} : { scope: current.scope }),
+  });
+
+  /** Whether a retired entry was in force when it left, for entries retired before `retiredAs`. */
+  const wasInForce = Effect.fn("ThreadRecord.wasInForce")(function* (
+    current: Pick<ThreadRecordEntry, "threadId" | "id">,
+  ) {
+    const [row] = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM thread_record_revisions
+      WHERE thread_id = ${current.threadId} AND entry_id = ${current.id} AND retired = 0
+      ORDER BY sequence DESC LIMIT 1
+    `;
+    if (row === undefined) return false;
+    return (yield* decode(row.payload_json)).state === "active";
+  }, Effect.mapError(storage));
+
+  const requireUser = (author: Author) =>
+    author === "user" ? Effect.void : Effect.fail(new ThreadRecordError({ code: "permission" }));
+
+  /** Entries other threads scoped to reach `threadId`, and its own entries in force. */
+  const reaching = Effect.fn("ThreadRecord.reaching")(function* (
+    threadId: ThreadId,
+    nowMs: number,
+  ) {
+    const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
+    if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+    const own = (yield* open(threadId, nowMs)).filter(({ state }) => state === "active");
+    const others = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM thread_record_revisions
+      WHERE is_current = 1 AND retired = 0 AND thread_id <> ${threadId}
+        AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
+        AND json_extract(payload_json, '$.state') = 'active'
+        AND (
+          (json_extract(payload_json, '$.scope.kind') = 'project'
+            AND json_extract(payload_json, '$.scope.projectId') = ${thread.project_id})
+          OR json_extract(payload_json, '$.scope.kind') = 'everywhere'
+        )
+        AND thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
+      ORDER BY sequence
+    `.pipe(Effect.mapError(storage));
+    const received = yield* Effect.forEach(others, ({ payload_json }) => decode(payload_json)).pipe(
+      Effect.mapError(storage),
+    );
+    // An unedited fork copy of an entry that is scoped now gives way to the original: the
+    // original reaches this thread itself, or was withdrawn for every thread it reached. Builds
+    // that predate scopes copied scoped entries into forks.
+    const copied = own.flatMap((entry) =>
+      entry.inheritedFrom !== undefined && entry.revision === 1 ? [entry.inheritedFrom.id] : [],
+    );
+    const scopedOriginals = new Set<string>();
+    if (copied.length > 0) {
+      const originals = yield* sql<{ entry_id: string }>`
+        SELECT entry_id FROM thread_record_revisions
+        WHERE is_current = 1 AND entry_id IN ${sql.in(copied)}
+          AND json_extract(payload_json, '$.scope.kind') IN ('project', 'everywhere')
+      `.pipe(Effect.mapError(storage));
+      for (const { entry_id } of originals) scopedOriginals.add(entry_id);
+    }
+    return [
+      ...own.filter(
+        (entry) =>
+          entry.inheritedFrom === undefined ||
+          entry.revision !== 1 ||
+          !scopedOriginals.has(entry.inheritedFrom.id),
+      ),
+      ...received,
+    ];
+  });
 
   return ThreadRecord.of({
     changes: Stream.fromPubSub(written),
@@ -327,8 +480,10 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storage));
       if (inserted.length === 0) return;
       const forkAt = DateTime.toEpochMillis(yield* DateTime.now);
+      // A scoped entry reaches the fork by its scope, so a copy would deliver it twice.
       const confirmed = (yield* open(sourceThreadId, forkAt)).filter(
-        (entry) => entry.state === "active",
+        (entry) =>
+          entry.state === "active" && (entry.scope ?? { kind: "thread" }).kind === "thread",
       );
       for (const [index, entry] of confirmed.entries()) {
         yield* insertRevision(
@@ -416,6 +571,17 @@ const make = Effect.gen(function* () {
             return yield* new ThreadRecordError({ code: "conflict" });
           }
         }
+        if (author === "agent") {
+          // One card per proposal: the same wording, dates and source already waiting or in
+          // force is the agent's answer, so it never has to read the queue to avoid repeats.
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const same = (yield* open(threadId, nowMs)).find(
+            (current) =>
+              (current.state === "proposed" || current.state === "active") &&
+              sameDraft(current, entry),
+          );
+          if (same !== undefined) return same;
+        }
         const [last] = yield* sql<{ position: number }>`
           SELECT position FROM thread_record_revisions WHERE thread_id = ${threadId} AND is_current = 1
           ORDER BY position DESC LIMIT 1
@@ -423,7 +589,7 @@ const make = Effect.gen(function* () {
         const now = yield* DateTime.now;
         return yield* save(
           {
-            ...entry,
+            ...draftFields(entry),
             id: id ?? NodeCrypto.randomUUID(),
             threadId,
             revision: 1,
@@ -438,8 +604,73 @@ const make = Effect.gen(function* () {
       (effect) =>
         sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }), announce),
     ),
-    revise: Effect.fn("ThreadRecord.revise")((input, author) => change(input, author, input.entry)),
-    retire: Effect.fn("ThreadRecord.retire")((input, author) => change(input, author)),
+    revise: Effect.fn("ThreadRecord.revise")((input, author) =>
+      mutate(input, author, (current) =>
+        Effect.succeed({
+          ...draftFields(input.entry),
+          ...kept(current),
+          state: author === "user" ? "active" : "proposed",
+        }),
+      ),
+    ),
+    retire: Effect.fn("ThreadRecord.retire")((input, author) =>
+      mutate(input, author, (current, retiredAs) =>
+        Effect.succeed({
+          ...current,
+          state: "retired",
+          // Retiring again keeps how it first left the record.
+          retiredAs:
+            current.state === "retired"
+              ? (retiredAs ?? "withdrawn")
+              : current.state === "proposed"
+                ? "discarded"
+                : "withdrawn",
+        }),
+      ),
+    ),
+    restore: Effect.fn("ThreadRecord.restore")((input, author) =>
+      mutate(input, author, (current, retiredAs, nowMs) =>
+        Effect.gen(function* () {
+          yield* requireUser(author);
+          const withdrawn =
+            current.state === "retired" &&
+            (retiredAs === "withdrawn" ||
+              (retiredAs === undefined && (yield* wasInForce(current))));
+          const expiresAt = expiry(current);
+          if (!withdrawn || (expiresAt !== null && expiresAt <= nowMs)) {
+            return yield* new ThreadRecordError({ code: "restore" });
+          }
+          return { ...current, state: "active" as const };
+        }),
+      ),
+    ),
+    rescope: Effect.fn("ThreadRecord.rescope")((input, author) =>
+      mutate(input, author, (current, _retiredAs, nowMs) =>
+        Effect.gen(function* () {
+          yield* requireUser(author);
+          if (stateAt({ ...current }, nowMs).state !== "active") {
+            return yield* new ThreadRecordError({ code: "scope" });
+          }
+          const thread = yield* readScopeThread(sql, current.threadId).pipe(
+            Effect.mapError(storage),
+          );
+          if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
+          const from = current.scope ?? { kind: "thread" as const };
+          if (sameScope(from, input.scope)) return yield* new ThreadRecordError({ code: "scope" });
+          const options = yield* scopeOptionsQuery(sql, thread).pipe(Effect.mapError(storage));
+          const scope = chooseScope(options, from, input.scope, input.widening);
+          if (typeof scope === "string") return yield* new ThreadRecordError({ code: scope });
+          const { scope: _previous, ...unscoped } = current;
+          return { ...unscoped, ...(scope.kind === "thread" ? {} : { scope }) };
+        }),
+      ),
+    ),
+    overview: Effect.fn("ThreadRecord.overview")(function* (threadId) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const inForce = yield* reaching(threadId, nowMs);
+      const proposed = (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
+      return { inForce, proposed };
+    }),
     preview: Effect.fn("ThreadRecord.preview")(function* (threadId) {
       yield* requireThread(threadId);
       const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
@@ -448,6 +679,11 @@ const make = Effect.gen(function* () {
         ...delivered,
         budget: { maxTokens: THREAD_RECORD_MAX_TOKENS, estimatedTokens: delivered.estimatedTokens },
       };
+    }),
+    compactionRestore: Effect.fn("ThreadRecord.compactionRestore")(function* (threadId, { check }) {
+      yield* requireThread(threadId);
+      const entries = yield* open(threadId, DateTime.toEpochMillis(yield* DateTime.now));
+      return renderCompactionRestore(entries, check);
     }),
   });
 });

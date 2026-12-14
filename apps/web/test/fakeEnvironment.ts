@@ -233,6 +233,7 @@ export interface FakeThread {
       | "automationTaskId"
       | "branch"
       | "recordDraftCount"
+      | "pendingDecisionCount"
       | "waiting"
       | "waitingCounts"
       | "tags"

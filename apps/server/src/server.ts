@@ -132,6 +132,7 @@ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.t
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
 import * as Decisions from "./decisions/Decisions.ts";
+import * as PendingDecisionCounts from "./decisions/PendingDecisionCounts.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
@@ -730,8 +731,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     ProviderInstanceRegistryHydration.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
   ),
-  Layer.provideMerge(ThreadRecord.layer.pipe(Layer.provide(layerPersistence))),
+  // Decisions reads the thread record, so the record is provided below it.
   Layer.provideMerge(Decisions.layer.pipe(Layer.provide(layerPersistence))),
+  Layer.provideMerge(ThreadRecord.layer.pipe(Layer.provide(layerPersistence))),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
   // reference, so the runtime layer shares it.
   Layer.provideMerge(ProviderInstallationGate.layer),
@@ -1155,7 +1157,9 @@ const layerMakeServer = Layer.unwrap(
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
     }).pipe(
-      Layer.provideMerge(Layer.merge(WaitingItems.layer, ThreadRecordDrafts.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(WaitingItems.layer, ThreadRecordDrafts.layer, PendingDecisionCounts.layer),
+      ),
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
     );

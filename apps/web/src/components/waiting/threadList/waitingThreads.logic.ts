@@ -7,6 +7,7 @@ import type {
 } from "@weave/contracts";
 
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { waitingStripSummary } from "../waitingStrip.logic";
 
 /** The few shell fields the list reads, so streaming fields never reach it. */
@@ -19,6 +20,8 @@ export interface WaitingThreadSource {
   readonly archivedAt: unknown;
   readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingCounts?: WaitingCounts | undefined;
+  readonly recordDraftCount?: number | undefined;
+  readonly pendingDecisionCount?: number | undefined;
 }
 
 export interface WaitingThread {
@@ -31,6 +34,10 @@ export interface WaitingThread {
   readonly discussing: number;
   readonly answersToRead?: number;
   readonly owedAnswers?: number;
+  /** Decisions the thread proposed that await confirmation. */
+  readonly decisions: number;
+  /** Proposals in the thread record that await review. */
+  readonly proposals: number;
   readonly updatedAtMs: number;
 }
 
@@ -72,9 +79,10 @@ export interface WaitingThreads {
 export const NO_WAITING_THREADS: WaitingThreads = { waiting: [], onAgent: [] };
 
 /**
- * Sorts the unarchived threads of environments with waiting cards on into those waiting on the
- * user and those only waiting on the agent. It decides from each thread's exact counts as the
- * strip does, so capped rows never change a number.
+ * Sorts the unarchived threads into those waiting on the user and those only waiting on the
+ * agent. Questions, tasks and answers count in environments with waiting cards on; decisions and
+ * record proposals count everywhere. It decides from each thread's exact counts as the strip
+ * does, so capped rows never change a number.
  */
 export function selectWaitingThreads(
   threads: ReadonlyArray<WaitingThreadSource>,
@@ -82,24 +90,27 @@ export function selectWaitingThreads(
 ): WaitingThreads {
   const waiting: WaitingThread[] = [];
   const onAgent: WaitingThread[] = [];
+  const enabled = new Set(enabledEnvironmentIds);
   for (const thread of threads) {
-    if (thread.archivedAt !== null || !enabledEnvironmentIds.includes(thread.environmentId)) {
-      continue;
-    }
-    const summary = waitingStripSummary(thread.waiting, thread.waitingCounts);
-    if (summary === null) continue;
+    if (thread.archivedAt !== null) continue;
+    const cardsOn = enabled.has(thread.environmentId);
+    const attention = threadWaitingAttention(thread, cardsOn);
+    const summary = cardsOn ? waitingStripSummary(thread.waiting, thread.waitingCounts) : null;
+    if (summary === null && attention.total === 0) continue;
     const entry: WaitingThread = {
       key: `${thread.environmentId}:${thread.id}`,
       ref: { environmentId: thread.environmentId, threadId: thread.id },
       title: thread.title,
-      counts: summary.counts,
-      items: itemsWaitingOnUser(thread.waiting),
-      discussing: summary.discussing,
-      ...(summary.answersToRead ? { answersToRead: summary.answersToRead } : {}),
-      ...(summary.owedAnswers ? { owedAnswers: summary.owedAnswers } : {}),
+      counts: summary?.counts ?? [],
+      items: cardsOn ? itemsWaitingOnUser(thread.waiting) : [],
+      discussing: summary?.discussing ?? 0,
+      ...(summary?.answersToRead ? { answersToRead: summary.answersToRead } : {}),
+      ...(summary?.owedAnswers ? { owedAnswers: summary.owedAnswers } : {}),
+      decisions: attention.decisions,
+      proposals: attention.proposals,
       updatedAtMs: Date.parse(thread.updatedAt),
     };
-    (summary.total > 0 ? waiting : onAgent).push(entry);
+    (attention.total > 0 ? waiting : onAgent).push(entry);
   }
   const newestFirst = (a: WaitingThread, b: WaitingThread) => b.updatedAtMs - a.updatedAtMs;
   return { waiting: waiting.sort(newestFirst), onAgent: onAgent.sort(newestFirst) };
@@ -111,6 +122,8 @@ const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.discussing === b.discussing &&
   a.answersToRead === b.answersToRead &&
   a.owedAnswers === b.owedAnswers &&
+  a.decisions === b.decisions &&
+  a.proposals === b.proposals &&
   a.updatedAtMs === b.updatedAtMs &&
   a.items.length === b.items.length &&
   a.items.every(
@@ -155,12 +168,13 @@ export function machineLabels(
 
 /**
  * What the waiting shortcut does: open the list, say nothing waits, or decline while waiting
- * cards are off on every machine, so the key reaches whatever else it is bound to.
+ * cards are off on every machine and nothing else waits, so the key reaches whatever else it is
+ * bound to.
  */
 export function waitingShortcutAction(
   enabledEnvironments: number,
   visible: boolean,
 ): "open" | "empty" | "off" {
-  if (enabledEnvironments === 0) return "off";
+  if (enabledEnvironments === 0 && !visible) return "off";
   return visible ? "open" : "empty";
 }

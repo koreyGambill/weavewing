@@ -196,6 +196,8 @@ export interface EnvironmentThreadShell {
   readonly waitingAnswers?: OrchestrationV2ThreadShell["waitingAnswers"];
   /** Agent proposals in the thread record waiting for the user; absent when none. */
   readonly recordDraftCount?: number;
+  /** Decisions this thread proposed that await the user; absent when none. */
+  readonly pendingDecisionCount?: number;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: ReadonlyArray<
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
@@ -383,6 +385,7 @@ export function presentThreadShell(
       : { waiting: thread.waiting, waitingCounts: thread.waitingCounts }),
     ...(thread.waitingAnswers === undefined ? {} : { waitingAnswers: thread.waitingAnswers }),
     ...(thread.recordDraftCount ? { recordDraftCount: thread.recordDraftCount } : {}),
+    ...(thread.pendingDecisionCount ? { pendingDecisionCount: thread.pendingDecisionCount } : {}),
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
     providerInstanceHistory: thread.providerInstanceHistory ?? [],

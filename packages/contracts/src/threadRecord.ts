@@ -1,10 +1,16 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, MessageId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { DecisionScope, DecisionWidening } from "./decisionScope.ts";
 
+/** Confirmed entries delivered to the model, and the estimated tokens they may use together. */
 export const THREAD_RECORD_MAX_ENTRIES = 24;
-export const THREAD_RECORD_MAX_PROPOSALS = 6;
 export const THREAD_RECORD_MAX_TOKENS = 2_000;
+/**
+ * Proposals waiting for the user. They never reach the model's context, so they have no shared
+ * token budget; each must fit the confirmed budget on its own so the user can confirm it.
+ */
+export const THREAD_RECORD_MAX_PROPOSALS = 50;
 
 const EntryId = Schema.String.check(Schema.isUUID());
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0));
@@ -40,7 +46,22 @@ export const ThreadRecordEntry = Schema.Struct({
   author: Schema.Literals(["user", "agent"]),
   writtenAt: IsoDateTime,
   inheritedFrom: Schema.optionalKey(Schema.Struct({ threadId: ThreadId, id: EntryId })),
+  /**
+   * The state as every client version decodes it. New states are never added here: a reader that
+   * meets an unknown literal fails the whole page, so finer statuses ride in `retiredAs`.
+   */
   state: Schema.Literals(["proposed", "active", "expired", "retired"]),
+  /**
+   * Where the entry applies; absent means its own thread. Only the user sets it, through
+   * `threadRecord.rescope`. A reader that predates scopes drops it and applies the entry to its
+   * own thread alone, which narrows it and never widens it.
+   */
+  scope: Schema.optionalKey(DecisionScope),
+  /**
+   * How a retired entry left the record: the user withdrew it while in force, or a proposal was
+   * discarded. Absent on entries retired before this was recorded.
+   */
+  retiredAs: Schema.optionalKey(Schema.Literals(["withdrawn", "discarded"])),
 });
 export type ThreadRecordEntry = typeof ThreadRecordEntry.Type;
 
@@ -81,6 +102,21 @@ export const ThreadRecordReviseInput = Schema.Struct({
 });
 export type ThreadRecordReviseInput = typeof ThreadRecordReviseInput.Type;
 
+/** Put a withdrawn entry back in force, as it was before the withdrawal. */
+export const ThreadRecordRestoreInput = ThreadRecordRetireInput;
+export type ThreadRecordRestoreInput = typeof ThreadRecordRestoreInput.Type;
+
+/**
+ * Move an entry in force to another scope. A scope reaching further than its current one must
+ * carry the reach the user saw and accepted, which still has to match.
+ */
+export const ThreadRecordRescopeInput = Schema.Struct({
+  ...ThreadRecordRetireInput.fields,
+  scope: DecisionScope,
+  widening: Schema.optionalKey(DecisionWidening),
+});
+export type ThreadRecordRescopeInput = typeof ThreadRecordRescopeInput.Type;
+
 export const ThreadRecordPreview = Schema.Struct({
   text: Schema.String,
   estimatedTokens: NonNegativeInteger,
@@ -103,7 +139,21 @@ export type ThreadRecordPreview = typeof ThreadRecordPreview.Type;
 export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
   "ThreadRecordError",
   {
-    code: Schema.Literals(["not_found", "conflict", "permission", "limit", "invalid", "storage"]),
+    code: Schema.Literals([
+      "not_found",
+      "conflict",
+      "permission",
+      "limit",
+      "invalid",
+      "scope",
+      "widen",
+      "restore",
+      "storage",
+    ]),
+    /** Which limit a `limit` failure hit. */
+    limit: Schema.optionalKey(
+      Schema.Literals(["proposals", "confirmed-entries", "confirmed-tokens", "entry-tokens"]),
+    ),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
@@ -116,9 +166,26 @@ export class ThreadRecordError extends Schema.TaggedError<ThreadRecordError>()(
       case "permission":
         return "The user manages confirmed entries. Agents can edit or retire proposed entries.";
       case "limit":
-        return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries and ${THREAD_RECORD_MAX_PROPOSALS} proposals, with ${THREAD_RECORD_MAX_TOKENS} estimated tokens for each group. Shorten or retire entries before adding more.`;
+        switch (this.limit) {
+          case "proposals":
+            return `The record already holds ${THREAD_RECORD_MAX_PROPOSALS} proposals waiting for the user. Ask the user to confirm or dismiss some, or retire your own, before proposing more.`;
+          case "confirmed-entries":
+            return `The record already holds ${THREAD_RECORD_MAX_ENTRIES} confirmed entries. Retire one before confirming or adding another.`;
+          case "confirmed-tokens":
+            return `Confirmed entries can use ${THREAD_RECORD_MAX_TOKENS} estimated tokens together, and this change would exceed that. Shorten or retire confirmed entries first.`;
+          case "entry-tokens":
+            return `One entry can use at most ${THREAD_RECORD_MAX_TOKENS} estimated tokens, the budget all confirmed entries share. Shorten this entry.`;
+          case undefined:
+            return `The record can hold ${THREAD_RECORD_MAX_ENTRIES} confirmed entries using ${THREAD_RECORD_MAX_TOKENS} estimated tokens together, and ${THREAD_RECORD_MAX_PROPOSALS} proposals. Shorten or retire entries before adding more.`;
+        }
       case "invalid":
         return "Enter a valid expiration timestamp in the future.";
+      case "scope":
+        return "That scope is unavailable to this thread, or the entry is not in force.";
+      case "widen":
+        return "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.";
+      case "restore":
+        return "Only an entry withdrawn while in force can be put back, and only before its end date.";
       case "storage":
         return "The thread record could not be stored or read.";
     }

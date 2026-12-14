@@ -1,11 +1,18 @@
 import {
   isWaitingItemState,
+  type EnvironmentId,
+  type ScopedThreadRef,
   waitingTotal,
   waitingTotalWithAnswers,
   type WaitingCounts,
   type WaitingItemKind,
   type WaitingItemSummary,
 } from "@weave/contracts";
+import {
+  threadWaitingAttention,
+  type ThreadWaitingAttention,
+  type WaitingAttentionSource,
+} from "@weave/client-runtime/waiting-attention";
 import {
   collapseWaitingGroups,
   type WaitingDisplayItem,
@@ -129,4 +136,136 @@ export function waitingRowNote(row: WaitingItemSummary): string | null {
   if (row.state === "deferred") return "Deferred";
   if (row.state === "discussing") return "Discussing";
   return null;
+}
+
+const ATTENTION_PARTS: ReadonlyArray<{
+  readonly key: Exclude<keyof ThreadWaitingAttention, "total">;
+  readonly one: string;
+  readonly many: string;
+}> = [
+  { key: "questions", one: "question", many: "questions" },
+  { key: "tasks", one: "task", many: "tasks" },
+  { key: "answers", one: "answer to read", many: "answers to read" },
+  { key: "decisions", one: "decision", many: "decisions" },
+  { key: "proposals", one: "draft to review", many: "drafts to review" },
+];
+
+/** What needs the user in words, such as "1 question, 2 decisions". */
+export function waitingAttentionPhrase(attention: ThreadWaitingAttention): string {
+  return ATTENTION_PARTS.flatMap(({ key, one, many }) =>
+    attention[key] > 0 ? [`${attention[key]} ${attention[key] === 1 ? one : many}`] : [],
+  ).join(", ");
+}
+
+export interface WaitingScopeLabel {
+  /** The visible number; a trailing "+" means some machines were not counted. */
+  readonly count: string;
+  readonly label: string;
+}
+
+export interface WaitingScopeStrip {
+  readonly thisThread: WaitingScopeLabel;
+  readonly allThreads: WaitingScopeLabel;
+  /** What waits on the agent in this thread, which the counts leave out. */
+  readonly notes: ReadonlyArray<string>;
+}
+
+/**
+ * The strip's This thread and All threads labels, or null when nothing anywhere needs the user
+ * and nothing in this thread waits on the agent. All threads always includes this thread, so
+ * this thread can read 0 while others need the user.
+ */
+export function waitingScopeStrip(input: {
+  readonly thisThread: ThreadWaitingAttention;
+  readonly allThreads: number;
+  /** Threads with anything needing the user. */
+  readonly threads: number;
+  /** Some machine's threads are not counted, so the all-threads number is a floor. */
+  readonly incomplete: boolean;
+  readonly summary: WaitingSummary | null;
+}): WaitingScopeStrip | null {
+  const here = input.thisThread.total;
+  const all = Math.max(input.allThreads, here);
+  const threads = Math.max(input.threads, here > 0 ? 1 : 0);
+  const notes = [
+    ...(input.summary?.owedAnswers
+      ? [trackedAnswerCountLabel(input.summary.owedAnswers, "owed")]
+      : []),
+    ...(input.summary && input.summary.discussing > 0
+      ? [`${input.summary.discussing} discussing`]
+      : []),
+  ];
+  if (all === 0 && notes.length === 0) return null;
+  const phrase = waitingAttentionPhrase(input.thisThread);
+  const amount = input.incomplete ? `at least ${all}` : `${all}`;
+  return {
+    thisThread: {
+      count: `${here}`,
+      label:
+        here === 0
+          ? "This thread: nothing waiting on you"
+          : `This thread: ${here} waiting on you: ${phrase}`,
+    },
+    allThreads: {
+      count: input.incomplete ? `${all}+` : `${all}`,
+      label: `All threads: ${amount} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${here > 0 ? ", including this one" : ""}${input.incomplete ? "; some machines are not counted" : ""}`,
+    },
+    notes,
+  };
+}
+
+export interface WaitingThreadRow {
+  readonly key: string;
+  readonly ref: ScopedThreadRef;
+  readonly title: string;
+  readonly isCurrent: boolean;
+  readonly attention: ThreadWaitingAttention;
+}
+
+/**
+ * The threads the All threads count covers, this thread first and then the most recently
+ * changed, counted the way the shared totals count them.
+ */
+export function waitingThreadRows(
+  shells: Iterable<WaitingAttentionSource & { readonly title: string; readonly updatedAt: string }>,
+  options: {
+    readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId>;
+    readonly current: ScopedThreadRef | null;
+  },
+): ReadonlyArray<WaitingThreadRow> {
+  const enabled = new Set(options.waitingCardsEnvironmentIds);
+  const rows: Array<WaitingThreadRow & { readonly updatedAtMs: number }> = [];
+  for (const shell of shells) {
+    const isCurrent =
+      options.current !== null &&
+      shell.id === options.current.threadId &&
+      shell.environmentId === options.current.environmentId;
+    if (shell.archivedAt !== null && !isCurrent) continue;
+    const attention = threadWaitingAttention(shell, enabled.has(shell.environmentId));
+    if (attention.total === 0) continue;
+    rows.push({
+      key: `${shell.environmentId}:${shell.id}`,
+      ref: { environmentId: shell.environmentId, threadId: shell.id },
+      title: shell.title,
+      isCurrent,
+      attention,
+      updatedAtMs: Date.parse(shell.updatedAt),
+    });
+  }
+  return rows
+    .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.updatedAtMs - a.updatedAtMs)
+    .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
+}
+
+/** Enabled machines whose threads are not counted because they are not connected. */
+export function uncountedEnvironmentLabels(
+  environments: ReadonlyArray<{
+    readonly environmentLabel: string;
+    readonly isEnabled: boolean;
+    readonly connectionState: string;
+  }>,
+): ReadonlyArray<string> {
+  return environments
+    .filter(({ isEnabled, connectionState }) => isEnabled && connectionState !== "connected")
+    .map(({ environmentLabel }) => environmentLabel);
 }

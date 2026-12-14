@@ -103,7 +103,9 @@ it("opens a decision from Waiting on its focused card, and drops it from both on
   const { stack, screen } = await mountThread(thread);
   await using _app = stack;
 
-  await screen.getByRole("button", { name: "Show Waiting: 1 decision to confirm" }).click();
+  await screen
+    .getByRole("button", { name: "Show Waiting in this thread: 1 decision to confirm" })
+    .click();
   await screen.getByRole("button", { name: `Confirm D-3 in Decisions: ${TEXT}` }).click();
 
   const panel = screen.getByRole("complementary", { name: "Side panel" });
@@ -116,7 +118,7 @@ it("opens a decision from Waiting on its focused card, and drops it from both on
     { id: "D-3", scope: { kind: "thread" }, expiry: { kind: "replaced" } },
   ]);
   await expect
-    .element(screen.getByRole("button", { name: /^(Show|Hide) Waiting:/ }))
+    .element(screen.getByRole("button", { name: /^(Show|Hide) Waiting in this thread:/ }))
     .not.toBeInTheDocument();
   await expect.element(card).not.toBeInTheDocument();
   await expect.element(panel.getByRole("listitem", { name: "D-3, in force" })).toBeVisible();
@@ -144,14 +146,18 @@ it("reads a chat's decisions when it opens and when its run changes, never on a 
   const { stack, screen } = await mountThread(thread);
   await using _app = stack;
   await expect
-    .element(screen.getByRole("button", { name: "Show Waiting: 1 decision to confirm" }))
+    .element(
+      screen.getByRole("button", { name: "Show Waiting in this thread: 1 decision to confirm" }),
+    )
     .toBeVisible();
 
   // The agent records another decision in a new turn.
   decisions = [...decisions, awaitingDecision(thread.id, "D-4")];
   await emitThreadShell(threadWithHistory("decision-reads", 2));
   await expect
-    .element(screen.getByRole("button", { name: "Show Waiting: 2 decisions to confirm" }))
+    .element(
+      screen.getByRole("button", { name: "Show Waiting in this thread: 2 decisions to confirm" }),
+    )
     .toBeVisible();
 
   const settled = reads;
@@ -179,7 +185,9 @@ it("focuses the decision picked in Waiting while the Decisions panel is already 
   const { stack, screen } = await mountThread(thread);
   await using _app = stack;
 
-  await screen.getByRole("button", { name: "Show Waiting: 2 decisions to confirm" }).click();
+  await screen
+    .getByRole("button", { name: "Show Waiting in this thread: 2 decisions to confirm" })
+    .click();
   await screen.getByRole("button", { name: /^Confirm D-3 in Decisions/ }).click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect
@@ -208,7 +216,9 @@ it("reads an open run's decisions at most once per tick however often its shell 
   const { stack, screen } = await mountThread(running);
   await using _app = stack;
   await expect
-    .element(screen.getByRole("button", { name: "Show Waiting: 1 decision to confirm" }))
+    .element(
+      screen.getByRole("button", { name: "Show Waiting in this thread: 1 decision to confirm" }),
+    )
     .toBeVisible();
 
   const before = reads;

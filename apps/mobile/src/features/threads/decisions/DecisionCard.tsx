@@ -167,7 +167,8 @@ function ConditionQuote(props: { readonly condition: string }) {
   );
 }
 
-function AwaitingDecisionCard(props: {
+/** A decision awaiting the user, with Confirm, Correct and Discard and its scope and expiry. */
+export function AwaitingDecisionCard(props: {
   readonly decision: Decision;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
   /** The decision this one replaces once confirmed. */

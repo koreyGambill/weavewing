@@ -131,6 +131,10 @@
       "types": "./src/visualGrid.ts",
       "default": "./src/visualGrid.ts"
     },
+    "./waiting-attention": {
+      "types": "./src/waitingAttention.ts",
+      "default": "./src/waitingAttention.ts"
+    },
     "./automations": {
       "types": "./src/automations.ts",
       "default": "./src/automations.ts"

@@ -85,6 +85,8 @@ import {
   ThreadRecordReadInput,
   ThreadRecordRetireInput,
   ThreadRecordReviseInput,
+  ThreadRecordRescopeInput,
+  ThreadRecordRestoreInput,
   ThreadRecordTarget,
 } from "./threadRecord.ts";
 import {
@@ -675,6 +677,8 @@ export const WS_METHODS = {
   threadRecordRevise: "threadRecord.revise",
   threadRecordRetire: "threadRecord.retire",
   threadRecordPreview: "threadRecord.preview",
+  threadRecordRestore: "threadRecord.restore",
+  threadRecordRescope: "threadRecord.rescope",
   decisionsList: "decisions.list",
   decisionsConfirm: "decisions.confirm",
   decisionsCorrect: "decisions.correct",
@@ -1936,6 +1940,18 @@ const WsThreadRecordReviseRpc = Rpc.make(WS_METHODS.threadRecordRevise, {
 
 const WsThreadRecordRetireRpc = Rpc.make(WS_METHODS.threadRecordRetire, {
   payload: ThreadRecordRetireInput,
+  success: ThreadRecordEntry,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordRestoreRpc = Rpc.make(WS_METHODS.threadRecordRestore, {
+  payload: ThreadRecordRestoreInput,
+  success: ThreadRecordEntry,
+  error: ThreadRecordError,
+});
+
+const WsThreadRecordRescopeRpc = Rpc.make(WS_METHODS.threadRecordRescope, {
+  payload: ThreadRecordRescopeInput,
   success: ThreadRecordEntry,
   error: ThreadRecordError,
 });
@@ -3237,6 +3253,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadRecordReviseRpc,
   WsThreadRecordRetireRpc,
   WsThreadRecordPreviewRpc,
+  WsThreadRecordRestoreRpc,
+  WsThreadRecordRescopeRpc,
   WsDecisionsListRpc,
   WsDecisionsConfirmRpc,
   WsDecisionsCorrectRpc,

@@ -1,12 +1,22 @@
-import type { WaitingCounts, WaitingItemSummary } from "@weave/contracts";
+import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  EnvironmentId,
+  ThreadId,
+  type WaitingCounts,
+  type WaitingItemSummary,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   groupWaitingRows,
+  waitingAttentionPhrase,
   waitingBadgeLabel,
   waitingCountsPhrase,
+  waitingScopeStrip,
   waitingSummary,
   withQuestionRows,
+  waitingThreadRows,
+  uncountedEnvironmentLabels,
 } from "./waitingStrip.logic";
 
 const row = (overrides: Partial<WaitingItemSummary> & Pick<WaitingItemSummary, "kind" | "ref">) =>
@@ -145,5 +155,176 @@ describe("withQuestionRows", () => {
   it("keeps the thread's rows until the questions have loaded", () => {
     const capped = [row({ kind: "question", ref: "Q1" })];
     expect(withQuestionRows(capped, undefined)).toBe(capped);
+  });
+});
+
+const attention = (overrides: Partial<ThreadWaitingAttention>): ThreadWaitingAttention => {
+  const base = { questions: 0, tasks: 0, answers: 0, decisions: 0, proposals: 0, ...overrides };
+  return {
+    ...base,
+    total: base.questions + base.tasks + base.answers + base.decisions + base.proposals,
+  };
+};
+
+describe("waitingAttentionPhrase", () => {
+  it("names every kind that needs the user, singular and plural", () => {
+    expect(
+      waitingAttentionPhrase(
+        attention({ questions: 1, tasks: 2, answers: 1, decisions: 2, proposals: 1 }),
+      ),
+    ).toBe("1 question, 2 tasks, 1 answer to read, 2 decisions, 1 draft to review");
+  });
+
+  it("is empty when nothing needs the user", () => {
+    expect(waitingAttentionPhrase(attention({}))).toBe("");
+  });
+});
+
+describe("waitingScopeStrip", () => {
+  it("hides when nothing anywhere needs the user and nothing is discussed", () => {
+    expect(
+      waitingScopeStrip({
+        thisThread: attention({}),
+        allThreads: 0,
+        threads: 0,
+        incomplete: false,
+        summary: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("shows this thread's count inside the all-threads count", () => {
+    expect(
+      waitingScopeStrip({
+        thisThread: attention({ questions: 1, decisions: 1 }),
+        allThreads: 7,
+        threads: 3,
+        incomplete: false,
+        summary: null,
+      }),
+    ).toEqual({
+      thisThread: {
+        count: "2",
+        label: "This thread: 2 waiting on you: 1 question, 1 decision",
+      },
+      allThreads: {
+        count: "7",
+        label: "All threads: 7 waiting on you in 3 threads, including this one",
+      },
+      notes: [],
+    });
+  });
+
+  it("shows zero for this thread while other threads need the user", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({}),
+      allThreads: 7,
+      threads: 2,
+      incomplete: false,
+      summary: null,
+    });
+    expect(strip?.thisThread).toEqual({
+      count: "0",
+      label: "This thread: nothing waiting on you",
+    });
+    expect(strip?.allThreads).toEqual({
+      count: "7",
+      label: "All threads: 7 waiting on you in 2 threads",
+    });
+  });
+
+  it("marks the all-threads count as a floor when a machine is not counted", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({ tasks: 1 }),
+      allThreads: 1,
+      threads: 1,
+      incomplete: true,
+      summary: null,
+    });
+    expect(strip?.allThreads).toEqual({
+      count: "1+",
+      label:
+        "All threads: at least 1 waiting on you in 1 thread, including this one; some machines are not counted",
+    });
+  });
+
+  it("never shows fewer for all threads than for this thread", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({ questions: 3 }),
+      allThreads: 1,
+      threads: 0,
+      incomplete: false,
+      summary: null,
+    });
+    expect(strip?.allThreads.count).toBe("3");
+  });
+
+  it("keeps discussing and owed answers visible while nothing waits on the user", () => {
+    const strip = waitingScopeStrip({
+      thisThread: attention({}),
+      allThreads: 0,
+      threads: 0,
+      incomplete: false,
+      summary: { counts: [], discussing: 2, owedAnswers: 1, total: 0, unlisted: 0 },
+    });
+    expect(strip?.notes).toEqual(["1 answer owed", "2 discussing"]);
+    expect(strip?.thisThread.count).toBe("0");
+  });
+});
+
+describe("waitingThreadRows", () => {
+  const env = EnvironmentId.make("env");
+  const other = EnvironmentId.make("other");
+  const shell = (id: string, overrides: Record<string, unknown> = {}) => ({
+    environmentId: env,
+    id: ThreadId.make(id),
+    title: `Thread ${id}`,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: null as string | null,
+    ...overrides,
+  });
+
+  it("lists threads needing the user, this thread first, then the most recently changed", () => {
+    const rows = waitingThreadRows(
+      [
+        shell("old", { pendingDecisionCount: 1, updatedAt: "2026-01-01T00:00:00.000Z" }),
+        shell("quiet"),
+        shell("new", { recordDraftCount: 2, updatedAt: "2026-01-03T00:00:00.000Z" }),
+        shell("here", { waitingCounts: counts({ question: 1 }) }),
+      ],
+      {
+        waitingCardsEnvironmentIds: [env],
+        current: { environmentId: env, threadId: ThreadId.make("here") },
+      },
+    );
+    expect(rows.map((row) => [row.title, row.isCurrent, row.attention.total])).toEqual([
+      ["Thread here", true, 1],
+      ["Thread new", false, 2],
+      ["Thread old", false, 1],
+    ]);
+  });
+
+  it("leaves out archived threads, and questions where waiting cards are off", () => {
+    const rows = waitingThreadRows(
+      [
+        shell("archived", { pendingDecisionCount: 1, archivedAt: "2026-01-02T00:00:00.000Z" }),
+        shell("cards-off", { environmentId: other, waitingCounts: counts({ task: 2 }) }),
+        shell("decision-off", { environmentId: other, pendingDecisionCount: 1 }),
+      ],
+      { waitingCardsEnvironmentIds: [env], current: null },
+    );
+    expect(rows.map((row) => row.title)).toEqual(["Thread decision-off"]);
+  });
+});
+
+describe("uncountedEnvironmentLabels", () => {
+  it("names enabled machines that are not connected", () => {
+    expect(
+      uncountedEnvironmentLabels([
+        { environmentLabel: "Laptop", isEnabled: true, connectionState: "connected" },
+        { environmentLabel: "Desktop", isEnabled: true, connectionState: "connecting" },
+        { environmentLabel: "Old box", isEnabled: false, connectionState: "disconnected" },
+      ]),
+    ).toEqual(["Desktop"]);
   });
 });

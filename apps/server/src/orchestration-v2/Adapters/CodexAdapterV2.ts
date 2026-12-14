@@ -2210,19 +2210,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         // Each compaction gets one restore attempt because Codex may accept an injection before reporting a failure.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
-          function* (threadId: string, appThreadId: ThreadId | undefined) {
+          function* (
+            threadId: string,
+            turnInput: ProviderAdapter.ProviderAdapterV2TurnInput | undefined,
+          ) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
             const record =
-              threadRecord === undefined || appThreadId === undefined
+              threadRecord === undefined || turnInput === undefined
                 ? ""
-                : yield* threadRecord.preview(appThreadId).pipe(
-                    Effect.map(({ text }) => text),
-                    Effect.catch((cause) =>
-                      Effect.logWarning("Could not read the Codex thread record", { cause }).pipe(
-                        Effect.as(""),
+                : yield* threadRecord
+                    .compactionRestore(turnInput.threadId, {
+                      check:
+                        (yield* mcpSessions.read(turnInput.threadId)) !== undefined &&
+                        ThreadRecord.asksForMissingInstructions(
+                          turnInput.appThread,
+                          turnInput.message,
+                        ),
+                    })
+                    .pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Could not read the Codex thread record", { cause }).pipe(
+                          Effect.as(""),
+                        ),
                       ),
-                    ),
-                  );
+                    );
             const items = Object.entries(context ?? {}).map(([key, entry]) =>
               entry.kind === "untrusted"
                 ? {
@@ -7770,13 +7781,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               contextRestores.set(threadId, restored);
               // Fork requests off the notification reader so it can read their responses.
               yield* Effect.gen(function* () {
-                const appThreadId =
+                const turnInput =
                   context === undefined
-                    ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput.threadId
+                    ? (yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput
                     : context.subagent === null
-                      ? context.input.threadId
+                      ? context.input
                       : undefined;
-                yield* restoreAdditionalContext(threadId, appThreadId);
+                yield* restoreAdditionalContext(threadId, turnInput);
               }).pipe(
                 Effect.ensuring(
                   Effect.gen(function* () {

@@ -18,6 +18,7 @@ import {
   ProjectId,
   ThreadId,
   THREAD_QUESTIONS_REFRESH_REQUEST,
+  THREAD_RECORD_MAX_PROPOSALS,
 } from "@weave/contracts";
 import { projectComposerContextForProvider } from "@weave/shared/composerContextReferences";
 
@@ -813,6 +814,52 @@ it("rebuilds the template from this checkout and sends a child Weave's task prom
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
   assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
   assert.notEqual(prompt?.text, childCase.prompt);
+});
+
+it("restores the record after compaction with the check only for a top-level thread", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const lines = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "cases", "thread-record.ndjson"),
+    "utf8",
+  )
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => decodeDeviceCase(line));
+  const fullQueue = lines.find((c) => c.id === "thread-record-compaction-full-proposal-queue")!;
+  const reminder = (testCase: McpToolUseCase) =>
+    buildMessages(makeSample(testCase, base))
+      .flatMap((message) => message.content.map((block) => String(block.text ?? "")))
+      .find((text) => text.includes("SessionStart hook additional context")) ?? "";
+  assert.include(reminder(fullQueue), "<weave_record_check>");
+  assert.include(
+    reminder(fullQueue),
+    `its limit of ${THREAD_RECORD_MAX_PROPOSALS} unconfirmed proposals`,
+  );
+  assert.notInclude(reminder(fullQueue), "Propose it with");
+  assert.notInclude(
+    reminder({
+      ...fullQueue,
+      setup: { ...fullQueue.setup, sideChat: { parentThreadId: "thread-parent", digest: [] } },
+    }),
+    "weave_record_check",
+  );
+  // Proposals reach the model only as a count.
+  assert.notInclude(reminder(fullQueue), "on-call engineer");
+  assert.notInclude(
+    reminder({ ...fullQueue, setup: { ...fullQueue.setup, recordCheck: false } }),
+    "weave_record_check",
+  );
+  assert.notInclude(
+    reminder({
+      ...fullQueue,
+      setup: { ...fullQueue.setup, role: "delegated-child", delegateRole: "implementation" },
+    }),
+    "weave_record_check",
+  );
+  const confirmed = lines.find(
+    (c) => c.id === "thread-record-compaction-skips-confirmed-instruction",
+  )!;
+  assert.match(reminder(confirmed), /<\/weave_thread_record>\n\n<weave_record_check>/);
 });
 
 it("lists link tools only while a case turns the beta on, and sends chips as Weave projects them", () => {

@@ -4544,6 +4544,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           step,
         );
       }
+      assert.isUndefined(shellOf(yield* orchestrator.getShellSnapshot()).pendingDecisionCount);
+      for (const [step, count, expected] of [
+        ["propose", 3, 3],
+        ["confirm", 1, 1],
+        ["clear", 0, undefined],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.pending-decisions.sync",
+          commandId: CommandId.make(`runtime-layer-lifecycle-pending-decisions-${step}`),
+          threadId,
+          count,
+        });
+        assert.strictEqual(
+          shellOf(yield* orchestrator.getShellSnapshot()).pendingDecisionCount,
+          expected,
+          step,
+        );
+        assert.strictEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.pendingDecisionCount,
+          expected,
+          step,
+        );
+      }
       const taggedShell = shellOf(yield* orchestrator.getShellSnapshot());
       // Tags, sidebar groups and question counts are not activity, so the thread keeps its place.
       assert.equal(

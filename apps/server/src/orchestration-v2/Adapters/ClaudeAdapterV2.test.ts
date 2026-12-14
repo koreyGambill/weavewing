@@ -53,6 +53,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@weave/contracts";
 import { mcpAppFromToolItem } from "@weave/shared/toolOutput";
@@ -12438,25 +12439,229 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect.each([
+    ["user", "scheduled"],
+    ["scheduled", "user"],
+  ] as const)(
+    "judges the compaction check by the turn compacting in a reused session (%s, then %s)",
+    ([first, second]) =>
+      Effect.gen(function* () {
+        const checks: Array<boolean> = [];
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provide(
+            Layer.mock(ThreadRecord)({
+              compactionRestore: (_threadId, { check }) => {
+                checks.push(check);
+                return Effect.succeed("Restored record.");
+              },
+            }),
+          ),
+        );
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("record-env"),
+          threadId: harness.threadId,
+          providerSessionId: "record-session",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-token",
+          browserToolsAvailable: false,
+        });
+        const now = yield* DateTime.now;
+        const turn = (kind: "user" | "scheduled", ordinal: number) => {
+          const input = makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`record-reuse-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Continue the rollout.",
+            attachments: [],
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "full-access" },
+          });
+          return kind === "user"
+            ? input
+            : {
+                ...input,
+                message: {
+                  ...input.message,
+                  scheduledTaskId: ScheduledTaskId.make("record-nightly"),
+                  origin: { kind: "scheduled-task" as const, title: "Nightly rollout check" },
+                },
+              };
+        };
+        const compact = Effect.fnUntraced(function* () {
+          const hook = harness
+            .getOpenedOptions()
+            ?.hooks?.SessionStart?.find((entry) => entry.matcher === "compact")?.hooks[0];
+          if (!hook) return yield* Effect.die("Expected the compaction hook");
+          return yield* Effect.promise(() =>
+            hook(
+              {
+                hook_event_name: "SessionStart",
+                source: "compact",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+              },
+              undefined,
+              { signal: new AbortController().signal },
+            ),
+          );
+        });
+
+        yield* harness.runtime.startTurn(turn(first, 1));
+        const opened = harness.getOpenedOptions();
+        yield* compact();
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+        // Between turns the latest turn decides.
+        yield* compact();
+        yield* harness.runtime.startTurn(turn(second, 2));
+        assert.strictEqual(harness.getOpenedOptions(), opened);
+        assert.lengthOf(harness.processQueues, 1);
+        const output = yield* compact();
+        assert.deepEqual(output, {
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: "Restored record.",
+          },
+        });
+        assert.deepEqual(checks, [first === "user", first === "user", second === "user"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+  );
+
+  it("lets only sessions that may read and add record entries take the compaction check", () => {
+    assert.isFalse(
+      ClaudeAdapterV2.claudeAllowsThreadRecordProposals(
+        ClaudeAdapterV2.CLAUDE_READ_ONLY_WEAVE_MCP_ALLOWED_TOOLS,
+      ),
+    );
+    assert.isFalse(ClaudeAdapterV2.claudeAllowsThreadRecordProposals(undefined));
+    assert.isFalse(
+      ClaudeAdapterV2.claudeAllowsThreadRecordProposals(["mcp__weave__thread_record_read"]),
+    );
+    assert.isTrue(
+      ClaudeAdapterV2.claudeAllowsThreadRecordProposals([
+        ClaudeAdapterV2.CLAUDE_WEAVE_MCP_TOOL_WILDCARD,
+      ]),
+    );
+  });
+
+  it.effect.each(["top-level", "delegated", "side chat", "read-only sandbox"] as const)(
+    "asks for missing standing instructions after compaction only where the agent can propose (%s)",
+    (thread) =>
+      Effect.gen(function* () {
+        const checks: Array<boolean> = [];
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provide(
+            Layer.mock(ThreadRecord)({
+              compactionRestore: (_threadId, { check }) => {
+                checks.push(check);
+                return Effect.succeed("Restored record.");
+              },
+            }),
+          ),
+        );
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("record-env"),
+          threadId: harness.threadId,
+          providerSessionId: "record-session",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-token",
+          browserToolsAvailable: false,
+        });
+        const turn = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("record-attempt"),
+          text: "Perform the work.",
+          attachments: [],
+        });
+        const parentThreadId = ThreadId.make("record-parent");
+        yield* harness.runtime.startTurn(
+          thread === "delegated" || thread === "side chat"
+            ? {
+                ...turn,
+                appThread: {
+                  ...turn.appThread,
+                  lineage: {
+                    parentThreadId,
+                    relationshipToParent: thread === "delegated" ? "subagent" : "fork",
+                    rootThreadId: parentThreadId,
+                    ...(thread === "side chat" ? { sideChat: true } : {}),
+                  },
+                },
+              }
+            : thread === "read-only sandbox"
+              ? {
+                  ...turn,
+                  runtimePolicy: { ...turn.runtimePolicy, sandboxPolicy: { type: "readOnly" } },
+                }
+              : turn,
+        );
+        const hook = harness
+          .getOpenedOptions()
+          ?.hooks?.SessionStart?.find((entry) => entry.matcher === "compact")?.hooks[0];
+        if (!hook) return yield* Effect.die("Expected the compaction hook");
+        const output = yield* Effect.promise(() =>
+          hook(
+            {
+              hook_event_name: "SessionStart",
+              source: "compact",
+              session_id: WAKE_NATIVE_SESSION,
+              transcript_path: "/transcript.jsonl",
+              cwd: "/workspace",
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepEqual(output, {
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: "Restored record.",
+          },
+        });
+        assert.deepEqual(checks, [thread === "top-level"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
       Effect.gen(function* () {
         const recordText = yield* Ref.make("A standing instruction.");
+        const checks: Array<boolean> = [];
         const harness = yield* makeWakeHarness.pipe(
           Effect.provide(
             Layer.mock(ThreadRecord)({
-              preview: () =>
-                Ref.get(recordText).pipe(
-                  Effect.map((text) => ({
-                    text,
-                    header: "",
-                    estimatedTokens: 8,
-                    headerTokens: 0,
-                    entries: [],
-                    budget: { maxTokens: 2_000, estimatedTokens: 8 },
-                  })),
-                ),
+              compactionRestore: (_threadId, { check }) => {
+                checks.push(check);
+                return Ref.get(recordText);
+              },
             }),
           ),
         );
@@ -12506,6 +12711,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           });
           yield* Ref.set(recordText, "");
           assert.deepEqual(yield* invoke("compact"), {});
+          // Without Weave's MCP server the agent could not propose, so it gets no check.
+          assert.deepEqual(checks, [false, false]);
         }
         yield* Queue.offer(
           harness.sdkMessages,

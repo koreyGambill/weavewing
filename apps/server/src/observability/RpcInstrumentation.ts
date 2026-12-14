@@ -208,6 +208,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadRecordRevise]: "workspace",
   [WS_METHODS.threadRecordRetire]: "workspace",
   [WS_METHODS.threadRecordPreview]: "workspace",
+  [WS_METHODS.threadRecordRestore]: "workspace",
+  [WS_METHODS.threadRecordRescope]: "workspace",
   [WS_METHODS.decisionsList]: "workspace",
   [WS_METHODS.decisionsConfirm]: "workspace",
   [WS_METHODS.decisionsCorrect]: "workspace",
