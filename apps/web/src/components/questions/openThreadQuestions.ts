@@ -4,7 +4,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 import type { WaitingRowTab } from "./waitingTool.logic";
-import { focusWaitingDecisions, focusWaitingThread } from "./waitingToolState";
+import { focusWaitingDecisions, focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
 
 /**
  * Opens Waiting on the thread's first question, or on `row` when the caller names one. Pass
@@ -51,9 +51,10 @@ export function openWaitingTool() {
   useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" });
 }
 
-/** Opens Waiting as a tile beside the thread's chat, on that thread's first question. */
-export function openWaitingTile(ref: ScopedThreadRef) {
+/** Opens Waiting as a tile beside the thread's chat, on `tab`, by default its questions. */
+export function openWaitingTile(ref: ScopedThreadRef, tab: WaitingRowTab = "questions") {
   useRightPanelStore.getState().open(ref, "questions", "tile-2");
   // A tile belongs to the thread whose tiles hold it.
   focusWaitingThread(ref, ref);
+  if (tab !== "questions") useWaitingToolStore.setState({ tab });
 }

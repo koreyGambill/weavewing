@@ -116,24 +116,6 @@ export function selectWaitingThreads(
   return { waiting: waiting.sort(newestFirst), onAgent: onAgent.sort(newestFirst) };
 }
 
-/**
- * The list with an archived current thread put first, as the strip's counts include it, so
- * opening "All threads" always shows what "This thread" counts.
- */
-export function withArchivedCurrent(
-  threads: WaitingThreads,
-  current: WaitingThreadSource | null,
-  enabledEnvironmentIds: ReadonlyArray<EnvironmentId>,
-): WaitingThreads {
-  if (current === null || current.archivedAt === null) return threads;
-  const own = selectWaitingThreads([{ ...current, archivedAt: null }], enabledEnvironmentIds);
-  if (own.waiting.length === 0 && own.onAgent.length === 0) return threads;
-  return {
-    waiting: [...own.waiting, ...threads.waiting],
-    onAgent: [...own.onAgent, ...threads.onAgent],
-  };
-}
-
 const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.key === b.key &&
   a.title === b.title &&

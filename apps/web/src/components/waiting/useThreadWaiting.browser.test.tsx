@@ -11,7 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { useWaitingOnYouStrip } from "./useWaitingOnYouStrip";
+import { useThreadWaiting } from "./useThreadWaiting";
 
 // The workspace the strip reads, and the refetches it asks for.
 const reads = vi.hoisted(() => ({ workspace: null as unknown, refreshes: 0 }));
@@ -56,7 +56,7 @@ function Strip(props: {
   readonly waiting: ReadonlyArray<WaitingItemSummary>;
   readonly refreshKey: string;
 }) {
-  useWaitingOnYouStrip({
+  useThreadWaiting({
     threadRef,
     environmentId: threadRef.environmentId,
     enabled: true,

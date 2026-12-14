@@ -72,6 +72,9 @@ export function WaitingItemsList({
   decisions = [],
   decisionCount,
   proposals = 0,
+  label = "Waiting",
+  headings = true,
+  seeMoreIn,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly groups: ReadonlyArray<{
@@ -89,21 +92,29 @@ export function WaitingItemsList({
   readonly decisionCount?: number;
   /** Thread-record proposals awaiting review. */
   readonly proposals?: number;
+  readonly label?: string;
+  /** Off where a surrounding title already names the only kind listed. */
+  readonly headings?: boolean;
+  /** The one place that lists what the capped rows leave out, where only one kind is listed. */
+  readonly seeMoreIn?: "questions" | "answers" | "checklist";
 }) {
   const sidebar = useThreadContextSidebarStore.getState;
+  const seeQuestions = seeMoreIn === undefined ? hasQuestions : seeMoreIn === "questions";
   return (
     <div
       role="group"
-      aria-label="Waiting"
+      aria-label={label}
       tabIndex={-1}
       ref={focusOnOpen}
       className="@container max-h-[min(18rem,40vh)] space-y-1.5 overflow-y-auto rounded-md outline-none"
     >
       {groups.map((group) => (
         <section key={group.kind} aria-label={WAITING_KIND_HEADING[group.kind]}>
-          <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">
-            {WAITING_KIND_HEADING[group.kind]}
-          </h4>
+          {headings ? (
+            <h4 className="px-2 pb-0.5 text-xs font-medium text-muted-foreground">
+              {WAITING_KIND_HEADING[group.kind]}
+            </h4>
+          ) : null}
           <ul className="space-y-0.5">
             {group.items.map((item) => (
               <WaitingItemRow
@@ -120,24 +131,38 @@ export function WaitingItemsList({
         threadRef={threadRef}
         decisions={decisions}
         count={decisionCount ?? decisions.length}
+        heading={headings}
       />
       <WaitingProposalRow threadRef={threadRef} count={proposals} />
-      {answerRows?.length ? <WaitingAnswerRows threadRef={threadRef} rows={answerRows} /> : null}
+      {answerRows?.length ? (
+        <WaitingAnswerRows threadRef={threadRef} rows={answerRows} heading={headings} />
+      ) : null}
       {unlisted > 0 ? (
         <p className="flex flex-wrap items-center gap-x-1 px-2 pb-1 text-xs text-muted-foreground">
           <span>{unlisted} more not listed here. See them in</span>
-          {hasQuestions ? (
+          {seeQuestions ? (
             <Button variant="link" size="micro" onClick={() => openWaitingTile(threadRef)}>
               Questions
             </Button>
           ) : null}
-          <Button
-            variant="link"
-            size="micro"
-            onClick={() => sidebar().show("checklist", { thread: threadRef })}
-          >
-            Checklist
-          </Button>
+          {seeMoreIn === "answers" ? (
+            <Button
+              variant="link"
+              size="micro"
+              onClick={() => openWaitingTile(threadRef, "answers")}
+            >
+              Answers
+            </Button>
+          ) : null}
+          {seeMoreIn === undefined || seeMoreIn === "checklist" ? (
+            <Button
+              variant="link"
+              size="micro"
+              onClick={() => sidebar().show("checklist", { thread: threadRef })}
+            >
+              Checklist
+            </Button>
+          ) : null}
         </p>
       ) : null}
     </div>

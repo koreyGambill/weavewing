@@ -4,10 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupWaitingItems,
   hasLiveQuestions,
-  nothingToListHere,
+  localControlTabs,
   trackedAnswerCountLabel,
   waitingChipLabel,
-  waitingStripCounts,
   waitingStripSummary,
 } from "./waitingStrip.logic";
 
@@ -43,6 +42,7 @@ it("includes answered asks in the user total and keeps owed asks visible outside
     owedAnswers: 4,
     answersToRead: 3,
     unlisted: 5,
+    unlistedBy: { questions: 0, answers: 5, tasks: 0 },
   });
 });
 
@@ -71,6 +71,7 @@ describe("waitingStripSummary", () => {
       discussing: 1,
       total: 2,
       unlisted: 0,
+      unlistedBy: { questions: 0, answers: 0, tasks: 0 },
       hasQuestions: true,
     });
   });
@@ -88,6 +89,8 @@ describe("waitingStripSummary", () => {
         discussing: 1,
         hasQuestions: true,
         unlisted: size - 30,
+        // The one live question is past the cap too, so the rest are tasks.
+        unlistedBy: { questions: 1, answers: 0, tasks: size - 31 },
         total: size - 2,
       });
     },
@@ -108,6 +111,7 @@ describe("counts stored before the exact numbers were kept", () => {
       discussing: 1,
       total: 28,
       unlisted: 0,
+      unlistedBy: { questions: 0, answers: 0, tasks: 0 },
       hasQuestions: true,
     });
     expect(hasLiveQuestions(rows, stored)).toBe(true);
@@ -176,32 +180,64 @@ describe("waitingChipLabel", () => {
   });
 });
 
-describe("waitingStripCounts", () => {
-  it("counts decisions an older server listed but did not mirror, as one more waiting thread", () => {
+describe("localControlTabs", () => {
+  const tabs = (rows: ReadonlyArray<WaitingItemSummary>, partial: Partial<WaitingCounts>) =>
+    localControlTabs({
+      summary: waitingStripSummary(rows, counts(partial)),
+      groups: groupWaitingItems(rows),
+      answerRows: 0,
+      decisions: 0,
+      proposals: 0,
+      goals: false,
+    });
+
+  it("gives each kind with something to show its own button and count, in a fixed order", () => {
+    const rows = [item("task", "T1"), item("question", "Q1"), item("task", "T2", "discussing")];
     expect(
-      waitingStripCounts({
-        attention: { thisThread: 0, allThreads: 4, threads: 2 },
-        pendingDecisionCount: undefined,
-        listedDecisions: 2,
+      localControlTabs({
+        summary: waitingStripSummary(rows, counts({ question: 1, task: 1, answer: 1 })),
+        groups: groupWaitingItems(rows),
+        answerRows: 1,
+        decisions: 2,
+        proposals: 1,
+        goals: true,
       }),
-    ).toEqual({ decisions: 2, thisThread: 2, allThreads: 6, threads: 3 });
+    ).toEqual([
+      { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
+      { kind: "answers", label: "Answers", count: 1, spoken: "1 answer to read" },
+      { kind: "tasks", label: "Tasks", count: 1, spoken: "1 task, 1 discussing" },
+      {
+        kind: "decisions",
+        label: "Decisions",
+        count: 3,
+        spoken: "2 decisions to confirm, 1 record proposal to review",
+      },
+      { kind: "goals", label: "Goals", count: 0, spoken: "" },
+    ]);
   });
 
-  it("adds nothing when the mirrored count already covers the listed decisions", () => {
-    expect(
-      waitingStripCounts({
-        attention: { thisThread: 3, allThreads: 5, threads: 2 },
-        pendingDecisionCount: 2,
-        listedDecisions: 1,
-      }),
-    ).toEqual({ decisions: 2, thisThread: 3, allThreads: 5, threads: 2 });
+  it("keeps a button with no count for what is only discussed or owed", () => {
+    expect(tabs([item("question", "Q1", "discussing")], { discussing: 1 })).toEqual([
+      { kind: "questions", label: "Questions", count: 0, spoken: "1 discussing" },
+    ]);
+    expect(tabs([], { owed: 2 })).toEqual([
+      { kind: "answers", label: "Answers", count: 0, spoken: "2 answers owed" },
+    ]);
   });
-});
 
-describe("nothingToListHere", () => {
-  it("lists a thread whose only waiting is an answer owed to someone else", () => {
-    const owedOnly = waitingStripSummary([], counts({ owed: 1 }))!;
-    expect(nothingToListHere(0, owedOnly)).toBe(false);
-    expect(nothingToListHere(0, { ...owedOnly, owedAnswers: 0 })).toBe(true);
+  it("counts answers ready on Answers alone and never on Questions", () => {
+    expect(tabs([item("question", "Q1")], { question: 1, answer: 2, owed: 1, live: 1 })).toEqual([
+      { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
+      {
+        kind: "answers",
+        label: "Answers",
+        count: 2,
+        spoken: "2 answers to read, 1 answer owed",
+      },
+    ]);
+  });
+
+  it("shows no button when nothing in the thread waits", () => {
+    expect(tabs([], {})).toEqual([]);
   });
 });

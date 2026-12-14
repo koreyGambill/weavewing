@@ -11,9 +11,12 @@ import { useTrackedAsks, useUpdateTrackedAsk } from "./trackedAnswers-web-state"
 export function WaitingAnswerRows({
   threadRef,
   rows,
+  heading = true,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly rows: ReadonlyArray<TrackedAnswerWaitingRow>;
+  /** Off where a surrounding title already says these are answers. */
+  readonly heading?: boolean;
 }) {
   const asks = useTrackedAsks(threadRef);
   const { canUpdate, submit } = useUpdateTrackedAsk(threadRef);
@@ -34,7 +37,7 @@ export function WaitingAnswerRows({
   };
   return (
     <section aria-label="Answers" className="min-w-0 space-y-1">
-      <h3 className="text-xs font-medium text-muted-foreground">Answers</h3>
+      {heading ? <h3 className="text-xs font-medium text-muted-foreground">Answers</h3> : null}
       <ul className="min-w-0 space-y-0.5">
         {rows.map((row) => (
           <li key={row.ref} className="flex min-w-0 items-center gap-1.5">
