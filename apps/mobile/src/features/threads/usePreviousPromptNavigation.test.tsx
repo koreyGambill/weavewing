@@ -181,7 +181,10 @@ function world(initial: Partial<World>, geometry: Geometry = ANDROID) {
   };
 }
 
-function render(model: ReturnType<typeof world>) {
+function render(
+  model: ReturnType<typeof world>,
+  coveredBottom = () => model.geometry.trailingInset,
+) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const requestJump = vi.fn((id: MessageId) => model.set({ pendingJumpId: id }));
   const announce = vi.fn();
@@ -202,6 +205,7 @@ function render(model: ReturnType<typeof world>) {
       },
       pendingJumpId: state.pendingJumpId,
       coveredTop: model.geometry.coveredTop,
+      coveredBottom,
       requestJump,
       announce,
     });
@@ -233,6 +237,57 @@ function render(model: ReturnType<typeof world>) {
 }
 
 describe("usePreviousPromptNavigation", () => {
+  it("finds a prompt covered by a growing composer without another scroll", () => {
+    const model = world({ feed: [...turn(1), ...turn(2, 60, 1000)] }, IOS);
+    let inset = IOS.trailingInset;
+    using view = render(model, () => inset);
+    model.scrollRowTo("u2", IOS.scrollLength - IOS.leadingInset - inset - 50);
+    using reads = vi.spyOn(model.list, "getState");
+    act(() => view.nav().updateViewport(false));
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(view.nav().hasNext).toBe(false);
+    inset += 100;
+    act(() => view.nav().updateViewport(false));
+    expect(view.nav().hasNext).toBe(true);
+    act(() => view.nav().goToNext());
+    expect(view.jumps()).toEqual(["u2"]);
+  });
+
+  it.each([IOS, ANDROID])(
+    "jumps to the first prompt below the visible chat, with $leadingInset top inset",
+    (geometry) => {
+      const model = world({ feed: [...turn(1), ...turn(2), ...turn(3), ...turn(4)] }, geometry);
+      using view = render(model);
+      const visible = geometry.scrollLength - geometry.leadingInset - geometry.trailingInset;
+      model.scrollRowTo("u2", visible + 16);
+      act(() => view.nav().updateViewport(false));
+      expect(view.nav().hasNext).toBe(true);
+      act(() => view.nav().goToNext());
+      expect(view.jumps()).toEqual(["u2"]);
+      view.landJump();
+      act(() => view.nav().goToNext());
+      expect(view.jumps()).toEqual(["u2", "u3"]);
+      view.landJump();
+      view.tap();
+      expect(view.jumps().at(-1)).toBe("u2");
+      expect(model.onLoadEarlier).not.toHaveBeenCalled();
+    },
+  );
+
+  it("skips visible prompts and hides Next in the last reply, even above the end", () => {
+    const model = world({ feed: [...turn(1), ...turn(2), ...turn(3, 60, 1700)] }, IOS);
+    using view = render(model);
+    model.scrollRowTo("u2", 100);
+    act(() => view.nav().updateViewport(false));
+    act(() => view.nav().goToNext());
+    expect(view.jumps()).toEqual(["u3"]);
+    view.landJump();
+    act(() => view.nav().updateViewport(false));
+    expect(view.nav().hasNext).toBe(false);
+    act(() => view.nav().goToNext());
+    expect(view.jumps()).toEqual(["u3"]);
+  });
+
   it.each([
     { platform: "Android", geometry: ANDROID },
     { platform: "iOS", geometry: IOS },

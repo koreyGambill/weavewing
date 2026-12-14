@@ -179,10 +179,14 @@ class PromptSearch {
 }
 
 /** The top of the list the reader can see, in LegendList's item coordinates. */
-function visibleTop(list: LegendListRef, coveredTop: number): number | undefined {
+function visibleTop(
+  list: LegendListRef,
+  state: ReturnType<LegendListRef["getState"]>,
+  coveredTop: number,
+): number | undefined {
   const anchor = list.anchorVisibleContent({ hold: false });
   if (!anchor) return undefined;
-  const top = list.getState().positionByKey(anchor.key);
+  const top = state.positionByKey(anchor.key);
   return top === undefined ? undefined : top + anchor.offset + coveredTop;
 }
 
@@ -200,6 +204,8 @@ export function usePreviousPromptNavigation(input: {
   readonly pendingJumpId: MessageId | null;
   /** Height at the top of the list that a bar covers. */
   readonly coveredTop: number;
+  /** Read the latest overlay height without rendering on every layout change. */
+  readonly coveredBottom: () => number;
   readonly requestJump: (messageId: MessageId) => void;
   readonly announce: (message: string) => void;
 }) {
@@ -207,6 +213,7 @@ export function usePreviousPromptNavigation(input: {
   const [search] = useState(() => new PromptSearch());
   const searchState = useSyncExternalStore(search.subscribe, search.getState, search.getState);
   const [listOpenFor, setListOpenFor] = useState<string | null>(null);
+  const [nextFor, setNextFor] = useState<string | null>(null);
   const prompts = humanPrompts(feed);
   const hasMoreHistory = history?.hasMoreHistory === true;
   const loading = history?.loading === true;
@@ -261,10 +268,11 @@ export function usePreviousPromptNavigation(input: {
       searchFrom = from;
     } else {
       const list = listRef.current;
-      const top = list ? visibleTop(list, coveredTop) : undefined;
+      const state = list?.getState();
+      const top = list && state ? visibleTop(list, state, coveredTop) : undefined;
       target =
-        list && top !== undefined
-          ? promptAboveVisibleTop(prompts, (id) => list.getState().positionByKey(id), top)
+        state && top !== undefined
+          ? promptAboveVisibleTop(prompts, state.positionByKey, top)
           : null;
       searchFrom = prompts[0]?.id ?? feed[0]?.id ?? null;
     }
@@ -279,6 +287,40 @@ export function usePreviousPromptNavigation(input: {
     search.start(threadKey, searchFrom, "jump");
   };
 
+  const viewportBottom = (list: LegendListRef, state: ReturnType<LegendListRef["getState"]>) => {
+    const top = visibleTop(list, state, 0);
+    if (top === undefined) return undefined;
+    return top + state.scrollLength - input.coveredBottom();
+  };
+
+  // Scrolling only needs to check the last prompt. Find the nearest one on tap.
+  const updateViewport = (atEnd: boolean) => {
+    const list = listRef.current;
+    const last = prompts.at(-1);
+    if (atEnd || !list || !last) {
+      setNextFor(null);
+      return;
+    }
+    const state = list.getState();
+    const bottom = viewportBottom(list, state);
+    if (bottom === undefined) return;
+    const position = state.positionByKey(last.id);
+    setNextFor(position !== undefined && position >= bottom ? threadKey : null);
+  };
+
+  const goToNext = () => {
+    const list = listRef.current;
+    if (!list || pendingJumpId !== null) return;
+    const state = list.getState();
+    const bottom = viewportBottom(list, state);
+    if (bottom === undefined) return;
+    const target = prompts.find((prompt) => {
+      const position = state.positionByKey(prompt.id);
+      return position !== undefined && position >= bottom;
+    });
+    if (target) jump(target.id);
+  };
+
   const listWalk = walk?.purpose === "list" ? walk : null;
   return {
     /** Shown while the person has a prompt to go back to or more history to search. */
@@ -287,6 +329,9 @@ export function usePreviousPromptNavigation(input: {
     /** True while this search owns history loading, so prefetch waits. */
     searching: isActive(walk),
     goToPrevious,
+    updateViewport,
+    hasNext: nextFor === threadKey,
+    goToNext,
     /** The person's loaded prompts, newest first. */
     prompts: [...prompts].reverse() as ReadonlyArray<HumanPrompt>,
     listOpen: listOpenFor === threadKey,

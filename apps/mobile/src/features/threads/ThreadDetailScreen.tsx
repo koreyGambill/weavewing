@@ -1061,12 +1061,22 @@ function ThreadDetailBody(
   );
   const barInset = useBarInset();
   const contentTopInset = useContentTopInset();
+  const promptOverlayHeight = useRef<number | null>(null);
+  const composerOverlapHeight =
+    composerHeight ??
+    COMPOSER_COLLAPSED_CHROME +
+      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
+      composerBottomInset;
   const previousPrompt = usePreviousPromptNavigation({
     threadKey: selectedThreadKey,
     feed: displayedThreadFeed,
     listRef,
     history: props.historyControls,
     pendingJumpId: jumpMessageId,
+    coveredBottom: () =>
+      (promptOverlayHeight.current ?? composerOverlapHeight) +
+      FLOATING_WORKING_CONTROL_COVERAGE +
+      Math.max(0, liveKeyboardHeight - composerKeyboardOffset),
     coveredTop:
       props.usesAutomaticContentInsets === true && Platform.OS === "ios"
         ? barInset
@@ -1077,6 +1087,7 @@ function ThreadDetailBody(
     },
     announce: (message) => AccessibilityInfo.announceForAccessibility(message),
   });
+  const updatePromptViewport = previousPrompt.updateViewport;
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1262,11 +1273,6 @@ function ThreadDetailBody(
           },
         }
       : null;
-  const composerOverlapHeight =
-    composerHeight ??
-    COMPOSER_COLLAPSED_CHROME +
-      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
-      composerBottomInset;
   const composerContext = props.composerContext ? (
     <AppText className="pt-1 text-center text-xs text-foreground-muted" numberOfLines={1}>
       {props.composerContext}
@@ -1399,6 +1405,8 @@ function ThreadDetailBody(
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
+    promptOverlayHeight.current = questionInFlow ? 0 : event.nativeEvent.layout.height;
+    updatePromptViewport(isAtEnd);
     if (!questionInFlow) onComposerLayout(event);
     if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;
@@ -1890,7 +1898,10 @@ function ThreadDetailBody(
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}
                   onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                  onIsAtEndChange={setIsAtEnd}
+                  onIsAtEndChange={(atEnd) => {
+                    setIsAtEnd(atEnd);
+                    updatePromptViewport(atEnd);
+                  }}
                   skills={selectedProviderSkills}
                   onUseArtifactTemplate={handleUseArtifactTemplate}
                   {...(props.onOpenQuestion === undefined
@@ -1999,6 +2010,7 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
                     previousPrompt={
                       previousPrompt.available
                         ? {
