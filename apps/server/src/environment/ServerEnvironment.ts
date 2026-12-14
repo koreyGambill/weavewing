@@ -26,6 +26,7 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveTerminalShellFamily } from "../terminal/Manager.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
+import { PROVIDER_SWITCH_CONSENT_AVAILABLE } from "../orchestration-v2/ProviderSwitchAvailability.ts";
 
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
   "ServerEnvironmentIdPersistenceError",
@@ -309,6 +310,7 @@ export const make = Effect.gen(function* () {
       contextCarry: true,
       contextCarrySummary: true,
       contextCarryMoves: true,
+      ...(PROVIDER_SWITCH_CONSENT_AVAILABLE ? { providerSwitchConsent: true } : {}),
       scheduledTaskThreadModes: true,
       idleWorkCheckins: true,
       eventTriggers: true,

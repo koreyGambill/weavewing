@@ -71,6 +71,7 @@ import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
+  OrchestrationV2ProviderSwitchError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
@@ -134,6 +135,8 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as MessageSummaryService from "./orchestration-v2/MessageSummaryService.ts";
+import * as ProviderSwitchConsentService from "./orchestration-v2/ProviderSwitchConsentService.ts";
+import { PROVIDER_SWITCH_CONSENT_AVAILABLE } from "./orchestration-v2/ProviderSwitchAvailability.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -1483,6 +1486,11 @@ export const layerWsRpc = (
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const messageSummary = yield* MessageSummaryService.MessageSummaryService;
+      const providerSwitchConsent =
+        yield* ProviderSwitchConsentService.ProviderSwitchConsentService;
+      const providerSwitchUnavailable = Effect.fail(
+        new OrchestrationV2ProviderSwitchError({ reason: "unavailable" }),
+      );
 
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -2199,6 +2207,27 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff]: (input) =>
           messageSummary.prepareHandoff(input),
+        [ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch]: (input) =>
+          PROVIDER_SWITCH_CONSENT_AVAILABLE
+            ? providerSwitchConsent.preview(input).pipe(Effect.provide(intakeContext))
+            : providerSwitchUnavailable,
+        [ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch]: (input) =>
+          PROVIDER_SWITCH_CONSENT_AVAILABLE
+            ? startup
+                .enqueueCommand(
+                  providerSwitchConsent.send(input).pipe(Effect.provide(intakeContext)),
+                )
+                .pipe(
+                  Effect.catchTags({
+                    ServerRuntimeStartupError: (cause) =>
+                      Effect.fail(
+                        new OrchestrationV2ProviderSwitchError({ reason: "failed", cause }),
+                      ),
+                  }),
+                )
+            : providerSwitchUnavailable,
+        [ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch]: (input) =>
+          providerSwitchConsent.cancel(input),
         [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
           getOrchestrationV2ArchivedShellSnapshot,
         [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>

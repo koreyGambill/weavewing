@@ -3726,6 +3726,73 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+export const OrchestrationV2MessageDispatchCommand = Schema.Struct({
+  type: Schema.Literal("message.dispatch"),
+  notification: Schema.optional(OrchestrationV2Notification),
+  ...OrchestrationV2CreationFields,
+  origin: TurnOrigin.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ kind: "user" } as const))),
+  scheduledTaskId: Schema.optional(ScheduledTaskId),
+  senderThreadId: Schema.optional(ThreadId),
+  /** Atomically records the sender's request for this message's terminal reply. */
+  replyRequested: Schema.optional(Schema.Boolean),
+  /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
+  idleCheckin: Schema.optional(Schema.Boolean),
+  advisoryOnly: Schema.optional(Schema.Boolean),
+  linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
+  /** Start a new provider session without the thread's earlier context. Never steers. */
+  freshContext: Schema.optional(Schema.Boolean),
+  contextCarry: OrchestrationV2Run.fields.contextCarry,
+  contextCarryExplicit: OrchestrationV2Run.fields.contextCarryExplicit,
+  /** Capture recent messages from the side-chat tree for this send. */
+  refreshSideChatContext: Schema.optional(Schema.Boolean),
+  commandId: CommandId,
+  threadId: ThreadId,
+  messageId: MessageId,
+  text: Schema.String,
+  context: Schema.optional(OrchestrationMessageContext),
+  attachments: Schema.Array(ChatAttachment),
+  titleSeed: Schema.optional(TrimmedNonEmptyString),
+  modelSelection: Schema.optional(ModelSelection),
+  sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
+  restartContinuationOfRunId: Schema.optional(RunId),
+  usageLimitContinuationOfRunId: Schema.optional(RunId),
+  manualContinuationOfRunId: Schema.optional(RunId),
+  steerFollowUpOfRunId: Schema.optional(RunId),
+  steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
+  usageLimitRecoveryRequestId: Schema.optional(CommandId),
+  deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+  /** A runtime mode the sender changed; set on the thread first, restarting a running turn with this message. */
+  runtimeMode: Schema.optional(RuntimeMode),
+  /** When set alongside `runtimeMode`, refuses the change if another client already changed the thread from this mode. */
+  expectedRuntimeMode: Schema.optional(RuntimeMode),
+  delegatedCompletion: Schema.optional(
+    Schema.Struct({
+      parentRunId: RunId,
+      generation: PositiveInt,
+      taskIds: Schema.Array(NodeId),
+    }),
+  ),
+  dispatchMode: Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("defer_start"),
+      workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("steer_active"),
+      targetRunId: RunId,
+    }),
+    Schema.Struct({
+      type: Schema.Literal("restart_active"),
+      targetRunId: RunId,
+    }),
+    Schema.Struct({ type: Schema.Literal("queue_after_active") }),
+    Schema.Struct({ type: Schema.Literal("start_immediately") }),
+  ]),
+});
+export type OrchestrationV2MessageDispatchCommand =
+  typeof OrchestrationV2MessageDispatchCommand.Type;
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -4052,72 +4119,7 @@ export const OrchestrationV2Command = Schema.Union([
     providerSessionId: ProviderSessionId,
     reason: Schema.optional(Schema.String),
   }),
-  Schema.Struct({
-    type: Schema.Literal("message.dispatch"),
-    notification: Schema.optional(OrchestrationV2Notification),
-    ...OrchestrationV2CreationFields,
-    origin: TurnOrigin.pipe(
-      Schema.withDecodingDefaultKey(Effect.succeed({ kind: "user" } as const)),
-    ),
-    scheduledTaskId: Schema.optional(ScheduledTaskId),
-    senderThreadId: Schema.optional(ThreadId),
-    /** Atomically records the sender's request for this message's terminal reply. */
-    replyRequested: Schema.optional(Schema.Boolean),
-    /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
-    idleCheckin: Schema.optional(Schema.Boolean),
-    advisoryOnly: Schema.optional(Schema.Boolean),
-    linkedSender: Schema.optional(OrchestrationV2LinkedSender),
-    idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
-    /** Start a new provider session without the thread's earlier context. Never steers. */
-    freshContext: Schema.optional(Schema.Boolean),
-    contextCarry: OrchestrationV2Run.fields.contextCarry,
-    contextCarryExplicit: OrchestrationV2Run.fields.contextCarryExplicit,
-    /** Capture recent messages from the side-chat tree for this send. */
-    refreshSideChatContext: Schema.optional(Schema.Boolean),
-    commandId: CommandId,
-    threadId: ThreadId,
-    messageId: MessageId,
-    text: Schema.String,
-    context: Schema.optional(OrchestrationMessageContext),
-    attachments: Schema.Array(ChatAttachment),
-    titleSeed: Schema.optional(TrimmedNonEmptyString),
-    modelSelection: Schema.optional(ModelSelection),
-    sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
-    restartContinuationOfRunId: Schema.optional(RunId),
-    usageLimitContinuationOfRunId: Schema.optional(RunId),
-    manualContinuationOfRunId: Schema.optional(RunId),
-    steerFollowUpOfRunId: Schema.optional(RunId),
-    steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
-    usageLimitRecoveryRequestId: Schema.optional(CommandId),
-    deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
-    /** A runtime mode the sender changed; set on the thread first, restarting a running turn with this message. */
-    runtimeMode: Schema.optional(RuntimeMode),
-    /** When set alongside `runtimeMode`, refuses the change if another client already changed the thread from this mode. */
-    expectedRuntimeMode: Schema.optional(RuntimeMode),
-    delegatedCompletion: Schema.optional(
-      Schema.Struct({
-        parentRunId: RunId,
-        generation: PositiveInt,
-        taskIds: Schema.Array(NodeId),
-      }),
-    ),
-    dispatchMode: Schema.Union([
-      Schema.Struct({
-        type: Schema.Literal("defer_start"),
-        workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
-      }),
-      Schema.Struct({
-        type: Schema.Literal("steer_active"),
-        targetRunId: RunId,
-      }),
-      Schema.Struct({
-        type: Schema.Literal("restart_active"),
-        targetRunId: RunId,
-      }),
-      Schema.Struct({ type: Schema.Literal("queue_after_active") }),
-      Schema.Struct({ type: Schema.Literal("start_immediately") }),
-    ]),
-  }),
+  OrchestrationV2MessageDispatchCommand,
   Schema.Struct({
     type: Schema.Literal("prepared-run.release"),
     commandId: CommandId,
@@ -4620,6 +4622,9 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   prepareSummaryHandoff: "orchestration.prepareSummaryHandoff",
+  previewProviderSwitch: "orchestration.previewProviderSwitch",
+  sendApprovedProviderSwitch: "orchestration.sendApprovedProviderSwitch",
+  cancelProviderSwitch: "orchestration.cancelProviderSwitch",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
@@ -5869,7 +5874,131 @@ export class OrchestrationV2PrepareSummaryHandoffError extends Schema.TaggedErro
   }
 }
 
+/** How the destination's window divides into reserve, the new turn and the history budget. */
+export const OrchestrationV2ProviderSwitchSizing = Schema.Struct({
+  windowTokens: NonNegativeInt,
+  /** `default` is the fallback size used when nothing about the window is known. */
+  windowSource: Schema.Literals(["model", "reported", "compaction_limit", "default"]),
+  reserveTokens: NonNegativeInt,
+  nativeTokens: NonNegativeInt,
+  turnTokens: NonNegativeInt,
+  budgetTokens: NonNegativeInt,
+});
+export type OrchestrationV2ProviderSwitchSizing = typeof OrchestrationV2ProviderSwitchSizing.Type;
+
+/** Why a previewed switch may carry something else once the destination is live. */
+export const OrchestrationV2ProviderSwitchProvisional = Schema.Literals([
+  "model_window",
+  "native_resume",
+  "tool_access",
+  "related_chats",
+]);
+export type OrchestrationV2ProviderSwitchProvisional =
+  typeof OrchestrationV2ProviderSwitchProvisional.Type;
+
+/** A switch's history as the user approves it: route, carry and what it leaves out. */
+export const OrchestrationV2ProviderSwitchPreview = Schema.Struct({
+  planId: TrimmedNonEmptyString,
+  route: Schema.Literals(["native", "inline"]),
+  carry: OrchestrationV2HandoffCarry,
+  historyBudgetTokens: NonNegativeInt,
+  /** The destination's prompt length, not its window, limited inline history. */
+  inlineLimitApplied: Schema.Boolean,
+  coverage: Schema.Struct({
+    carriedMessages: NonNegativeInt,
+    carriedToolItems: NonNegativeInt,
+    omittedMessages: NonNegativeInt,
+    omittedToolItems: NonNegativeInt,
+    unavailableItems: NonNegativeInt,
+  }),
+  /** Sizing and provisional parts are absent on a revision saved while sending. */
+  sizing: Schema.optionalKey(OrchestrationV2ProviderSwitchSizing),
+  provisional: Schema.optionalKey(Schema.Array(OrchestrationV2ProviderSwitchProvisional)),
+});
+export type OrchestrationV2ProviderSwitchPreview = typeof OrchestrationV2ProviderSwitchPreview.Type;
+
+export const OrchestrationV2ProviderSwitchStaleReason = Schema.Literals([
+  "reservation",
+  "draft",
+  "no_switch",
+  "uncertain_delivery",
+  "not_approvable",
+  "revision_not_saved",
+  "coverage_changed",
+]);
+export type OrchestrationV2ProviderSwitchStaleReason =
+  typeof OrchestrationV2ProviderSwitchStaleReason.Type;
+
+/**
+ * A previewed or approved switch was not sent. `stale` needs a fresh preview, `attachment` an
+ * upload again, and `unavailable` means this server does not take approved switches.
+ */
+export class OrchestrationV2ProviderSwitchError extends Schema.TaggedError<OrchestrationV2ProviderSwitchError>()(
+  "OrchestrationV2ProviderSwitchError",
+  {
+    reason: Schema.Literals(["unavailable", "stale", "attachment", "failed"]),
+    staleReason: Schema.optionalKey(OrchestrationV2ProviderSwitchStaleReason),
+    detail: Schema.optionalKey(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unavailable":
+        return "This server cannot preview provider switches.";
+      case "stale":
+        return "The approved switch is no longer current. Send again to preview it.";
+      case "attachment":
+        return this.detail ?? "An attachment can no longer be sent. Attach it again.";
+      case "failed":
+        return this.detail ?? "Could not prepare the provider switch.";
+    }
+  }
+}
+
 export const OrchestrationV2RpcSchemas = {
+  previewProviderSwitch: {
+    input: Schema.Struct({
+      command: OrchestrationV2MessageDispatchCommand,
+      planId: TrimmedNonEmptyString,
+    }),
+    output: Schema.Union([
+      Schema.Struct({ type: Schema.Literal("no_switch") }),
+      Schema.Struct({
+        type: Schema.Literal("awaiting_consent"),
+        preview: OrchestrationV2ProviderSwitchPreview,
+      }),
+      Schema.Struct({
+        type: Schema.Literal("not_approvable"),
+        /** `summary` needs a generated summary reviewed as text, which previews do not offer. */
+        outcome: Schema.Literals(["insufficient", "summary", "uncertain_delivery"]),
+        sizing: OrchestrationV2ProviderSwitchSizing,
+        provisional: Schema.Array(OrchestrationV2ProviderSwitchProvisional),
+      }),
+      /** Another switch on this thread is already being sent. */
+      Schema.Struct({ type: Schema.Literal("not_saved") }),
+    ]),
+  },
+  sendApprovedProviderSwitch: {
+    input: Schema.Struct({
+      command: OrchestrationV2MessageDispatchCommand,
+      planId: TrimmedNonEmptyString,
+      /** The plan ID a revision takes when delivery would carry something else. */
+      revisedPlanId: TrimmedNonEmptyString,
+    }),
+    output: Schema.Union([
+      Schema.Struct({ type: Schema.Literal("sent"), sequence: NonNegativeInt }),
+      /** Nothing was sent; the revision awaits consent under its own plan ID. */
+      Schema.Struct({
+        type: Schema.Literal("revised"),
+        preview: OrchestrationV2ProviderSwitchPreview,
+      }),
+    ]),
+  },
+  cancelProviderSwitch: {
+    input: Schema.Struct({ threadId: ThreadId, planId: TrimmedNonEmptyString }),
+    output: Schema.Struct({ cancelled: Schema.Boolean }),
+  },
   prepareSummaryHandoff: {
     input: Schema.Struct({
       threadId: ThreadId,

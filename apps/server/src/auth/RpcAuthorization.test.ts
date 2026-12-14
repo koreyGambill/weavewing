@@ -86,6 +86,9 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.threadQuestionDraft,
       WS_METHODS.messageFollowUpsUpdate,
       ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,
+      ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch,
+      ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch,
+      ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
   });

@@ -21,6 +21,10 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff]: AuthOrchestrationOperateScope,
+  // A preview reserves the thread's next switch, and an approved send starts a turn.
+  [ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverPreviewCompactionReplacement]: AuthProvidersManageScope,
   [WS_METHODS.threadSetCompactionOverride]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsSubscribe]: AuthOrchestrationReadScope,

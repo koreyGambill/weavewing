@@ -45,6 +45,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as ProviderSwitchConsentService from "./ProviderSwitchConsentService.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -493,6 +494,17 @@ const layerThreadMcpServersProvided = ThreadMcpServers.layer.pipe(
   ),
 );
 
+const layerProviderSwitchConsentProvided = ProviderSwitchConsentService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerOrchestratorProvided,
+      layerProviderTurnStartServiceProvided,
+      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
+      layerCommandReceiptStoreProvided,
+    ),
+  ),
+);
+
 const layerMcpServerRequestsProvided = McpServerRequests.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -505,6 +517,7 @@ const layerMcpServerRequestsProvided = McpServerRequests.layer.pipe(
 
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
+  layerProviderSwitchConsentProvided,
   layerThreadMcpServersProvided,
   layerMcpServerRequestsProvided,
   layerAutomationLimitsProvided,

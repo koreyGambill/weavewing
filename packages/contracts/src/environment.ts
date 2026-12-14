@@ -292,6 +292,11 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   contextCarrySummary: Schema.optionalKey(Schema.Boolean),
   /** Server honors `contextCarry` on folder and machine moves. */
   contextCarryMoves: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Server previews provider switches and sends only the switch the user approved
+   * (orchestration.previewProviderSwitch). Clients preview every switch send when it is set.
+   */
+  providerSwitchConsent: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
   /** Server answers notifications.* and agents can call `weave_notify`. */

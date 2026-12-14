@@ -370,6 +370,7 @@ import {
   OrchestrationV2CommandOutputError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2PrepareSummaryHandoffError,
+  OrchestrationV2ProviderSwitchError,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ThreadLaunchError,
   ThreadCompactionOverrideUpdate,
@@ -2744,6 +2745,33 @@ const WsOrchestrationV2PrepareSummaryHandoffRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2PreviewProviderSwitchRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch,
+  {
+    payload: OrchestrationV2RpcSchemas.previewProviderSwitch.input,
+    success: OrchestrationV2RpcSchemas.previewProviderSwitch.output,
+    error: Schema.Union([OrchestrationV2ProviderSwitchError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2SendApprovedProviderSwitchRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch,
+  {
+    payload: OrchestrationV2RpcSchemas.sendApprovedProviderSwitch.input,
+    success: OrchestrationV2RpcSchemas.sendApprovedProviderSwitch.output,
+    error: Schema.Union([OrchestrationV2ProviderSwitchError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2CancelProviderSwitchRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch,
+  {
+    payload: OrchestrationV2RpcSchemas.cancelProviderSwitch.input,
+    success: OrchestrationV2RpcSchemas.cancelProviderSwitch.output,
+    error: Schema.Union([OrchestrationV2ProviderSwitchError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
   {
@@ -3397,6 +3425,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2PrepareSummaryHandoffRpc,
+  WsOrchestrationV2PreviewProviderSwitchRpc,
+  WsOrchestrationV2SendApprovedProviderSwitchRpc,
+  WsOrchestrationV2CancelProviderSwitchRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
