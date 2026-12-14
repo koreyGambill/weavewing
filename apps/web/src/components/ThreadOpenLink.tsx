@@ -2,13 +2,16 @@ import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { type ComponentProps, type MouseEvent, use } from "react";
 
-import { openThreadInWorkspace, ThreadOpenerContext } from "~/lib/sideChatPane";
-import { readThreadShell } from "~/state/entities";
+import { openRelatedThread } from "~/lib/openRelatedThread";
+import { ThreadOpenerContext } from "~/lib/sideChatPane";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails } from "~/state/threads";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "~/threadRoutes";
 
 /**
  * Opens a thread in the current workspace's tiles: through the enclosing chat's opener, or in the
- * route thread's tiles from the side area. Returns false where no thread workspace is showing.
+ * route thread's tiles from the side area, labelled by the route thread's delegated tasks. Returns
+ * false where no thread workspace is showing.
  */
 function useOpenThreadInWorkspace() {
   const chatOpener = use(ThreadOpenerContext);
@@ -20,7 +23,14 @@ function useOpenThreadInWorkspace() {
     }
     const host = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
     if (host === null) return false;
-    openThreadInWorkspace(host, thread, readThreadShell(thread));
+    const location = router.latestLocation;
+    void openRelatedThread(host, thread, {
+      delegator: {
+        environmentId: host.environmentId,
+        projection: appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(host))?.projection,
+      },
+      isCurrent: () => router.latestLocation === location,
+    });
     return true;
   };
 }

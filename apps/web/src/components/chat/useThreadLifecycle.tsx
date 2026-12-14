@@ -62,9 +62,7 @@ import { composerDraftHasUserContent, useComposerDraftStore } from "../../compos
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
-import { environmentShell } from "../../state/shell";
+import { useChildThreadInputs } from "../../state/entities";
 import { ThreadStatusLine } from "./ThreadStatusLine";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -82,7 +80,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@weave/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
-import { openThreadInWorkspace } from "../../lib/sideChatPane";
+import { findSubagent, openRelatedThread } from "../../lib/openRelatedThread";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import { holdBusySwitch, holdSwitchForReview } from "./holdSwitchForReview";
 import {
@@ -91,7 +89,6 @@ import {
   threadRunsKeepBusy,
 } from "./providerSwitchConsent";
 import { modelSelectionsEqual } from "@weave/shared/model";
-const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("web-thread-run-stop:empty"),
 );
@@ -500,35 +497,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     relation?: "subagent",
   ) => {
     const generation = ++openRelatedThreadGenerationRef.current;
-    const threadRef = scopeThreadRef(threadEnvironmentId, threadId);
-    const isEnvironmentLive = () =>
-      appAtomRegistry.get(environmentShell.stateValueAtom(threadEnvironmentId)).status === "live";
-    // The shell can leave idle subagent children out, so absence is not deletion there: the
-    // route decides from the thread's own detail.
-    const shellOmitsChildren =
-      appAtomRegistry.get(serverEnvironment.configValueAtom(threadEnvironmentId))
-        ?.shellThreadFamilies === true;
-    // A just-launched child can reach this timeline before its shell syncs.
-    if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(threadRef) === null) {
-      const location = router.latestLocation;
-      await waitForThreadShell(threadRef, RELATED_THREAD_SHELL_WAIT_MS);
-      if (
-        generation !== openRelatedThreadGenerationRef.current ||
-        currentRouteThreadKeyRef.current !== routeThreadKey ||
-        router.latestLocation !== location
-      ) {
-        return;
-      }
-    }
-    const shell = readThreadShell(threadRef);
-    if (shell === null ? !shellOmitsChildren && isEnvironmentLive() : shell.deletedAt != null) {
-      toastManager.add({ type: "info", title: "This thread is no longer available" });
-      return;
-    }
-    const agent = findSubagent(input.projection, environmentId, threadRef);
-    openThreadInWorkspace(workspaceThreadRef, threadRef, shell, {
-      subagent: relation === "subagent" || agent !== undefined,
-      ...(agent?.title ? { title: agent.title } : {}),
+    const location = router.latestLocation;
+    await openRelatedThread(workspaceThreadRef, scopeThreadRef(threadEnvironmentId, threadId), {
+      delegator: { environmentId, projection: input.projection },
+      subagent: relation === "subagent",
+      isCurrent: () =>
+        generation === openRelatedThreadGenerationRef.current &&
+        currentRouteThreadKeyRef.current === routeThreadKey &&
+        router.latestLocation === location,
     });
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
@@ -869,16 +845,3 @@ const childApprovalTitlesAtom = Atom.family((children: ReadonlyArray<Environment
     return titles;
   }),
 );
-
-function findSubagent(
-  projection: ThreadLifecycleInput["projection"],
-  environmentId: EnvironmentId,
-  thread: ScopedThreadRef,
-) {
-  return projection?.subagents.find((candidate) =>
-    thread.environmentId === environmentId
-      ? candidate.childThreadId === thread.threadId
-      : candidate.remoteChild?.environmentId === thread.environmentId &&
-        candidate.remoteChild.threadId === thread.threadId,
-  );
-}

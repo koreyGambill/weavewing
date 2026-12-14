@@ -103,7 +103,7 @@ import {
 } from "../themePalette";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { CONVERSATION_TAB_ID } from "../threadTileLayout";
-import { makeRoomForDropdownTerminal, useToolSidebarStore } from "../toolSidebarStore";
+import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { CONNECT_COMPUTER_HASH } from "./settings/environments/connectWizardStore";
 import { SidebarComputerLocalityIcon } from "./sidebar/SidebarComputerLocalityIcon";
@@ -1050,7 +1050,7 @@ function DropdownTerminalPanel() {
   const sideAreaBeside = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const sideSheetOpen = sideAreaOpen && !sideAreaBeside;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Opening the drop-down asks the side area, a separate store, to make room for it.
-  useEffect(() => makeRoomForDropdownTerminal(), []);
+  useEffect(() => makeRoomBesideSideArea(), []);
   const [pinned, setPinned] = useLocalStorage(PIN_STORAGE_KEY, false, Schema.Boolean);
   const togglePinFromShortcut = useEffectEvent(() => setPinned((value) => !value));
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the pin command is available while the panel is open
@@ -1268,7 +1268,7 @@ function DropdownTerminalPanel() {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- dismisses on document clicks, including controls that stop propagation
   useEffect(() => {
     if (pinned) return;
-    let pending: number | undefined;
+    const pending: { timer?: number } = {};
     const isOutside = (event: MouseEvent) =>
       !event.composedPath().some(
         (node) =>
@@ -1290,16 +1290,16 @@ function DropdownTerminalPanel() {
       const startedOutside = pointerStartedOutside.current;
       pointerStartedOutside.current = false;
       if (!startedOutside || event.detail === 0 || !isOutside(event)) return;
-      window.clearTimeout(pending);
+      window.clearTimeout(pending.timer);
       // Let React mark portaled clicks and let the clicked control handle its event and focus.
-      pending = window.setTimeout(() => {
+      pending.timer = window.setTimeout(() => {
         if (!insideClicks.current.has(event)) useDropdownTerminalStore.getState().close();
       }, 0);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
     return () => {
-      window.clearTimeout(pending);
+      window.clearTimeout(pending.timer);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("click", onClick, true);
     };
@@ -1340,9 +1340,9 @@ function DropdownTerminalPanel() {
       }
       onPointerDownCapture={() => {
         pointerStartedOutside.current = false;
-        makeRoomForDropdownTerminal();
+        makeRoomBesideSideArea();
       }}
-      onFocusCapture={makeRoomForDropdownTerminal}
+      onFocusCapture={makeRoomBesideSideArea}
       onClickCapture={(event) => insideClicks.current.add(event.nativeEvent)}
       // The side area's full-width sheet hides the drop-down until the sheet closes.
       inert={sideSheetOpen || undefined}
