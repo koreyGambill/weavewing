@@ -83,8 +83,10 @@ vi.mock("react-native-webview", () => ({
     return <div role="document" aria-label={String(props.accessibilityLabel)} />;
   },
 }));
-vi.mock("react-native-svg", () => ({
+vi.mock("react-native-svg/css", () => ({
   inlineStyles: (node: unknown) => node,
+}));
+vi.mock("react-native-svg", () => ({
   parse: (xml: string, middleware: unknown) => {
     harness.parsed.push({ xml, middleware });
     return { tag: "svg", props: {}, children: [] };

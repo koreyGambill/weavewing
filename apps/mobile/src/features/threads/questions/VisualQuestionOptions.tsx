@@ -4,7 +4,8 @@ import type { EnvironmentId, ThreadQuestion } from "@weave/contracts";
 import { useMemo, useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { inlineStyles, parse, SvgAst } from "react-native-svg";
+import { parse, SvgAst } from "react-native-svg";
+import { inlineStyles } from "react-native-svg/css";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
