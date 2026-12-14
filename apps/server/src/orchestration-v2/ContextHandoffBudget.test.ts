@@ -30,6 +30,7 @@ import {
   estimateTextTokens,
   handoffBudget,
   handoffCoverage,
+  handoffSizing,
   historyCost,
   historyResponseItems,
   selectHistory,
@@ -360,6 +361,43 @@ describe("handoff budget", () => {
     ] as const) {
       assert.equal(handoffBudget({ ...base, modelContextWindow, nativeContextEstimate }), expected);
     }
+  });
+
+  it("names the window the budget came from and the reserve it keeps for work", () => {
+    const base = { prompt: "Continue", attachments: [], providerThread, nativeContextEstimate: 0 };
+    const known = handoffSizing({
+      ...base,
+      modelContextWindow: { tokens: 828_400, source: "model" },
+    });
+    assert.deepInclude(known, {
+      windowTokens: 828_400,
+      windowSource: "model",
+      reserveTokens: 207_100,
+    });
+    assert.equal(known.budgetTokens, handoffBudget({ ...base, modelContextWindow: 828_400 }));
+    assert.deepInclude(handoffSizing(base), {
+      windowTokens: 128_000,
+      windowSource: "default",
+      reserveTokens: 32_000,
+    });
+    const reported = { ...providerThread, contextUsage: { usedTokens: 1_000, maxTokens: 200_000 } };
+    assert.deepInclude(handoffSizing({ ...base, providerThread: reported }), {
+      windowTokens: 200_000,
+      windowSource: "reported",
+      nativeTokens: 1_000,
+    });
+    const compacting = {
+      ...providerThread,
+      contextUsage: { usedTokens: 0, maxTokens: 200_000, autoCompactThreshold: 60_000 },
+    };
+    assert.deepInclude(
+      handoffSizing({
+        ...base,
+        providerThread: compacting,
+        modelContextWindow: { tokens: 200_000, source: "model" },
+      }),
+      { windowTokens: 60_000, windowSource: "compaction_limit" },
+    );
   });
 
   it("keeps measured occupancy across a model change", () => {

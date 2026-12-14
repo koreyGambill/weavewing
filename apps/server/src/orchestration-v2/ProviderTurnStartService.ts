@@ -79,7 +79,9 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
-  handoffBudget,
+  handoffSizing,
+  type HandoffSizing,
+  type HandoffWindowSize,
   DEFAULT_HANDOFF_CONTEXT_WINDOW,
   attachmentTokenAllowance,
   estimateTextTokens,
@@ -364,6 +366,8 @@ export interface ProviderSwitchPlan {
   readonly deferred: boolean;
   /** Empty only when delivery would compute the same payload from the same stored state. */
   readonly provisional: ReadonlyArray<SwitchPlanProvisional>;
+  /** How the destination's window divides into reserve, the new turn and the history budget. */
+  readonly sizing: HandoffSizing;
   /** Digest of every source item the pending handoffs cover, in order, as they read now. */
   readonly sourceDigest: string;
   /** The route delivery tries first, then the inline route it falls back to after a refusal. */
@@ -1334,19 +1338,42 @@ export const layer: Layer.Layer<
               const previousMax = previousUsage?.maxTokens;
               const reported =
                 reuseTelemetry && previousMax != null && previousMax > 0 ? previousMax : undefined;
-              const window =
+              const window: HandoffWindowSize | undefined =
                 configured === undefined
-                  ? (reported ??
-                    (previousMax != null && previousMax > 0
-                      ? Math.min(DEFAULT_HANDOFF_CONTEXT_WINDOW, previousMax)
-                      : undefined))
-                  : Math.min(configured, reported ?? Infinity);
-              return codexCompaction?.scope === "total"
-                ? Math.min(window ?? DEFAULT_HANDOFF_CONTEXT_WINDOW, codexCompaction.limit)
-                : window;
+                  ? reported !== undefined
+                    ? { tokens: reported, source: "reported" }
+                    : previousMax != null && previousMax > 0
+                      ? {
+                          tokens: Math.min(DEFAULT_HANDOFF_CONTEXT_WINDOW, previousMax),
+                          source:
+                            previousMax < DEFAULT_HANDOFF_CONTEXT_WINDOW ? "reported" : "default",
+                        }
+                      : undefined
+                  : reported !== undefined && reported < configured
+                    ? { tokens: reported, source: "reported" }
+                    : { tokens: configured, source: "model" };
+              if (codexCompaction?.scope !== "total") return window;
+              const tokens = window?.tokens ?? DEFAULT_HANDOFF_CONTEXT_WINDOW;
+              return codexCompaction.limit < tokens
+                ? { tokens: codexCompaction.limit, source: "compaction_limit" as const }
+                : (window ?? { tokens, source: "default" as const });
             }),
           );
           const budgetProviderThread = { ...loadedProviderThread, contextUsage: handoffUsage };
+          const sizingFor = Effect.fn("ProviderTurnStartService.sizingFor")(function* (
+            prompt: string,
+          ) {
+            return handoffSizing({
+              modelContextWindow: yield* modelContextWindow,
+              prompt,
+              attachments: providerMessage.attachments,
+              providerThread: budgetProviderThread,
+              nativeContextEstimate:
+                budgetProviderThread.contextUsage?.usedTokens === undefined
+                  ? yield* nativeContextEstimate
+                  : 0,
+            });
+          });
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
           const missedRuns = projection.runs.filter(
@@ -1372,17 +1399,9 @@ export const layer: Layer.Layer<
             missedRuns,
             missedRunIds,
             budgetFor: Effect.fn("ProviderTurnStartService.budgetFor")(function* (prompt: string) {
-              return handoffBudget({
-                modelContextWindow: yield* modelContextWindow,
-                prompt,
-                attachments: providerMessage.attachments,
-                providerThread: budgetProviderThread,
-                nativeContextEstimate:
-                  budgetProviderThread.contextUsage?.usedTokens === undefined
-                    ? yield* nativeContextEstimate
-                    : 0,
-              });
+              return (yield* sizingFor(prompt)).budgetTokens;
             }),
+            sizingFor,
           };
         },
       );
@@ -3960,6 +3979,7 @@ export const layer: Layer.Layer<
         workspaceRevision: measured.workspaceRevision,
         deferred: measured.deferred,
         provisional,
+        sizing: yield* context.sizingFor(measured.text).pipe(Effect.mapError(failPlan)),
         sourceDigest,
         routes: plans.flat(),
       } satisfies ProviderSwitchPlan;

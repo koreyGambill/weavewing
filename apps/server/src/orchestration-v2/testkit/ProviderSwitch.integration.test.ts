@@ -1254,6 +1254,13 @@ describe("context carry on a provider switch", () => {
           },
         );
         assert.deepEqual(planned.plan.provisional, ["tool_access"]);
+        const { sizing } = planned.plan;
+        assert.deepInclude(sizing, {
+          windowTokens: 32_000,
+          windowSource: "model",
+          reserveTokens: 16_000,
+        });
+        assert.isAtMost(first.proposal.historyBudgetTokens, sizing.budgetTokens);
         assert.lengthOf(result.codexTurns, 1);
         const sent = result.codexTurns[0]!.text;
         // What the destination received, as the route sends it.
@@ -1283,6 +1290,7 @@ describe("context carry on a provider switch", () => {
         });
         const { plan } = result.planned!;
         assert.include(plan.provisional, "model_window");
+        assert.deepInclude(plan.sizing, { windowTokens: 128_000, windowSource: "default" });
         const [first] = plan.routes;
         assert.equal(first?.outcome, "ready");
         // The conservative estimate carries more than the real window allowed.

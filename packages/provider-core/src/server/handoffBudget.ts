@@ -100,6 +100,67 @@ export function estimateTextTokens(text: string): number {
 
 const jsonTokens = (value: unknown) => estimateTextTokens(JSON.stringify(value));
 
+/**
+ * Where a handoff's window size came from: the model's own window, a provider's earlier usage
+ * report, its compaction limit, or the fallback when nothing is known.
+ */
+export type HandoffWindowSource = "model" | "reported" | "compaction_limit" | "default";
+
+export interface HandoffWindowSize {
+  readonly tokens: number;
+  readonly source: HandoffWindowSource;
+}
+
+/** How the history budget divides the destination's window. */
+export interface HandoffSizing {
+  readonly windowTokens: number;
+  readonly windowSource: HandoffWindowSource;
+  readonly reserveTokens: number;
+  readonly nativeTokens: number;
+  readonly turnTokens: number;
+  readonly budgetTokens: number;
+}
+
+/** The window, reserve and turn that leave the history budget, as `handoffBudget` computes it. */
+export function handoffSizing(input: {
+  /** Everything the turn's prompt carries besides imported history, as it will be sent. */
+  readonly prompt: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly nativeContextEstimate: number;
+  readonly modelContextWindow?: HandoffWindowSize | undefined;
+}): HandoffSizing {
+  const usage = input.providerThread.contextUsage;
+  const base: HandoffWindowSize =
+    input.modelContextWindow ??
+    (usage?.maxTokens === undefined
+      ? { tokens: DEFAULT_HANDOFF_CONTEXT_WINDOW, source: "default" }
+      : { tokens: usage.maxTokens, source: "reported" });
+  const window = Math.min(
+    base.tokens,
+    usage?.maxTokens ?? Infinity,
+    usage?.autoCompactThreshold ?? Infinity,
+  );
+  const windowSource: HandoffWindowSource =
+    window === base.tokens
+      ? base.source
+      : window === usage?.autoCompactThreshold
+        ? "compaction_limit"
+        : "reported";
+  const native = usage?.usedTokens ?? input.nativeContextEstimate;
+  const current = jsonTokens(input.prompt) + attachmentTokenAllowance(input.attachments);
+  // Small windows would otherwise reserve all of themselves for work.
+  const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
+  return {
+    windowTokens: window,
+    windowSource,
+    reserveTokens: workReserve,
+    nativeTokens: native,
+    turnTokens: current,
+    budgetTokens: Math.max(0, window - native - current - workReserve),
+  };
+}
+
 /** Tokens left for imported history once native context, the new turn and a work reserve fit. */
 export function handoffBudget(input: {
   /** Everything the turn's prompt carries besides imported history, as it will be sent. */
@@ -109,17 +170,13 @@ export function handoffBudget(input: {
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
 }): number {
-  const usage = input.providerThread.contextUsage;
-  const window = Math.min(
-    input.modelContextWindow ?? usage?.maxTokens ?? DEFAULT_HANDOFF_CONTEXT_WINDOW,
-    usage?.maxTokens ?? Infinity,
-    usage?.autoCompactThreshold ?? Infinity,
-  );
-  const native = usage?.usedTokens ?? input.nativeContextEstimate;
-  const current = jsonTokens(input.prompt) + attachmentTokenAllowance(input.attachments);
-  // Small windows would otherwise reserve all of themselves for work.
-  const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
-  return Math.max(0, window - native - current - workReserve);
+  return handoffSizing({
+    ...input,
+    modelContextWindow:
+      input.modelContextWindow === undefined
+        ? undefined
+        : { tokens: input.modelContextWindow, source: "model" },
+  }).budgetTokens;
 }
 
 /**
