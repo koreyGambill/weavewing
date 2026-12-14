@@ -22,6 +22,7 @@ const harness = vi.hoisted(() => ({
     url?: string;
   },
   layoutWidth: 360,
+  layouts: [] as Accessible["onLayout"][],
   webViews: [] as Record<string, unknown>[],
   parsed: [] as { xml: string; middleware: unknown }[],
   svgColors: [] as unknown[],
@@ -58,6 +59,9 @@ vi.mock("react-native", () => ({
     useLayoutEffect(() => {
       props.onLayout?.({ nativeEvent: { layout: { width: harness.layoutWidth } } });
     }, []);
+    useLayoutEffect(() => {
+      if (props.onLayout) harness.layouts.push(props.onLayout);
+    }, [props.onLayout]);
     return <div {...accessible(props)}>{props.children}</div>;
   },
   Pressable: (props: Accessible) => (
@@ -306,6 +310,7 @@ async function renderCard(shown: ThreadQuestion | ReadonlyArray<ThreadQuestion>)
 afterEach(() => {
   harness.asset = { _tag: "Success", url: "https://env.example/attachments/mock.html?sig=1" };
   harness.layoutWidth = 360;
+  harness.layouts.length = 0;
   harness.webViews.length = 0;
   harness.parsed.length = 0;
   harness.svgColors.length = 0;
@@ -387,6 +392,11 @@ it("sizes a tile by what its page reports, shrinking a wide mock and naming what
     "Partly shown",
   );
   expect(card.text()).toContain("Partly shown");
+  await act(async () => {
+    for (const layout of harness.layouts.slice()) layout?.({ nativeEvent: { layout: { width: 220 } } });
+  });
+  expect(scaled()?.getAttribute("data-scale")).toBe("1");
+  expect(card.text()).not.toContain("Partly shown");
 });
 
 it("opens a mock large, steps through the options and picks from there", async () => {

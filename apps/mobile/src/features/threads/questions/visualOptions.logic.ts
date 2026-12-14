@@ -109,15 +109,20 @@ export function withoutLoadingElements(node: XmlAST): XmlAST {
 
 const PLAIN_LENGTH = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/;
 
+function pixelLength(value: unknown) {
+  const length = typeof value === "string" ? Number(PLAIN_LENGTH.exec(value)?.[1]) : value;
+  return typeof length === "number" && Number.isFinite(length) && length > 0 ? length : undefined;
+}
+
 /**
  * `node` given a viewBox from its own width and height when it has none, so a drawing sized in
  * pixels scales into its tile as an image does instead of drawing at its corner.
  */
 export function withDrawingViewBox(node: XmlAST): XmlAST {
   const { width, height, viewBox } = node.props;
-  if (viewBox !== undefined || typeof width !== "string" || typeof height !== "string") return node;
-  const w = PLAIN_LENGTH.exec(width)?.[1];
-  const h = PLAIN_LENGTH.exec(height)?.[1];
+  if (viewBox !== undefined) return node;
+  const w = pixelLength(width);
+  const h = pixelLength(height);
   if (w !== undefined && h !== undefined) node.props.viewBox = `0 0 ${w} ${h}`;
   return node;
 }

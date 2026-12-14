@@ -186,8 +186,8 @@ function OptionTile(
   return (
     <View
       className={cn(
-        "w-full overflow-hidden rounded-2xl",
-        props.picked ? "border-2 border-primary" : "border border-border",
+        "w-full overflow-hidden rounded-2xl border-2",
+        props.picked ? "border-primary" : "border-border",
       )}
     >
       <Pressable
@@ -256,7 +256,12 @@ function PicturedOptionTile(
       }
       picture={
         <View
-          onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+          onLayout={(event) => {
+            const next = event.nativeEvent.layout.width;
+            if (next === width) return;
+            setWidth(next);
+            if (width > 0) setSize(undefined);
+          }}
           style={{ height: layout.frameHeight }}
           className="overflow-hidden border-b border-border bg-subtle"
         >

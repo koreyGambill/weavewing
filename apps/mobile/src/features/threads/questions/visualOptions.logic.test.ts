@@ -109,9 +109,13 @@ it("drops elements that load or run something from a drawing, at any depth", () 
 });
 
 it("gives a drawing sized in pixels a viewBox of its size, and leaves others alone", () => {
-  const root = (props: Record<string, string>) =>
+  const root = (props: Record<string, string | number>) =>
     ({ tag: "svg", props, children: [], parent: null, Tag: () => null }) as unknown as XmlAST;
   expect(withDrawingViewBox(root({ width: "48", height: "32px" })).props.viewBox).toBe("0 0 48 32");
+  expect(withDrawingViewBox(root({ width: 48, height: 32 })).props.viewBox).toBe("0 0 48 32");
+  expect(withDrawingViewBox(root({ width: 48, height: "32px" })).props.viewBox).toBe("0 0 48 32");
+  expect(withDrawingViewBox(root({ width: 0, height: 32 })).props.viewBox).toBeUndefined();
+  expect(withDrawingViewBox(root({ width: Infinity, height: 32 })).props.viewBox).toBeUndefined();
   expect(
     withDrawingViewBox(root({ width: "48", height: "32", viewBox: "0 0 24 24" })).props.viewBox,
   ).toBe("0 0 24 24");
