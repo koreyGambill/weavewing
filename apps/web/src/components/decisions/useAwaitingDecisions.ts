@@ -7,8 +7,8 @@ import { decisionsList } from "./decisionState";
 const NONE: ReadonlyArray<Decision> = [];
 
 /**
- * The decisions a thread recorded that await the user's confirmation. It shares the thread's list
- * read with the chat's decision cards, so it reaches decisions recorded in history not loaded.
+ * The decisions a thread recorded that await the user's confirmation, from the server, so it
+ * reaches decisions recorded in history the chat has not loaded.
  */
 export function useAwaitingDecisions(threadRef: ScopedThreadRef | null): ReadonlyArray<Decision> {
   const environmentId = threadRef?.environmentId ?? null;

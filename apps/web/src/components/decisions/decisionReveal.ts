@@ -13,10 +13,15 @@ const useDecisionFocusStore = create<{
  * list has loaded, so it lands on the decision however the panel was closed before.
  */
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
+  focusDecision(threadRef, id);
+  useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef });
+}
+
+/** Asks the thread's open Decisions panel to show one awaiting decision's card. */
+export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId) {
   useDecisionFocusStore.setState(({ requests }) => ({
     requests: { ...requests, [scopedThreadKey(threadRef)]: id },
   }));
-  useThreadContextSidebarStore.getState().show("decisions", { thread: threadRef });
 }
 
 /** The decision the thread's Decisions panel was asked to show, until the panel clears it. */
@@ -32,4 +37,10 @@ export function clearDecisionFocusRequest(threadRef: ScopedThreadRef) {
     const { [key]: _cleared, ...rest } = requests;
     return { requests: rest };
   });
+}
+
+/** Drops the thread's request when it asks for `id`, which no longer awaits the user. */
+export function settleDecisionFocusRequest(threadRef: ScopedThreadRef, id: DecisionId) {
+  const key = scopedThreadKey(threadRef);
+  if (useDecisionFocusStore.getState().requests[key] === id) clearDecisionFocusRequest(threadRef);
 }

@@ -12,7 +12,9 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 
 /**
  * A scope the user picks for a decision. A wider scope waits as `pending` until the user accepts
- * its reach, so a decision never widens on one click.
+ * its reach, so a decision never widens on one click. The reach the user accepted is the one sent
+ * as `wideningCount`; when the live count moves away from it, or the server refuses it, the scope
+ * waits for the user's acceptance again.
  */
 export function useDecisionScopeChoice(
   options: ReadonlyArray<DecisionScopeOption>,
@@ -20,29 +22,56 @@ export function useDecisionScopeChoice(
 ) {
   const [key, setKey] = useState(decisionScopeKey(initial));
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState<{
+    readonly key: string;
+    readonly from: string;
+    readonly threadCount: number;
+  } | null>(null);
   const optionFor = (value: string) =>
     options.find(({ scope }) => decisionScopeKey(scope) === value);
-  const chosen = optionFor(key) ?? options[0]!;
-  const pending = pendingKey === null ? undefined : optionFor(pendingKey);
+  const acceptedHere = accepted !== null && accepted.key === key ? accepted : null;
+  // The reach changed since the user accepted it, so it waits on the user again.
+  const moved = acceptedHere !== null && optionFor(key)?.threadCount !== acceptedHere.threadCount;
+  const chosenKey = moved ? acceptedHere.from : key;
+  const chosen = optionFor(chosenKey) ?? options[0]!;
+  const pendingAt = pendingKey ?? (moved ? key : null);
+  const pending = pendingAt === null ? undefined : optionFor(pendingAt);
   return {
     options,
     chosen,
     pending,
-    selectedKey: pendingKey ?? key,
+    selectedKey: pendingAt ?? chosenKey,
+    /** The thread count the user accepted for the chosen scope, while it still holds. */
+    wideningCount: acceptedHere !== null && !moved ? acceptedHere.threadCount : undefined,
     select(value: string) {
       const next = optionFor(value);
       if (next === undefined) return;
       if (decisionWidenWarning(chosen, next) === null) {
         setKey(value);
         setPendingKey(null);
+        setAccepted(null);
       } else setPendingKey(value);
     },
     accept() {
-      if (pendingKey === null) return;
-      setKey(pendingKey);
+      if (pending === undefined || pendingAt === null) return;
+      setAccepted({ key: pendingAt, from: chosenKey, threadCount: pending.threadCount });
+      setKey(pendingAt);
       setPendingKey(null);
     },
-    keep: () => setPendingKey(null),
+    keep() {
+      setPendingKey(null);
+      if (moved) {
+        setKey(chosenKey);
+        setAccepted(null);
+      }
+    },
+    /** The server refused the accepted reach as out of date: ask the user again. */
+    reconfirm() {
+      if (acceptedHere === null) return;
+      setKey(acceptedHere.from);
+      setAccepted(null);
+      setPendingKey(acceptedHere.key);
+    },
   };
 }
 

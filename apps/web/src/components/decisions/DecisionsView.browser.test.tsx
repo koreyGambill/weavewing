@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type Decision,
+  DecisionError,
   type DecisionHistoryPage,
   type DecisionList,
   type DecisionOverview,
@@ -35,7 +36,7 @@ const server = vi.hoisted(() => {
     /** History queries mounted now that refresh on their own. */
     livePolls: 0,
     canWrite: true,
-    failure: null as string | null,
+    failure: null as string | Error | null,
     results: {} as Record<string, unknown>,
     sent: [] as Array<{ readonly command: string; readonly input: unknown }>,
     refreshes: 0,
@@ -109,7 +110,12 @@ vi.mock(import("../../state/use-atom-command"), async () => {
         server.sent.push({ command: command.label, input });
         return server.failure === null
           ? { _tag: "Success", value: server.results[command.label] }
-          : { _tag: "Failure", cause: Cause.fail(new Error(server.failure)) };
+          : {
+              _tag: "Failure",
+              cause: Cause.fail(
+                typeof server.failure === "string" ? new Error(server.failure) : server.failure,
+              ),
+            };
       }) as never,
   };
 });
@@ -731,7 +737,7 @@ it("says inline why the server refused a Restore and keeps the row withdrawn", a
   expect(server.refreshes).toBe(0);
 });
 
-it("offers no Restore on a withdrawn decision that expired or was replaced, and says why", async () => {
+it("offers no Restore on a withdrawn decision that expired, and says why", async () => {
   setup(fullOverview());
   const expired = decision({
     id: "D-21",
@@ -739,21 +745,12 @@ it("offers no Restore on a withdrawn decision that expired or was replaced, and 
     state: "withdrawn",
     expiry: { kind: "date", at: "2026-01-01T00:00:00.000Z" },
   });
-  const replaced = decision({
-    id: "D-20",
-    text: "Use the old queue.",
-    state: "withdrawn",
-    replacedBy: "D-23",
-  });
-  server.history = new Map([[0, { decisions: [expired, replaced], sources: [], next: null }]]);
+  server.history = new Map([[0, { decisions: [expired], sources: [], next: null }]]);
   await using _screen = await render(view());
 
   await page.getByRole("tab", { name: /History/ }).click();
   await expect
     .element(historyRow("D-21, Withdrawn").getByText("Can't restore: its end date has passed."))
-    .toBeVisible();
-  await expect
-    .element(historyRow("D-20, Withdrawn").getByText("Can't restore: D-23 replaces it."))
     .toBeVisible();
   await expect.element(page.getByRole("button", { name: "Restore" })).not.toBeInTheDocument();
 });
@@ -912,6 +909,101 @@ it("asks before adding a decision beyond this thread, and sends the reach the us
       },
     },
   ]);
+});
+
+it("asks again when a widened scope's reach changes before Add, and sends the count accepted", async () => {
+  setup(fullOverview());
+  server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+
+  // A new thread joins the project before the user adds the decision.
+  const grown = fullOverview().scopes.map((option) =>
+    option.scope.kind === "project" ? { ...option, threadCount: 8 } : option,
+  );
+  deliver(fullOverview({ scopes: grown }));
+  await expect
+    .element(form.getByRole("alert").getByText("7 more threads", { exact: false }))
+    .toBeVisible();
+  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  expect(server.sent).toEqual([
+    {
+      command: "author",
+      input: {
+        threadId,
+        text: "Use pnpm.",
+        scope: project,
+        expiry: { kind: "replaced" },
+        widening: { threadCount: 8 },
+      },
+    },
+  ]);
+});
+
+it("asks for the reach again when the server says it changed", async () => {
+  setup(fullOverview());
+  server.failure = new DecisionError({ code: "widen" });
+  await using _screen = await render(view());
+
+  await page.getByRole("button", { name: "Add decision" }).click();
+  const form = page.getByRole("region", { name: "Add decision" });
+  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await form.getByRole("combobox", { name: "Applies to" }).click();
+  await page.getByRole("option", { name: /^Project Checkout service/ }).click();
+  await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
+  await form.getByRole("button", { name: "Add decision" }).click();
+
+  await expect
+    .element(form.getByRole("button", { name: "Widen to Project Checkout service" }))
+    .toBeVisible();
+  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+});
+
+it("keeps History open when the user picks it before a requested card loads", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  openDecisionInPanel(threadRef, "D-24");
+  await page.getByRole("tab", { name: /History/ }).click();
+  // The awaiting list arrives after the user moved on.
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  server.notify();
+  await expect
+    .element(page.getByRole("tab", { name: /History/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: /In force/ }).click();
+  const card = page.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+  await expect.element(card).toBeVisible();
+  expect(document.activeElement).not.toBe(card.element().parentElement);
+});
+
+it("still says a moved decision was withdrawn", async () => {
+  setup(fullOverview());
+  const old: Decision = { ...d23, state: "replaced", replacedBy: "D-25" };
+  const moved = decision({
+    id: "D-25",
+    text: d23.text,
+    scope: project,
+    replaces: "D-23",
+    state: "withdrawn",
+    updatedAt: "2026-12-10T10:01:00.000Z",
+  });
+  server.history = new Map([[0, { decisions: [moved, old], sources: [], next: null }]]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  const row = historyRow("D-25, Withdrawn");
+  await expect.element(row.getByText("moved from", { exact: false })).toBeVisible();
+  await expect.element(row.getByText("· withdrawn", { exact: false })).toBeVisible();
 });
 
 it("keeps the Add form open and says why the server refused it", async () => {

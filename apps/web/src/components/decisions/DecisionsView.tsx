@@ -46,7 +46,11 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
-import { clearDecisionFocusRequest, useDecisionFocusRequest } from "./decisionReveal";
+import {
+  clearDecisionFocusRequest,
+  focusDecision,
+  useDecisionFocusRequest,
+} from "./decisionReveal";
 import {
   decisionsHistory,
   decisionsAuthor,
@@ -146,6 +150,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     const source = sources.find(({ threadId: id }) => id === decision.source.threadId);
     const result = await withdraw({ environmentId, input: { id: decision.id } });
     setBusy(null);
+    if (result._tag === "Success" && rescoping === decision.id) setRescoping(null);
     failureToast(`Could not withdraw ${decision.id}`, result);
     if (result._tag === "Success")
       setChanges((current) => ({
@@ -182,6 +187,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     ...Object.values(changes).flatMap(({ source }) => (source ? [source] : [])),
   ];
   const previewText = overview?.newThread.text ?? "";
+  // A tab the user picks wins over a request to show a card.
+  const chooseTab = (value: DecisionsViewTab) => {
+    setTab(value);
+    clearDecisionFocusRequest(threadRef);
+  };
   const startAdding = () => {
     setTab("in-force");
     setAdding(true);
@@ -195,18 +205,14 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   };
 
   return (
-    <Tabs.Root
-      value={tab}
-      onValueChange={(value: DecisionsViewTab) => setTab(value)}
-      className="@container/side-tool min-w-0"
-    >
+    <Tabs.Root value={tab} onValueChange={chooseTab} className="@container/side-tool min-w-0">
       <SideToolStrip
         name="Decisions"
         views={
           <SideToolTabs
             label="Decisions views"
             value={tab}
-            onChange={(value) => setTab(value as DecisionsViewTab)}
+            onChange={(value) => chooseTab(value as DecisionsViewTab)}
             tabs={[
               { value: "in-force", label: "In force", count: applying.length },
               { value: "history", label: "History" },
@@ -336,7 +342,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
             <History
               threadRef={threadRef}
               onRestored={query.refresh}
-              onReview={() => setTab("in-force")}
+              onReview={(decision) => focusDecision(threadRef, decision.id)}
             />
           </Tabs.Panel>
           <Tabs.Panel value="new-thread">
@@ -798,7 +804,7 @@ function History({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly onRestored: () => void;
-  readonly onReview: () => void;
+  readonly onReview: (decision: Decision) => void;
 }) {
   const { environmentId } = threadRef;
   const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
@@ -950,7 +956,7 @@ interface HistoryActions {
   readonly busy: string | null;
   readonly canRestore: boolean;
   readonly onRestore: (decision: Decision) => void;
-  readonly onReview: () => void;
+  readonly onReview: (decision: Decision) => void;
 }
 
 function HistoryRows({
@@ -984,11 +990,11 @@ function HistoryRows({
             aria-label={`${decision.id}, ${badge.label}`}
             className={cn("border-b px-2.5 py-2", !badge.inForce && "text-muted-foreground")}
           >
-            <div className="flex min-w-0 items-start gap-2">
+            <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-0.5">
               <span className="shrink-0 font-medium tabular-nums">{decision.id}</span>
               <p
                 className={cn(
-                  "min-w-0 flex-1 text-sm wrap-anywhere whitespace-pre-wrap",
+                  "min-w-0 flex-1 basis-40 text-sm wrap-anywhere whitespace-pre-wrap",
                   badge.inForce && "text-foreground",
                 )}
               >
@@ -1033,7 +1039,7 @@ function HistoryRowAction({
         <HelpButton
           help="Confirm, correct or discard it, and choose its scope and end date, in In force."
           variant="outline"
-          onClick={actions.onReview}
+          onClick={() => actions.onReview(decision)}
         >
           Review
         </HelpButton>
@@ -1075,16 +1081,31 @@ function HistoryOutcome({
   readonly listed: ReadonlyArray<Decision>;
 }) {
   const other = listed.find(({ id }) => id === (decision.replacedBy ?? decision.replaces));
-  if (other !== undefined && isScopeChange(decision, other))
-    return decision.replacedBy === other.id ? (
-      <span className="shrink-0">
-        · moved to {reachLabel(other)} as {other.id}
-      </span>
-    ) : (
-      <span className="shrink-0">
-        · moved from {reachLabel(other)}, replaces {other.id}
-      </span>
-    );
+  const moved = other !== undefined && isScopeChange(decision, other) ? other : undefined;
+  return (
+    <>
+      {moved === undefined ? null : decision.replacedBy === moved.id ? (
+        <span className="shrink-0">
+          · moved to {reachLabel(moved)} as {moved.id}
+        </span>
+      ) : (
+        <span className="shrink-0">
+          · moved from {reachLabel(moved)}, replaces {moved.id}
+        </span>
+      )}
+      <HistoryState decision={decision} moved={moved !== undefined} />
+    </>
+  );
+}
+
+/** How a decision left force, or what it replaces; a move already names its pair. */
+function HistoryState({
+  decision,
+  moved,
+}: {
+  readonly decision: Decision;
+  readonly moved: boolean;
+}) {
   switch (decision.state) {
     case "withdrawn":
       return (
@@ -1093,7 +1114,7 @@ function HistoryOutcome({
         </span>
       );
     case "replaced":
-      return decision.replacedBy === undefined ? null : (
+      return moved || decision.replacedBy === undefined ? null : (
         <span className="shrink-0">· replaced by {decision.replacedBy}</span>
       );
     case "expired":
@@ -1103,7 +1124,7 @@ function HistoryOutcome({
         </span>
       ) : null;
     default:
-      return decision.replaces === undefined ? null : (
+      return moved || decision.replaces === undefined ? null : (
         <span className="shrink-0">· replaces {decision.replaces}</span>
       );
   }

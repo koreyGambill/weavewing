@@ -304,18 +304,13 @@ const reachPhrase = (scope: DecisionScope) =>
  * has passed or that a newer decision replaced says why instead, as the server would refuse it.
  */
 export function restoreOffer(
-  decision: Pick<Decision, "state" | "expiry" | "replacedBy" | "scope">,
+  decision: Pick<Decision, "state" | "expiry" | "scope">,
   nowMs: number,
 ):
   | { readonly kind: "none" }
   | { readonly kind: "blocked"; readonly reason: string }
   | { readonly kind: "available"; readonly help: string } {
   if (decision.state !== "withdrawn") return { kind: "none" };
-  if (decision.replacedBy !== undefined)
-    return {
-      kind: "blocked",
-      reason: `Can't restore: ${decision.replacedBy} replaces it.`,
-    };
   if (decision.expiry.kind === "date" && Date.parse(decision.expiry.at) <= nowMs)
     return { kind: "blocked", reason: "Can't restore: its end date has passed." };
   return {

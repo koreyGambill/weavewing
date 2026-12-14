@@ -326,7 +326,7 @@ describe("restoreOffer", () => {
     expect(restoreOffer({ ...withdrawn, state: "discarded" }, now)).toEqual({ kind: "none" });
   });
 
-  it("says why a withdrawn decision past its end date or replaced can't be restored", () => {
+  it("says why a withdrawn decision past its end date can't be restored", () => {
     expect(
       restoreOffer({ ...withdrawn, expiry: { kind: "date", at: "2026-12-09T00:00:00.000Z" } }, now),
     ).toEqual({ kind: "blocked", reason: "Can't restore: its end date has passed." });
@@ -334,9 +334,5 @@ describe("restoreOffer", () => {
       restoreOffer({ ...withdrawn, expiry: { kind: "date", at: "2026-12-11T00:00:00.000Z" } }, now)
         .kind,
     ).toBe("available");
-    expect(restoreOffer({ ...withdrawn, replacedBy: "D-9" }, now)).toEqual({
-      kind: "blocked",
-      reason: "Can't restore: D-9 replaces it.",
-    });
   });
 });

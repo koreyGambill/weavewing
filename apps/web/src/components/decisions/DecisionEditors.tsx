@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   type Decision,
+  DecisionError,
   decisionScopeLabel,
   decisionScopeWidens,
   type DecisionScopeOption,
@@ -13,6 +14,7 @@ import {
   decisionExpiryFromChoice,
   decisionScopeKey,
 } from "@weave/client-runtime/decisions";
+import * as Cause from "effect/Cause";
 import { useId, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -23,6 +25,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import {
+  type DecisionScopeChoice,
   DecisionScopeSelect,
   DecisionWarning,
   DecisionWidenPrompt,
@@ -34,9 +37,20 @@ type PresetExpiry = (typeof DECISION_EXPIRY_CHOICES)[number];
 
 const threads = (count: number) => `${count} ${count === 1 ? "thread" : "threads"}`;
 
-/** The thread count a scope beyond `from` was accepted at, which the server checks again. */
-const widening = (from: Decision["scope"], to: DecisionScopeOption) =>
-  decisionScopeWidens(from, to.scope) ? { widening: { threadCount: to.threadCount } } : {};
+/**
+ * The thread count a scope beyond `from` was accepted at, which the server checks again. Without
+ * an accepted count the server refuses the wider scope, so the user is asked again.
+ */
+const widening = (from: Decision["scope"], choice: DecisionScopeChoice) =>
+  decisionScopeWidens(from, choice.chosen.scope) && choice.wideningCount !== undefined
+    ? { widening: { threadCount: choice.wideningCount } }
+    : {};
+
+/** Whether the server refused a wider scope because its reach changed since the user accepted. */
+const reachChanged = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  return error instanceof DecisionError && error.code === "widen";
+};
 
 function Refusal({ message }: { readonly message: string | null }) {
   if (message === null) return null;
@@ -84,12 +98,13 @@ export function AddDecisionForm({
         ...(condition === "" ? {} : { condition }),
         scope: scopeChoice.chosen.scope,
         expiry: decisionExpiryFromChoice(expiryChoice, Date.now()),
-        ...widening({ kind: "thread" }, scopeChoice.chosen),
+        ...widening({ kind: "thread" }, scopeChoice),
       },
     });
     setBusy(false);
-    if (result._tag === "Success") onAdded(result.value);
-    else setRefusal(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Success") return onAdded(result.value);
+    if (reachChanged(result.cause)) scopeChoice.reconfirm();
+    setRefusal(formatEnvironmentQueryError(result.cause));
   }
 
   return (
@@ -120,13 +135,13 @@ export function AddDecisionForm({
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 [&>dd]:min-w-0 [&>dt]:text-muted-foreground">
           <dt>Applies to</dt>
           <dd>
-            <DecisionScopeSelect choice={scopeChoice} disabled={busy} />
+            <DecisionScopeSelect choice={scopeChoice} disabled={!canAuthor || busy} />
           </dd>
           <dt>Until</dt>
           <dd>
             <Select
               value={expiryChoice}
-              disabled={busy}
+              disabled={!canAuthor || busy}
               onValueChange={(value) => {
                 if (value !== null) setExpiryChoice(value);
               }}
@@ -200,12 +215,13 @@ export function RescopeDecisionForm({
         id: decision.id,
         from: decision.scope,
         scope: chosen.scope,
-        ...widening(decision.scope, chosen),
+        ...widening(decision.scope, scopeChoice),
       },
     });
     setBusy(false);
-    if (result._tag === "Success") onChanged(result.value);
-    else setRefusal(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Success") return onChanged(result.value);
+    if (reachChanged(result.cause)) scopeChoice.reconfirm();
+    setRefusal(formatEnvironmentQueryError(result.cause));
   }
 
   return (
