@@ -281,6 +281,13 @@ const program = Effect.gen(function* () {
           switchRunStatus: switchRun?.status,
           error: error?.type === "error" ? error.failure.message : undefined,
           delivered: record?.delivery?.status,
+          ownsRecord: record !== undefined && switchRun?.contextHandoffId === record.id,
+          modelSwitchBadges: projection.turnItems.filter(
+            (item) =>
+              item.runId === switchRun?.id &&
+              item.type === "user_message" &&
+              item.modelSwitch !== undefined,
+          ).length,
           switchRecords: projection.contextHandoffs.filter(
             (handoff) => handoff.history?.carry !== undefined,
           ).length,

@@ -20,6 +20,8 @@ interface DeliverResult {
   readonly error?: string;
   readonly delivered?: string;
   readonly switchRecords?: number;
+  readonly ownsRecord?: boolean;
+  readonly modelSwitchBadges?: number;
   readonly coveredItems?: ReadonlyArray<number>;
   readonly runBound?: boolean;
   readonly wireBound?: boolean;
@@ -68,6 +70,9 @@ describe("provider switch across a process restart", () => {
       // Resuming reuses the switch's own record, so six requests and six answers count once each.
       assert.equal(resumed.switchRecords, 1);
       assert.deepEqual(resumed.coveredItems, [12]);
+      // The resumed run still names its record, and its handoff row stands for the switch.
+      assert.isTrue(resumed.ownsRecord);
+      assert.equal(resumed.modelSwitchBadges, 0);
 
       const again = yield* phase("resume");
       assert.deepEqual(again.codexTurns, []);

@@ -3802,7 +3802,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "starting",
         queuePosition: null,
         startedAt: null,
-        contextHandoffId: activeHandoff?.id ?? mergeBackHandoff?.id ?? null,
+        // A resumed run keeps the switch record it already owns.
+        contextHandoffId:
+          activeHandoff?.id ??
+          mergeBackHandoff?.id ??
+          (ownsSwitchRecord ? queuedRun.contextHandoffId : null),
         ...wakeWorkStartedAt(
           projection,
           {
@@ -3860,7 +3864,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: now,
         completedAt: now,
         updatedAt: now,
-        ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
+        ...(startingRun.contextHandoffId === null
+          ? modelSwitchSince(projection, queuedRun.modelSelection)
+          : {}),
       }));
       const summarizingHandoff =
         activeHandoff !== null &&
