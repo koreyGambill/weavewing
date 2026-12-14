@@ -56,6 +56,7 @@ import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import * as ProviderSwitchService from "../ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "../ProviderTurnControlService.ts";
+import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
 import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.testkit.ts";
@@ -297,6 +298,8 @@ export function layerWithRegistry<Error>(
     readonly managedPolicy?: ManagedPolicyDocument;
     readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
+    /** The thread record turn start reads, as the server provides it. */
+    readonly threadRecordLayer?: Layer.Layer<ThreadRecord.ThreadRecord>;
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -484,6 +487,7 @@ export function layerWithRegistry<Error>(
         // The same store the session manager fills, so turn start sees each session's capabilities.
         McpProviderSessions.layer,
         ...(options.textGenerationLayer === undefined ? [] : [options.textGenerationLayer]),
+        ...(options.threadRecordLayer === undefined ? [] : [options.threadRecordLayer]),
       ),
     ),
   );

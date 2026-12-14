@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
@@ -109,6 +110,12 @@ export const withConsent = <A, E, R>(
     readonly stopLastRun?: "unsent" | "accepted";
     /** Another send queues behind the sixth run before the user stops it. */
     readonly queueBehindStop?: boolean;
+    /** The sixth request's text; `Request 6` by default. */
+    readonly lastRequestText?: string;
+    /** A thread record every ordinary prompt carries. */
+    readonly recordText?: string;
+    /** Codex continues a stopped turn natively; otherwise only its history can carry it. */
+    readonly codexResumesTurns?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -146,7 +153,7 @@ export const withConsent = <A, E, R>(
         responseByRunOrdinal: {},
         capturedTurns,
         readModelContextWindow: () => Effect.succeed(CODEX_WINDOW),
-        resumesTurns: true,
+        resumesTurns: options.codexResumesTurns === true,
         cachedModelContextWindow: { tokens: CODEX_WINDOW, provisional: false },
       }),
     ]);
@@ -162,7 +169,31 @@ export const withConsent = <A, E, R>(
           },
         },
         registry,
-        { databaseLayer: database },
+        {
+          databaseLayer: database,
+          ...(options.recordText === undefined
+            ? {}
+            : {
+                threadRecordLayer: Layer.mock(ThreadRecord.ThreadRecord)({
+                  promptDeliveryState: () =>
+                    Effect.succeed({
+                      covered: null,
+                      latest: 0,
+                      guidanceCovered: null,
+                      guidanceDigest: null,
+                      recordFingerprint: null,
+                    }),
+                  promptRecord: () =>
+                    Effect.succeed({
+                      text: options.recordText!,
+                      fingerprint: "record",
+                      expired: "",
+                    }),
+                  notePromptDelivery: () => Effect.void,
+                  noteGuidanceDelivery: () => Effect.void,
+                }),
+              }),
+        },
       ),
       Layer.merge(database, CommandReceiptStore.layer.pipe(Layer.provide(database))),
     );
@@ -193,7 +224,14 @@ export const withConsent = <A, E, R>(
         creationSource: "web",
       });
       for (const run of [1, 2, 3, 4, 5, 6]) {
-        yield* orchestrator.dispatch(send(`Request ${run}`, CLAUDE_MODEL_SELECTION));
+        yield* orchestrator.dispatch(
+          send(
+            run === 6 && options.lastRequestText !== undefined
+              ? options.lastRequestText
+              : `Request ${run}`,
+            CLAUDE_MODEL_SELECTION,
+          ),
+        );
         if (run === 6 && options.stopLastRun !== undefined) yield* Deferred.await(lastRunHeld);
         else yield* settle;
       }
