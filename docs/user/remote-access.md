@@ -382,7 +382,7 @@ off, its result arrives once it is back on.
 
 Open **Settings → Environments** on a device that reaches both machines.
 **Who can reach what** has one square for each direction, such as from your
-laptop to the VPS. Click a square to see both directions, then pick **View only**,
+laptop to the VPS. Click a square to see both directions, then pick **Post to feeds**, **View only**,
 **Ask before changes**, **Full access** or **No access**. Lowering or removing
 access applies at once. A new link or a higher level first says what will
 happen; this app then gets a pairing code from the receiving machine and links
@@ -408,6 +408,13 @@ an address you trust: the code is sent there.
 
 - The access you pick is the most agents from this machine may do there. An
   agent also never gets more there than its own mode here.
+- **Post to feeds** lets agents from this machine post to the channels you name
+  there, with `weave_channel_post` and its `environmentId`, and do nothing else.
+  Use it to keep two machines apart, such as work and personal, while one tells
+  the other what happened. Change the channels on that line without linking
+  again; the next post uses them. Its posts carry this machine's name there, and
+  that machine's agents treat them as untrusted. A pasted code for this level
+  must be a `FEEDS-` code from the receiving machine.
 - Threads a link starts are marked **From** and this machine's name there.
 - A full-access link works there like that machine's own agents. Below full
   access, the link's agents can change only threads it started, not that
@@ -753,6 +760,10 @@ client: pushing, switching or creating branches, cloning, and removing
 worktrees. It does not restrict what a task does. Starting a task in a new
 worktree still creates that branch and worktree with `orchestration:operate`,
 and the agent it runs can use Git however the environment allows.
+
+`channels:post` is not offered here: a Post to feeds code also needs its name
+and channels, so use `weavewing auth pairing create --label <name> --feed <channel>`.
+See [Coordinate with someone else's agents](./outside-agents.md#coordinate-with-someone-elses-agents).
 
 Settings changes, provider management, environment maintenance, and access
 management can each be granted separately. New
