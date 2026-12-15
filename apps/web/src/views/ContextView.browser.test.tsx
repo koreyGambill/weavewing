@@ -1,0 +1,171 @@
+import { EnvironmentId, ThreadId, type ThreadBrief, type ThreadWorkspace } from "@weave/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+import "~/index.css";
+import { act, render } from "../../test/render";
+import { DraftId } from "../composerDraftStore";
+import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
+import { useToolSidebarStore } from "../toolSidebarStore";
+import { ContextView } from "./ContextView";
+import { ThreadViewBody } from "./ThreadViewBody";
+
+const mounts = vi.hoisted(() => ({ thread: 0, usage: 0 }));
+const state = vi.hoisted(() => ({ workspace: null as ThreadWorkspace | null }));
+
+vi.mock(import("../components/ThreadToolViews"), async () => {
+  const { useEffect } = await import("react");
+  return {
+    ThreadSummary: (() => null) as never,
+    ThreadDetailsSlot: (({ threadRef }: { threadRef: { threadId: string } }) => {
+      useEffect(() => {
+        mounts.thread += 1;
+      }, []);
+      return <p>Details of {threadRef.threadId}</p>;
+    }) as never,
+    ThreadInspect: (({ draftId }: { draftId?: string }) => {
+      useEffect(() => {
+        mounts.usage += 1;
+      }, []);
+      return <p>{draftId ? `Usage of ${draftId}` : "Usage body"}</p>;
+    }) as never,
+  };
+});
+vi.mock(import("../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
+}));
+vi.mock(import("../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../state/threadWorkspace"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    threadWorkspaceGet: (() => null) as never,
+    threadBriefUpdate: { permissionAtom: () => allowed } as never,
+  };
+});
+vi.mock(import("../state/use-atom-command"), () => ({ useAtomCommand: (() => vi.fn()) as never }));
+
+const environmentId = EnvironmentId.make("context-tabs");
+const threadRef = { environmentId, threadId: ThreadId.make("context-tabs") };
+const otherRef = { environmentId, threadId: ThreadId.make("context-tabs-other") };
+const brief: ThreadBrief = {
+  revision: 1,
+  author: "user",
+  text: "Saved brief.",
+  updatedAt: "2026-12-01T00:00:00Z",
+  sourceThreadId: threadRef.threadId,
+  sourceRunId: null,
+  sourceRunAt: null,
+};
+
+function setup() {
+  mounts.thread = 0;
+  mounts.usage = 0;
+  state.workspace = {
+    threadId: threadRef.threadId,
+    revision: 1,
+    items: [],
+    artifacts: [],
+    questions: [],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: brief.updatedAt,
+    brief,
+  };
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  useThreadContextSidebarStore.setState(useThreadContextSidebarStore.getInitialState());
+}
+
+it("opens on Thread and mounts the other tabs only once they are shown", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await expect
+    .element(screen.getByRole("tab", { name: "Thread" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Details of context-tabs")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Thread brief" }).query()).toBeNull();
+  expect(mounts.usage).toBe(0);
+});
+
+it("releases the hidden details slot without losing an unsaved brief", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
+  const field = screen.getByRole("textbox", { name: "Thread brief" });
+  await userEvent.fill(field, "Unsaved handoff notes.");
+  const editor = field.element();
+  await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
+  await expect.element(screen.getByText("Usage body")).toBeVisible();
+  expect(editor).not.toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
+  await expect.element(field).toHaveValue("Unsaved handoff notes.");
+  expect(field.element()).toBe(editor);
+  expect(screen.getByText("Details of context-tabs").query()).toBeNull();
+  expect(mounts).toEqual({ thread: 2, usage: 1 });
+  expect(useToolSidebarStore.getState().contextTab).toBe("details:brief");
+});
+
+it("reveals a requested tab over the remembered one and releases the request", async () => {
+  setup();
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({ type: "selectContextTab", tab: "details:inspect" }),
+  );
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await act(() =>
+    useThreadContextSidebarStore.getState().show("details", { section: "details:brief" }),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Brief" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("textbox", { name: "Thread brief" })).toBeVisible();
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
+});
+
+it("keeps a tile's tab its own and leaves panel reveals to the panel", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="tile" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
+  expect(useToolSidebarStore.getState().contextTab).toBe("details:thread");
+  await act(() =>
+    useThreadContextSidebarStore.getState().show("details", { section: "details:brief" }),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Usage" }))
+    .toHaveAttribute("aria-selected", "true");
+  expect(useToolSidebarStore.getState().revealSection).toBe("details:brief");
+});
+
+it("mounts only the shown tab after the thread changes", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
+  expect(mounts.usage).toBe(1);
+  await screen.rerender(<ContextView threadRef={otherRef} host="panel" />);
+  await expect.element(screen.getByText("Details of context-tabs-other")).toBeVisible();
+  expect(screen.getByText("Usage body").query()).toBeNull();
+});
+
+it("shows a draft's usage without tabs and releases a usage reveal", async () => {
+  setup();
+  const draftId = DraftId.make("context-draft");
+  await act(() =>
+    useThreadContextSidebarStore.getState().show("details", { section: "details:inspect" }),
+  );
+  await using screen = await render(
+    <ThreadViewBody
+      view="details"
+      title="Context"
+      host="panel"
+      target={{ threadRef: null, draft: { threadRef, draftId } }}
+    />,
+  );
+  await expect.element(screen.getByText("Usage of context-draft")).toBeVisible();
+  expect(screen.getByRole("tablist").query()).toBeNull();
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
+});

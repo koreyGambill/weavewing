@@ -8,7 +8,7 @@ import {
   groupRequests,
   type GoalRequestScope,
   type GoalRequestThread,
-} from "./goalRequests";
+} from "@weave/client-runtime/goal-requests";
 
 const live = EnvironmentId.make("env-live");
 const other = EnvironmentId.make("env-other");

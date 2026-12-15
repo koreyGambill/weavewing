@@ -96,6 +96,7 @@ import { openWaitingTile } from "./openThreadQuestions";
 
 const HELP = {
   reopen: "Open this again so you can answer it.",
+  dismiss: "The agent will see that you dismissed this question when you next send a message.",
   addAnswer: "Put this answer in your message. It closes the question when you send.",
   addDiscussion: "Put this note in your message. The question stays open to discuss.",
   addDisabled: "Choose an option or add a note first.",
@@ -280,12 +281,12 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     changeNotes(withoutThreadQuestionImageMarkers(question.id, notes, new Set([number])));
   };
   const changeState = async (
-    state: "open" | "deferred",
+    state: "open" | "deferred" | "withdrawn",
     snooze?: ThreadQuestionUpdateInput["snooze"],
   ) => {
     setBusy(true);
     await writer().flush(question.id, saveDraft);
-    await update({
+    const result = await update({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
@@ -295,6 +296,9 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       },
     });
     setBusy(false);
+    // Only once the server took it, so a refused dismissal keeps the question's chip, and a
+    // dismissed question's response is never sent with the next message.
+    if (state === "withdrawn" && result._tag === "Success") removeFromComposer();
   };
   // Only the tag changes, so the snooze and composer stay as they are and nothing waits on it. Typed
   // notes save first, so the workspace the retag returns cannot replace them with an older draft.
@@ -618,6 +622,17 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
                   disabled={!usable}
                   onSnooze={(snooze) => void changeState("deferred", snooze)}
                 />
+              )}
+              {agentWithdrew ? null : (
+                <HelpButton
+                  help={editable ? HELP.dismiss : HELP.sent}
+                  aria-label={`Dismiss ${question.id}`}
+                  aria-description={editable ? HELP.dismiss : HELP.sent}
+                  disabled={!usable}
+                  onClick={() => void changeState("withdrawn")}
+                >
+                  Dismiss
+                </HelpButton>
               )}
               {question.options.length === 0 && !agentWithdrew ? (
                 <Tooltip>

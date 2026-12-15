@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
-import { goalReason, type ReasonStatus } from "./goals";
+import { goalReason, type ReasonStatus } from "@weave/client-runtime/goals";
 import { useGoalMutation } from "./state";
 
 const DIALOG_TITLE: Record<ReasonStatus, string> = {

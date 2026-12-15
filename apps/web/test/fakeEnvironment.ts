@@ -659,7 +659,10 @@ export function installFakeEnvironment(
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
+    /** Advertise bookmark reminders, which snooze a Mark until it is due. */
+    readonly messageBookmarkReminders?: boolean;
     readonly sideChats?: boolean;
+    readonly summaryHandoff?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
@@ -690,8 +693,10 @@ export function installFakeEnvironment(
   if (
     options?.threadStop ||
     options?.sideChats ||
+    options?.summaryHandoff ||
     options?.rewindToReply ||
     options?.messageBookmarks ||
+    options?.messageBookmarkReminders ||
     options?.contextCarry ||
     options?.contextCarrySummary ||
     options?.linksIndex ||
@@ -705,8 +710,10 @@ export function installFakeEnvironment(
         capabilities: {
           ...baseServerConfig.environment.capabilities,
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
+          ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),
           ...(options.sideChats ? { sideChats: true } : {}),
+          ...(options.summaryHandoff ? { summaryHandoff: true } : {}),
           ...(options.fileAttachmentMaxBytes === undefined
             ? {}
             : { fileAttachments: { maxUploadBytes: options.fileAttachmentMaxBytes } }),

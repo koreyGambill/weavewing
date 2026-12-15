@@ -1571,6 +1571,116 @@ it.effect("posts during a channel task's cooldown all reach its next run", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a repeated linked report wakes only the task that opted in, once per repeat", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const notifications = yield* NotificationService.NotificationService;
+        const builds = yield* createChannel("builds");
+        const quiet = yield* service.upsert(yield* channelPostTask(builds));
+        const repeats = yield* service.upsert(
+          yield* channelPostTask(builds, { wakeOnRepeats: true }),
+        );
+        const report = () =>
+          notifications.postChannel(
+            { name: "builds", title: "main is green", link: "https://ci.example.test/runs/1" },
+            { kind: "system", id: "ci" },
+          );
+        const pending = (taskId: string) =>
+          sql<{ event_key: string | null }>`SELECT event_key FROM scheduled_task_event_subjects
+            WHERE task_id = ${taskId} AND subject = ${`channel:${builds}`}`.pipe(
+            Effect.map((rows) => rows[0]?.event_key ?? null),
+          );
+        const first = yield* report();
+        const key = `post:${first.channelId}:${first.id}`;
+        yield* queued(`channel:${builds}`, key);
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(2);
+
+        for (const occurrences of [2, 3]) {
+          const repeat = yield* report();
+          expect(repeat.id).toBe(first.id);
+          expect(repeat.repeat?.occurrences).toBe(occurrences);
+          yield* queued(`channel:${builds}`, `${key}:${occurrences}`);
+          expect(yield* pending(repeats.task.id)).toBe(`${key}:${occurrences}`);
+          expect(yield* pending(quiet.task.id)).toBeNull();
+          yield* f.tick;
+          const launches = yield* Ref.get(f.launches);
+          expect(launches).toHaveLength(occurrences + 1);
+          const [line] = launches.at(-1)!.split("<channel_posts>\n")[1]!.split("\n");
+          expect(JSON.parse(line!)).toMatchObject({ title: "main is green", occurrences });
+        }
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("opting out before cooldown expires cancels a queued repeat", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const channel = yield* createChannel("builds");
+        const post = () =>
+          postTo("builds", "Green", undefined, { link: "https://ci.example.test/run/7" });
+        const { task } = yield* service.upsert(
+          yield* channelPostTask(channel, { wakeOnRepeats: true, cooldownSeconds: 60 }),
+        );
+        yield* queued(`channel:${channel}`, yield* post());
+        yield* f.tick;
+        yield* TestClock.adjust("10 seconds");
+        const repeated = yield* post();
+        yield* queued(`channel:${channel}`, `${repeated}:2`);
+        const disabled = yield* channelPostTask(channel, {
+          wakeOnRepeats: false,
+          cooldownSeconds: 60,
+        });
+        const saved = yield* service.upsert({ ...disabled, id: task.id });
+        expect(saved.task.nextRunAt).toBeNull();
+        yield* TestClock.adjust("60 seconds");
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a channel task keeps waking on repeats when an older client saves it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const builds = yield* createChannel("builds");
+        const schedule = { type: "event", event: "channel_post", channelId: builds };
+        const { task } = yield* service.upsert(
+          yield* channelPostTask(builds, { wakeOnRepeats: true }),
+        );
+        const resave = (next: object) =>
+          decode({ ...input, id: task.id, schedule: next }).pipe(
+            Effect.flatMap(service.upsert),
+            Effect.map((saved) => saved.task.schedule),
+          );
+        expect(task.schedule).toMatchObject({ wakeOnRepeats: true });
+        expect(yield* resave(schedule)).toMatchObject({ wakeOnRepeats: true });
+        expect(yield* resave({ ...schedule, wakeOnRepeats: false })).not.toHaveProperty(
+          "wakeOnRepeats",
+        );
+        const error = yield* service
+          .upsert(
+            yield* decode({
+              ...input,
+              schedule: { type: "event", event: "run_ended", wakeOnRepeats: true },
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(error.message).toBe("Only a channel post trigger can run on repeated posts.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a channel task's own posts never retrigger it", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

@@ -701,12 +701,13 @@ it("fits dense rows and the search field inside the narrowest sidebar", async ()
   expect(probe.getBoundingClientRect().width).toBeLessThanOrEqual(search.clientWidth);
 });
 
-it("keeps the project label readable beside a draft and Needs Decision", async () => {
+it("keeps the project label readable beside a draft and mixed collaboration icons", async () => {
   const activeProject = project("design-demo-workspace");
   const thread = {
     ...threadShell(activeProject.id, 0),
     title: "Design choices demo",
-    waitingCounts: { question: 2, task: 0 },
+    waitingCounts: { question: 2, task: 1, answer: 1 },
+    recordDraftCount: 3,
   };
   vi.mocked(useProjects).mockReturnValue([activeProject]);
   vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
@@ -738,12 +739,17 @@ it("keeps the project label readable beside a draft and Needs Decision", async (
       </SidebarProvider>
     </AppAtomRegistryProvider>,
   );
-  const status = screen.getByText("Decision", { exact: true });
-  await expect.element(status).toBeVisible();
+  await expect.element(screen.getByText("Decision", { exact: true })).not.toBeInTheDocument();
   await expect.element(screen.getByLabelText("Unsent draft")).toBeInTheDocument();
-  // The status reads whole, in its short form.
-  expect(status.element().scrollWidth).toBeLessThanOrEqual(status.element().clientWidth);
   const row = screen.getByTestId("sidebar-row-card").element();
+  for (const name of [
+    "Open Questions (2)",
+    "Open Answers (1)",
+    "Open Tasks (1)",
+    "Open Decisions (3)",
+  ]) {
+    await expect.element(screen.getByRole("button", { name })).toBeVisible();
+  }
   // Every icon shows whole or not at all, never cut to a sliver by a clipping parent.
   for (const icon of row.querySelectorAll<SVGElement>("svg")) {
     const box = icon.getBoundingClientRect();

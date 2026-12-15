@@ -25,6 +25,7 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type { PresentedEnvironmentProject } from "../home/homeThreadList";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { EnvironmentThreadSearchMatch } from "@weave/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -75,6 +76,7 @@ import {
   resolveThreadPrBadgeAction,
   type ThreadPrPresentation,
 } from "../../state/thread-pr-presentation";
+import { useWaitingCardsEnabled } from "../../state/thread-questions";
 import { useThreadPr } from "../../state/use-thread-pr";
 import { environmentThreadShells } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
@@ -175,6 +177,8 @@ function ThreadListV2Section(props: {
   readonly labelColor?: string | undefined;
   readonly pane?: "screen" | "sidebar";
   readonly tone?: "default" | "snoozed";
+  /** Carries the selected thread's highlight for a closed group that hides it. */
+  readonly selected?: boolean;
   readonly disclosure?: {
     readonly expanded: boolean;
     readonly disabled?: boolean;
@@ -185,9 +189,11 @@ function ThreadListV2Section(props: {
 }) {
   const snoozed = props.tone === "snoozed";
   const sidebarPane = props.pane === "sidebar";
+  const selected = props.selected === true;
   const className = cn(
     "mb-1.5 mt-4 flex-row items-center gap-2.5",
     props.pane === "sidebar" ? "px-3" : "px-5",
+    selected && cn("rounded-xl bg-thread-selected py-1.5", sidebarPane ? "mx-1" : "mx-3"),
   );
   const content = (
     <>
@@ -196,11 +202,13 @@ function ThreadListV2Section(props: {
           name="chevron.down"
           size={10}
           tintColorClassName={
-            sidebarPane
-              ? "accent-drawer-foreground-muted"
-              : snoozed
-                ? "accent-icon-muted"
-                : "accent-foreground-muted"
+            selected
+              ? selectedThreadRowColors.iconTintClassName
+              : sidebarPane
+                ? "accent-drawer-foreground-muted"
+                : snoozed
+                  ? "accent-icon-muted"
+                  : "accent-foreground-muted"
           }
           type="monochrome"
           style={{ transform: [{ rotate: props.disclosure.expanded ? "0deg" : "-90deg" }] }}
@@ -210,11 +218,13 @@ function ThreadListV2Section(props: {
       <Text
         className={cn(
           "text-xs font-weave-medium",
-          sidebarPane
-            ? "text-drawer-foreground-muted"
-            : snoozed
-              ? "text-foreground-secondary"
-              : "text-foreground-tertiary",
+          selected
+            ? selectedThreadRowColors.foregroundClassName
+            : sidebarPane
+              ? "text-drawer-foreground-muted"
+              : snoozed
+                ? "text-foreground-secondary"
+                : "text-foreground-tertiary",
         )}
       >
         {props.label}
@@ -236,6 +246,7 @@ function ThreadListV2Section(props: {
       accessibilityState={{
         disabled: props.disclosure.disabled,
         expanded: props.disclosure.expanded,
+        selected,
       }}
       className={className}
       disabled={props.disclosure.disabled}
@@ -299,6 +310,7 @@ export function ThreadListV2GroupHeader(props: {
   readonly labelAccent?: boolean;
   readonly count: number;
   readonly expanded: boolean;
+  readonly holdsSelectedThread?: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: () => void;
   readonly actions: readonly AppBarMenuItem[];
@@ -308,11 +320,12 @@ export function ThreadListV2GroupHeader(props: {
     <ThreadListV2Section
       label={props.expanded ? props.label : `${props.label} (${props.count})`}
       pane={props.pane}
+      selected={props.holdsSelectedThread}
       labelColor={props.labelAccent ? threadLabelAccent(props.label)[themeAppearance] : undefined}
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
-        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}`,
+        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}${props.holdsSelectedThread ? ", holds the open thread" : ""}`,
         accessibilityHint: props.expanded ? "Collapses the group." : "Expands the group.",
       }}
     />
@@ -731,6 +744,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const pr = useThreadPr(thread);
   const { layout: rowLayout, placements, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
+  // Decisions show where waiting cards are off; a setting still loading reads as on.
+  const attention = threadWaitingAttention(
+    thread,
+    useWaitingCardsEnabled(thread.environmentId) !== false,
+  );
   const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr).accessibilityLabel : null;
   const handleOpenPullRequests = useCallback(() => {
     if (pr) onOpenThreadPullRequests(thread, pr);
@@ -771,7 +789,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     providerNameLabel,
     hasQueuedMessages: props.hasQueuedMessages === true,
     regeneratingTitle: isRegeneratingTitle,
-    waitingLabel: waitingBadgeLabel(thread.waitingCounts),
+    waitingLabel: waitingBadgeLabel(attention),
   });
 
   const rowAccessibilityLabel = thread.tags?.length
@@ -1416,7 +1434,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View className="mt-1 max-w-[55%] shrink-0 flex-row flex-wrap items-center justify-end gap-1.5">
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             <ThreadWaitingBadge
-              counts={showsWaiting ? thread.waitingCounts : undefined}
+              attention={showsWaiting ? attention : null}
               {...(selected
                 ? {
                     foregroundClassName: selectedThreadRowColors.foregroundClassName,
@@ -1613,7 +1631,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               <View className="mt-1 max-w-[55%] shrink-0 flex-row flex-wrap items-center justify-end gap-1.5">
                 {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
                 <ThreadWaitingBadge
-                  counts={showsWaiting ? thread.waitingCounts : undefined}
+                  attention={showsWaiting ? attention : null}
                   {...(selected
                     ? {
                         foregroundClassName: selectedThreadRowColors.foregroundClassName,
@@ -1720,6 +1738,11 @@ export function RecentThreadRow(
   const pr = useThreadPr(thread);
   const { layout: rowLayout, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
+  // Decisions show where waiting cards are off; a setting still loading reads as on.
+  const attention = threadWaitingAttention(
+    thread,
+    useWaitingCardsEnabled(thread.environmentId) !== false,
+  );
   const { fontScale } = useWindowDimensions();
   const machineIconSize = useScaledTextRole("label").fontSize * fontScale;
   const appearance = getThreadListV2RowAppearance(useUniwindTheme(), false, false);
@@ -1777,7 +1800,7 @@ export function RecentThreadRow(
     providerNameLabel,
     hasQueuedMessages: props.queued,
     regeneratingTitle: false,
-    waitingLabel: waitingBadgeLabel(thread.waitingCounts),
+    waitingLabel: waitingBadgeLabel(attention),
   });
   return (
     <Pressable
@@ -1819,7 +1842,7 @@ export function RecentThreadRow(
           </View>
           <View className="max-w-[50%] flex-row flex-wrap items-center justify-end gap-1.5">
             {props.queued ? <QueuedMessageIcon selected={false} /> : null}
-            <ThreadWaitingBadge counts={showsWaiting ? thread.waitingCounts : undefined} />
+            <ThreadWaitingBadge attention={showsWaiting ? attention : null} />
             {thread.pinnedAt ? (
               <SymbolView name="pin" size={11} tintColorClassName="accent-icon-muted" />
             ) : null}

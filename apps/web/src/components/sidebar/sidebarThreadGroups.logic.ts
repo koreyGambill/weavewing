@@ -335,14 +335,34 @@ export function placeSidebarFolderThreads(
   return { ...state, ungroupedOrder: placed.ungroupedOrder };
 }
 
-/** Where a dragged thread lands among project folders, given as groups; only its own folder takes it. */
+/** The folder or section a row was dragged from, when it names one; a thread shown twice needs it. */
+function ownFolder(folders: SidebarThreadGroupArrangement, folderId: string | null | undefined) {
+  return folders.groups.some((entry) => entry.group.id === folderId) ? folderId! : undefined;
+}
+
+/**
+ * Where a dragged thread lands among project folders or Group by sections, given as groups; only
+ * its own folder takes it.
+ */
 export function resolveSidebarFolderDrop(
   folders: SidebarThreadGroupArrangement,
   draggedKey: string,
   hit: SidebarGroupHit,
+  sourceFolder?: string | null,
 ): SidebarGroupDropTarget | null {
-  const source = locate(folders, draggedKey);
-  const target = resolveSidebarGroupDrop(folders, draggedKey, hit);
+  const from = ownFolder(folders, sourceFolder);
+  const overFolder = hit.kind === "thread" ? ownFolder(folders, hit.groupId) : undefined;
+  const over: SidebarGroupHit =
+    hit.kind === "thread"
+      ? {
+          kind: "thread",
+          key: hit.key,
+          after: hit.after,
+          ...(overFolder === undefined ? {} : { groupId: overFolder }),
+        }
+      : hit;
+  const source = locate(folders, draggedKey, from);
+  const target = resolveSidebarGroupDrop(folders, draggedKey, over, from);
   return source !== null && target?.groupId === source.groupId ? target : null;
 }
 
@@ -352,8 +372,9 @@ export function stepSidebarFolderThread(
   folders: SidebarThreadGroupArrangement,
   key: string,
   delta: -1 | 1,
+  sourceFolder?: string,
 ): SidebarThreadGroups | null {
-  const target = stepTarget(folders, key, delta);
+  const target = stepTarget(folders, key, delta, ownFolder(folders, sourceFolder));
   return target === null
     ? null
     : placeSidebarFolderThreads(state, target.families, [key], target.beforeKey);
@@ -758,4 +779,28 @@ export function resolveSidebarShelfHit(input: {
     return { section: "settled", overId: input.settledHeaderId };
   }
   return null;
+}
+
+/**
+ * Whether a group's closed header stands in for the open thread: the thread sits in the group
+ * itself or in a group nested anywhere under it. `holdingGroupIds` are the groups listing the
+ * thread; each walks up through `parentOf`.
+ */
+export function sidebarGroupHoldsThread(
+  groupId: string,
+  holdingGroupIds: Iterable<string>,
+  parentOf: (groupId: string) => string | null | undefined,
+): boolean {
+  for (const start of holdingGroupIds) {
+    const seen = new Set<string>();
+    for (
+      let id: string | null | undefined = start;
+      id != null && !seen.has(id);
+      id = parentOf(id)
+    ) {
+      if (id === groupId) return true;
+      seen.add(id);
+    }
+  }
+  return false;
 }

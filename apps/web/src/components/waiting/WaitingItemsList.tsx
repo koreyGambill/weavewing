@@ -151,7 +151,7 @@ export function WaitingItemsList({
             </Button>
           ) : null}
           {seeMoreIn === "answers" ? (
-            // Checklist lists every tracked answer, owed ones too; Waiting lists only those to read.
+            // Marks lists every tracked answer, owed ones too; Waiting lists only those to read.
             <Button
               variant="link"
               size="micro"
@@ -166,7 +166,7 @@ export function WaitingItemsList({
               size="micro"
               onClick={() => sidebar().show("checklist", { thread: threadRef })}
             >
-              Checklist
+              Marks
             </Button>
           ) : null}
         </p>

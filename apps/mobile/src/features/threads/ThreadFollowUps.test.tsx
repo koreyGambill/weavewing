@@ -19,9 +19,16 @@ const harness = vi.hoisted(() => ({
   update: vi.fn(),
   refresh: vi.fn(),
   alert: vi.fn(),
+  appStateListeners: new Set<(state: string) => void>(),
 }));
 
 vi.mock("react-native", () => ({
+  AppState: {
+    addEventListener: (_event: "change", listener: (state: string) => void) => {
+      harness.appStateListeners.add(listener);
+      return { remove: () => harness.appStateListeners.delete(listener) };
+    },
+  },
   View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   Pressable: (props: {
     accessibilityLabel?: string;
@@ -106,7 +113,11 @@ vi.mock("./CustomSnoozeSheet", () => ({
   ),
 }));
 
-import { MessageFollowUpButton, ThreadFollowUpsSheet } from "./ThreadFollowUps";
+import {
+  MessageFollowUpButton,
+  ThreadFollowUpsSheet,
+  useActiveThreadFollowUps,
+} from "./ThreadFollowUps";
 
 const environmentId = EnvironmentId.make("test-env");
 const bookmarkIn = (threadId: ThreadId, note?: string) =>
@@ -470,4 +481,142 @@ it("offers no reminder without server support or permission to change bookmarks"
   expect(sheet.button("Change or remove reminder")).toBeNull();
   harness.reminders = false;
   harness.canWrite = true;
+});
+
+it("lists only open marks with Snooze, and keeps snoozed ones reachable to unsnooze", async () => {
+  const threadId = ThreadId.make("marks-thread");
+  const todo = (id: string, overrides: Partial<MessageFollowUp> = {}) =>
+    ({
+      ...bookmarkIn(threadId),
+      id,
+      messageId: MessageId.make(`message-${id}`),
+      todo: true,
+      excerpt: `To-do ${id}`,
+      ...overrides,
+    }) satisfies MessageFollowUp;
+  harness.reminders = true;
+  harness.canWrite = true;
+  harness.data = [
+    todo("open"),
+    todo("snoozed", { remindAt: "2999-01-01T00:00:00.000Z" }),
+    todo("done", { doneAt: "2026-11-29T00:00:00.000Z" }),
+  ];
+  harness.update.mockReset();
+  harness.update.mockResolvedValue({ _tag: "Success" });
+  harness.alert.mockReset();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const press = (label: string) =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click(),
+    );
+  try {
+    await act(async () =>
+      root.render(
+        <ThreadFollowUpsSheet
+          kind="todo"
+          marks
+          environmentId={environmentId}
+          threadId={threadId}
+          onClose={() => {}}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("To-do open");
+    expect(container.textContent).not.toContain("To-do snoozed");
+    expect(container.textContent).not.toContain("To-do done");
+
+    await press("Snooze");
+    await press("Pick for Snooze until");
+    expect(harness.update).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId,
+        messageId: MessageId.make("message-open"),
+        action: "remind",
+        bookmarkId: "open",
+        remindAt: harness.pickedAt,
+      },
+    });
+
+    await press("Show snoozed and done");
+    expect(container.textContent).toContain("To-do snoozed");
+    expect(container.textContent).toContain("To-do done");
+    await press("Change or unsnooze");
+    const [title, , buttons] = harness.alert.mock.lastCall as [
+      string,
+      string,
+      ReadonlyArray<{ text: string; onPress?: () => void }>,
+    ];
+    expect(title).toBe("Snoozed");
+    await act(async () => buttons.find((button) => button.text === "Unsnooze")?.onPress?.());
+    expect(harness.update).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId,
+        messageId: MessageId.make("message-snoozed"),
+        action: "remind",
+        bookmarkId: "snoozed",
+      },
+    });
+  } finally {
+    harness.reminders = false;
+    await act(async () => root.unmount());
+  }
+});
+
+async function renderActiveMarks(remindAt: string) {
+  const threadId = ThreadId.make("clock-thread");
+  harness.data = [
+    {
+      ...bookmarkIn(threadId),
+      id: "snoozed",
+      todo: true,
+      excerpt: "Snoozed to-do",
+      remindAt,
+    },
+  ];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function ActiveMarks() {
+    const active = useActiveThreadFollowUps(environmentId, threadId);
+    return <span>{active.map((item) => item.excerpt).join(",")}</span>;
+  }
+  await act(async () => root.render(<ActiveMarks />));
+  return {
+    text: () => container.textContent,
+    [Symbol.asyncDispose]: () => act(async () => root.unmount()),
+  };
+}
+
+it("returns a mark snoozed beyond the longest single timer when it comes due", async () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-01T00:00:00.000Z") });
+  try {
+    await using marks = await renderActiveMarks("2026-12-31T00:00:00.000Z");
+    expect(marks.text()).toBe("");
+    await act(async () => vi.advanceTimersByTime(26 * 24 * 60 * 60 * 1000));
+    expect(marks.text()).toBe("");
+    await act(async () => vi.advanceTimersByTime(4 * 24 * 60 * 60 * 1000));
+    expect(marks.text()).toBe("Snoozed to-do");
+  } finally {
+    vi.useRealTimers();
+    harness.data = [];
+  }
+});
+
+it("returns a mark whose snooze ended while the app was in the background", async () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-01T00:00:00.000Z") });
+  try {
+    await using marks = await renderActiveMarks("2026-12-01T01:00:00.000Z");
+    expect(marks.text()).toBe("");
+    // Suspended timers: the clock moves on without the reminder's timer firing.
+    vi.setSystemTime(Date.parse("2026-12-01T02:00:00.000Z"));
+    await act(async () => {
+      for (const listener of harness.appStateListeners) listener("active");
+    });
+    expect(marks.text()).toBe("Snoozed to-do");
+  } finally {
+    vi.useRealTimers();
+    harness.data = [];
+  }
 });

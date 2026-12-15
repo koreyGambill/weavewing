@@ -1,9 +1,8 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
+import type { MessageFollowUp } from "@weave/contracts";
 import { FlagIcon } from "lucide-react";
-import { useNavigate } from "@tanstack/react-router";
-import { useId, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
@@ -12,6 +11,7 @@ import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative
 import { openWaitingTile } from "../questions/openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
+import { ComposerMarksList, useActiveMarks } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
@@ -21,82 +21,74 @@ import {
   WaitingDecisionIcon,
 } from "../waiting/waitingKindIcon";
 import {
+  actionableWaitingGroups,
   localControlTabs,
   trackedAnswerCountLabel,
+  type LocalAreaKind,
   type LocalControlKind,
 } from "../waiting/waitingStrip.logic";
 import { cn } from "~/lib/utils";
 import { ComposerLocalArea } from "./ComposerLocalArea";
+import {
+  dropComposerLocalArea,
+  revealComposerLocalArea,
+  useComposerLocalArea,
+} from "./composerLocalAreaState";
 
 const TAB_ICON: Record<LocalControlKind, ReactNode> = {
   questions: <WAITING_KIND_ICON.question />,
   answers: <WaitingAnswerIcon />,
   tasks: <WAITING_KIND_ICON.task />,
   decisions: <WaitingDecisionIcon />,
-  goals: <FlagIcon />,
+  marks: <FlagIcon />,
 };
 
 /**
- * One row of buttons above the composer for what the current thread alone holds: its questions,
- * tracked answers, tasks, decisions and goals. Each opens the same area, above the row so the buttons stay put, with
- * only that kind's content; another button switches it in place. With nothing to show, no row.
+ * Buttons above the composer for what this thread asks the user to act on: questions, answers to
+ * read, tasks, decisions and Marks. Each opens one area above the row with that kind's actionable
+ * items; Goals, from the row below, opens there too. With nothing to act on, no row.
  */
 export function ComposerLocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
   return <LocalControls key={scopedThreadKey(waiting.threadRef)} waiting={waiting} />;
 }
 
 function LocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
-  const goals = useThreadGoals(waiting.threadRef);
+  const { threadRef } = waiting;
+  const goals = useThreadGoals(threadRef);
   const focusedGoal = goals?.kind === "lead" ? goals.focusedGoal : undefined;
-  const navigate = useNavigate();
-  // A goal revealed from elsewhere, such as the Workmap, opens Goals on that goal, also when the
-  // row mounts again, until the user leaves Goals and so drops the reveal from the URL.
-  const [selected, setSelected] = useState<LocalControlKind | null>(
-    focusedGoal === undefined ? null : "goals",
-  );
-  const [revealed, setRevealed] = useState(focusedGoal);
-  if (revealed !== focusedGoal) {
-    setRevealed(focusedGoal);
-    if (focusedGoal !== undefined) setSelected("goals");
-  }
-  const buttons = useRef(new Map<LocalControlKind, HTMLButtonElement>());
+  const marks = useActiveMarks(threadRef);
+  const { open, toggle, close } = useComposerLocalArea(threadRef, focusedGoal);
   const areaId = useId();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a goal revealed from elsewhere, such as the Workmap, arrives in the URL and opens Goals on that goal, also when the row mounts again, until the user leaves Goals and so drops the reveal
+  useEffect(() => {
+    if (focusedGoal !== undefined) revealComposerLocalArea(threadRef, "goals");
+  }, [threadRef, focusedGoal]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open area lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return
+  useEffect(() => () => dropComposerLocalArea(threadRef), [threadRef]);
   const tabs = localControlTabs({
     summary: waiting.summary,
-    groups: waiting.groups,
-    answerRows: waiting.answerRows?.length ?? 0,
     decisions: waiting.decisionCount,
     proposals: waiting.proposals,
-    goals: goals !== null,
+    marks: marks.length,
   });
-  // A kind whose content left stays closed when it returns.
-  if (selected !== null && !tabs.some((tab) => tab.kind === selected)) setSelected(null);
-  if (tabs.length === 0) return null;
-  // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
-  const compact = tabs.length > 3;
-  const open = tabs.find((tab) => tab.kind === selected) ?? null;
-  const select = (kind: LocalControlKind | null) => {
-    if (open?.kind === "goals" && kind !== "goals" && focusedGoal !== undefined)
-      void navigate({
-        to: ".",
-        search: ({ focusGoal: _dismissed, ...search }) => search,
-        replace: true,
-      });
-    if (kind === null) {
-      setSelected(null);
-      return;
-    }
-    // Opening hands the area the keyboard, unless its list already took it.
-    flushSync(() => setSelected(kind));
+  const available = (kind: LocalAreaKind) =>
+    kind === "goals" ? goals !== null : tabs.some((tab) => tab.kind === kind);
+  const shown = open !== null && available(open.kind) ? open : null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open area lives in a shared store; a kind whose content left is closed there, so it stays closed when the content returns
+  useEffect(() => {
+    if (open !== null && shown === null) dropComposerLocalArea(threadRef);
+  }, [open, shown, threadRef]);
+  // Opening hands the area the keyboard, unless its list already took it as it mounted.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus into the area once it mounts, which a control below the composer cannot do from its handler
+  useLayoutEffect(() => {
+    if (!shown?.focus) return;
     const area = document.getElementById(areaId);
     if (area !== null && !area.contains(document.activeElement))
       area.focus({ preventScroll: true });
-  };
-  // Closing hands focus back to the button, so the same key reopens it.
-  const close = () => {
-    if (open !== null) buttons.current.get(open.kind)?.focus();
-    select(null);
-  };
+  }, [shown, areaId]);
+  if (tabs.length === 0 && shown === null) return null;
+  // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
+  const compact = tabs.length > 3;
   return (
     // Escape from a button closes the open area too, as from inside it; the area's own handler runs
     // first and marks the event handled.
@@ -104,47 +96,46 @@ function LocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
       data-composer-local-controls
       className="@container mb-1.5 flex flex-col gap-1.5"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || open === null) return;
+        if (event.key !== "Escape" || event.defaultPrevented || shown === null) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
         close();
       }}
     >
-      {open === null ? null : (
+      {shown === null ? null : (
         // Keyed by kind, so each kind's list takes focus as it opens, and Goals by its revealed goal,
         // so a new reveal opens on that goal.
         <LocalArea
-          key={open.kind === "goals" ? `goals:${focusedGoal ?? ""}` : open.kind}
+          key={shown.kind === "goals" ? `goals:${focusedGoal ?? ""}` : shown.kind}
           id={areaId}
-          kind={open.kind}
+          kind={shown.kind}
           waiting={waiting}
           goals={goals}
+          marks={marks}
           onClose={close}
         />
       )}
-      <div role="group" aria-label="This thread's items" className="flex flex-wrap gap-1">
-        {tabs.map((tab) => (
-          <Button
-            key={tab.kind}
-            ref={(element: HTMLButtonElement | null) => {
-              if (element === null) buttons.current.delete(tab.kind);
-              else buttons.current.set(tab.kind, element);
-            }}
-            size="xs"
-            variant="glass"
-            aria-expanded={open?.kind === tab.kind}
-            aria-controls={open?.kind === tab.kind ? areaId : undefined}
-            aria-label={tab.spoken === "" ? tab.label : `${tab.label}: ${tab.spoken}`}
-            data-selected={open?.kind === tab.kind || undefined}
-            title={compact ? tab.label : undefined}
-            onClick={() => select(open?.kind === tab.kind ? null : tab.kind)}
-          >
-            {TAB_ICON[tab.kind]}
-            <span className={cn(compact && "hidden @min-[30rem]:inline")}>{tab.label}</span>
-            {tab.count > 0 ? <span className="font-semibold tabular-nums">{tab.count}</span> : null}
-          </Button>
-        ))}
-      </div>
+      {tabs.length === 0 ? null : (
+        <div role="group" aria-label="This thread's items" className="flex flex-wrap gap-1">
+          {tabs.map((tab) => (
+            <Button
+              key={tab.kind}
+              size="xs"
+              variant="glass"
+              aria-expanded={shown?.kind === tab.kind}
+              aria-controls={shown?.kind === tab.kind ? areaId : undefined}
+              aria-label={`${tab.label}: ${tab.spoken}`}
+              data-selected={shown?.kind === tab.kind || undefined}
+              title={compact ? tab.label : undefined}
+              onClick={(event) => toggle(tab.kind, event.currentTarget)}
+            >
+              {TAB_ICON[tab.kind]}
+              <span className={cn(compact && "hidden @min-[30rem]:inline")}>{tab.label}</span>
+              <span className="font-semibold tabular-nums">{tab.count}</span>
+            </Button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -154,15 +145,18 @@ function LocalArea({
   kind,
   waiting,
   goals,
+  marks,
   onClose,
 }: {
   readonly id: string;
-  readonly kind: LocalControlKind;
+  readonly kind: LocalAreaKind;
   readonly waiting: ThreadWaiting;
   readonly goals: ThreadGoals | null;
+  readonly marks: ReadonlyArray<MessageFollowUp>;
   readonly onClose: () => void;
 }) {
   const { threadRef, summary } = waiting;
+  const ready = waiting.answerRows?.filter((row) => row.state === "answered");
   switch (kind) {
     case "questions":
       return <QuestionsArea id={id} waiting={waiting} onClose={onClose} />;
@@ -193,14 +187,17 @@ function LocalArea({
             headings={false}
             groups={[]}
             workspace={waiting.workspace}
-            unlisted={summary?.unlistedBy.answers ?? 0}
+            unlisted={Math.max(0, (summary?.answersToRead ?? 0) - (ready?.length ?? 0))}
             hasQuestions={false}
-            answerRows={waiting.answerRows}
+            answerRows={ready}
             seeMoreIn="answers"
           />
         </ComposerLocalArea>
       );
-    case "tasks":
+    case "tasks": {
+      const tasks = actionableWaitingGroups(waiting.groups).filter(
+        (group) => group.kind === "task",
+      );
       return (
         <ComposerLocalArea
           id={id}
@@ -216,7 +213,7 @@ function LocalArea({
                 useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef })
               }
             >
-              Open checklist
+              Open Marks
             </Button>
           }
           onClose={onClose}
@@ -225,14 +222,15 @@ function LocalArea({
             threadRef={threadRef}
             label="Tasks"
             headings={false}
-            groups={waiting.groups.filter((group) => group.kind === "task")}
+            groups={tasks}
             workspace={waiting.workspace}
-            unlisted={summary?.unlistedBy.tasks ?? 0}
+            unlisted={unlistedCount(waiting, "task", tasks)}
             hasQuestions={false}
             seeMoreIn="checklist"
           />
         </ComposerLocalArea>
       );
+    }
     case "decisions":
       return (
         <ComposerLocalArea
@@ -261,6 +259,29 @@ function LocalArea({
           />
         </ComposerLocalArea>
       );
+    case "marks":
+      return (
+        <ComposerLocalArea
+          id={id}
+          label="Marks"
+          regionLabel="Marks in this thread"
+          icon={TAB_ICON.marks}
+          actions={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                useThreadContextSidebarStore.getState().show("checklist", { thread: threadRef })
+              }
+            >
+              Open Marks
+            </Button>
+          }
+          onClose={onClose}
+        >
+          <ComposerMarksList threadRef={threadRef} marks={marks} />
+        </ComposerLocalArea>
+      );
     case "goals":
       return goals === null ? null : (
         <ThreadGoalsArea
@@ -285,6 +306,9 @@ function QuestionsArea({
   const { threadRef, workspace, summary } = waiting;
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
+  const questions = actionableWaitingGroups(waiting.groups).filter(
+    (group) => group.kind === "question",
+  );
   const [adding, setAdding] = useState(false);
   const toAdd =
     workspace?.questions.filter(
@@ -327,9 +351,9 @@ function QuestionsArea({
         threadRef={threadRef}
         label="Questions"
         headings={false}
-        groups={waiting.groups.filter((group) => group.kind === "question")}
+        groups={questions}
         workspace={workspace}
-        unlisted={summary?.unlistedBy.questions ?? 0}
+        unlisted={unlistedCount(waiting, "question", questions)}
         hasQuestions={summary?.hasQuestions ?? false}
         seeMoreIn="questions"
       />
@@ -366,4 +390,22 @@ function DiscussingNote({
   return parts.length === 0 ? null : (
     <span className="text-muted-foreground">{parts.join(", ")}</span>
   );
+}
+
+const countOf = ({ summary }: ThreadWaiting, kind: "question" | "task") =>
+  summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
+
+function unlistedCount(
+  waiting: ThreadWaiting,
+  kind: "question" | "task",
+  groups: ReturnType<typeof actionableWaitingGroups>,
+) {
+  const listed = groups.reduce((total, group) => {
+    for (const item of group.items) {
+      total +=
+        item.members?.filter((choice) => choice.state === "open" && !choice.sent).length ?? 1;
+    }
+    return total;
+  }, 0);
+  return Math.max(0, countOf(waiting, kind) - listed);
 }

@@ -18,7 +18,7 @@ import {
   type ModelSelection,
 } from "@weave/contracts";
 import { FileOutputIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type Ref, type RefObject, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { focusThreadDraft, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell, useServerConfigs, useThreadShell } from "../../state/entities";
@@ -39,20 +39,39 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
-import { COMPOSER_ICON_COLOR } from "./ComposerControl";
 
 type Handoff = typeof OrchestrationV2RpcSchemas.prepareSummaryHandoff.output.Type;
+
+/** Opens the handoff dialog from another control, such as a menu item. */
+export type SummaryHandoffHandle = { readonly open: () => void };
+
+/** Whether the thread's environment can prepare a summary handoff and this client may ask it to. */
+export function useSummaryHandoffAvailable(source: ScopedThreadRef | null): boolean {
+  const environmentId = source?.environmentId ?? null;
+  const configs = useServerConfigs();
+  const supported =
+    environmentId !== null && configs.get(environmentId)?.environment.capabilities.summaryHandoff;
+  const canPrepare = useAtomValue(
+    threadEnvironment.prepareSummaryHandoff.permissionAtom(environmentId),
+  );
+  return source !== null && supported === true && canPrepare;
+}
 
 export function SummaryHandoffAction({
   source,
   compact = false,
-  composer = false,
+  handle,
+  finalFocus,
   throughRunId,
 }: {
   readonly source: ScopedThreadRef;
   readonly compact?: boolean;
-  /** Sized and colored like the composer's attach button, which it sits beside. */
-  readonly composer?: boolean;
+  /**
+   * Renders the dialog without its own trigger; the caller opens it through this handle and
+   * names where focus returns when it closes.
+   */
+  readonly handle?: Ref<SummaryHandoffHandle>;
+  readonly finalFocus?: RefObject<HTMLElement | null>;
   readonly throughRunId?: RunId;
 }) {
   const { environmentId, threadId } = source;
@@ -78,12 +97,9 @@ export function SummaryHandoffAction({
   const cacheCold = useDeadlinePassed(
     expiresAt !== null && Number.isFinite(expiresAt) ? expiresAt : null,
   );
-  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
-  const supported = capabilities?.summaryHandoff;
-  const supportsOptions = capabilities?.summaryHandoffOptions;
-  const canPrepare = useAtomValue(
-    threadEnvironment.prepareSummaryHandoff.permissionAtom(environmentId),
-  );
+  const available = useSummaryHandoffAvailable(source);
+  const supportsOptions =
+    useServerConfigs().get(environmentId)?.environment.capabilities.summaryHandoffOptions;
   const prepare = useAtomCommand(threadEnvironment.prepareSummaryHandoff, { reportFailure: false });
   const navigate = useNavigate();
   const request = useRef<AbortController | null>(null);
@@ -96,8 +112,6 @@ export function SummaryHandoffAction({
   const [destination, setDestination] = useState<ThreadId | null>(null);
   const targetRef = destination === null ? null : scopeThreadRef(environmentId, destination);
   const targetShell = useThreadShell(targetRef);
-
-  if (!supported || !canPrepare || (throughRunId !== undefined && !supportsOptions)) return null;
 
   const prepareHandoff = async (useSavedConversation: boolean, override = modelOverride) => {
     request.current?.abort();
@@ -145,6 +159,9 @@ export function SummaryHandoffAction({
       request.current = null;
     }
   };
+  useImperativeHandle(handle, () => ({ open: () => changeOpen(true) }));
+
+  if (!available || (throughRunId !== undefined && !supportsOptions)) return null;
 
   const stage = async () => {
     const edited = text.trim();
@@ -170,23 +187,23 @@ export function SummaryHandoffAction({
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger
-        render={
-          <Button
-            variant="ghost"
-            type="button"
-            size={composer ? "icon-sm" : compact ? "icon-xs" : "xs"}
-            aria-label={throughRunId ? "Hand off from here" : "Hand off"}
-            title={
-              compact || composer ? (throughRunId ? "Hand off from here" : "Hand off") : undefined
-            }
-          />
-        }
-      >
-        <FileOutputIcon className={composer ? COMPOSER_ICON_COLOR : undefined} />
-        {compact || composer ? null : throughRunId ? "Hand off from here" : "Hand off"}
-      </DialogTrigger>
-      <DialogPopup>
+      {handle ? null : (
+        <DialogTrigger
+          render={
+            <Button
+              variant="ghost"
+              type="button"
+              size={compact ? "icon-xs" : "xs"}
+              aria-label={throughRunId ? "Hand off from here" : "Hand off"}
+              title={compact ? (throughRunId ? "Hand off from here" : "Hand off") : undefined}
+            />
+          }
+        >
+          <FileOutputIcon />
+          {compact ? null : throughRunId ? "Hand off from here" : "Hand off"}
+        </DialogTrigger>
+      )}
+      <DialogPopup {...(finalFocus ? { finalFocus } : {})}>
         <DialogHeader>
           <DialogTitle>Hand off summary</DialogTitle>
           <DialogDescription>

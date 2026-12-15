@@ -7,14 +7,17 @@ import type { WaitingRowTab } from "./waitingTool.logic";
 import { focusWaitingDecisions, focusWaitingThread } from "./waitingToolState";
 
 /**
- * Opens Waiting on the thread's first question, or on `row` when the caller names one. Pass
+ * Opens Waiting on the thread's first question, or on `row` when the caller names one or only a
+ * tab. Pass
  * `arriving` when also navigating to `ref`, so the view settles on arrival instead of closing with
  * the route change, keeping a cross-thread question reachable from any "waiting on you" indicator.
  */
 export function openThreadQuestions(
   ref: ScopedThreadRef,
   arriving = false,
-  row?: { readonly tab: WaitingRowTab; readonly key: string; readonly questionId?: string },
+  row?:
+    | { readonly tab: WaitingRowTab; readonly key: string; readonly questionId?: string }
+    | { readonly tab: WaitingRowTab; readonly key?: undefined },
 ) {
   // The side area attaches Waiting to the selected thread: a focused side chat's, say.
   const attachedTo = readSelectedThreadRef(arriving ? ref : readSideAreaContext().route);

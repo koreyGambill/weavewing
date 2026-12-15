@@ -60,6 +60,7 @@ import type {
   ThreadId,
 } from "@weave/contracts";
 import {
+  rightPanelHostRef,
   useRightPanelStore,
   selectThreadTileLayout,
   type RightPanelSurface,
@@ -196,12 +197,21 @@ import { useViewDragStore } from "../../views/viewDragStore";
 import { migrateViewTarget, viewTabOf } from "../ToolSidebar.logic";
 import { isViewArea, viewSurface } from "../../views/viewTiles.logic";
 import { useSavedTileLayouts } from "./useSavedTileLayouts";
+import {
+  threadTileDropTargetProps,
+  type ThreadTileDrag,
+  useThreadTileDrop,
+} from "./threadContextDrag";
+import { placeThreadInWorkspace, workspaceTabOf } from "../../lib/sideChatPane";
+import { readThreadShell } from "../../state/entities";
 
 const TAB_DRAG_TYPE = "application/x-weavewing-tab";
 const GROUP_DRAG_TYPE = "application/x-weavewing-group";
 type DropZone = "tabs" | "center" | "left" | "right" | "top" | "bottom";
 type TileDrop = { groupId: string; zone: DropZone };
 type TileDrag = { kind: "tab" | "group"; id: string };
+/** A dragged thread not yet open has no tab until it drops, so it is probed as an empty tile. */
+const THREAD_DROP_DRAG: TileDrag = { kind: "tab", id: "thread-drop" };
 type TileSplitAxis = "horizontal" | "vertical";
 /** Dropping a tab or tile on another tile's edge splits that tile. */
 const edgeDropAction = (
@@ -542,6 +552,8 @@ export function ThreadTileWorkspace(props: {
   const [localDrag, setDragging] = useState<TileDrag | null>(null);
   // A view dragged from the side panel drops like a tab; terminal-only workspaces take none.
   const viewDrag = useViewDragStore((state) => (props.terminalsOnly ? null : state.drag));
+  // A thread dragged from the sidebar or palette over these tiles; null while it is elsewhere.
+  const [threadDrag, setThreadDrag] = useState<ThreadTileDrag | null>(null);
   const dragging: TileDrag | null =
     localDrag ??
     (viewDrag
@@ -549,7 +561,9 @@ export function ThreadTileWorkspace(props: {
           kind: "tab",
           id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.tab).id,
         }
-      : null);
+      : threadDrag
+        ? THREAD_DROP_DRAG
+        : null);
   const [dropTarget, setDropTarget] = useState<TileDrop | null>(null);
   const headerDragBlocked = useRef(false);
   const [resizing, setResizing] = useState(false);
@@ -1829,6 +1843,7 @@ export function ThreadTileWorkspace(props: {
   const locateDrop = (
     event: { clientX: number; clientY: number },
     excludedId?: string,
+    drag = dragging,
   ): TileDrop | null => {
     const bounds = rootRef.current?.getBoundingClientRect();
     if (!bounds || !bounds.width || !bounds.height) return null;
@@ -1865,16 +1880,103 @@ export function ThreadTileWorkspace(props: {
     if ((y - hovered.rect.y) * bounds.height <= hoveredTitlebarHeight + inset)
       return { groupId: hovered.id, zone: "tabs" };
     const zone = tileDropZone(localX, localY, (edge) => {
-      if (dragging === null) return false;
-      const action = edgeDropAction(dragging, hovered.id, edge, probeIds);
-      // A dragged view is not a tab yet, so its split is probed as the empty tile it will fill.
-      return tooNarrow(
-        currentLayout(),
-        localDrag === null && action.type === "split" ? { ...action, type: "new-group" } : action,
-      );
+      if (drag === null) return false;
+      const current = currentLayout();
+      const action = edgeDropAction(drag, hovered.id, edge, probeIds);
+      // A dragged view or thread with no tab yet is probed as the empty tile it will fill.
+      const probe =
+        action.type === "split" &&
+        !getTileGroups(current).some((group) => group.tabs.includes(drag.id))
+          ? { ...action, type: "new-group" as const }
+          : action;
+      // Splitting a tile's only tab beside itself changes nothing.
+      return reduceTileAction(current, probe) === current || tooNarrow(current, probe);
     });
     return zone ? { groupId: hovered.id, zone } : null;
   };
+  const applyDrop = (drag: TileDrag, target: TileDrop, tabElement: HTMLElement | null) => {
+    const { groupId: targetGroupId, zone } = target;
+    if (zone !== "center" && zone !== "tabs")
+      apply(
+        edgeDropAction(drag, targetGroupId, zone, {
+          groupId: randomUUID(),
+          splitId: randomUUID(),
+        }),
+      );
+    else if (drag.kind === "group") {
+      if (zone === "tabs") apply({ type: "merge-groups", groupId: drag.id, targetGroupId });
+      else apply({ type: "swap-groups", firstGroupId: drag.id, secondGroupId: targetGroupId });
+    } else {
+      const targetGroup = groups.find((group) => group.id === targetGroupId);
+      const index = tabElement?.dataset.tabId
+        ? targetGroup?.tabs.indexOf(tabElement.dataset.tabId)
+        : undefined;
+      apply({
+        type: "move",
+        tabId: drag.id,
+        targetGroupId,
+        ...(index !== undefined && index >= 0 ? { index } : {}),
+      });
+    }
+  };
+  const droppableThreads = (drag: ThreadTileDrag) => {
+    const own = scopedThreadKey(props.threadRef);
+    return drag.threads.filter((thread) => scopedThreadKey(thread) !== own);
+  };
+  /** The lead dropped thread places the rest, so it is probed as its open tab when it has one. */
+  const threadDropDrag = (drag: ThreadTileDrag): TileDrag => {
+    const lead = droppableThreads(drag)[0];
+    const tabId = lead ? workspaceTabOf(rightPanelHostRef(props.threadRef), lead) : null;
+    return tabId === null ? THREAD_DROP_DRAG : { kind: "tab", id: tabId };
+  };
+  useThreadTileDrop(rootRef, {
+    onOver: (drag) => {
+      const next = drag && !props.terminalsOnly && droppableThreads(drag).length > 0 ? drag : null;
+      setThreadDrag(next);
+      const target =
+        next && localDrag === null && !viewDrag
+          ? locateDrop({ clientX: next.x, clientY: next.y }, undefined, threadDropDrag(next))
+          : null;
+      setDropTarget((current) =>
+        current?.groupId === target?.groupId && current?.zone === target?.zone ? current : target,
+      );
+    },
+    onDrop: (drag) => {
+      setThreadDrag(null);
+      setDropTarget(null);
+      if (props.terminalsOnly || localDrag !== null || viewDrag) return;
+      const target = locateDrop(
+        { clientX: drag.x, clientY: drag.y },
+        undefined,
+        threadDropDrag(drag),
+      );
+      if (!target) return;
+      const tabElement =
+        document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>("[data-tab-id]") ?? null;
+      let firstTabId: string | null = null;
+      for (const thread of droppableThreads(drag)) {
+        const { title, ...ref } = thread;
+        placeThreadInWorkspace(
+          props.threadRef,
+          ref,
+          readThreadShell(ref),
+          title ? { title } : {},
+          (tabId) => {
+            if (firstTabId === null) {
+              firstTabId = tabId;
+              applyDrop({ kind: "tab", id: tabId }, target, tabElement);
+              return;
+            }
+            const placed = firstTabId;
+            const group = getTileGroups(currentLayout()).find((entry) =>
+              entry.tabs.includes(placed),
+            );
+            if (group) apply({ type: "move", tabId, targetGroupId: group.id });
+          },
+        );
+      }
+    },
+  });
   // Floating tiles only move and resize; docking is an explicit button or menu choice.
   const floatGesture = (
     event: ReactPointerEvent<HTMLElement>,
@@ -1992,6 +2094,7 @@ export function ThreadTileWorkspace(props: {
             } as CSSProperties
           }
           className="workspace-tile-canvas relative isolate h-full min-h-0 min-w-0 overflow-hidden"
+          {...(props.terminalsOnly ? {} : threadTileDropTargetProps())}
           onPointerOver={(event) => {
             if (
               event.pointerType === "touch" ||
@@ -2032,36 +2135,7 @@ export function ThreadTileWorkspace(props: {
                 ? event.target.closest<HTMLElement>("[data-tab-id]")
                 : null;
             const drop = () => {
-              if (!target) return;
-              const { groupId: targetGroupId, zone } = target;
-              if (zone !== "center" && zone !== "tabs")
-                apply(
-                  edgeDropAction(dragging, targetGroupId, zone, {
-                    groupId: randomUUID(),
-                    splitId: randomUUID(),
-                  }),
-                );
-              else if (dragging.kind === "group") {
-                if (zone === "tabs")
-                  apply({ type: "merge-groups", groupId: dragging.id, targetGroupId });
-                else
-                  apply({
-                    type: "swap-groups",
-                    firstGroupId: dragging.id,
-                    secondGroupId: targetGroupId,
-                  });
-              } else {
-                const targetGroup = groups.find((group) => group.id === targetGroupId);
-                const index = tabElement?.dataset.tabId
-                  ? targetGroup?.tabs.indexOf(tabElement.dataset.tabId)
-                  : undefined;
-                apply({
-                  type: "move",
-                  tabId: dragging.id,
-                  targetGroupId,
-                  ...(index !== undefined ? { index } : {}),
-                });
-              }
+              if (target) applyDrop(dragging, target, tabElement);
             };
             if (localDrag === null && viewDrag) {
               if (target) placeDroppedView(props.threadRef, viewDrag, drop);
@@ -3352,6 +3426,7 @@ export function ThreadTileWorkspace(props: {
           {dragging && dropTarget && dropStyle && (
             <div
               className="pointer-events-none absolute z-[60] rounded-sm border-2 border-ring bg-ring/15"
+              data-tile-drop-preview={dropTarget.zone}
               style={dropStyle}
               aria-hidden="true"
             />

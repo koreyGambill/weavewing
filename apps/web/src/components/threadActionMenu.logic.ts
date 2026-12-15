@@ -162,7 +162,7 @@ export function buildThreadActionMenuItems(
     ...(state.canOpenChanges ? [{ id: "changes" as const, label: "Changes" }] : []),
     ...(state.showThreadTools
       ? [
-          { id: "todos" as const, label: "Checklist" },
+          { id: "todos" as const, label: "Marks" },
           { id: "automations" as const, label: "Automations" },
         ]
       : []),

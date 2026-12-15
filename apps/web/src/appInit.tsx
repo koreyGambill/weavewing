@@ -290,7 +290,7 @@ export function startAppServices(): AppRouter {
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
   startMainAppLocationTracking(router);
-  startWorkspaceFocus(router);
+  startWorkspaceFocus();
   startBackgroundThreadAnnouncements(appAtomRegistry, router);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
@@ -303,7 +303,7 @@ export function startAppServices(): AppRouter {
   startThreadNotifications(appAtomRegistry, router);
   // One shared stream per environment, so a thread view reads automations without opening one.
   startScheduledTasksSubscription(appAtomRegistry);
-  startGuideRunNotifications(appAtomRegistry, router);
+  startGuideRunNotifications(appAtomRegistry);
   if (isElectron) startDesktopUpdateLaunchNotice();
 
   return router;

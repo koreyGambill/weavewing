@@ -1,3 +1,4 @@
+import { deadlineStore } from "@weave/client-runtime/clock";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,11 +19,14 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
+import { subscribeAppActive } from "../../lib/appState";
+import { useNowAfter } from "../../lib/clock";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { updateMessageFollowUp, useThreadMessageFollowUps } from "../../state/message-follow-ups";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { activeFollowUps, nextFollowUpDueMs, snoozedUntil } from "./followUpMarks.logic";
 import { formatMessageTimestamp } from "./messageTimestamp";
 import { requestThreadMessageJump } from "./threadMessageJump";
 
@@ -35,6 +39,27 @@ type NoteEdit = {
 };
 export type MessageMarkKind = "bookmark" | "todo";
 const markKinds = ["bookmark", "todo"] as const;
+/**
+ * The current time, moved on when the soonest snoozed to-do comes due, so a snoozed to-do
+ * returns to open views on time, including after the app returns from the background.
+ */
+function useFollowUpClock(items: ReadonlyArray<MessageFollowUp> | null | undefined) {
+  const [latestMs, setLatestMs] = useState(Date.now);
+  const dueMs = nextFollowUpDueMs(items, latestMs);
+  const nowMs = Math.max(latestMs, useNowAfter(dueMs));
+  // Each pass moves the deadline to the next later reminder, so this settles.
+  if (nowMs !== latestMs) setLatestMs(nowMs);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- background suspends timers, so the reminder deadline is re-checked on return
+  useEffect(() => subscribeAppActive(deadlineStore(dueMs).refresh), [dueMs]);
+  return nowMs;
+}
+
+/** This thread's open to-dos not snoozed, which the Marks control above the composer counts. */
+export function useActiveThreadFollowUps(environmentId: EnvironmentId, threadId: ThreadId) {
+  const { query } = useThreadMessageFollowUps(environmentId, threadId);
+  const now = useFollowUpClock(query.data);
+  return activeFollowUps(query.data, now);
+}
 
 export function MessageFollowUpButton(
   props: ThreadTarget & {
@@ -108,6 +133,9 @@ export function MessageFollowUpButton(
               : "Flag for follow-up"
         }
         accessibilityState={{ selected }}
+        {...(bookmark || selected
+          ? {}
+          : { accessibilityHint: "Lists it under Marks above the message box" })}
         disabled={disabled}
         hitSlop={6}
         className="size-7 items-center justify-center active:opacity-60"
@@ -126,7 +154,15 @@ export function MessageFollowUpButton(
 }
 
 export function ThreadFollowUpsSheet(
-  props: ThreadTarget & { readonly onClose: () => void; readonly kind: MessageMarkKind },
+  props: ThreadTarget & {
+    readonly onClose: () => void;
+    readonly kind: MessageMarkKind;
+    /**
+     * Marks: only the open to-dos not snoozed, each with Snooze, until the user shows the
+     * snoozed and done ones too.
+     */
+    readonly marks?: boolean;
+  },
 ) {
   const { environmentId, threadId, kind } = props;
   const { canWrite, notes, reminders, query } = useThreadMessageFollowUps(environmentId, threadId);
@@ -137,9 +173,15 @@ export function ThreadFollowUpsSheet(
   const [noteEdit, setNoteEdit] = useState<NoteEdit | null>(null);
   const [reminderFor, setReminderFor] = useState<MessageFollowUp | null>(null);
   const bookmarks = kind === "bookmark";
+  const [showAll, setShowAll] = useState(false);
+  const marks = props.marks === true && !bookmarks;
+  const activeOnly = marks && !showAll;
   const canEditNotes = bookmarks && notes && canWrite;
-  const noun = bookmarks ? "bookmarks" : "follow-ups";
-  const items = query.data?.filter((item) => (item.todo === false) === bookmarks) ?? [];
+  const noun = bookmarks ? "bookmarks" : activeOnly ? "open marks" : "follow-ups";
+  const now = useFollowUpClock(query.data);
+  const items = activeOnly
+    ? activeFollowUps(query.data, now)
+    : (query.data?.filter((item) => (item.todo === false) === bookmarks) ?? []);
   // Bookmark IDs are unique only within one environment, so an edit belongs to its thread.
   const editing =
     canEditNotes &&
@@ -205,19 +247,28 @@ export function ThreadFollowUpsSheet(
   };
   const canRemind = reminders && canWrite;
   const editReminder = (item: MessageFollowUp) => {
-    if (item.remindAt === undefined) {
+    if (item.remindAt === undefined || activeOnly) {
       setReminderFor(item);
       return;
     }
-    Dialog.alert("Reminder", `Due ${formatMessageTimestamp(item.remindAt)}.`, [
-      { text: "Change", onPress: () => setReminderFor(item) },
-      { text: "Remove reminder", style: "destructive", onPress: () => void change(item, "remind") },
-      { text: "Cancel", style: "cancel" },
-    ]);
+    const snoozed = snoozedUntil(item, now) !== null;
+    Dialog.alert(
+      snoozed ? "Snoozed" : "Reminder",
+      `${snoozed ? "Returns" : "Due"} ${formatMessageTimestamp(item.remindAt)}.`,
+      [
+        { text: "Change", onPress: () => setReminderFor(item) },
+        {
+          text: snoozed ? "Unsnooze" : "Remove reminder",
+          style: "destructive",
+          onPress: () => void change(item, "remind"),
+        },
+        { text: "Cancel", style: "cancel" },
+      ],
+    );
   };
   return (
     <Sheet
-      title={bookmarks ? "Bookmarks" : "Follow-ups"}
+      title={bookmarks ? "Bookmarks" : marks ? "Marks" : "Follow-ups"}
       open={leavingTo === null}
       onClose={() => dismissal.complete(() => finish(leavingTo))}
     >
@@ -237,6 +288,7 @@ export function ThreadFollowUpsSheet(
           <AppText className="text-sm text-foreground-muted">No {noun} in this chat.</AppText>
         ) : (
           items.map((item) => {
+            const snoozed = snoozedUntil(item, now);
             const itemEdit = editing !== null && editing.bookmarkId === item.id ? editing : null;
             const tooLong = (itemEdit?.text.length ?? 0) > MESSAGE_BOOKMARK_NOTE_MAX_LENGTH;
             return (
@@ -254,7 +306,8 @@ export function ThreadFollowUpsSheet(
                     ) : null}
                     {reminders && item.remindAt !== undefined ? (
                       <AppText className="text-sm text-foreground-muted">
-                        Reminder {formatMessageTimestamp(item.remindAt)}
+                        {snoozed === null ? "Reminder" : "Snoozed until"}{" "}
+                        {formatMessageTimestamp(item.remindAt)}
                       </AppText>
                     ) : null}
                   </Pressable>
@@ -262,8 +315,17 @@ export function ThreadFollowUpsSheet(
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={
-                        item.remindAt === undefined ? "Set reminder" : "Change or remove reminder"
+                        activeOnly
+                          ? "Snooze"
+                          : snoozed !== null
+                            ? "Change or unsnooze"
+                            : item.remindAt === undefined
+                              ? "Set reminder"
+                              : "Change or remove reminder"
                       }
+                      {...(activeOnly
+                        ? { accessibilityHint: "Hides it from Marks until the time you choose" }
+                        : {})}
                       disabled={changeDisabled}
                       className="size-11 items-center justify-center active:opacity-60"
                       onPress={() => editReminder(item)}
@@ -272,7 +334,9 @@ export function ThreadFollowUpsSheet(
                         name="clock"
                         size={19}
                         tintColorClassName={
-                          item.remindAt === undefined ? "accent-icon" : "accent-warning-foreground"
+                          item.remindAt === undefined || activeOnly
+                            ? "accent-icon"
+                            : "accent-warning-foreground"
                         }
                       />
                     </Pressable>
@@ -377,11 +441,20 @@ export function ThreadFollowUpsSheet(
             );
           })
         )}
+        {marks && query.data !== null && !query.error ? (
+          <View className="items-start pt-1">
+            <Button
+              label={showAll ? "Show open only" : "Show snoozed and done"}
+              size="compact"
+              onPress={() => setShowAll(!showAll)}
+            />
+          </View>
+        ) : null}
       </FitSheet>
       {reminderFor !== null ? (
         <CustomSnoozeSheet
-          title="Remind me"
-          confirmLabel="Remind"
+          title={marks ? "Snooze until" : "Remind me"}
+          confirmLabel={marks ? "Snooze" : "Remind"}
           onClose={() => setReminderFor(null)}
           onSnooze={(remindAt) => void change(reminderFor, "remind", { remindAt })}
         />

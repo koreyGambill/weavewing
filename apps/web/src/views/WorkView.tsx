@@ -10,21 +10,12 @@ import {
   ThreadEnvironments,
   ThreadWorkspaceSummary,
 } from "../components/ThreadToolViews";
-import { Button } from "../components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "../components/ui/empty";
 import {
   DEFAULT_WORK_TAB,
   WORK_TABS,
   workTab,
   type WorkTab,
 } from "../components/ToolSidebar.logic";
-import { navigateAndFocus } from "../lib/workspaceFocus";
 import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
 import {
@@ -41,7 +32,7 @@ import type { ViewHost, ViewTarget } from "./viewRegistry";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
 const PullRequestsTool = lazy(async () => ({
-  default: (await import("../components/pullRequest/PullRequestsPage")).PullRequestsTool,
+  default: (await import("../components/pullRequest/PullRequestsTool")).PullRequestsTool,
 }));
 
 const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?: string }> = {
@@ -57,7 +48,7 @@ const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?:
  * server requires to list them. Beside a thread, Environments and Activity always open for the
  * thread's own workspace and related threads, and each part checks its own access.
  */
-export function useWorkTabAccess(
+function useWorkTabAccess(
   thread: ScopedThreadRef | null,
   besideThread: boolean,
 ): Record<WorkTab, boolean> {
@@ -77,22 +68,17 @@ export function useWorkTabAccess(
   };
 }
 
-/**
- * The Work tool's tabs around the selected tab's panel, shared by its hosts and the Pull requests
- * page. `fill` stretches the tabs across a side panel or tile; a page gives them their own width.
- */
-export function WorkTabs({
+/** The Work tool's tabs, stretched across its side panel or tile, around the selected tab's panel. */
+function WorkTabs({
   tab,
   allowed,
   onSelect,
-  fill,
   children,
 }: {
-  /** The selected tab; the page that shows it keeps it enabled while access is still loading. */
+  /** The selected tab, kept enabled while access is still loading. */
   tab: WorkTab;
   allowed: Record<WorkTab, boolean>;
   onSelect: (tab: WorkTab) => void;
-  fill: boolean;
   children: ReactNode;
 }) {
   return (
@@ -105,11 +91,7 @@ export function WorkTabs({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div className="@container/work-tabs shrink-0 px-2.5 py-2">
-        <Tabs.List
-          aria-label="Work tabs"
-          data-work-tabs={fill ? "fill" : "page"}
-          className={cn(VIEW_TAB_LIST_CLASS, fill ? "w-full *:flex-auto" : "w-fit")}
-        >
+        <Tabs.List aria-label="Work tabs" className={cn(VIEW_TAB_LIST_CLASS, "w-full *:flex-auto")}>
           {WORK_TABS.map((id) => (
             <Tabs.Tab
               key={id}
@@ -147,44 +129,23 @@ function WorkTabLabel({ full, short }: { full: string; short?: string }) {
   );
 }
 
-/**
- * Navigates to the full page at `pathname` showing `tab`, and focuses that tab there in place of
- * the page's own entry focus. A side panel or tile may show the same tab, so it names the page.
- */
-export function navigateToWorkTab(
-  tab: WorkTab,
-  pathname: "/view/work-map" | "/pull-requests",
-  navigate: () => Promise<unknown>,
-) {
-  navigateAndFocus(
-    {
-      area: "document",
-      selector: `[data-work-tabs="page"] [data-work-tab="${tab}"][aria-selected="true"]`,
-    },
-    pathname,
-    navigate,
-  );
-}
-
 export function WorkView({
   target,
   width,
   host,
   workTab: selectedTab,
   onWorkTabChange,
-  onOpenInSidePanel,
 }: {
   target: ViewTarget;
   width: number;
   host: ViewHost;
   workTab?: WorkTab;
   onWorkTabChange?: (tab: WorkTab) => void;
-  onOpenInSidePanel?: () => void;
 }) {
   const panelTab = useToolSidebarStore((state) => state.workTab);
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
   const thread = target.threadRef;
-  const allowed = useWorkTabAccess(thread, thread !== null && host !== "page");
+  const allowed = useWorkTabAccess(thread, thread !== null);
   const tab = allowed[preferredTab] ? preferredTab : "work-map:workmap";
 
   function selectTab(value: WorkTab) {
@@ -195,11 +156,11 @@ export function WorkView({
 
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkTabs tab={tab} allowed={allowed} onSelect={selectTab} fill={host !== "page"}>
+      <WorkTabs tab={tab} allowed={allowed} onSelect={selectTab}>
         {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
         {tab === "work-map:map" ? (
           <WorkEnvironments
-            thread={host === "page" ? null : thread}
+            thread={thread}
             host={host === "tile" ? "tile" : "panel"}
             width={width}
           />
@@ -209,12 +170,11 @@ export function WorkView({
             key={thread ? `${thread.environmentId}:${thread.threadId}` : null}
             thread={thread}
             host={host}
-            onOpenInSidePanel={onOpenInSidePanel}
           />
         ) : null}
         {tab === "work-map:pull-requests" ? (
           <Suspense fallback={<PullRequestListGhost rows={7} caption="Loading pull requests…" />}>
-            <PullRequestsTool />
+            <PullRequestsTool shared={host === "panel"} />
           </Suspense>
         ) : null}
       </WorkTabs>
@@ -257,49 +217,22 @@ function WorkEnvironments({
       </section>
       {canReadMap ? (
         <div className="flex shrink-0 flex-col">
-          <WorkMapView width={width} />
+          <WorkMapView width={width} thread={thread} />
         </div>
       ) : null}
     </div>
   );
 }
 
-function WorkActivity({
-  thread,
-  host,
-  onOpenInSidePanel,
-}: {
-  thread: ScopedThreadRef | null;
-  host: ViewHost;
-  onOpenInSidePanel: (() => void) | undefined;
-}) {
+function WorkActivity({ thread, host }: { thread: ScopedThreadRef | null; host: ViewHost }) {
   const canReadMap = useAtomValue(workMapSnapshot.permissionAtom(thread?.environmentId ?? null));
   if (thread)
     return (
       <section aria-label="Activity" className="flex min-h-0 flex-1 flex-col overflow-auto">
         {canReadMap ? <WorkActivitySummary thread={thread} /> : null}
-        {host === "page" ? null : (
-          <ThreadDetailsSlot threadRef={thread} part="lineage" host={host} />
-        )}
+        <ThreadDetailsSlot threadRef={thread} part="lineage" host={host} />
         <ThreadTimelineView threadRef={thread} />
       </section>
     );
-  // A page shows no thread, so it offers the way back to the one it was opened from.
-  return onOpenInSidePanel ? (
-    <Empty className="flex-1">
-      <EmptyHeader>
-        <EmptyTitle>Activity follows a thread</EmptyTitle>
-        <EmptyDescription>
-          Return to the thread to see its activity beside it in the side panel.
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button size="sm" variant="outline" onClick={onOpenInSidePanel}>
-          Return to thread
-        </Button>
-      </EmptyContent>
-    </Empty>
-  ) : (
-    <p className="p-3 text-sm text-muted-foreground">Open a thread to see its activity.</p>
-  );
+  return <p className="p-3 text-sm text-muted-foreground">Open a thread to see its activity.</p>;
 }

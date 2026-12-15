@@ -396,6 +396,13 @@ describe("side area", () => {
     expect(here).toMatchObject({ arrival: null, locked: threadB });
     const pinned = run(INITIAL_SIDE_AREA, { type: "show", view: "links" }, { type: "pin" });
     expect(run(pinned, { type: "routeChanged", context: elsewhere }).open).toBe(true);
+    // The start page only hands over to the default place, so leaving it switches no thread.
+    const fromStart = run(opened, {
+      type: "routeChanged",
+      context: elsewhere,
+      fromStartPage: true,
+    });
+    expect(fromStart).toMatchObject({ open: true, arrival: null });
   });
 
   it("keeps Waiting open on arrival without locking it to the thread it was opened for", () => {
@@ -458,6 +465,7 @@ describe("side area", () => {
       arrival: null,
       workTab: "work-map:map",
       libraryTab: "links:links",
+      contextTab: "details:thread",
     });
     expect(restoreSideArea({ ...stored, view: "usage", threadView: "timeline" })).toMatchObject({
       view: "usage",
@@ -786,6 +794,35 @@ describe("Artifacts inside Library", () => {
     expect(
       restoreSideArea({ ...stored, view: "links", libraryTab: "links:artifacts" }),
     ).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
+  });
+
+  it("opens Context on a revealed tab, keeps a picked tab, and reopens on the remembered one", () => {
+    const brief = run(INITIAL_SIDE_AREA, {
+      type: "show",
+      view: "details",
+      section: "details:brief",
+    });
+    expect(brief).toMatchObject({ contextTab: "details:brief", revealSection: "details:brief" });
+    expect(
+      run(brief, { type: "show", view: "links" }, { type: "show", view: "details" }),
+    ).toMatchObject({ contextTab: "details:brief" });
+    const picked = run(brief, { type: "selectContextTab", tab: "details:inspect" });
+    expect(picked).toMatchObject({
+      contextTab: "details:inspect",
+      revealSection: null,
+      threadSection: null,
+    });
+    const toggle = { type: "toggleThreadViews", collapsedSections: [] } as const;
+    expect(run(picked, toggle, toggle).contextTab).toBe("details:inspect");
+    const remembered = { ...run(brief, { type: "close" }), contextTab: "details:thread" as const };
+    expect(run(remembered, toggle).contextTab).toBe("details:brief");
+    expect(
+      restoreSideArea({ ...stored, view: "details", contextTab: "details:brief" }),
+    ).toMatchObject({ contextTab: "details:brief" });
+    expect(restoreSideArea({ ...stored, view: "inspect" })).toMatchObject({
+      view: "details",
+      contextTab: "details:inspect",
+    });
   });
 
   it("stores a Library on Artifacts as Artifacts for builds before the merge", () => {

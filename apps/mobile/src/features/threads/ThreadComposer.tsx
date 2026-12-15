@@ -269,6 +269,8 @@ export interface ThreadComposerProps {
   readonly selectedThread: EnvironmentThreadShell;
   readonly agents: (SubagentPillSegment & { readonly liveCount: number }) | null;
   readonly onOpenAgents: () => void;
+  /** Lasting shortcuts to the thread's collaboration, shown before Agents. */
+  readonly renderCollaboration?: ((size: "regular" | "large") => ReactNode) | null;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly contextThreadRef: ScopedThreadRef | null;
   readonly hasCompactableConversation: boolean;
@@ -1271,6 +1273,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 </Animated.View>
                 {/* Tools owns staged edits that must outlive the toolbar's entrance animation. */}
                 {toolsControl}
+                {props.renderCollaboration?.(usesLargeControls ? "large" : "regular")}
                 {props.agents ? (
                   <ComposerInlineControl
                     size={usesLargeControls ? "large" : "regular"}

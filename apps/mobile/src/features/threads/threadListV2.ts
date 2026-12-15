@@ -494,6 +494,8 @@ export interface ThreadListV2GroupListItem {
   readonly label: string;
   readonly count: number;
   readonly expanded: boolean;
+  /** The group is closed over the selected thread, so its header carries the selection. */
+  readonly holdsSelectedThread: boolean;
 }
 
 export interface ThreadListV2Grouping {
@@ -536,6 +538,7 @@ export function threadListV2ListItemsAreEqual(
       return (
         previous.type === "v2-group" &&
         previous.groupKey === item.groupKey &&
+        previous.holdsSelectedThread === item.holdsSelectedThread &&
         previous.label === item.label &&
         previous.count === item.count &&
         previous.expanded === item.expanded
@@ -757,13 +760,14 @@ function sectionActiveThreads(
             label: section.label,
             count: items.length,
             expanded,
-          },
-          ...(expanded
-            ? items
-            : items.filter(
+            holdsSelectedThread:
+              !expanded &&
+              items.some(
                 ({ item: { thread } }) =>
                   `${thread.environmentId}:${thread.id}` === selectedThreadKey,
-              )),
+              ),
+          },
+          ...(expanded ? items : []),
         ];
       }),
   ];

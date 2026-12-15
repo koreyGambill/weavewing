@@ -1,0 +1,540 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  assignmentIsLive,
+  assignmentSections,
+  assignmentStateLabel,
+  goalRuntimeSentence,
+  type AssignmentState,
+} from "@weave/client-runtime/goal-runtime";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import {
+  goalReason,
+  goalRuntimeChip,
+  goalStatusSentence,
+  initiativeGoals,
+  subgoalProgress,
+  threadGoals,
+  type InitiativeGoalRow,
+  type ThreadGoalsView,
+} from "@weave/client-runtime/goals";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type {
+  EnvironmentId,
+  Group,
+  GroupProjection,
+  GroupTrackerLink,
+  ScopedThreadRef,
+} from "@weave/contracts";
+import { useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View } from "react-native";
+
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { AppText as Text } from "../../../components/ui/AppText";
+import { Sheet } from "../../../components/ui/Sheet";
+import { RelativeTime } from "../../../components/RelativeTime";
+import { cn } from "../../../lib/cn";
+import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { useThreadShell, useThreadShells } from "../../../state/entities";
+import { useGroupProjection, useLiveShellEnvironments } from "../../../state/groups";
+import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
+import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
+import { goalSheetRows, goalSummaryParts, type GoalSummaryTone } from "./mobileGoals.logic";
+
+/**
+ * A thread's goals for its composer: the open initiatives it leads, or the one goal a helper works
+ * on, with the projection they were read from.
+ */
+export type MobileThreadGoals = ThreadGoalsView & {
+  readonly environmentId: EnvironmentId;
+  readonly projection: GroupProjection;
+};
+
+/**
+ * The goals `threadRef` shows beside its composer, or null when it leads no open initiative with
+ * goals and helps with no open goal. Reads its environment's one shared group subscription.
+ */
+export function useMobileThreadGoals(threadRef: ScopedThreadRef): MobileThreadGoals | null {
+  const projection = useGroupProjection(threadRef.environmentId);
+  const thread = useThreadShell(projection ? threadRef : null);
+  const view = projection && thread ? threadGoals(projection, threadRef, thread) : null;
+  return projection && view
+    ? { ...view, environmentId: threadRef.environmentId, projection }
+    : null;
+}
+
+/** Past attempts shown before the rest fold away. */
+const RECENT_LIMIT = 3;
+
+const TONE_CLASS: Record<GoalSummaryTone, string> = {
+  warning: "text-warning-foreground",
+  primary: "text-primary-text",
+  muted: "text-foreground-muted",
+};
+
+/** The thread's Goals sheet; a session it opens opens only after the sheet has dismissed. */
+export function MobileGoalsSheet(props: {
+  readonly goals: MobileThreadGoals;
+  readonly onClose: () => void;
+}) {
+  const navigation = useDismissThenOpenThread(props.onClose);
+  return (
+    <Sheet title="Goals" open={navigation.open} onClose={navigation.onSheetClose}>
+      <MobileGoalsContent goals={props.goals} openThread={navigation.openThread} />
+    </Sheet>
+  );
+}
+
+/**
+ * The Goals sheet body: what the thread's goals need and who works on them now, with each row
+ * opening its lead note, tracker links, current work and recent sessions. Scrolls on its own.
+ */
+function MobileGoalsContent(props: {
+  readonly goals: MobileThreadGoals;
+  readonly openThread: OpenThread;
+}) {
+  const { openThread } = props;
+  return (
+    <ScrollView
+      className="flex-1"
+      contentContainerClassName="gap-3 px-4 pb-6 pt-2"
+      keyboardShouldPersistTaps="handled"
+    >
+      {props.goals.kind === "helping" ? (
+        <HelpingGoal goals={props.goals} openThread={openThread} />
+      ) : (
+        <LeadGoals goals={props.goals} openThread={openThread} />
+      )}
+    </ScrollView>
+  );
+}
+
+type OpenThread = (thread: ScopedThreadRef) => void;
+
+function HelpingGoal(props: {
+  readonly goals: Extract<MobileThreadGoals, { kind: "helping" }>;
+  readonly openThread: OpenThread;
+}) {
+  const { goal, initiative, lead } = props.goals;
+  const leadShell = useThreadShell(lead);
+  const reason = goalReason(goal);
+  return (
+    <View className="gap-2">
+      <Text className="font-weave-medium text-xs text-foreground-muted">{initiative.name}</Text>
+      <Text className="font-weave-bold text-base text-foreground">Helping: {goal.name}</Text>
+      {reason ? (
+        <Text className="text-sm text-foreground-secondary">
+          {reason.label}: {reason.reason}
+        </Text>
+      ) : null}
+      <LeadNote goal={goal} />
+      <ThreadLinkRow
+        label={`Lead: ${leadShell?.title ?? "lead thread"}`}
+        onPress={() => props.openThread(lead)}
+      />
+    </View>
+  );
+}
+
+function useGoalRequestScope(): GoalRequestScope {
+  return {
+    live: useLiveShellEnvironments(),
+    questionsOn: useAtomValue(waitingCardsEnvironmentIdsAtom),
+  };
+}
+
+function LeadGoals(props: {
+  readonly goals: Extract<MobileThreadGoals, { kind: "lead" }>;
+  readonly openThread: OpenThread;
+}) {
+  const { initiatives, projection, environmentId } = props.goals;
+  const threads = useThreadShells();
+  const scope = useGoalRequestScope();
+  const sections = initiatives.map((initiative) => ({
+    initiative,
+    rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
+  }));
+  const summary = goalSummaryParts(sections.flatMap(({ rows }) => rows));
+  return (
+    <>
+      <Text
+        className="text-xs"
+        accessibilityLabel={`Goals: ${summary.map((p) => p.text).join(", ")}`}
+      >
+        {summary.map((part, index) => (
+          <Text key={part.text} className={TONE_CLASS[part.tone]}>
+            {index > 0 ? " · " : ""}
+            {part.text}
+          </Text>
+        ))}
+      </Text>
+      {sections.map(({ initiative, rows }) => (
+        <InitiativeSection
+          key={initiative.id}
+          initiative={initiative}
+          rows={rows}
+          threads={threads}
+          openThread={props.openThread}
+        />
+      ))}
+    </>
+  );
+}
+
+function InitiativeSection(props: {
+  readonly initiative: Group;
+  readonly rows: readonly InitiativeGoalRow[];
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly openThread: OpenThread;
+}) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [showFinished, setShowFinished] = useState(false);
+  const { rows, finished } = goalSheetRows(props.rows, showFinished);
+  return (
+    <View className="gap-1" accessibilityLabel={props.initiative.name}>
+      <Text className="px-1 font-weave-bold text-xs text-foreground-muted" numberOfLines={2}>
+        {props.initiative.name}
+      </Text>
+      <View className="overflow-hidden rounded-xl bg-card">
+        {rows.length === 0 ? (
+          <Text className="px-3 py-2.5 text-sm text-foreground-muted">No open goals.</Text>
+        ) : (
+          rows.map(({ row, context }, index) => (
+            <GoalLine
+              key={row.goal.id}
+              row={row}
+              context={context}
+              separator={index > 0}
+              expanded={expanded === row.goal.id}
+              onToggle={() => setExpanded(expanded === row.goal.id ? null : row.goal.id)}
+              threads={props.threads}
+              openThread={props.openThread}
+            />
+          ))
+        )}
+      </View>
+      {finished > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showFinished }}
+          className="min-h-11 justify-center self-start px-1"
+          onPress={() => setShowFinished(!showFinished)}
+        >
+          <Text className="text-xs text-primary-text">
+            {showFinished ? "Hide" : "Show"} {finished}{" "}
+            {finished === 1 ? "finished goal" : "finished goals"}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** Deeper subgoals keep this indent so names stay readable on a phone. */
+const MAX_INDENT_DEPTH = 3;
+
+function GoalDot(props: { readonly row: InitiativeGoalRow }) {
+  const { status, runtime, goal } = props.row;
+  const recorded: string | null = goal.status;
+  const fill =
+    status.kind === "on you"
+      ? "bg-warning"
+      : status.kind === "marked"
+        ? "border border-warning-border"
+        : status.kind === "open" && runtime.running > 0
+          ? "bg-primary"
+          : recorded === "done" || recorded === "dropped"
+            ? "bg-foreground-muted/40"
+            : recorded === "paused" || recorded === "blocked"
+              ? "border border-foreground-muted"
+              : "bg-foreground-muted";
+  return <View className={cn("size-2 shrink-0 rounded-full", fill)} />;
+}
+
+/** The collapsed line's second text: what waits on the user, then live helpers, then status. */
+function goalLineDetail(row: InitiativeGoalRow) {
+  if (row.status.kind === "on you" || row.status.kind === "marked")
+    return { text: goalStatusSentence(row), tone: "warning" as const };
+  const chip = goalRuntimeChip(row);
+  if (chip) return { text: chip, tone: row.runtime.running > 0 ? "primary" : "muted" } as const;
+  const reason = goalReason(row.goal);
+  if (reason) return { text: `${reason.label}: ${reason.reason}`, tone: "muted" as const };
+  return { text: goalStatusSentence(row), tone: "muted" as const };
+}
+
+function GoalLine(props: {
+  readonly row: InitiativeGoalRow;
+  readonly context: boolean;
+  readonly separator: boolean;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly openThread: OpenThread;
+}) {
+  const { row } = props;
+  const detail = goalLineDetail(row);
+  const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
+  return (
+    <View className={cn(props.separator && "border-t border-border-subtle")}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        accessibilityLabel={`${row.goal.name}, ${
+          props.context
+            ? "finished, shown for its open subgoals"
+            : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`
+        }`}
+        className={cn(
+          "min-h-11 flex-row items-center gap-2 py-2 pr-3 active:bg-subtle",
+          props.context && "opacity-60",
+        )}
+        style={{ paddingLeft: 12 + Math.min(row.depth, MAX_INDENT_DEPTH) * 14 }}
+        onPress={props.onToggle}
+      >
+        <GoalDot row={row} />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-sm text-foreground" numberOfLines={props.expanded ? undefined : 1}>
+            {row.goal.name}
+          </Text>
+          <Text
+            className={cn("text-xs", TONE_CLASS[detail.tone])}
+            numberOfLines={props.expanded ? undefined : 1}
+          >
+            {detail.text}
+          </Text>
+        </View>
+        {progress ? (
+          <Text
+            className="shrink-0 text-xs text-foreground-muted"
+            accessibilityLabel={progress.detail}
+          >
+            {progress.label}
+          </Text>
+        ) : null}
+        <SymbolView
+          name={props.expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName="accent-icon-muted"
+        />
+      </Pressable>
+      {props.expanded ? (
+        <GoalDetails row={row} threads={props.threads} openThread={props.openThread} />
+      ) : null}
+    </View>
+  );
+}
+
+function GoalDetails(props: {
+  readonly row: InitiativeGoalRow;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly openThread: OpenThread;
+}) {
+  const { row } = props;
+  const reason = goalReason(row.goal);
+  return (
+    <View className="gap-3 px-3 pb-3">
+      <View className="gap-0.5">
+        <Text className="text-xs text-foreground-secondary">
+          {goalRuntimeSentence(row.runtime)}
+        </Text>
+        {reason ? (
+          <Text className="text-xs text-foreground-secondary">
+            {reason.label}: {reason.reason}
+          </Text>
+        ) : null}
+      </View>
+      {row.requests.length > 0 ? (
+        <DetailSection title="On you">
+          {row.requests.map((request) => (
+            <ThreadLinkRow
+              key={request.id}
+              label={`${request.ref} ${request.title}`}
+              note={request.threadTitle}
+              onPress={() => props.openThread(request.thread)}
+            />
+          ))}
+        </DetailSection>
+      ) : null}
+      <Assignments row={row} threads={props.threads} openThread={props.openThread} />
+      <LeadNote goal={row.goal} />
+    </View>
+  );
+}
+
+function Assignments(props: {
+  readonly row: InitiativeGoalRow;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly openThread: OpenThread;
+}) {
+  const [showOlder, setShowOlder] = useState(false);
+  if (props.row.assignments.length === 0)
+    return <Text className="text-xs text-foreground-muted">No thread linked yet.</Text>;
+  const { live, unknown, past } = assignmentSections(props.row.assignments);
+  const recent = past.slice(0, RECENT_LIMIT);
+  const older = past.slice(RECENT_LIMIT);
+  const tiles = (list: readonly InitiativeGoalRow["assignments"][number][]) =>
+    list.map((assignment) => (
+      <AssignmentRow
+        key={assignment.link.id}
+        assignment={assignment}
+        onPress={() => props.openThread(assignment.link.thread)}
+      />
+    ));
+  return (
+    <>
+      <DetailSection title="Now">
+        {live.length > 0 ? (
+          tiles(live)
+        ) : (
+          <Text className="text-xs text-foreground-muted">
+            {unknown.length > 0
+              ? "No linked thread is known to be running now."
+              : "No linked thread is running now."}
+          </Text>
+        )}
+      </DetailSection>
+      {unknown.length > 0 ? (
+        <DetailSection title="State unknown">{tiles(unknown)}</DetailSection>
+      ) : null}
+      {recent.length > 0 ? (
+        <DetailSection title="Recent sessions">
+          {tiles(recent)}
+          {older.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showOlder }}
+              className="min-h-11 justify-center self-start"
+              onPress={() => setShowOlder(!showOlder)}
+            >
+              <Text className="text-xs text-primary-text">
+                {showOlder ? "Hide older" : `${older.length} older`}
+              </Text>
+            </Pressable>
+          ) : null}
+          {showOlder ? tiles(older) : null}
+        </DetailSection>
+      ) : null}
+    </>
+  );
+}
+
+function AssignmentMarker(props: { readonly state: AssignmentState }) {
+  const fill =
+    props.state === "unknown"
+      ? "border border-dashed border-foreground-muted"
+      : props.state === "needs approval" || props.state === "needs input"
+        ? "bg-warning"
+        : props.state === "running"
+          ? "bg-primary"
+          : assignmentIsLive(props.state)
+            ? "border border-primary"
+            : "bg-foreground-muted/50";
+  return <View className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
+}
+
+function AssignmentRow(props: {
+  readonly assignment: InitiativeGoalRow["assignments"][number];
+  readonly onPress: () => void;
+}) {
+  const { relation, shell, state, at } = props.assignment;
+  const title = shell?.title ?? "Thread";
+  const provider = shell ? (shell.runtime?.providerName ?? shell.providerInstanceId) : null;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={`${title}, ${relation === "watches" ? "watching" : "helping"}, ${assignmentStateLabel(state)}`}
+      accessibilityHint="Opens the thread"
+      className="min-h-11 flex-row items-center gap-2 rounded-lg px-1 py-1.5 active:bg-subtle"
+      onPress={props.onPress}
+    >
+      <AssignmentMarker state={state} />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="text-sm text-foreground" numberOfLines={1}>
+          {title}
+        </Text>
+        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          {relation === "watches" ? "Watching" : "Helping"} ·{" "}
+          <Text className={state === "running" ? "text-primary-text" : undefined}>
+            {assignmentStateLabel(state)}
+          </Text>
+          {at ? (
+            <>
+              {" "}
+              <RelativeTime timestamp={at} />
+            </>
+          ) : null}
+          {provider ? ` · ${provider}` : ""}
+        </Text>
+      </View>
+      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+    </Pressable>
+  );
+}
+
+function LeadNote(props: { readonly goal: Group }) {
+  return (
+    <DetailSection title="Lead note">
+      <Text className="text-sm text-foreground-secondary" selectable>
+        {props.goal.notes || "No lead note yet."}
+      </Text>
+      {props.goal.trackerLinks.length > 0 ? (
+        <View className="flex-row flex-wrap gap-x-3">
+          {props.goal.trackerLinks.map((link) => (
+            <TrackerLink key={link.id} link={link} />
+          ))}
+        </View>
+      ) : null}
+    </DetailSection>
+  );
+}
+
+function TrackerLink(props: { readonly link: GroupTrackerLink }) {
+  const url = props.link.url && /^https?:\/\//i.test(props.link.url) ? props.link.url : null;
+  if (!url) return <Text className="text-xs text-foreground-secondary">{props.link.key}</Text>;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityHint="Opens the ticket in the browser"
+      className="min-h-11 flex-row items-center gap-1"
+      onPress={() => void tryOpenExternalUrl(url, "markdown-link")}
+    >
+      <Text className="text-xs text-primary-text">{props.link.key}</Text>
+      <SymbolView name="arrow.up.right" size={10} tintColorClassName="accent-primary-text" />
+    </Pressable>
+  );
+}
+
+function DetailSection(props: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <View className="gap-1">
+      <Text className="font-weave-medium text-xs text-foreground-muted">{props.title}</Text>
+      {props.children}
+    </View>
+  );
+}
+
+function ThreadLinkRow(props: {
+  readonly label: string;
+  readonly note?: string;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityHint="Opens the thread"
+      className="min-h-11 flex-row items-center gap-2 rounded-lg px-1 py-1.5 active:bg-subtle"
+      onPress={props.onPress}
+    >
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="text-sm text-primary-text" numberOfLines={2}>
+          {props.label}
+        </Text>
+        {props.note ? (
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.note}
+          </Text>
+        ) : null}
+      </View>
+      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+    </Pressable>
+  );
+}

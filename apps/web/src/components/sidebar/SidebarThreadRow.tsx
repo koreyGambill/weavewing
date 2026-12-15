@@ -34,8 +34,11 @@ import {
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import { minuteTickMs, toServerClock } from "@weave/client-runtime/clock";
 import {
+  threadWaitingAttention,
+  waitingAttentionParts,
+} from "@weave/client-runtime/waiting-attention";
+import {
   AuthOrchestrationOperateScope,
-  waitingTotalWithAnswers,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
@@ -919,9 +922,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       isActive: props.isActive,
       isSelected,
     });
+  const attention = threadWaitingAttention(thread, props.waitingCardsEnabled);
   const waitingChip =
-    waitingCounts !== undefined && waitingTotalWithAnswers(waitingCounts) > 0 ? (
+    attention.total > 0 ? (
       <ThreadWaitingCountChip
+        attention={attention}
         counts={waitingCounts}
         waiting={thread.waiting}
         answers={thread.waitingAnswers}
@@ -976,21 +981,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       icon: "woke" as const,
                       className: "text-warning-foreground",
                     }
-                  : needsDecision
+                  : // Its waiting chip says what the user owes, so a finished turn reads no Done.
+                    !needsDecision && isUnread
                     ? {
-                        // The short form keeps the status whole beside the project name.
-                        label: "Decision",
-                        hint: "Needs Decision",
-                        icon: "input" as const,
-                        className: "text-indigo-600 dark:text-indigo-300",
+                        label: "Done",
+                        icon: "done" as const,
+                        className: "text-success-foreground",
                       }
-                    : isUnread
-                      ? {
-                          label: "Done",
-                          icon: "done" as const,
-                          className: "text-success-foreground",
-                        }
-                      : null;
+                    : null;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1503,7 +1501,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ? [branchItem, ...rowItems("details")].filter((item) => item !== null)
     : rowItems("details");
   const titleAutomation = titleIds.includes("automation") ? automationMarker : null;
-  const titleWaiting = titleIds.includes("waiting") ? waitingChip : null;
+  // Several icons compete with the project name and status on a card's metadata line.
+  const waitingOnTitle =
+    metadataIds.includes("waiting") &&
+    attention.total >= 3 &&
+    waitingAttentionParts(attention).length >= 3;
+  const titleWaiting = titleIds.includes("waiting") || waitingOnTitle ? waitingChip : null;
   const titleLocality = titleIds.includes("machine") ? computerLocalityIcon : null;
   const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
   const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
@@ -2004,9 +2007,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                               </span>
                             }
                           />
-                          <TooltipPopup side="top">
-                            {"hint" in topStatus ? topStatus.hint : topStatus.label}
-                          </TooltipPopup>
+                          <TooltipPopup side="top">{topStatus.label}</TooltipPopup>
                         </Tooltip>
                       )
                     ) : rowVisibility.activityTime !== "hidden" ? (
@@ -2016,7 +2017,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
-              {showsDropVerb || !metadataIds.includes("waiting") ? null : waitingChip}
+              {showsDropVerb || waitingOnTitle || !metadataIds.includes("waiting")
+                ? null
+                : waitingChip}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             {!showsDropVerb &&
@@ -2188,7 +2191,8 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
-function activeThreadBorder(color: "green" | "yellow" | undefined) {
+/** The open thread's outline; a closed group header that hides the thread wears it too. */
+export function activeThreadBorder(color: "green" | "yellow" | undefined) {
   if (color === undefined) return;
   return cn(
     "ring-1 ring-inset",

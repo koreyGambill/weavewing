@@ -49,20 +49,64 @@ describe("rightPanelStore", () => {
     { destination: "focused", target: 0 },
     { destination: "tile-1", target: 0 },
     { destination: "tile-2", target: 1 },
-  ] as const)("opens browser and file links in $destination", ({ destination, target }) => {
+  ] as const)(
+    "opens browser, file and pull request links in $destination",
+    ({ destination, target }) => {
+      const store = useRightPanelStore.getState();
+      const groups = () =>
+        getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA));
+      store.open(refA, "notes");
+      const firstId = groups()[0]!.id;
+      store.applyTileAction(refA, { type: "focus", groupId: firstId });
+      store.openBrowser(refA, "linked-page", { destination });
+      expect(groups()[target]?.activeTabId).toBe("browser:linked-page");
+      store.applyTileAction(refA, { type: "focus", groupId: firstId });
+      store.openFile(refA, "linked.txt", undefined, destination);
+      expect(groups()[target]?.activeTabId).toBe("file:linked.txt");
+      store.applyTileAction(refA, { type: "focus", groupId: firstId });
+      const pr = { projectId: "project-1", repository: "owner/repo", number: 7 };
+      store.openPullRequest(refA, pr, destination);
+      expect(groups()[target]?.activeTabId).toBe(pullRequestSurfaceId(pr));
+      expect(groups()[1]?.tabs).toContain("notes");
+      expect(groups()).toHaveLength(2);
+    },
+  );
+
+  it("opens a pull request link beside the chat, keeping the chat's tile and an open tab in place", () => {
     const store = useRightPanelStore.getState();
     const groups = () =>
       getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA));
     store.open(refA, "notes");
-    const firstId = groups()[0]!.id;
-    store.applyTileAction(refA, { type: "focus", groupId: firstId });
-    store.openBrowser(refA, "linked-page", { destination });
-    expect(groups()[target]?.activeTabId).toBe("browser:linked-page");
-    store.applyTileAction(refA, { type: "focus", groupId: firstId });
-    store.openFile(refA, "linked.txt", undefined, destination);
-    expect(groups()[target]?.activeTabId).toBe("file:linked.txt");
-    expect(groups()[1]?.tabs).toContain("notes");
-    expect(groups()).toHaveLength(2);
+    const [chat, panels] = groups();
+    store.applyTileAction(refA, {
+      type: "merge-groups",
+      groupId: panels!.id,
+      targetGroupId: chat!.id,
+    });
+    store.applyTileAction(refA, {
+      type: "activate",
+      groupId: chat!.id,
+      tabId: CONVERSATION_TAB_ID,
+    });
+    expect(groups()).toHaveLength(1);
+
+    const pr = { projectId: "project-1", repository: "owner/repo", number: 7 };
+    const anchor = "https://github.com/owner/repo/pull/7/files#diff-abcR5";
+    store.openPullRequest(refA, { ...pr, url: anchor, revealUrl: anchor }, "tile-2");
+    const [main, beside] = groups();
+    expect(main?.activeTabId).toBe(CONVERSATION_TAB_ID);
+    expect(beside?.tabs).toEqual([pullRequestSurfaceId(pr)]);
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ revealUrl: anchor });
+
+    // A second link to an open pull request reveals it in its tile rather than duplicating it.
+    store.applyTileAction(refA, { type: "focus", groupId: main!.id });
+    const comment = "https://github.com/owner/repo/pull/7#discussion_r1";
+    store.openPullRequest(refA, { ...pr, url: comment, revealUrl: comment }, "tile-1");
+    expect(groups()[1]?.tabs).toEqual([pullRequestSurfaceId(pr)]);
+    expect(groups()[0]?.tabs).not.toContain(pullRequestSurfaceId(pr));
+    expect(groups()[1]?.activeTabId).toBe(pullRequestSurfaceId(pr));
   });
 
   it("opens a surface beside the chat when every tab shares the chat's tile", () => {

@@ -2,7 +2,6 @@ import {
   isWaitingItemState,
   type EnvironmentId,
   type ScopedThreadRef,
-  waitingTotal,
   waitingTotalWithAnswers,
   type WaitingCounts,
   type WaitingItemKind,
@@ -19,11 +18,6 @@ import {
 } from "@weave/client-runtime/design-groups";
 
 const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
-
-export const WAITING_KIND_LABEL: Record<WaitingItemKind, { one: string; many: string }> = {
-  question: { one: "question", many: "questions" },
-  task: { one: "task", many: "tasks" },
-};
 
 export const WAITING_KIND_HEADING: Record<WaitingItemKind, string> = {
   question: "Questions",
@@ -65,6 +59,9 @@ export function waitingSummary(
   const total = waitingTotalWithAnswers(counts);
   const owedAnswers = counts.owed ?? 0;
   if (total === 0 && discussing === 0 && owedAnswers === 0) return null;
+  const unlistedItems = counts.live === undefined ? 0 : Math.max(0, counts.live - live.length);
+  const unlistedAnswers =
+    listedAnswers === null ? 0 : Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers);
   return {
     counts: WAITING_KINDS.flatMap((kind) =>
       counts[kind] > 0 ? [{ kind, count: counts[kind] }] : [],
@@ -73,12 +70,95 @@ export function waitingSummary(
     ...(counts.answer ? { answersToRead: counts.answer } : {}),
     ...(owedAnswers ? { owedAnswers } : {}),
     total,
-    unlisted:
-      (counts.live === undefined ? 0 : Math.max(0, counts.live - live.length)) +
-      (listedAnswers === null
-        ? 0
-        : Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers)),
+    unlisted: unlistedItems + unlistedAnswers,
   };
+}
+
+/** What the row above the composer can open for the current thread. */
+export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "marks";
+
+export interface LocalControlTab {
+  readonly kind: LocalControlKind;
+  readonly label: string;
+  /** What waits on the user, shown on the control; always above zero. */
+  readonly count: number;
+  /** What the control's sheet holds, for screen readers. */
+  readonly spoken: string;
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+const spokenParts = (parts: ReadonlyArray<string | null>) =>
+  parts.filter((part) => part !== null).join(", ");
+
+/**
+ * The controls above the composer, in a fixed order, for what waits on the user in this thread
+ * alone. A kind shows only while it holds something to act on, so the row clears once the user
+ * is caught up; deferred, discussed and owed items stay reachable from Collaboration, so neither
+ * the controls nor what they say count them.
+ */
+export function localControlTabs(input: {
+  readonly summary: WaitingSummary | null;
+  readonly decisions: number;
+  readonly proposals: number;
+  /** The thread's open to-do bookmarks not snoozed. */
+  readonly marks: number;
+}): ReadonlyArray<LocalControlTab> {
+  const { summary } = input;
+  const countOf = (kind: WaitingItemKind) =>
+    summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
+  const tabs: LocalControlTab[] = [];
+  const asked = countOf("question");
+  if (asked > 0) {
+    tabs.push({
+      kind: "questions",
+      label: "Questions",
+      count: asked,
+      spoken: plural(asked, "question", "questions"),
+    });
+  }
+  const toRead = summary?.answersToRead ?? 0;
+  if (toRead > 0) {
+    tabs.push({
+      kind: "answers",
+      label: "Answers",
+      count: toRead,
+      spoken: trackedAnswerCountLabel(toRead, "to read"),
+    });
+  }
+  const todo = countOf("task");
+  if (todo > 0) {
+    tabs.push({
+      kind: "tasks",
+      label: "Tasks",
+      count: todo,
+      spoken: plural(todo, "task", "tasks"),
+    });
+  }
+  if (input.decisions + input.proposals > 0) {
+    tabs.push({
+      kind: "decisions",
+      label: "Decisions",
+      count: input.decisions + input.proposals,
+      spoken: spokenParts([
+        input.decisions > 0
+          ? plural(input.decisions, "decision", "decisions") + " to confirm"
+          : null,
+        input.proposals > 0
+          ? plural(input.proposals, "record proposal", "record proposals") + " to review"
+          : null,
+      ]),
+    });
+  }
+  if (input.marks > 0) {
+    tabs.push({
+      kind: "marks",
+      label: "Marks",
+      count: input.marks,
+      spoken: plural(input.marks, "open mark", "open marks"),
+    });
+  }
+  return tabs;
 }
 
 /**
@@ -111,23 +191,42 @@ export function groupWaitingRows(
   });
 }
 
-/** Per-kind counts in words, such as "1 question, 2 tasks". */
-export function waitingCountsPhrase(counts: WaitingCounts): string {
-  return WAITING_KINDS.flatMap((kind) =>
-    counts[kind] > 0
-      ? [
-          `${counts[kind]} ${counts[kind] === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
-        ]
-      : [],
-  ).join(", ");
+const isActionable = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
+
+/**
+ * `groups` with only the rows waiting on the user to act, leaving kinds left empty out. A design
+ * group's row stays while any of its choices waits on the user.
+ */
+export function actionableWaitingGroups(
+  groups: ReturnType<typeof groupWaitingRows>,
+): ReturnType<typeof groupWaitingRows> {
+  return groups.flatMap((group) => {
+    const items = group.items.filter((item) =>
+      (item.members ?? [item]).some((member) => isActionable(member)),
+    );
+    return items.length === 0 ? [] : [{ kind: group.kind, items }];
+  });
 }
 
-/** A thread row's spoken waiting count, such as "3 waiting on you: 1 question, 2 tasks". */
-export function waitingBadgeLabel(counts: WaitingCounts | undefined): string | null {
-  const total = waitingTotal(counts);
-  return counts === undefined || total === 0
+/** How many items waiting on the user `groups` list, counting each design group's choices. */
+export function listedActionableCount(groups: ReturnType<typeof groupWaitingRows>): number {
+  return groups.reduce(
+    (total, group) =>
+      total +
+      group.items.reduce(
+        (sum, item) =>
+          sum + (item.members ?? [item]).filter((member) => isActionable(member)).length,
+        0,
+      ),
+    0,
+  );
+}
+
+/** A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 decisions". */
+export function waitingBadgeLabel(attention: ThreadWaitingAttention): string | null {
+  return attention.total === 0
     ? null
-    : `${total} waiting on you: ${waitingCountsPhrase(counts)}`;
+    : `${attention.total} waiting on you: ${waitingAttentionPhrase(attention)}`;
 }
 
 /** Why a listed row is not counted as waiting on the user, if it is not. */
@@ -157,64 +256,26 @@ export function waitingAttentionPhrase(attention: ThreadWaitingAttention): strin
   ).join(", ");
 }
 
-export interface WaitingScopeLabel {
-  readonly count: string;
-  readonly label: string;
-}
-
-export interface WaitingScopeStrip {
-  readonly thisThread: WaitingScopeLabel;
-  readonly allThreads: WaitingScopeLabel;
-  /** What waits on the agent in this thread, which the counts leave out. */
-  readonly notes: ReadonlyArray<string>;
-  /** Names the offline machines whose threads count from their last known numbers, else null. */
-  readonly stale: string | null;
-}
-
 /**
- * The strip's This thread and All threads labels, or null when nothing anywhere needs the user
- * and nothing in this thread waits on the agent. All threads always includes this thread, so
- * this thread can read 0 while others need the user.
+ * The thread list's count of what waits on the user across every thread, or null while nothing
+ * does. An offline machine's threads count from their last known numbers, which the label says.
  */
-export function waitingScopeStrip(input: {
-  readonly thisThread: ThreadWaitingAttention;
+export function waitingEverywhere(input: {
   readonly allThreads: number;
   /** Threads with anything needing the user. */
   readonly threads: number;
-  /** Enabled machines that are offline; their threads count from their last known numbers. */
+  /** Enabled machines that are offline. */
   readonly offline: ReadonlyArray<string>;
-  readonly summary: WaitingSummary | null;
-}): WaitingScopeStrip | null {
-  const here = input.thisThread.total;
-  const all = Math.max(input.allThreads, here);
-  const threads = Math.max(input.threads, here > 0 ? 1 : 0);
-  const notes = [
-    ...(input.summary?.owedAnswers
-      ? [trackedAnswerCountLabel(input.summary.owedAnswers, "owed")]
-      : []),
-    ...(input.summary && input.summary.discussing > 0
-      ? [`${input.summary.discussing} discussing`]
-      : []),
-  ];
-  if (all === 0 && notes.length === 0) return null;
-  const phrase = waitingAttentionPhrase(input.thisThread);
+}): { readonly count: string; readonly label: string; readonly stale: string | null } | null {
+  if (input.allThreads === 0) return null;
+  const threads = Math.max(input.threads, 1);
   const stale =
     input.offline.length === 0
       ? null
       : `Last known counts from ${input.offline.join(", ")}, offline now`;
   return {
-    thisThread: {
-      count: `${here}`,
-      label:
-        here === 0
-          ? "This thread: nothing waiting on you"
-          : `This thread: ${here} waiting on you: ${phrase}`,
-    },
-    allThreads: {
-      count: `${all}`,
-      label: `All threads: ${all} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${here > 0 ? ", including this one" : ""}${stale === null ? "" : `. ${stale}`}`,
-    },
-    notes,
+    count: `${input.allThreads}`,
+    label: `${input.allThreads} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${stale === null ? "" : `. ${stale}`}`,
     stale,
   };
 }
@@ -223,42 +284,33 @@ export interface WaitingThreadRow {
   readonly key: string;
   readonly ref: ScopedThreadRef;
   readonly title: string;
-  readonly isCurrent: boolean;
   readonly attention: ThreadWaitingAttention;
 }
 
 /**
- * The threads the All threads count covers, this thread first and then the most recently
- * changed, counted the way the shared totals count them.
+ * The unarchived threads with something waiting on the user, the most recently changed first,
+ * counted the way the shared totals count them.
  */
 export function waitingThreadRows(
   shells: Iterable<WaitingAttentionSource & { readonly title: string; readonly updatedAt: string }>,
-  options: {
-    readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId>;
-    readonly current: ScopedThreadRef | null;
-  },
+  options: { readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId> },
 ): ReadonlyArray<WaitingThreadRow> {
   const enabled = new Set(options.waitingCardsEnvironmentIds);
   const rows: Array<WaitingThreadRow & { readonly updatedAtMs: number }> = [];
   for (const shell of shells) {
-    const isCurrent =
-      options.current !== null &&
-      shell.id === options.current.threadId &&
-      shell.environmentId === options.current.environmentId;
-    if (shell.archivedAt !== null && !isCurrent) continue;
+    if (shell.archivedAt !== null) continue;
     const attention = threadWaitingAttention(shell, enabled.has(shell.environmentId));
     if (attention.total === 0) continue;
     rows.push({
       key: `${shell.environmentId}:${shell.id}`,
       ref: { environmentId: shell.environmentId, threadId: shell.id },
       title: shell.title,
-      isCurrent,
       attention,
       updatedAtMs: Date.parse(shell.updatedAt),
     });
   }
   return rows
-    .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.updatedAtMs - a.updatedAtMs)
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
     .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
 }
 

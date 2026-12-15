@@ -2,11 +2,12 @@ import { type WaitingCounts, type WaitingItemSummary } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  actionableWaitingGroups,
   groupWaitingItems,
   hasLiveQuestions,
   localControlTabs,
   trackedAnswerCountLabel,
-  waitingChipLabel,
+  waitingAttentionLabel,
   waitingStripSummary,
 } from "./waitingStrip.logic";
 
@@ -172,10 +173,19 @@ describe("groupWaitingItems", () => {
   });
 });
 
-describe("waitingChipLabel", () => {
-  it("names each kind with a count", () => {
-    expect(waitingChipLabel(counts({ question: 1, task: 2 }))).toBe(
-      "3 waiting on you: 1 question, 2 tasks",
+describe("waitingAttentionLabel", () => {
+  it("names each kind needing the user, in the row's icon order", () => {
+    expect(
+      waitingAttentionLabel({
+        questions: 1,
+        answers: 2,
+        tasks: 1,
+        decisions: 1,
+        proposals: 2,
+        total: 7,
+      }),
+    ).toBe(
+      "7 waiting on you: 1 question, 2 answers to read, 1 task, 1 decision to confirm, 2 record proposals to review",
     );
   });
 });
@@ -184,60 +194,63 @@ describe("localControlTabs", () => {
   const tabs = (rows: ReadonlyArray<WaitingItemSummary>, partial: Partial<WaitingCounts>) =>
     localControlTabs({
       summary: waitingStripSummary(rows, counts(partial)),
-      groups: groupWaitingItems(rows),
-      answerRows: 0,
       decisions: 0,
       proposals: 0,
-      goals: false,
+      marks: 0,
     });
 
-  it("gives each kind with something to show its own button and count, in a fixed order", () => {
+  it("gives each kind the user can act on its own button and count, in a fixed order", () => {
     const rows = [item("task", "T1"), item("question", "Q1"), item("task", "T2", "discussing")];
     expect(
       localControlTabs({
         summary: waitingStripSummary(rows, counts({ question: 1, task: 1, answer: 1 })),
-        groups: groupWaitingItems(rows),
-        answerRows: 1,
         decisions: 2,
         proposals: 1,
-        goals: true,
+        marks: 2,
       }),
     ).toEqual([
       { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
       { kind: "answers", label: "Answers", count: 1, spoken: "1 answer to read" },
-      { kind: "tasks", label: "Tasks", count: 1, spoken: "1 task, 1 discussing" },
+      { kind: "tasks", label: "Tasks", count: 1, spoken: "1 task" },
       {
         kind: "decisions",
         label: "Decisions",
         count: 3,
         spoken: "2 decisions to confirm, 1 record proposal to review",
       },
-      { kind: "goals", label: "Goals", count: 0, spoken: "" },
+      { kind: "marks", label: "Marks", count: 2, spoken: "2 to-dos" },
     ]);
   });
 
-  it("keeps a button with no count for what is only discussed or owed", () => {
-    expect(tabs([item("question", "Q1", "discussing")], { discussing: 1 })).toEqual([
-      { kind: "questions", label: "Questions", count: 0, spoken: "1 discussing" },
-    ]);
-    expect(tabs([], { owed: 2 })).toEqual([
-      { kind: "answers", label: "Answers", count: 0, spoken: "2 answers owed" },
-    ]);
+  it("leaves out what is only discussed, snoozed or owed", () => {
+    expect(tabs([item("question", "Q1", "discussing")], { discussing: 1 })).toEqual([]);
+    expect(tabs([item("question", "Q1", "deferred")], { liveQuestions: 1, live: 1 })).toEqual([]);
+    expect(tabs([], { owed: 2 })).toEqual([]);
   });
 
   it("counts answers ready on Answers alone and never on Questions", () => {
     expect(tabs([item("question", "Q1")], { question: 1, answer: 2, owed: 1, live: 1 })).toEqual([
       { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
-      {
-        kind: "answers",
-        label: "Answers",
-        count: 2,
-        spoken: "2 answers to read, 1 answer owed",
-      },
+      { kind: "answers", label: "Answers", count: 2, spoken: "2 answers to read" },
     ]);
   });
 
   it("shows no button when nothing in the thread waits", () => {
     expect(tabs([], {})).toEqual([]);
+  });
+});
+
+describe("actionableWaitingGroups", () => {
+  it("keeps only items waiting on the user, dropping kinds left empty", () => {
+    const groups = groupWaitingItems([
+      item("question", "Q1"),
+      item("question", "Q2", "deferred"),
+      item("question", "Q3", "discussing"),
+      { ...item("question", "Q4"), sent: true },
+      item("task", "T1", "discussing"),
+    ]);
+    expect(actionableWaitingGroups(groups)).toEqual([
+      { kind: "question", items: [item("question", "Q1")] },
+    ]);
   });
 });

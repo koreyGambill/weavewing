@@ -428,7 +428,7 @@ it.each([
     using cleanup = new DisposableStack();
     const { app, router, leadRef, showLinks } = await renderLinksInSideArea(lead, cleanup);
     await using _app = app;
-    using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
     const pinned = width < 981;
     const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
 
@@ -1970,7 +1970,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
     // AppRoot brings its own router.
     router: false,
   });
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   const mainEditor = screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
   const sideEditor = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
   await expect.element(sideEditor).toBeVisible();
@@ -2236,6 +2236,7 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
     .element(page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }))
     .toHaveFocus();
   (await agents.element()).focus();
+  await expect.element(agents).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   const agentsList = page.getByRole("dialog", { name: "Agents" });
   await expect.element(agentsList.getByRole("button", { name: /Row reviewer/ })).toBeVisible();
@@ -2243,9 +2244,13 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   await expect.element(agentsList).not.toBeInTheDocument();
   await expect.element(agents).toHaveFocus();
 
-  // Bookmarks are not a ⋯ entry, so with every item in the row there is no ⋯ to show.
+  // Collaboration takes a permanent slot. The menu is needed only if something overflowed.
   const menuButton = page.getByRole("button", { name: "Thread menu", includeHidden: true });
-  await expect.element(menuButton).not.toBeVisible();
+  await vi.waitFor(() => {
+    const overflowed = document.querySelector("[data-composer-row-item][data-in-menu]");
+    if (overflowed) expect(menuButton.element()).toBeVisible();
+    else expect(menuButton.element()).not.toBeVisible();
+  });
   const menu = page.getByRole("menu");
 
   // Narrow enough that the branch leaves the row for the menu.
@@ -2461,18 +2466,20 @@ it("offers Automations with a count of the active ones, hidden at zero", async (
   await expect.element(page.getByRole("menuitem", { name: "Open Automations" })).toBeVisible();
 });
 
-it("puts Open a side chat beside Fork instead of in the thread menu", async () => {
+it("gathers Hand off, Fork and Side chat under one composer menu that never sends", async () => {
   await import("~/index.css");
   await using viewport = new AsyncDisposableStack();
   const initial = { width: window.innerWidth, height: window.innerHeight };
   viewport.defer(() => page.viewport(initial.width, initial.height));
   await page.viewport(1400, 860);
   const thread = threadWithHistory("row-side-chat", 1);
-  using _environment = installFakeEnvironment([thread], { sideChats: true });
+  using _environment = installFakeEnvironment([thread], { sideChats: true, summaryHandoff: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft");
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -2482,18 +2489,31 @@ it("puts Open a side chat beside Fork instead of in the thread menu", async () =
     router: false,
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  const sideChat = page.getByRole("button", { name: "Open a side chat" });
-  const fork = page.getByRole("button", { name: "Fork conversation" });
-  await expect.element(sideChat).toBeVisible();
-  await expect.element(fork).toBeInTheDocument();
-  // Side by side in the composer's footer: Fork's slot is followed directly by Side chat's.
-  let forkSlot: Element | null = fork.element();
-  while (forkSlot && !forkSlot.nextElementSibling?.contains(sideChat.element())) {
-    forkSlot = forkSlot.parentElement;
+  const menu = page.getByRole("button", { name: "Hand off, fork, or side chat" });
+  await expect.element(menu).toBeVisible();
+  for (const name of ["Hand off", "Fork conversation", "Open a side chat"]) {
+    await expect.element(page.getByRole("button", { name, exact: true })).not.toBeInTheDocument();
   }
-  const nextSlot = forkSlot?.nextElementSibling;
-  const nextControl = nextSlot?.matches("button") ? nextSlot : nextSlot?.querySelector("button");
-  expect(nextControl).toBe(sideChat.element());
+
+  await menu.click();
+  for (const name of ["Hand off", "Fork conversation", "Open a side chat"]) {
+    await expect.element(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+  }
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+    "Keep this draft",
+  );
+
+  await page.getByRole("menuitem", { name: "Hand off", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Hand off summary" });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(menu).toHaveFocus();
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+    "Keep this draft",
+  );
   // Side chat was the thread menu's only entry here, so the menu now has nothing to offer.
   expect(document.querySelector("[data-composer-row-menu]")?.hasAttribute("inert")).toBe(true);
 });

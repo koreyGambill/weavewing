@@ -2,6 +2,9 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type DecisionList,
+  type MessageFollowUp,
+  type MessageFollowUpUpdateInput,
+  MessageId,
   NodeId,
   ProviderSessionId,
   RuntimeRequestId,
@@ -23,6 +26,7 @@ import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useWaitingToolStore } from "../questions/waitingToolState";
@@ -111,7 +115,7 @@ const busy: FakeThread = {
 };
 const threadRef = scopeThreadRef(ENVIRONMENT_ID, current.id);
 
-async function mountApp() {
+async function mountApp(threadId = current.id) {
   setFakeServerSettings({ waitingCardsEnabled: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -121,7 +125,7 @@ async function mountApp() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   await page.viewport(1280, 800);
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${current.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
   );
   await router.load();
   return render(<AppRoot router={router} />, { router: false });
@@ -288,7 +292,24 @@ it("keeps every button on screen and usable in a narrow composer", async () => {
 const answers = () => page.getByRole("button", { name: /^Answers:/ });
 const goalsButton = () => page.getByRole("button", { name: "Goals", exact: true });
 
-// Every kind at once: a question, a ready and an owed answer, a task, a decision, and goals.
+const marksButton = () => page.getByRole("button", { name: /^Marks:/ });
+const mark = (
+  id: string,
+  extra: Partial<MessageFollowUp> = {},
+  thread: FakeThread = current,
+): MessageFollowUp => ({
+  id,
+  threadId: thread.id,
+  threadTitle: thread.title,
+  messageId: MessageId.make(`message-${id}`),
+  todo: true,
+  excerpt: `Mark ${id}`,
+  flaggedAt: "2026-01-01T00:00:00.000Z",
+  doneAt: null,
+  ...extra,
+});
+
+// Every kind at once: a question, a ready and an owed answer, a task, and a decision.
 const everything: FakeThread = {
   ...current,
   shell: {
@@ -314,7 +335,7 @@ it("counts answers ready on Answers alone and lists them apart from questions", 
 
   await expect.element(questions()).toHaveAccessibleName("Questions: 1 question");
   await expect.element(questions()).toHaveTextContent("Questions1");
-  await expect.element(answers()).toHaveAccessibleName("Answers: 1 answer to read, 1 answer owed");
+  await expect.element(answers()).toHaveAccessibleName("Answers: 1 answer to read");
   await expect.element(answers()).toHaveTextContent("Answers1");
   const order = [
     ...document.querySelectorAll("[data-composer-local-controls] [role=group] button"),
@@ -333,7 +354,8 @@ it("counts answers ready on Answers alone and lists them apart from questions", 
   await answers().click();
   const answerArea = area("Answers in this thread");
   await expect.element(answerArea.getByText("Ready answer")).toBeVisible();
-  await expect.element(answerArea.getByText("Owed answer")).toBeVisible();
+  // An owed answer waits on the agent, so it stays in Collaboration.
+  await expect.element(answerArea.getByText("Owed answer")).not.toBeInTheDocument();
   await expect.element(answerArea.getByText("1 answer to read, 1 answer owed")).toBeVisible();
   await expect
     .element(answerArea.getByRole("button", { name: "Q1: Item Q1" }))
@@ -341,12 +363,18 @@ it("counts answers ready on Answers alone and lists them apart from questions", 
 });
 
 it("points what each area leaves out to that kind's own view", async () => {
-  // Three questions and two tasks wait, but only Q1 and T1 are listed.
+  // The design group lists two of four waiting questions. Its snoozed choice does not count.
   const capped: FakeThread = {
     ...current,
     shell: {
       ...current.shell,
-      waitingCounts: { question: 3, task: 2, live: 5, liveQuestions: 3 },
+      waiting: [
+        { ...item("question", "Q1"), group: "G1" },
+        { ...item("question", "Q2"), group: "G1" },
+        { ...item("question", "Q3"), group: "G1", state: "deferred" },
+        item("task", "T1"),
+      ],
+      waitingCounts: { question: 4, task: 2, live: 7, liveQuestions: 5 },
     },
   };
   using _environment = installFakeEnvironment([capped, busy]);
@@ -360,36 +388,73 @@ it("points what each area leaves out to that kind's own view", async () => {
     .element(questionArea.getByRole("button", { name: "Questions", exact: true }))
     .toBeVisible();
   await expect
-    .element(questionArea.getByRole("button", { name: "Checklist", exact: true }))
+    .element(questionArea.getByRole("button", { name: "Marks", exact: true }))
     .not.toBeInTheDocument();
 
   await tasks().click();
   const taskArea = area("Tasks in this thread");
   await expect.element(taskArea.getByText("1 more not listed here. See them in")).toBeVisible();
-  await expect
-    .element(taskArea.getByRole("button", { name: "Checklist", exact: true }))
-    .toBeVisible();
+  await expect.element(taskArea.getByRole("button", { name: "Marks", exact: true })).toBeVisible();
   await expect
     .element(taskArea.getByRole("button", { name: "Questions", exact: true }))
     .not.toBeInTheDocument();
 });
 
-it("names snoozed questions on a Questions button with no question waiting", async () => {
-  // A task keeps the row; the only question is snoozed.
+it("leaves snoozed and discussed items to Collaboration, below the composer", async () => {
+  // A task keeps the row; the only question is snoozed and another task is being discussed.
   const snoozed: FakeThread = {
     ...current,
     shell: {
-      waitingCounts: { question: 0, task: 1, live: 2, liveQuestions: 1 },
-      waiting: [{ ...item("question", "Q1"), state: "deferred" }, item("task", "T1")],
+      waitingCounts: { question: 0, task: 1, discussing: 1, live: 3, liveQuestions: 1 },
+      waiting: [
+        { ...item("question", "Q1"), state: "deferred" },
+        item("task", "T1"),
+        { ...item("task", "T2"), state: "discussing" },
+      ],
     },
   };
   using _environment = installFakeEnvironment([snoozed, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
 
-  await expect.element(questions()).toHaveAccessibleName("Questions: 1 snoozed");
-  await questions().click();
-  await expect.element(area("Questions in this thread").getByText("1 snoozed")).toBeVisible();
+  await expect.element(tasks()).toHaveAccessibleName("Tasks: 1 task");
+  await expect.element(questions()).not.toBeInTheDocument();
+  await tasks().click();
+  const taskArea = area("Tasks in this thread");
+  await expect.element(taskArea.getByRole("button", { name: "T1: Item T1" })).toBeVisible();
+  await expect
+    .element(taskArea.getByRole("button", { name: "T2: Item T2" }))
+    .not.toBeInTheDocument();
+  await expect.element(taskArea.getByText("1 discussing")).toBeVisible();
+
+  await page.getByRole("button", { name: "Open Collaboration" }).click();
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
+  );
+  await expect.element(page.getByRole("button", { name: "Close Collaboration" })).toBeVisible();
+});
+
+it("clears the row once the thread is caught up, keeping Collaboration below", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+  await expect.element(questions()).toBeVisible();
+
+  // Everything left is snoozed or discussed.
+  await emitThreadShell({
+    ...current,
+    shell: {
+      waitingCounts: { question: 0, task: 0, discussing: 1, live: 2, liveQuestions: 1 },
+      waiting: [
+        { ...item("question", "Q1"), state: "deferred" },
+        { ...item("task", "T1"), state: "discussing" },
+      ],
+    },
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
+  );
+  await expect.element(page.getByRole("button", { name: "Open Collaboration" })).toBeVisible();
 });
 
 it("keeps a kind closed when its content leaves and comes back", async () => {
@@ -424,7 +489,11 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
     await expect.element(area("Decisions in this thread")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(decisions().element());
 
-    // Goals has no list, so opening it from the keyboard hands the area itself the keyboard.
+    // Goals sits below the composer and has no list, so opening it from the keyboard hands the
+    // area above the composer the keyboard.
+    expect(
+      document.querySelector("[data-composer-local-controls]")?.contains(goalsButton().element()),
+    ).toBe(false);
     goalsButton().element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(area("Initiative goals")).toHaveFocus();
@@ -437,42 +506,36 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
 });
 
 it("fits all five buttons on one line in a 390 px window", async () => {
-  goalsFixture.value = helping;
-  try {
-    using _environment = installFakeEnvironment([everything, busy]);
-    using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
-    await using _app = await mountApp();
-    await page.viewport(390, 760);
-    const buttons = [questions(), answers(), tasks(), decisions(), goalsButton()];
-    for (const button of buttons) await expect.element(button).toBeVisible();
-    await vi.waitFor(() => {
-      const rects = buttons.map((button) => button.element().getBoundingClientRect());
-      expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBe(1);
-      for (const rect of rects) {
-        expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
-        expect(rect.height).toBeGreaterThanOrEqual(24);
-      }
-    });
-    // Labels give way to icon and count, and the names stay whole.
-    await expect
-      .element(answers())
-      .toHaveAccessibleName("Answers: 1 answer to read, 1 answer owed");
-    await expect.element(answers()).toHaveAttribute("title", "Answers");
-    await answers().click();
-    await expect.element(area("Answers in this thread")).toBeVisible();
-    // The area opens above the row, so the buttons and the composer below stay on screen.
-    await vi.waitFor(() => {
-      const row = document.querySelector("[data-composer-local-controls]")!;
-      const composer = row.nextElementSibling!.getBoundingClientRect();
-      expect(
-        area("Answers in this thread").element().getBoundingClientRect().top,
-      ).toBeGreaterThanOrEqual(0);
-      expect(answers().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(composer.top);
-      expect(composer.bottom).toBeLessThanOrEqual(window.innerHeight);
-    });
-  } finally {
-    goalsFixture.value = null;
-  }
+  using _environment = installFakeEnvironment([everything, busy], { messageBookmarks: true });
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  using _marks = answerRpc(WS_METHODS.messageFollowUpsList, () => Effect.succeed([mark("m1")]));
+  await using _app = await mountApp();
+  await page.viewport(390, 760);
+  const buttons = [questions(), answers(), tasks(), decisions(), marksButton()];
+  for (const button of buttons) await expect.element(button).toBeVisible();
+  await vi.waitFor(() => {
+    const rects = buttons.map((button) => button.element().getBoundingClientRect());
+    expect(new Set(rects.map((rect) => Math.round(rect.top))).size).toBe(1);
+    for (const rect of rects) {
+      expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+      expect(rect.height).toBeGreaterThanOrEqual(24);
+    }
+  });
+  // Labels give way to icon and count, and the names stay whole.
+  await expect.element(answers()).toHaveAccessibleName("Answers: 1 answer to read");
+  await expect.element(answers()).toHaveAttribute("title", "Answers");
+  await answers().click();
+  await expect.element(area("Answers in this thread")).toBeVisible();
+  // The area opens above the row, so the buttons and the composer below stay on screen.
+  await vi.waitFor(() => {
+    const row = document.querySelector("[data-composer-local-controls]")!;
+    const composer = row.nextElementSibling!.getBoundingClientRect();
+    expect(
+      area("Answers in this thread").element().getBoundingClientRect().top,
+    ).toBeGreaterThanOrEqual(0);
+    expect(answers().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(composer.top);
+    expect(composer.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
 });
 
 it("steps aside while the composer asks the agent's question", async () => {
@@ -506,13 +569,13 @@ it("opens Collaboration on Answers with no question held open, so Escape closes 
   await vi.waitFor(() => expect(waiting()).toBeNull());
 });
 
-it("points the answers it leaves out to Checklist, which lists owed ones too", async () => {
-  // One answer to read and three owed, but only two rows listed.
+it("points the answers it leaves out to Marks, which lists owed ones too", async () => {
+  // Three answers to read, but only one row listed.
   const capped: FakeThread = {
     ...everything,
     shell: {
       ...everything.shell,
-      waitingCounts: { ...everything.shell!.waitingCounts!, owed: 3 },
+      waitingCounts: { ...everything.shell!.waitingCounts!, answer: 3 },
     },
   };
   using _environment = installFakeEnvironment([capped, busy]);
@@ -647,4 +710,99 @@ it("steps aside for this thread's approval but not for a subagent's", async () =
   } finally {
     childApprovals.value = null;
   }
+});
+
+it("lists active Marks above the composer, with Done and Snooze, and keeps snoozed ones in Marks", async () => {
+  // Its own thread, so no earlier test's cached list stands in for this one.
+  const marked: FakeThread = { ...threadWithHistory("local-marks", 1), title: "Marked thread" };
+  const markedRef = scopeThreadRef(ENVIRONMENT_ID, marked.id);
+  let marks = [
+    mark("m1", {}, marked),
+    mark("m2", {}, marked),
+    mark("later", { remindAt: "2999-01-01T09:00:00.000Z" }, marked),
+  ];
+  const updates: MessageFollowUpUpdateInput[] = [];
+  using _environment = installFakeEnvironment([marked, busy], {
+    messageBookmarks: true,
+    messageBookmarkReminders: true,
+  });
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  using _list = answerRpc(WS_METHODS.messageFollowUpsList, () => Effect.sync(() => marks));
+  // The agent's checklist, empty, so Marks has a thread view to show its own section in.
+  using _checklist = answerRpc(WS_METHODS.threadListRead, () =>
+    Effect.succeed([
+      {
+        threadId: marked.id,
+        threadTitle: marked.title,
+        revision: 1,
+        items: [],
+        summaryNotes: "",
+        childPreamble: "",
+      },
+    ]),
+  );
+  using _update = answerRpc(
+    WS_METHODS.messageFollowUpsUpdate,
+    (input: MessageFollowUpUpdateInput) =>
+      Effect.sync(() => {
+        updates.push(input);
+        marks = marks.flatMap((entry) => {
+          if (entry.id !== input.bookmarkId) return [entry];
+          if (input.action === "done") return [{ ...entry, doneAt: "2026-01-02T00:00:00.000Z" }];
+          if (input.action !== "remind") return [entry];
+          const { remindAt: _cleared, ...rest } = entry;
+          return [input.remindAt === undefined ? rest : { ...rest, remindAt: input.remindAt }];
+        });
+        return null;
+      }),
+  );
+  await using _app = await mountApp(marked.id);
+
+  // Only the two active to-dos count; the snoozed one waits for its time.
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 2 to-dos");
+  await marksButton().click();
+  const marksArea = area("Marks in this thread");
+  await expect.element(marksArea.getByRole("group", { name: "Marks" })).toHaveFocus();
+  await expect
+    .element(marksArea.getByRole("button", { name: "Jump to mark: Mark m1" }))
+    .toBeVisible();
+  await expect.element(marksArea.getByText("Mark later")).not.toBeInTheDocument();
+
+  await marksArea.getByRole("button", { name: "Done: Mark m1" }).click();
+  await expect.element(marksArea.getByText("Mark m1")).not.toBeInTheDocument();
+  expect(updates.at(-1)).toMatchObject({ action: "done", bookmarkId: "m1" });
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
+
+  await marksArea.getByRole("button", { name: "Snooze mark: Mark m2" }).click();
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  expect(updates.at(-1)).toMatchObject({ action: "remind", bookmarkId: "m2" });
+  expect(updates.at(-1)!.remindAt).toEqual(expect.any(String));
+  // Caught up: no Marks button, and no row.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
+  );
+
+  // Marks keeps the snoozed ones, with when they come back and a way to bring one back now.
+  await act(() => useThreadContextSidebarStore.getState().show("checklist", { thread: markedRef }));
+  const tool = page.getByRole("region", { name: "Marks", exact: true }).first();
+  await expect.element(tool.getByText("Mark later")).toBeVisible();
+  await expect.element(tool.getByText(/^Snoozed until/).first()).toBeVisible();
+  await tool.getByRole("button", { name: "Actions for Mark later" }).click();
+  const before = updates.length;
+  {
+    using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.setSystemTime(Date.now() + 3 * 86400000);
+    await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Unsnooze" })).not.toBeInTheDocument();
+    expect(updates).toHaveLength(before);
+  }
+  await tool.getByRole("button", { name: "Actions for Mark later" }).click();
+  await page.getByRole("menuitem", { name: "Unsnooze" }).click();
+  expect(updates.at(-1)).toEqual({
+    threadId: marked.id,
+    messageId: "message-later",
+    action: "remind",
+    bookmarkId: "later",
+  });
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
 });

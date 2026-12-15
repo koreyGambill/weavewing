@@ -94,13 +94,14 @@ export function openComposerRowControl(
 
 /**
  * Leave order: lower numbers leave into ⋯ first. Tools and Automations are actions people
- * reach for, so they leave last. Agents, diff, computer and location never leave.
+ * reach for, so they leave last. Agents, Collaboration, diff, computer and location never leave.
  */
 export const COMPOSER_ROW_PRIORITY = {
   wake: 10,
   pullRequest: 20,
   branch: 40,
   automation: 50,
+  goals: 55,
   tools: 60,
 } as const;
 
@@ -165,10 +166,14 @@ export function resolveComposerRowHiddenIds(input: {
   readonly menuHasOwnRows: boolean;
   readonly previousHiddenIds: ReadonlyArray<string>;
 }): ReadonlyArray<string> {
+  // On a phone-sized row the menu remains the fallback for controls that cannot fit.
   const leavers = input.items
     .map((item, index) => ({ item, index }))
     .flatMap(({ item, index }) =>
-      item.priority === null ? [] : [{ id: item.id, priority: item.priority, index }],
+      item.priority === null ||
+      (input.availableWidth >= 400 && (item.id === "branch" || item.id === "automation"))
+        ? []
+        : [{ id: item.id, priority: item.priority, index }],
     )
     .toSorted((a, b) => a.priority - b.priority || b.index - a.index)
     .map(({ id }) => id);

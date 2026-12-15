@@ -7,7 +7,7 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { groupProjectionsAtom } from "../../state/groups";
-import { initiativesByThread } from "../initiative/goals";
+import { initiativesByThread } from "@weave/client-runtime/goals";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";

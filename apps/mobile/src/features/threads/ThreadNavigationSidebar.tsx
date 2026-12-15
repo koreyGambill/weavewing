@@ -299,7 +299,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     shelfPreferencesLoaded,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    selectedThreadKey,
+    selectedThreadKey: activeNewTask ? null : selectedThreadKey,
   });
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
@@ -510,6 +510,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             labelAccent={item.groupKey.startsWith("label:")}
             count={item.count}
             expanded={item.expanded}
+            holdsSelectedThread={item.holdsSelectedThread}
             pane="sidebar"
             onToggle={() => grouping.toggleSection(item.groupKey)}
             actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}

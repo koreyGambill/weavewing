@@ -1450,6 +1450,21 @@ function itemsByThreadKey(items: ReadonlyArray<ThreadListV2ListItem>) {
 }
 
 describe("threadListV2ListItemsAreEqual", () => {
+  it("refreshes a collapsed header when only its selection changes", () => {
+    const header = {
+      type: "v2-group" as const,
+      key: "v2-group:named:Work",
+      groupKey: "named:Work",
+      label: "Work",
+      count: 2,
+      expanded: false,
+      holdsSelectedThread: false,
+    };
+    expect(threadListV2ListItemsAreEqual(header, { ...header, holdsSelectedThread: true })).toBe(
+      false,
+    );
+  });
+
   const thread = makeThread({
     id: ThreadId.make("eq"),
     title: "eq",
@@ -1821,7 +1836,7 @@ describe("Active threads", () => {
     ).toEqual(["first", "second"]);
   });
 
-  it("keeps pinned threads outside named groups and preserves the selected row when collapsed", () => {
+  it("keeps pinned threads outside named groups and hides the selected row in a closed group", () => {
     const first = makeThread({ id: ThreadId.make("first"), title: "First", sidebarGroup: "Work" });
     const selected = makeThread({
       id: ThreadId.make("selected"),
@@ -1854,8 +1869,30 @@ describe("Active threads", () => {
     });
     expect(
       grouped.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type)),
-    ).toEqual(["pin", "v2-group", "selected"]);
-    expect(grouped[1]).toMatchObject({ label: "Work", expanded: false, count: 2 });
+    ).toEqual(["pin", "v2-group"]);
+    expect(grouped[1]).toMatchObject({
+      label: "Work",
+      expanded: false,
+      count: 2,
+      holdsSelectedThread: true,
+    });
+
+    const reopened = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      selectedThreadKey: `${environmentId}:${selected.id}`,
+      grouping: {
+        collapsed: [],
+        sectionOf: (thread) => ({
+          key: `named:${thread.sidebarGroup ?? ""}`,
+          label: thread.sidebarGroup ?? null,
+        }),
+      },
+    });
+    expect(
+      reopened.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type)),
+    ).toEqual(["pin", "v2-group", "first", "selected"]);
+    expect(reopened[1]).toMatchObject({ expanded: true, holdsSelectedThread: false });
   });
 
   it("lists a thread once per label and gives each copy its own row key", () => {
@@ -1911,6 +1948,7 @@ describe("Active threads", () => {
         label: "Drafts",
         count: 0,
         expanded: true,
+        holdsSelectedThread: false,
       },
     ]);
   });

@@ -1,7 +1,6 @@
 import { parsePullRequestAnchor } from "@weave/shared/pullRequestAnchor";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 
 import {
@@ -13,9 +12,10 @@ import { sourceControlClients } from "@weave/client-runtime/source-control-clien
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useRightPanelStore } from "../rightPanelStore";
+import { openPullRequestInWork } from "../components/pullRequest/openPullRequestInWork";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -61,7 +61,6 @@ export function useOpenChangeRequestLink(
   targetEnvironmentId?: EnvironmentId,
   onCommitUnavailable?: () => void,
 ) => boolean {
-  const navigate = useNavigate();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const ignoreWhitespace = useClientSettings((settings) => settings.diffIgnoreWhitespace);
@@ -91,49 +90,29 @@ export function useOpenChangeRequestLink(
       if (target === null) return false;
       const { project, repository, number, host } = target;
       const revealUrl = parsePullRequestAnchor(targetUrl) === null ? undefined : targetUrl;
-      const pullRequestsSearch = {
+      const pullRequest = {
+        projectId: project.id,
+        ...(host === undefined ? {} : { host }),
         repository,
+        url: targetUrl,
+        ...(revealUrl === undefined ? {} : { revealUrl }),
         number,
-        ...(host === undefined ? {} : { selectedHost: host }),
-        selectedProjectId: project.id,
-        selectedEnvironmentId: project.environmentId,
       };
       if (resolvedPanelRef) {
-        useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {
-          // The standalone PR panel has a synthetic ref; each tab keeps its real environment.
-          ...(resolvedPanelRef.environmentId === project.environmentId
-            ? {}
-            : { environmentId: project.environmentId }),
-          projectId: project.id,
-          ...(host === undefined ? {} : { host }),
-          repository,
-          url: targetUrl,
-          ...(revealUrl === undefined ? {} : { revealUrl }),
-          number,
-        });
-        if (!resolvedThreadRef) {
-          void navigate({
-            to: "/pull-requests",
-            search: (previous) => ({
-              ...previous,
-              involvement: previous.involvement ?? "all",
-              state: previous.state ?? "all",
-              ...pullRequestsSearch,
-            }),
-            replace: true,
-          });
-        }
+        useRightPanelStore.getState().openPullRequest(
+          resolvedPanelRef,
+          {
+            // A Pull requests board's panel has a synthetic ref; each tab keeps its real environment.
+            ...(resolvedPanelRef.environmentId === project.environmentId
+              ? {}
+              : { environmentId: project.environmentId }),
+            ...pullRequest,
+          },
+          getClientSettings().linkTileDestination,
+        );
         return true;
       }
-      void navigate({
-        to: "/pull-requests",
-        search: {
-          involvement: "all",
-          state: "all",
-          ...pullRequestsSearch,
-          ...(revealUrl === undefined ? {} : { selectedUrl: revealUrl }),
-        },
-      });
+      openPullRequestInWork({ environmentId: project.environmentId, ...pullRequest });
       return true;
     };
     const commitThread = resolvedThreadRef ? readThreadShell(resolvedThreadRef) : null;
@@ -200,7 +179,9 @@ export function useOpenChangeRequestLink(
             )
           ) {
             useDiffPanelStore.getState().selectCommit(resolvedThreadRef, commit.sha);
-            useRightPanelStore.getState().open(resolvedThreadRef, "diff");
+            useRightPanelStore
+              .getState()
+              .open(resolvedThreadRef, "diff", getClientSettings().linkTileDestination);
             return;
           }
           if (openPullRequest()) return;
@@ -249,8 +230,8 @@ export function useOpenPrLink(threadRef?: ScopedThreadRef) {
     const openInBrowser = shouldOpenPullRequestExternally(event);
     const isAnchor =
       event.currentTarget instanceof HTMLAnchorElement && event.currentTarget.href.length > 0;
-    // Native links handle modified clicks; buttons still need openExternal.
-    if (openInBrowser && isAnchor) return false;
+    // Native links handle modified clicks, Shift and Alt included; buttons still need openExternal.
+    if (isAnchor && (openInBrowser || event.shiftKey || event.altKey)) return false;
 
     event.preventDefault();
     if (!openInBrowser && openChangeRequest(event, prUrl, targetThreadRef)) return true;

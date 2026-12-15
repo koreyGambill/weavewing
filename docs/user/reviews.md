@@ -106,9 +106,9 @@ list.
   for turns or until a time returns to the count by itself, also after a
   restart; the agent reopens one snoozed until it needs it only when its work
   cannot go on without the answer.
-- The agent learns that you snoozed or reopened questions with your next
-  message. Questions dismissed before cards lost **Dismiss** still show as
-  **Dismissed**, with **Reopen**.
+- **Dismiss** closes a question without answering or starting a turn. Use
+  **Undo** in chat or **Reopen** on the card to bring it back. The agent learns
+  which questions you dismissed, snoozed or reopened when you next send a message.
 - When the agent records an answer it read from one of your messages, the card
   says so, so you can reopen it if the agent misread you.
 
@@ -117,27 +117,27 @@ Agents already running follow a change after they restart.
 
 ## Waiting on you
 
-Two kinds of item wait on you: an agent's questions and Checklist tasks you
-own. An agent's request for work only you can do is a
-task question, so it is listed and answered with the questions.
+Above the composer, **Questions**, **Answers**, **Tasks**, **Decisions** and
+**Marks** show only what needs your attention in this thread. The row disappears
+when you’re caught up. Choose a button to see its list without losing your draft.
+On a narrow phone you may see just the icons and counts.
 
-A row of buttons above the composer covers the thread you are in: **Questions**,
-**Answers** (tracked answers to read and owed), **Tasks**, **Decisions** (including
-record proposals to review) and, in a thread that leads an initiative, **Goals**.
-Each button counts what waits on you in this thread only, and shows only when its
-kind has something to list. Click one to open its list above the row; click another
-to switch the list in place, without touching your draft. Questions and Tasks name
-how many you are discussing with the agent or snoozed, and Answers names how many
-are to read and owed.
-When a list is capped, its link to the rest opens the full list: Answers opens
-**Answers** in Checklist, which also shows owed answers. Each row's title shows its card in the chat, or Checklist for a task, and
-its button is the one-click answer: **Add to message** puts a question's draft
-in your message box, as an answer or a discussion as on its card, and **Done** finishes a Checklist task. Done starts no turn. Escape or the selected button closes the list. Each row
-also says how many of your turns ago it was asked, answered or proposed, such as **This
-turn** or **2 turns ago**. For other threads, open **Collaboration** beside the chat.
+**Questions** includes requests for work only you can do. **Add to message** puts
+your draft answer or discussion in the composer. **Answers** lists replies ready to
+read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
+no turn. **Decisions** includes proposed instructions and decisions to review.
 
-Snoozed questions and items you are discussing leave the count. A Checklist
-task card has **Discuss**, which puts a reference to the task in your message
+**Marks** lists personal to-dos you flagged in the conversation. Select one to jump
+to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you
+pick. To change or cancel a reminder, open **Marks** beside the chat or choose
+**Show snoozed and done** in the mobile Marks sheet.
+
+Below the composer, **Collaboration** stays beside **Agents**. Open it for snoozed
+questions, discussions, answers still owed, history and other threads waiting on
+you. **Goals** appears here when the thread has goals. On mobile, **Waiting on you**
+at the top of the thread list also gives you access to other threads.
+
+Snoozed questions and items you are discussing leave the count. A task card has **Discuss**, which puts a reference to the task in your message
 box so you can talk it over.
 
 A card that your messages refer to shows a counter such as **1/2** beside its
@@ -157,10 +157,10 @@ why. Answer, defer or discuss it as you would any question; your answer
 goes into the chat like a question's. When what you need to do changes, the
 agent replaces the card with a new one.
 
-Tasks from before task questions, numbered T1, T2 and so on, stay as Checklist
+Tasks from before task questions, numbered T1, T2 and so on, stay as task
 cards with **Dismiss**, **Discuss** and **Done** until you close them. Done and
 Dismiss start no turn; the agent hears with your next message. A task you add
-yourself in Checklist joins the strip without a card. A closed task shrinks to one
+yourself in Marks joins the row without a card. A closed task shrinks to one
 line with **Reopen**.
 
 When you tell the agent in chat that a task is done or no longer needed, it
@@ -210,9 +210,9 @@ delegate's own task wins where they differ. Native subagents and new threads do
 not receive it, and no conversation history is copied. You can also ask the agent
 to set it.
 
-## Marks and related threads
+## Links and related threads
 
-Marks collects links from chat, keeping each URL's first appearance. Search,
+Links in **Library** collects links from chat, keeping each URL's first appearance. Search,
 filter, sort, and choose columns before copying. **Copy all** produces plain-text
 rows using your visible columns and current results. The agent can add a link
 description when useful.
@@ -250,9 +250,9 @@ Workspace is available in web and desktop builds with workspace support. An
 older connected environment needs a build with support before it can serve the
 panel.
 
-## Context and usage: loads and tokens
+## Context usage: loads and tokens
 
-Open **Context** in the side panel; its **Context and usage** part has Loads, Context and Tokens.
+Open **Context** in the side panel; its **Usage** tab has Loads, Context and Tokens.
 
 Loads shows file reads, skill loads, and related tool activity observed in the
 conversation. Use Refresh to update these views while an agent is working. Reported events and events inferred from command text are labeled
@@ -274,7 +274,7 @@ instruction snapshot stay unavailable rather than inheriting today's prompt.
 **Settings › Agent context** shows everything that shapes what a new session
 receives for one provider and project: instruction files with their `@` imports,
 skills grouped by where they come from, and the compiled order under **View
-compiled**. **Edit in Settings** in Context and usage opens the same view for a
+compiled**. **Edit in Settings** on Context's Usage tab opens the same view for a
 thread.
 
 Each row names the real file behind any link, its Git repository and whether it

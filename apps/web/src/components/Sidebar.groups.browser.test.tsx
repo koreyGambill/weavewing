@@ -411,6 +411,68 @@ it("moves grouped threads between groups and onto Pinned", async () => {
   expect(imported).toHaveBeenCalledTimes(1);
 });
 
+it("hides the open thread in a closed group and marks the group's header instead", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { grouped, loose, keyOf, otherHeader, router } = await mountGroupsFixture(stack, {
+    initiativesOff: true,
+  });
+  const rows = () =>
+    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`);
+  const header = page
+    .getByTestId("sidebar-thread-group")
+    .filter({ hasText: "Demo" })
+    .getByRole("button", { name: /^Demo(?! group actions)/ });
+  await expect.element(header).toBeVisible();
+  await expect.element(otherHeader).toBeVisible();
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  await expect.element(header).toHaveAttribute("aria-current", "true");
+  await expect.element(header).toHaveAccessibleName(/holds the open thread/);
+  // The copy in Also here stays; Demo's copy goes with the rest of the group.
+  expect(rows()).toHaveLength(1);
+  await expect.element(otherHeader).not.toHaveAttribute("aria-current");
+
+  _clock.mockReturnValue(2e12);
+  await otherHeader.click();
+  await expect.element(otherHeader).toHaveAttribute("aria-current", "true");
+  expect(rows()).toHaveLength(0);
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`);
+
+  // Next or previous thread steps out of the closed groups from where the open thread sits.
+  const looseRow = document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(loose))}"]`)!;
+  const looseFirst =
+    looseRow.compareDocumentPosition(header.element()) & Node.DOCUMENT_POSITION_FOLLOWING;
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{${looseFirst ? "ArrowUp" : "ArrowDown"}}{/${mod}}`);
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
+  );
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  await expect.element(otherHeader).not.toHaveAttribute("aria-current");
+  await act(() => router.history.back());
+  await expect.element(header).toHaveAttribute("aria-current", "true");
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+
+  _clock.mockReturnValue(3e12);
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "true");
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  await vi.waitFor(() => expect(rows()).toHaveLength(1));
+
+  _clock.mockReturnValue(4e12);
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-current", "true");
+  await userEvent.keyboard(`{${mod}>}{Shift>}s{/Shift}{/${mod}}`);
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
+  );
+});
+
 async function createAirfieldInitiative() {
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");
@@ -484,13 +546,21 @@ it("reopens a done initiative from the palette and shows it on its threads again
 
 it("marks the current initiative done and reopens it from the palette", async () => {
   await using stack = new AsyncDisposableStack();
-  const { mutations, router, scopes, secondGroupId } = await mountGroupsFixture(stack);
+  const { grouped, mutations, router, scopes, secondGroupId } = await mountGroupsFixture(stack);
+  // An old initiative page link opens the initiative beside the thread it names.
   await act(() =>
     router.navigate({
       to: "/initiatives/$groupId",
       params: { groupId: secondGroupId },
-      search: { initiativeEnvironment: ENVIRONMENT_ID },
+      search: {
+        initiativeEnvironment: ENVIRONMENT_ID,
+        returnEnvironment: ENVIRONMENT_ID,
+        returnThread: grouped.id,
+      },
     }),
+  );
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`),
   );
   const palette = page.getByTestId("command-palette");
   await act(() => openCommandPalette());
@@ -584,8 +654,10 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
   await using stack = new AsyncDisposableStack();
-  const { grouped, imported, mutations, otherHeader, router, scopes, secondGroupId } =
-    await mountGroupsFixture(stack, { leadInitiative: true });
+  const { grouped, imported, mutations, otherHeader, router, scopes } = await mountGroupsFixture(
+    stack,
+    { leadInitiative: true },
+  );
   const rowChip = page.getByRole("button", { name: "Show only initiative Also here" });
   await expect.element(rowChip).toBeVisible();
   await expect.element(otherHeader).not.toBeInTheDocument();
@@ -647,8 +719,9 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await page.getByRole("menuitem", { name: "Also here" }).click();
   const initiative = page.getByRole("region", { name: "Initiative", exact: true });
   await expect
-    .element(initiative.getByRole("link", { name: "Open as page" }))
-    .toHaveAttribute("href", expect.stringContaining(`/initiatives/${secondGroupId}?`));
+    .element(initiative.getByRole("heading", { name: "Also here", exact: true }))
+    .toBeVisible();
+  expect(initiative.getByRole("link", { name: "Open as page" }).query()).toBeNull();
   expect(router.state.location.pathname).toBe(threadPath);
   await chip.click();
 

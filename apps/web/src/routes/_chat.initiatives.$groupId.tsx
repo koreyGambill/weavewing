@@ -1,9 +1,10 @@
-import { EnvironmentId, GroupId, ThreadId } from "@weave/contracts";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { InitiativePage } from "../components/initiative/InitiativePage";
 
-const isGroupId = Schema.is(GroupId);
+import { redirectLegacyInitiativeLink } from "../legacyToolLinks";
+
 const isEnvironmentId = Schema.is(EnvironmentId);
 const isThreadId = Schema.is(ThreadId);
 
@@ -16,21 +17,13 @@ export const Route = createFileRoute("/_chat/initiatives/$groupId")({
       ? { returnEnvironment: search.returnEnvironment, returnThread: search.returnThread }
       : {}),
   }),
-  component: InitiativeRoute,
+  beforeLoad: ({ params, search, preload }) =>
+    redirectLegacyInitiativeLink(
+      params.groupId,
+      search.initiativeEnvironment,
+      search.returnEnvironment && search.returnThread
+        ? scopeThreadRef(search.returnEnvironment, search.returnThread)
+        : null,
+      preload,
+    ),
 });
-
-function InitiativeRoute() {
-  const { groupId } = Route.useParams();
-  const { initiativeEnvironment, returnEnvironment, returnThread } = Route.useSearch();
-  return (
-    <InitiativePage
-      groupId={isGroupId(groupId) ? groupId : null}
-      environmentId={initiativeEnvironment}
-      returnTo={
-        returnEnvironment && returnThread
-          ? { environmentId: returnEnvironment, threadId: returnThread }
-          : null
-      }
-    />
-  );
-}

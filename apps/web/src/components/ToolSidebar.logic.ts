@@ -411,7 +411,7 @@ export function overflowSections(
 
 /** Each view's name, for hosts that label a view without rendering it. */
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
-  checklist: "Checklist",
+  checklist: "Marks",
   questions: "Collaboration",
   initiative: "Initiative",
   links: "Library",
@@ -475,6 +475,12 @@ export type LibraryTab = (typeof LIBRARY_TABS)[number];
 
 export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:links";
 
+/** Context's tabs in their order, named for the sections they replaced so reveals still land. */
+const CONTEXT_TABS = ["details:thread", "details:brief", "details:inspect"] as const;
+export type ContextTab = (typeof CONTEXT_TABS)[number];
+
+export const DEFAULT_CONTEXT_TAB: ContextTab = "details:thread";
+
 /** A tab of a view that opens one tile per tab. */
 export type ViewTab = WorkTab | LibraryTab;
 
@@ -491,6 +497,7 @@ const PersistedSideArea = Schema.Struct({
   stripExpanded: Schema.optionalKey(Schema.Boolean),
   workTab: Schema.optionalKey(Schema.String),
   libraryTab: Schema.optionalKey(Schema.String),
+  contextTab: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Unknown),
   toolOrder: Schema.optionalKey(Schema.Unknown),
   toolGroups: Schema.optionalKey(Schema.Unknown),
@@ -527,6 +534,7 @@ export interface SideAreaState {
   readonly threadSection: ViewSectionId | null;
   readonly workTab: WorkTab;
   readonly libraryTab: LibraryTab;
+  readonly contextTab: ContextTab;
   /** A section waiting to scroll into view. */
   readonly revealSection: ViewSectionId | null;
   /** A thread a view was opened for while navigating to it; arriving there keeps it open. */
@@ -550,6 +558,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   threadSection: null,
   workTab: DEFAULT_WORK_TAB,
   libraryTab: DEFAULT_LIBRARY_TAB,
+  contextTab: DEFAULT_CONTEXT_TAB,
   revealSection: null,
   arrival: null,
 };
@@ -563,6 +572,7 @@ export interface SideAreaContext {
 export type SideAreaAction =
   | { type: "selectWorkTab"; tab: WorkTab }
   | { type: "selectLibraryTab"; tab: LibraryTab }
+  | { type: "selectContextTab"; tab: ContextTab }
   | { type: "toggle" }
   | { type: "toggleStrip" }
   | { type: "toggleStripLabels" }
@@ -583,8 +593,11 @@ export type SideAreaAction =
       /** The view keeps its thread scope: it moves here from a tile or its page, or stays open. */
       keepScope?: true;
     }
-  /** The route moved to another thread: closes unless pinned or this is an awaited arrival. */
-  | { type: "routeChanged"; context: SideAreaContext }
+  /**
+   * The route moved to another thread: closes unless pinned, an awaited arrival, or a move off the
+   * start page, which only hands over to the default place.
+   */
+  | { type: "routeChanged"; context: SideAreaContext; fromStartPage?: boolean }
   /** Opens on the last thread view, or closes when a thread view is showing. */
   | { type: "toggleThreadViews"; collapsedSections: ReadonlyArray<ViewSectionId> }
   /** Opens on `view` for `thread`, or closes when it already shows that. */
@@ -665,6 +678,10 @@ export function restoreSideArea(value: unknown): SideAreaState {
         libraryTabOfSection(shown?.section) ??
         libraryTab(current.value.libraryTab) ??
         INITIAL_SIDE_AREA.libraryTab,
+      contextTab:
+        contextTab(shown?.section) ??
+        contextTab(current.value.contextTab) ??
+        INITIAL_SIDE_AREA.contextTab,
       toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
       revealSection: shown?.section ?? null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
@@ -733,6 +750,10 @@ function libraryTabOfSection(section: ViewSectionId | null | undefined): Library
     : section?.startsWith("links:")
       ? "links:links"
       : undefined;
+}
+
+export function contextTab(value: unknown): ContextTab | undefined {
+  return CONTEXT_TABS.find((tab) => tab === value);
 }
 
 /** The tab `section` selects in `view`, for the views that open one tile per tab. */
@@ -934,6 +955,7 @@ export function adoptRetiredRail(state: SideAreaState, rail: RetiredRailSelectio
     revealSection: shown.section ?? null,
     workTab: workTabOfSection(shown.section) ?? state.workTab,
     libraryTab: libraryTabOfSection(shown.section) ?? state.libraryTab,
+    contextTab: contextTab(shown.section) ?? state.contextTab,
   };
 }
 
@@ -962,6 +984,7 @@ function withView(
     workTab: view === "work-map" ? (workTabOfSection(section) ?? state.workTab) : state.workTab,
     libraryTab:
       view === "links" ? (libraryTabOfSection(section) ?? state.libraryTab) : state.libraryTab,
+    contextTab: view === "details" ? (contextTab(section) ?? state.contextTab) : state.contextTab,
     ...(isThreadViewId(view) ? { threadView: view, threadSection: section } : {}),
   };
 }
@@ -976,6 +999,13 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
         libraryTab: action.tab,
         revealSection: null,
         ...(state.threadView === "links" ? { threadSection: null } : {}),
+      };
+    case "selectContextTab":
+      return {
+        ...state,
+        contextTab: action.tab,
+        revealSection: null,
+        ...(state.threadView === "details" ? { threadSection: null } : {}),
       };
     case "toggleStrip":
       return {
@@ -1012,7 +1042,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
           : { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };
       }
       const left = { ...state, arrival: null };
-      return state.pinned || state.floating
+      return state.pinned || state.floating || action.fromStartPage
         ? left
         : { ...left, open: false, maximized: false, floating: false };
     }
@@ -1024,6 +1054,10 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
             open: true,
             view: state.threadView,
             floating: false,
+            contextTab:
+              state.threadView === "details"
+                ? (contextTab(state.threadSection) ?? state.contextTab)
+                : state.contextTab,
             revealSection:
               state.threadSection && !action.collapsedSections.includes(state.threadSection)
                 ? state.threadSection

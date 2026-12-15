@@ -250,7 +250,7 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
   expect(todos.started).toEqual([]);
   expect(artifacts.started).toEqual([]);
 
-  await userEvent.click(screen.getByRole("tab", { name: "Checklist", exact: true }));
+  await userEvent.click(screen.getByRole("tab", { name: "Marks", exact: true }));
   await vi.waitFor(() => expect(todos.started).toEqual([thread.id]));
   expect(todos.open.size).toBe(1);
   await userEvent.click(relatedTab);
@@ -422,13 +422,13 @@ it("shows Work's lock controls on Environments, Activity or under a lock, and pr
 });
 
 it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing an open one", async () => {
-  const { stack, screen, router } = await mountApp(THREADS, () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
     useRightPanelStore
       .getState()
       .openView(refOf(here), "work-map", null, "tile-2", "work-map:pull-requests");
   });
   await using _app = stack;
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   const tileTabs = screen.getByRole("tablist", { name: "Tile tabs" });
   await expect
     .element(tileTabs.getByRole("tab", { name: "Pull requests", exact: true }))
@@ -518,11 +518,11 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
 });
 
 it("keeps Library's Links and Artifacts as separate tiles, opening the side panel's tab", async () => {
-  const { stack, screen, router } = await mountApp(THREADS, () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
     useRightPanelStore.getState().openView(refOf(here), "links", null, "tile-2", "links:links");
   });
   await using _app = stack;
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   const tileTabs = screen.getByRole("tablist", { name: "Tile tabs" });
   await expect.element(tileTabs.getByRole("tab", { name: "Links", exact: true })).toBeVisible();
   const state = () =>

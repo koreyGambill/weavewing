@@ -5,8 +5,8 @@ import {
   type GroupProjection,
   type ScopedThreadRef,
 } from "@weave/contracts";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { scopedThreadKey } from "../environment/index.ts";
+import type { EnvironmentThreadShell } from "../state/models.ts";
 import {
   distinctRequests,
   goalRequestIndex,
@@ -16,8 +16,15 @@ import {
   type GoalRequest,
   type GoalRequestScope,
   type GoalRequestThread,
-} from "./goalRequests";
-import { goalAssignments, goalAttention, goalRuntime, type AssignmentThread } from "./goalRuntime";
+} from "./goalRequests.ts";
+import {
+  assignmentIsLive,
+  goalAssignments,
+  goalAttention,
+  goalRuntime,
+  goalRuntimeLabel,
+  type AssignmentThread,
+} from "./goalRuntime.ts";
 
 export type GoalThread = AssignmentThread;
 
@@ -83,7 +90,7 @@ export function goalStatusCounts(goals: ReadonlyArray<{ readonly status: string 
     return index === -1 ? GOAL_STATUS_ORDER.length : index;
   };
   return [...counts]
-    .toSorted(([a], [b]) => rank(a) - rank(b))
+    .sort(([a], [b]) => rank(a) - rank(b))
     .map(([status, count]) => ({ status, count, label: goalStatusLabel(status) ?? "open" }));
 }
 
@@ -131,7 +138,7 @@ export function initiativeGoalTree(groups: readonly Group[], initiative: Group) 
   const children = (parentId: Group["id"], depth: number): { goal: Group; depth: number }[] =>
     groups
       .filter((goal) => goal.kind === "goal" && goal.parentId === parentId)
-      .toSorted((a, b) => a.order - b.order)
+      .sort((a, b) => a.order - b.order)
       .flatMap((goal) => [{ goal, depth }, ...children(goal.id, depth + 1)]);
   return children(initiative.id, 0);
 }
@@ -171,7 +178,7 @@ export function subgoalFinishOffer(
   if (!row.subgoals.every((goal) => goalFinished(goal.status))) return null;
   const signature = row.subgoals
     .map((goal) => `${goal.id}:${goal.status}:${goal.statusChangedAt}`)
-    .toSorted()
+    .sort()
     .join(",");
   if (signature === dismissed) return null;
   const { done, dropped } = subgoalProgress(row.subgoals);
@@ -256,11 +263,11 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       .filter((link) => ids.has(link.groupId))
       .map((link) => lookup(link.thread)?.updatedAt)
       .filter((time) => time !== undefined)
-      .toSorted((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
   return tree.map(({ goal, depth }) => {
     const links = projection.memberships
       .filter((link) => link.groupId === goal.id)
-      .toSorted((a, b) => a.order - b.order)
+      .sort((a, b) => a.order - b.order)
       .map((link) => ({
         link,
         relation: link.relation,
@@ -310,6 +317,67 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       unreadable,
     };
   });
+}
+
+/** The thread fields that decide whether a thread leads initiatives or helps with a goal. */
+type ThreadGoalsShell = Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom">;
+
+/**
+ * The goals a thread shows beside its composer: those of the open initiatives it leads, or, for a
+ * helper, the one open goal it is a member of. Only a top-level thread leads; a subagent or
+ * delegated thread helps. Null when it has neither.
+ */
+export type ThreadGoalsView =
+  | {
+      readonly kind: "lead";
+      readonly initiatives: readonly Group[];
+      readonly goals: readonly Group[];
+    }
+  | {
+      readonly kind: "helping";
+      readonly goal: Group;
+      readonly initiative: Group;
+      readonly lead: ScopedThreadRef;
+    };
+
+export function threadGoals(
+  projection: GroupProjection,
+  ref: ScopedThreadRef,
+  thread: ThreadGoalsShell,
+): ThreadGoalsView | null {
+  const initiatives = projection.groups
+    .filter(
+      (group) =>
+        group.kind === "initiative" && group.status !== "done" && sameThread(group.leadThread, ref),
+    )
+    .sort((a, b) => a.order - b.order);
+  const isSubagent =
+    thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+  if (
+    initiatives.length > 0 &&
+    !isSubagent &&
+    !thread.lineage.sideChat &&
+    thread.lineage.parentThreadId == null
+  ) {
+    const goals = initiatives.flatMap((initiative) =>
+      initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal),
+    );
+    return goals.length === 0 ? null : { kind: "lead", initiatives, goals };
+  }
+  if (!isSubagent) return null;
+  const goal = projection.groups.find(
+    (group) =>
+      group.kind === "goal" &&
+      group.status !== "done" &&
+      group.status !== "dropped" &&
+      projection.memberships.some(
+        (link) =>
+          link.groupId === group.id && link.relation === "member" && sameThread(link.thread, ref),
+      ),
+  );
+  const initiative = goal && goalInitiative(projection.groups, goal);
+  if (!goal || !initiative?.leadThread) return null;
+  return { kind: "helping", goal, initiative, lead: initiative.leadThread };
 }
 
 /** Orders of the shown goals beside this one under the same parent, for moving it up or down. */
@@ -365,6 +433,37 @@ export function initiativeRequests(
 
 export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];
 
+/** What the goal asks of the user and its recorded status, in words, without helper activity. */
+export function goalStatusSentence(row: Pick<InitiativeGoalRow, "status" | "goal">) {
+  const { status, goal } = row;
+  switch (status.kind) {
+    case "on you":
+      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
+    case "marked":
+      return "marked needs you, no question tagged";
+    case "done":
+    case "dropped":
+      return status.kind;
+    default:
+      return `recorded ${goalStatusLabel(goal.status) ?? "open"}`;
+  }
+}
+
+/**
+ * Short helper state for the one-line row, naming the thread when only one is live; null when
+ * nothing is live or unknown.
+ */
+export function goalRuntimeChip({
+  runtime,
+  assignments,
+}: Pick<InitiativeGoalRow, "runtime" | "assignments">) {
+  const live = assignments.filter(
+    (assignment) => assignment.relation === "member" && assignmentIsLive(assignment.state),
+  );
+  if (live.length === 1 && live[0]!.shell) return `${live[0]!.shell.title} ${live[0]!.state}`;
+  return goalRuntimeLabel(runtime) ?? (runtime.unknown > 0 ? "helper unknown" : null);
+}
+
 /**
  * The goals strip's summary of open goals. `onYou` counts distinct tagged questions; `incomplete`
  * says a linked thread or the environment could not be read, so `onYou` may be short. Goals
@@ -415,7 +514,7 @@ export function initiativesByThread(
   const initiatives = new Map(
     projection.groups
       .filter((group) => group.kind === "initiative" && group.status !== "done")
-      .toSorted((a, b) => a.order - b.order)
+      .sort((a, b) => a.order - b.order)
       .map((group, rank) => [group.id, { group, rank }]),
   );
   const add = (ref: ScopedThreadRef, group: Group) => {

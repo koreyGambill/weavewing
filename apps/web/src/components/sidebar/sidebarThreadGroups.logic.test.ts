@@ -18,6 +18,7 @@ import {
   sidebarThreadGroupsForOrder,
   renameSidebarThreadGroup,
   setSidebarUngroupedHeader,
+  sidebarGroupHoldsThread,
   resolveSidebarFolderDrop,
   resolveSidebarGroupDrop,
   resolveSidebarGroupHit,
@@ -407,6 +408,41 @@ describe("project folder order", () => {
     expect(stepSidebarFolderThread(current, folders, "a3", 1)).toBe(null);
     expect(stepSidebarFolderThread(current, folders, "a3fork", -1)).toBe(null);
   });
+
+  it("keeps a thread shown in two sections, as labels show it, inside the one dragged from", () => {
+    const labels = {
+      ...folders,
+      groups: [folders.groups[0]!, { ...folders.groups[1]!, families: families("b1", "a2", "b2") }],
+    };
+    const inB = { kind: "thread", key: "b1", after: false, groupId: "B" } as const;
+    expect(resolveSidebarFolderDrop(labels, "a2", inB, "B")).toEqual({
+      groupId: "B",
+      beforeKey: "b1",
+    });
+    expect(resolveSidebarFolderDrop(labels, "a2", inB, "A")).toBe(null);
+    // A row outside every section, such as one in a named group, falls back to the first match.
+    expect(
+      resolveSidebarFolderDrop(labels, "a2", { kind: "header", groupId: "A" }, "named-group"),
+    ).toEqual({ groupId: "A", beforeKey: "a1" });
+    expect(stepSidebarFolderThread(current, labels, "a2", -1, "B")?.ungroupedOrder).toEqual([
+      "a1",
+      "a2",
+      "b1",
+      "b2",
+    ]);
+    expect(stepSidebarFolderThread(current, labels, "a2", -1, "A")?.ungroupedOrder).toEqual([
+      "a2",
+      "b1",
+      "a1",
+      "a3",
+    ]);
+    expect(stepSidebarFolderThread(current, labels, "a2", 1, "B")?.ungroupedOrder).toEqual([
+      "a1",
+      "b1",
+      "b2",
+      "a2",
+    ]);
+  });
 });
 
 describe("group edits", () => {
@@ -681,5 +717,35 @@ describe("isUnnamedSidebarThreadGroup", () => {
     ["Demo", false],
   ])("%j is unnamed: %s", (name, unnamed) => {
     expect(isUnnamedSidebarThreadGroup(name)).toBe(unnamed);
+  });
+});
+
+describe("sidebarGroupHoldsThread", () => {
+  const parents = new Map<string, string | null>([
+    ["initiative", null],
+    ["goal", "initiative"],
+    ["task", "goal"],
+    ["other", null],
+  ]);
+  const parentOf = (id: string) => parents.get(id);
+
+  it("holds a thread listed in the group or in any group nested under it", () => {
+    expect(sidebarGroupHoldsThread("goal", ["goal"], parentOf)).toBe(true);
+    expect(sidebarGroupHoldsThread("initiative", ["task"], parentOf)).toBe(true);
+    expect(sidebarGroupHoldsThread("goal", ["task"], parentOf)).toBe(true);
+  });
+
+  it("does not hold a thread listed only in a sibling, a parent or nowhere", () => {
+    expect(sidebarGroupHoldsThread("other", ["task"], parentOf)).toBe(false);
+    expect(sidebarGroupHoldsThread("task", ["initiative"], parentOf)).toBe(false);
+    expect(sidebarGroupHoldsThread("goal", [], parentOf)).toBe(false);
+  });
+
+  it("stops on a parent cycle", () => {
+    const cycle = new Map([
+      ["a", "b"],
+      ["b", "a"],
+    ]);
+    expect(sidebarGroupHoldsThread("c", ["a"], (id) => cycle.get(id))).toBe(false);
   });
 });

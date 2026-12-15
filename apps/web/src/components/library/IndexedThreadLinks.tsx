@@ -1,4 +1,5 @@
 import { Tabs } from "@base-ui/react/tabs";
+import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { linkDateBounds } from "@weave/client-runtime/state/links";
@@ -51,12 +52,15 @@ import {
 } from "./indexedLinks.logic";
 import {
   ExternalToolLink,
+  PullRequestToolLink,
   LinkRowsTable,
   LinkTableRow,
   linkClass,
+  linkOpensInWorkspace,
   pullRequestKey,
   useLinksReveal,
   useThreadLinkRows,
+  WorkspaceLinkMenuItem,
   type LinkRow,
 } from "../ThreadToolViews";
 import { ToolHeaderButton } from "../threadToolsHost";
@@ -789,6 +793,9 @@ function indexedLinkRow(
   // A file path belongs to the workspace of the thread that mentioned it, so another thread's
   // file opens through that thread rather than through this one's workspace.
   const ownFile = file !== undefined && source.threadId === threadRef.threadId;
+  const pullRequest =
+    !file && !ticket && sourceControlClients.parseChangeRequestUrl(entry.target) !== null;
+  const inWorkspace = !file && !ticket && linkOpensInWorkspace(entry.target);
   const openFile =
     file && ownFile
       ? () =>
@@ -831,6 +838,10 @@ function indexedLinkRow(
     </div>
   ) : ticket ? (
     <span className="font-mono">{label}</span>
+  ) : inWorkspace ? (
+    <PullRequestToolLink href={entry.target} threadRef={threadRef}>
+      {label}
+    </PullRequestToolLink>
   ) : (
     <ExternalToolLink href={entry.target}>{label}</ExternalToolLink>
   );
@@ -851,13 +862,7 @@ function indexedLinkRow(
   ) : ticket ? undefined : (
     entry.target
   );
-  const kind = ticket
-    ? "ticket"
-    : file
-      ? "file"
-      : entry.kind === "github" && /\/pull\/\d+/u.test(entry.target)
-        ? "pull-request"
-        : "mark";
+  const kind = ticket ? "ticket" : file ? "file" : pullRequest ? "pull-request" : "mark";
   return {
     key: `indexed:${entry.key}`,
     kind,
@@ -892,7 +897,11 @@ function indexedLinkRow(
         <MenuItem onClick={() => copy(entry.target)}>{copyLabel}</MenuItem>
         {label !== entry.target ? <MenuItem onClick={() => copy(label)}>Copy name</MenuItem> : null}
         {openFile ? <MenuItem onClick={openFile}>Open file</MenuItem> : null}
-        {file || ticket ? null : (
+        {file || ticket ? null : inWorkspace ? (
+          <WorkspaceLinkMenuItem href={entry.target} threadRef={threadRef}>
+            Open link
+          </WorkspaceLinkMenuItem>
+        ) : (
           <MenuItem render={<a href={entry.target} target="_blank" rel="noreferrer" />}>
             Open link
           </MenuItem>

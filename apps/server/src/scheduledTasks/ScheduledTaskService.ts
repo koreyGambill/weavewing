@@ -293,9 +293,9 @@ interface WebhookDeliveryRow {
 }
 
 /**
- * A save that omits `everyTurns`, `contextPercent` or `unlessToolUsed` keeps the stored setting, so
- * clients that predate them don't clear it; 1 turn, 0 percent and an empty tool name mean off,
- * which is stored as no setting at all.
+ * A save that omits `everyTurns`, `contextPercent`, `unlessToolUsed` or `wakeOnRepeats` keeps the
+ * stored setting, so clients that predate them don't clear it; 1 turn, 0 percent, an empty tool
+ * name and false mean off, which is stored as no setting at all.
  */
 function eventScheduleWithTurns(
   schedule: ScheduledTaskEventSchedule,
@@ -305,17 +305,20 @@ function eventScheduleWithTurns(
     everyTurns: requestedTurns,
     contextPercent: requestedPercent,
     unlessToolUsed: requestedTool,
+    wakeOnRepeats: requestedRepeats,
     ...rest
   } = schedule;
   const stored = existing?.type === "event" && existing.event === schedule.event ? existing : null;
   const everyTurns = requestedTurns ?? stored?.everyTurns;
   const contextPercent = requestedPercent ?? stored?.contextPercent;
   const unlessToolUsed = requestedTool ?? stored?.unlessToolUsed;
+  const wakeOnRepeats = requestedRepeats ?? stored?.wakeOnRepeats;
   return {
     ...rest,
     ...(everyTurns === undefined || everyTurns <= 1 ? {} : { everyTurns }),
     ...(contextPercent === undefined || contextPercent <= 0 ? {} : { contextPercent }),
     ...(unlessToolUsed === undefined || unlessToolUsed === "" ? {} : { unlessToolUsed }),
+    ...(wakeOnRepeats === true ? { wakeOnRepeats } : {}),
   };
 }
 
@@ -878,8 +881,8 @@ export const layer = Layer.effect(
     // Subscribed now, so posts committed before the fork starts still queue their runs.
     const channelPosts = yield* notifications.subscribePosts();
     yield* forkParked(
-      Stream.runForEach(channelPosts, ({ post, channelName }) =>
-        handleEventFact(EventTriggers.factFromChannelPost(post, channelName)).pipe(
+      Stream.runForEach(channelPosts, ({ post, channelName, repeat }) =>
+        handleEventFact(EventTriggers.factFromChannelPost(post, channelName, repeat)).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not record a channel post for automations", { cause }),
           ),
@@ -2722,6 +2725,15 @@ export const layer = Layer.effect(
         schedule.event !== "run_ended"
       ) {
         return yield* taskError("Only a turn-ended trigger can skip runs after a tool call.", {
+          taskId: id,
+        });
+      }
+      if (
+        schedule.type === "event" &&
+        schedule.wakeOnRepeats === true &&
+        schedule.event !== "channel_post"
+      ) {
+        return yield* taskError("Only a channel post trigger can run on repeated posts.", {
           taskId: id,
         });
       }

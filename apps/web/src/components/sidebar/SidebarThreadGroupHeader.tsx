@@ -18,6 +18,7 @@ import type {
   SidebarGroupHitRow,
   SidebarShelfHit,
 } from "./sidebarThreadGroups.logic";
+import { activeThreadBorder } from "./SidebarThreadRow";
 import { ThreadLabelDot } from "./threadLabelAccent";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 
@@ -103,12 +104,16 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   collapsed: boolean;
   renaming: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  /** Set while the closed group hides the open thread, so the header carries its selection. */
+  openThreadOutline?: "green" | "yellow" | undefined;
+  revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
   onToggle: (groupId: string | null) => void;
   onContextMenu?: (groupId: string | null, position: { x: number; y: number }) => void;
   onCommitRename?: (groupId: string | null, name: string) => void;
   onCancelRename?: () => void;
 }) {
   const { groupId, collapsed, hiddenThreads } = props;
+  const holdsOpenThread = props.openThreadOutline !== undefined;
   const rowId = props.navigationRowId ?? sidebarThreadGroupRowId(groupId);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
@@ -149,9 +154,12 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
       ) : (
         <button
           type="button"
+          ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
           data-sidebar-row={rowId}
           data-sidebar-parent={props.navigationParent}
           aria-expanded={!collapsed}
+          aria-current={holdsOpenThread || undefined}
+          data-workspace-focus-default={holdsOpenThread ? "" : undefined}
           onClick={() => props.onToggle(groupId)}
           onContextMenu={
             openMenu === undefined
@@ -161,7 +169,12 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
                   openMenu({ x: event.clientX, y: event.clientY });
                 }
           }
-          className="flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className={cn(
+            "flex h-8 w-full cursor-pointer @max-[15rem]/thread-list:h-7 items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-sm font-semibold text-sidebar-foreground/80 outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            holdsOpenThread &&
+              "bg-sidebar-row-active text-sidebar-foreground hover:bg-sidebar-row-active",
+            activeThreadBorder(props.openThreadOutline),
+          )}
         >
           <ChevronDownIcon
             aria-hidden
@@ -176,6 +189,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
           >
             {props.name}
           </span>
+          {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
           {dot ? (
             <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[dot])}>
               <span className="sr-only">{GROUP_DOT_LABEL[dot]}</span>

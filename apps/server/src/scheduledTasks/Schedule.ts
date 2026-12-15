@@ -74,6 +74,8 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
     return (
       b.type === "event" &&
       a.event === b.event &&
+      a.channelId === b.channelId &&
+      (a.wakeOnRepeats ?? false) === (b.wakeOnRepeats ?? false) &&
       JSON.stringify([...new Set(scheduledTaskEventProjectIds(a))].sort()) ===
         JSON.stringify([...new Set(scheduledTaskEventProjectIds(b))].sort()) &&
       (a.threadIds ?? []).join(",") === (b.threadIds ?? []).join(",") &&

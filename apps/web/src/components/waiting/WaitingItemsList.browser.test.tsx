@@ -98,7 +98,7 @@ it("settles a task in one click and keeps the keyboard in the list", async () =>
 it("says how many items the capped rows leave out and where to see them", async () => {
   await using screen = await render(<List width={800} unlisted={30} />);
   await expect.element(screen.getByText("30 more not listed here. See them in")).toBeVisible();
-  for (const name of ["Questions", "Checklist"])
+  for (const name of ["Questions", "Marks"])
     await expect.element(screen.getByRole("button", { name, exact: true })).toBeVisible();
 });
 

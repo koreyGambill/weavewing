@@ -9,8 +9,8 @@ import type {
 } from "@weave/contracts";
 
 import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
-import { groupRequests, type GoalRequestIndex } from "../../components/initiative/goalRequests";
-import { initiativeGoalTree } from "../../components/initiative/goals";
+import { groupRequests, type GoalRequestIndex } from "@weave/client-runtime/goal-requests";
+import { initiativeGoalTree } from "@weave/client-runtime/goals";
 
 /** A wait older than this marks its thread stalled. */
 export const WORKMAP_STALL_LIMIT_MS = 60 * 60 * 1000;

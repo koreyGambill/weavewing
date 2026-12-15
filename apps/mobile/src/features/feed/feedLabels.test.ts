@@ -1,7 +1,7 @@
 import { Channel } from "@weave/contracts";
 import { Schema } from "effect";
 import { expect, it } from "vite-plus/test";
-import { feedBellLabel, feedChannelCount, feedPostSender } from "./feedLabels";
+import { feedBellLabel, feedChannelCount, feedPostRepeatLabel, feedPostSender } from "./feedLabels";
 
 const channel = Schema.decodeSync(Channel)({
   id: "ebfe481b-1075-488b-a572-4b88a8a15c22",
@@ -57,4 +57,25 @@ it("marks a post made through a Post to feeds grant as from outside", () => {
   expect(
     feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } }),
   ).toBe("Sam's agents · via feed grant, from outside");
+});
+
+it("labels a folded report with its count and last time, adding the date once it is another day", () => {
+  const createdAt = "2026-12-01T09:00:00";
+  const at = (value: string) =>
+    new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  expect(feedPostRepeatLabel({ createdAt })).toBeNull();
+  expect(
+    feedPostRepeatLabel({
+      createdAt,
+      repeat: { occurrences: 3, lastSeenAt: "2026-12-01T10:15:00" },
+    }),
+  ).toBe(`Posted 3 times, last ${at("2026-12-01T10:15:00")}`);
+  expect(
+    feedPostRepeatLabel({
+      createdAt,
+      repeat: { occurrences: 2, lastSeenAt: "2026-12-02T08:00:00" },
+    }),
+  ).toBe(
+    `Posted 2 times, last ${new Date("2026-12-02T08:00:00").toLocaleDateString()} ${at("2026-12-02T08:00:00")}`,
+  );
 });

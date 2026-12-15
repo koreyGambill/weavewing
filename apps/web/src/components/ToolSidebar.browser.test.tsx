@@ -82,7 +82,12 @@ import { showWaitingDecisions } from "../../test/waitingDecisions";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import {
+  PULL_REQUESTS_PANEL_REF,
+  selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { readSelectedThreadRef } from "~/threadContextSidebar";
 import { ThreadReviewsButton } from "./reviews/ThreadReviewsButton";
 import { WaitingItemsList } from "./waiting/WaitingItemsList";
@@ -210,7 +215,7 @@ function widthOf(selector: string) {
   return element!.getBoundingClientRect().width;
 }
 
-it("shows the menu's thread in Checklist, locked, while a side chat of it is focused", async () => {
+it("shows the menu's thread in Marks, locked, while a side chat of it is focused", async () => {
   const main = threadWithHistory("menu-main", 1);
   const side = {
     ...threadWithHistory("menu-side", 1),
@@ -231,7 +236,7 @@ it("shows the menu's thread in Checklist, locked, while a side chat of it is foc
     .element()
     .focus();
   await userEvent.keyboard("{Enter}");
-  await userEvent.click(page.getByRole("menuitem", { name: "Checklist" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Marks" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByText(main.title, { exact: true })).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({
@@ -615,7 +620,7 @@ it("closes an unpinned side panel on a click outside it", async () => {
   await expect.element(panel).not.toBeInTheDocument();
 });
 
-it("loads Checklist only for the last of ten quick switches, showing the view at once", async () => {
+it("loads Marks only for the last of ten quick switches, showing the view at once", async () => {
   const threads = Array.from({ length: 10 }, (_, index) => threadWithHistory(`walk-${index}`, 1));
   const { stack, screen, router } = await mountApp(threads, 1280);
   await using _app = stack;
@@ -660,7 +665,7 @@ it("loads Checklist only for the last of ten quick switches, showing the view at
   }
   expect(started).toEqual([]);
   await vi.waitFor(() => expect(inFlight.size).toBe(0));
-  await expect.element(panel.getByRole("region", { name: "Checklist" })).toBeVisible();
+  await expect.element(panel.getByRole("region", { name: "Marks" })).toBeVisible();
   expect(panel.element().querySelector('[data-slot="skeleton"]')).toBeNull();
   interrupted.length = 0;
   const last = threads.at(-1)!.id;
@@ -743,86 +748,102 @@ it("moves each part of the thread's details card into the view that holds it", a
   expect(DETAILS_PARTS.filter(partShown)).toEqual(["context"]);
 });
 
-it("opens a global view as a page from the side panel and hands it back", async () => {
-  const thread = threadWithHistory("page", 1);
+it("keeps a global view in the side panel, with tile and maximize controls but no page", async () => {
+  const thread = threadWithHistory("no-page", 1);
   const { stack, screen, router } = await mountApp([thread], 1280);
   await using _app = stack;
   const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
-  await act(() => {
-    const { dispatch } = useToolSidebarStore.getState();
-    dispatch({ type: "show", view: "details" });
-    dispatch({ type: "maximize" });
-    dispatch({ type: "show", view: "calendar" });
-  });
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Calendar", level: 2 })).toBeVisible();
+  expect(panel.getByRole("button", { name: /as a page/ }).query()).toBeNull();
+  await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await expect.element(panel).toHaveAttribute("data-side-area", "maximized");
-  await expect
-    .element(panel.getByRole("button", { name: "Restore side panel size" }))
-    .toBeVisible();
-  await userEvent.click(panel.getByRole("button", { name: "Open Calendar as a page" }));
-
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/calendar"));
-  await expect.element(screen.getByRole("heading", { name: "Calendar", level: 1 })).toHaveFocus();
-  await expect.element(panel).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("navigation", { name: "Threads" })).toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "Open in side panel" }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
-  await expect.element(panel.getByRole("heading", { name: "Calendar", level: 2 })).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(panel).not.toBeInTheDocument();
-  await expect
-    .element(
-      screen
-        .getByRole("toolbar", { name: "Side panel views" })
-        .getByRole("button", { name: "Calendar", exact: true }),
-    )
-    .toHaveFocus();
-
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "throughput" } }));
-  await expect.element(screen.getByRole("heading", { name: "Throughput", level: 1 })).toHaveFocus();
-  await act(() => router.history.back());
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  expect(panel.getByRole("button", { name: /as a page/ }).query()).toBeNull();
+  await userEvent.click(panel.getByRole("button", { name: "Restore side panel size" }));
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(screen.getByRole("tab", { name: "Calendar", exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toBe(threadPath);
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
 });
 
 it.each([1280, 390])(
-  "hands a directly loaded page's view to the side panel on its default place at %i px",
+  "opens a legacy view link's tool in the side panel at %i px",
   async (width) => {
-    const thread = threadWithHistory("direct", 1);
-    const { stack, screen, router } = await mountApp([thread], width, "/view/calendar");
-    await using _app = stack;
-    await expect.element(screen.getByRole("heading", { name: "Calendar", level: 1 })).toHaveFocus();
-    expect(router.history.canGoBack()).toBe(false);
-    screen.getByRole("button", { name: "Open in side panel" }).element().focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() =>
-      expect(router.state.resolvedLocation?.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`),
+    const { stack, screen, router } = await mountApp(
+      [threadWithHistory("legacy-view", 1)],
+      width,
+      "/view/calendar",
     );
+    await using _app = stack;
+    // The start page hands over to the default place, and the tool stays open beside it.
+    await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
+    expect(screen.getByRole("heading", { name: "Calendar", level: 1 }).query()).toBeNull();
     const panel = screen.getByRole("complementary", { name: "Side panel" });
-    const picker =
-      width === 1280
-        ? panel.getByRole("heading", { name: "Calendar", level: 2 })
-        : panel.getByRole("button", { name: /^View: Calendar/ });
-    // The composer mounts and asks for focus; at 390 px it sits inert under the panel's sheet.
-    await expect
-      .element(screen.getByRole("textbox", { name: /^Message/, includeHidden: true }))
-      .toBeInTheDocument();
-    await expect.element(picker).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(panel).not.toBeInTheDocument();
     await expect
       .element(
         width === 1280
-          ? screen
-              .getByRole("toolbar", { name: "Side panel views" })
-              .getByRole("button", { name: "Calendar", exact: true })
-          : screen.getByRole("button", { name: "Toggle side panel", exact: true }),
+          ? panel.getByRole("heading", { name: "Calendar", level: 2 })
+          : panel.getByRole("button", { name: /^View: Calendar/ }),
       )
-      .toHaveFocus();
+      .toBeVisible();
   },
 );
 
-it("closes a page view's panel on the first Escape after a thread view was maximized", async () => {
+it("opens legacy Work, Pull requests and initiative links in the side panel", async () => {
+  const thread = threadWithHistory("legacy-work", 1);
+  const { stack, screen, router } = await mountApp(
+    [thread],
+    1280,
+    "/view/work-map?tab=work-map%3Aactivity",
+  );
+  await using _app = stack;
+  // The start page hands over to the default place, and the tool stays open beside it.
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "work-map",
+    workTab: "work-map:activity",
+  });
+
+  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  await act(() => router.navigate({ href: threadPath }));
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
+
+  await act(() =>
+    router.navigate({
+      href: `/pull-requests?repository=acme%2Fweb&number=7&selectedProjectId=project-1&selectedEnvironmentId=${ENVIRONMENT_ID}`,
+    }),
+  );
+  // From a thread, the link opens beside it and stays there.
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "work-map",
+    workTab: "work-map:pull-requests",
+  });
+  expect(
+    selectSelectedRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      PULL_REQUESTS_PANEL_REF,
+    ),
+  ).toMatchObject({ kind: "pull-request", repository: "acme/web", number: 7 });
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  await act(() =>
+    router.navigate({
+      href: `/initiatives/initiative-1?initiativeEnvironment=${ENVIRONMENT_ID}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${thread.id}`,
+    }),
+  );
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "initiative",
+    revealSection: `initiative:${ENVIRONMENT_ID}:initiative-1:false`,
+  });
+});
+
+it("closes a global view's panel on the first Escape after a thread view was maximized", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("escape", 1)], 1280);
   await using _app = stack;
   await act(() => {
@@ -869,19 +890,19 @@ it("opens Shortcut reference with the keyboard from the named slash button", asy
   await expect.element(panel.getByRole("link", { name: "Weavewing user guides" })).toBeVisible();
 });
 
-it("shows a way back for a view id with no page", async () => {
-  const thread = threadWithHistory("missing", 1);
+it("keeps the thread on screen when a legacy view link opens its view beside it", async () => {
+  const thread = threadWithHistory("legacy-in-app", 1);
   const { stack, screen, router } = await mountApp([thread], 1280);
   await using _app = stack;
+  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
   await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "checklist" } }));
-  await expect.element(screen.getByRole("heading", { name: "View not found" })).toHaveFocus();
-  await expect.element(screen.getByText("Checklist has no page")).toBeVisible();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Marks", level: 2 })).toBeVisible();
   await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "no-such-view" } }));
-  await expect.element(screen.getByText("There is no view here")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Return to previous page" }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/checklist"));
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "pull-requests" } }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  await expect.element(panel.getByRole("heading", { name: "Marks", level: 2 })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
 });
 
 it("shows the thread a view was opened for when its destination focuses another thread", async () => {
@@ -985,7 +1006,7 @@ it.each([
 );
 
 function viewTitle(view: "checklist" | "links") {
-  return view === "checklist" ? "Checklist" : "Library";
+  return view === "checklist" ? "Marks" : "Library";
 }
 
 it("closes the thread drawer and focuses the panel when the shortcut opens it on a phone", async () => {
@@ -1027,7 +1048,7 @@ it.each([false, true])(
   },
 );
 
-it("counts Checklist and flags Links on the strip from held data only", async () => {
+it("counts Marks and flags Links on the strip from held data only", async () => {
   const [held, other] = [threadWithHistory("count-held", 1), threadWithHistory("count-other", 1)];
   const requested: string[] = [];
   const item = (id: string, linkStates?: ThreadWorkspace["items"][number]["linkStates"]) => ({
@@ -1062,7 +1083,7 @@ it("counts Checklist and flags Links on the strip from held data only", async ()
   // The collapsed-sidebar attention dot keeps the selected thread's workspace loaded.
   await vi.waitFor(() => expect(requested).toContain(held.id));
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const checklist = toolbar.getByRole("button", { name: "Checklist", exact: true });
+  const checklist = toolbar.getByRole("button", { name: "Marks", exact: true });
   const links = toolbar.getByRole("button", { name: "Library", exact: true });
   await expect.element(checklist.getByText("2")).toBeVisible();
   await expect.element(links.getByText("Needs review")).toBeInTheDocument();
@@ -1185,7 +1206,7 @@ it("searches and sorts a thread's artifacts in Library, naming a way out of an e
 });
 
 it.each(["panel", "rail", "shortcut"] as const)(
-  "reveals Context and usage from a legacy %s snapshot",
+  "reveals Context's Usage tab from a legacy %s snapshot",
   async (source) => {
     const { stack, screen } = await mountApp(
       [threadWithHistory("legacy-inspect", 1)],
@@ -1222,17 +1243,13 @@ it.each(["panel", "rail", "shortcut"] as const)(
     if (source === "shortcut") await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
     const panel = screen.getByRole("complementary", { name: "Side panel" });
     await expect
-      .element(panel.getByRole("button", { name: "Context and usage" }))
-      .toBeInViewport({ ratio: 1 });
-    await vi.waitFor(() =>
-      expect(
-        panel.getByRole("region", { name: "Context", exact: true }).element().scrollTop,
-      ).toBeGreaterThan(0),
-    );
+      .element(panel.getByRole("tab", { name: "Usage" }))
+      .toHaveAttribute("aria-selected", "true");
+    await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
   },
 );
 
-it("lists bookmark to-dos in Checklist All and leaves plain bookmarks out", async () => {
+it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async () => {
   const thread = threadWithHistory("checklist-bookmarks", 1);
   const bookmark = {
     threadId: thread.id,
@@ -1250,7 +1267,7 @@ it("lists bookmark to-dos in Checklist All and leaves plain bookmarks out", asyn
   const { stack, screen } = await mountApp([thread], 1280);
   await using _app = stack;
   await act(() => useThreadContextSidebarStore.getState().show("checklist"));
-  const checklist = screen.getByRole("region", { name: "Checklist", exact: true });
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
   const scope = checklist.getByRole("group", { name: "Checklist scope" });
   await userEvent.click(scope.getByRole("button", { name: "All", exact: true }));
   await expect.element(checklist.getByRole("group", { name: /Filter bookmark/ })).toBeVisible();
@@ -1262,7 +1279,7 @@ it("lists bookmark to-dos in Checklist All and leaves plain bookmarks out", asyn
     .element(
       screen
         .getByRole("toolbar", { name: "Side panel views" })
-        .getByRole("button", { name: "Checklist", exact: true })
+        .getByRole("button", { name: "Marks", exact: true })
         .getByText("1"),
     )
     .toBeVisible();
@@ -1274,7 +1291,7 @@ it("files Collaboration under Everywhere in the view picker, not This thread", a
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" }));
   await userEvent.click(screen.getByRole("button", { name: /^View: Collaboration/ }));
   const thread = page.getByRole("group", { name: "This thread" });
-  await expect.element(thread.getByRole("menuitemradio", { name: /^Checklist/ })).toBeVisible();
+  await expect.element(thread.getByRole("menuitemradio", { name: /^Marks/ })).toBeVisible();
   expect(thread.getByRole("menuitemradio", { name: /^Collaboration/ }).query()).toBeNull();
   await expect
     .element(
@@ -1315,7 +1332,7 @@ it("counts thread views in the narrow picker for the locked thread under Collabo
   const panel = useToolSidebarStore.getState();
   await act(() => panel.dispatch({ type: "show", view: "checklist" }));
   await act(() => panel.dispatch({ type: "show", view: "questions" }));
-  const checklist = page.getByRole("menuitemradio", { name: /^Checklist/ });
+  const checklist = page.getByRole("menuitemradio", { name: /^Marks/ });
   await userEvent.click(screen.getByRole("button", { name: /^View: Collaboration/ }));
   await expect.element(checklist.getByText("2")).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -1374,7 +1391,7 @@ it("hides any view, opens a hidden view explicitly, and restores it by keyboard"
   await expect.element(hide).toBeVisible();
   hide.element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("button", { name: /^View: Checklist/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Marks/ })).toHaveFocus();
   await act(() => openInbox());
   await expect.element(screen.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
@@ -1450,7 +1467,7 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await work.click();
   await expect.element(work).toBeChecked();
 
-  const handle = tools.getByRole("button", { name: "Reorder Checklist" });
+  const handle = tools.getByRole("button", { name: "Reorder Marks" });
   handle.element().focus();
   await userEvent.keyboard("{Space}");
   await expect.element(handle).toHaveAttribute("aria-pressed", "true");
@@ -1700,21 +1717,23 @@ it("explains why the last visible thread view cannot be hidden", async () => {
     .toHaveAccessibleDescription("Keep at least one thread view in the strip.");
 });
 
-it("respects a collapsed section when the thread views shortcut reopens its view", async () => {
-  const { stack, screen } = await mountApp([threadWithHistory("collapsed-restore", 1)], 1280);
+it("reopens Context on the tab picked after a reveal with the thread views shortcut", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("context-tab-restore", 1)], 1280);
   await using _app = stack;
   await act(() =>
     useThreadContextSidebarStore.getState().show("details", { section: "details:brief" }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  const heading = panel.getByRole("button", { name: "Thread brief", exact: true });
-  await expect.element(heading).toBeVisible();
-  await userEvent.click(heading);
-  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(panel.getByRole("tab", { name: "Brief" }))
+    .toHaveAttribute("aria-selected", "true");
+  await userEvent.click(panel.getByRole("tab", { name: "Usage" }));
   await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
   await expect.element(panel).not.toBeInTheDocument();
   await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
-  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(panel.getByRole("tab", { name: "Usage" }))
+    .toHaveAttribute("aria-selected", "true");
 });
 
 it.each([

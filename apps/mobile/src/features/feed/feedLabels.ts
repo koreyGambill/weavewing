@@ -31,3 +31,12 @@ export function feedPostSender(post: Pick<ChannelPost, "author" | "postedThrough
     ? post.author.id
     : `${post.postedThrough.name} · via feed grant, from outside`;
 }
+
+/** How often the sender posted a folded report and when it last did, or null for a single post. */
+export function feedPostRepeatLabel(post: Pick<ChannelPost, "createdAt" | "repeat">) {
+  if (post.repeat === undefined) return null;
+  const last = new Date(post.repeat.lastSeenAt);
+  const time = last.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = last.toDateString() === new Date(post.createdAt).toDateString();
+  return `Posted ${post.repeat.occurrences} times, last ${sameDay ? time : `${last.toLocaleDateString()} ${time}`}`;
+}

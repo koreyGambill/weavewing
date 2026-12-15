@@ -27,16 +27,22 @@ describe("waitingAnswerRows", () => {
   it("lists every waiting ask, answers to read first and newest first, past the thread's capped rows", () => {
     const asks = [
       ask({ id: "A1", state: "owed", createdAt: "2026-11-27T10:00:00.000Z" }),
-      ask({ id: "A2", state: "answered", createdAt: "2026-11-27T09:00:00.000Z" }),
+      ask({
+        id: "A2",
+        state: "answered",
+        createdAt: "2026-11-27T09:00:00.000Z",
+        answers: [{ n: 1, text: "Here.", answeredAt: "2026-11-27T13:00:00.000Z", runId: null }],
+      }),
       ask({ id: "A3", state: "closed" }),
       ask({ id: "A4", state: "withdrawn" }),
       ask({ id: "A5", state: "queued", createdAt: "2026-11-27T11:00:00.000Z" }),
     ];
     const rows = waitingAnswerRows([], asks);
-    expect(rows.map((row) => [row.ref, row.state])).toEqual([
-      ["A2", "answered"],
-      ["A5", "queued"],
-      ["A1", "owed"],
+    // Each row dates from its latest answer, or from when it was asked while none has come.
+    expect(rows.map((row) => [row.ref, row.state, row.since])).toEqual([
+      ["A2", "answered", "2026-11-27T13:00:00.000Z"],
+      ["A5", "queued", "2026-11-27T11:00:00.000Z"],
+      ["A1", "owed", "2026-11-27T10:00:00.000Z"],
     ]);
     expect(rows[0]?.ask).toBe(asks[1]);
   });

@@ -289,6 +289,11 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
   channelId: Schema.optional(ChannelId).annotate({
     description: "channel_post only, and required there: the channel whose posts run the task.",
   }),
+  /**
+   * channel_post only: also run when a sender repeats a linked report that the feed folded into
+   * an earlier post. Omitted on save keeps the stored setting; false turns it off.
+   */
+  wakeOnRepeats: Schema.optional(Schema.Boolean),
   everyTurns: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_EVENT_EVERY_TURNS })),
   ).annotate({

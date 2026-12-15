@@ -257,7 +257,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   ).toBeLessThanOrEqual(2);
 });
 
-it("opens Work tabs from the palette and keeps focus when crossing pages", async () => {
+it("opens Work tabs from the palette in the side panel and offers no page", async () => {
   const lead = threadWithHistory("palette-lead", 1);
   await page.viewport(1280, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
@@ -275,8 +275,8 @@ it("opens Work tabs from the palette and keeps focus when crossing pages", async
   );
   await router.load();
   await using _screen = await render(<AppRoot router={router} />, { router: false });
-  // The app's focus requests, such as the Pull requests page's entry focus.
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  // The app's focus requests.
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
 
   await expect.element(page.getByText(`Answer 0 for ${lead.id}.`)).toBeVisible();
   const side = page.getByRole("complementary", { name: "Side panel" });
@@ -285,7 +285,6 @@ it("opens Work tabs from the palette and keeps focus when crossing pages", async
     ["work map", "Work"],
     ["Activity", "Activity"],
     ["Pull requests", "Pull requests"],
-    ["Pull requests page", "Open Pull requests as a page"],
   ] as const) {
     await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
     await page.getByRole("combobox").fill(query);
@@ -300,65 +299,11 @@ it("opens Work tabs from the palette and keeps focus when crossing pages", async
       expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
     }
   }
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
-  const pageHeading = page.getByRole("heading", { name: "Pull requests", level: 1 });
-  await expect.element(pageHeading).toBeVisible();
-  const pageTabs = page.getByRole("tablist", { name: "Work tabs" });
-  // The page's tabs sit below its header, and carry no count.
-  await expect
-    .element(pageTabs.getByRole("tab", { name: "Pull requests", exact: true }))
-    .toHaveAttribute("aria-selected", "true");
-  expect(pageTabs.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    pageHeading.element().getBoundingClientRect().bottom,
-  );
-  await expect
-    .element(page.getByRole("tabpanel", { name: "Pull requests" }))
-    .toContainElement(page.getByRole("searchbox", { name: "Search pull requests" }).element());
-  const pageStrip = pageTabs.element().getBoundingClientRect();
-  await userEvent.click(pageTabs.getByRole("tab", { name: "Activity" }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/work-map"));
-  const workTabs = page.getByRole("tablist", { name: "Work tabs" });
-  await expect
-    .element(workTabs.getByRole("tab", { name: "Activity" }))
-    .toHaveAttribute("aria-selected", "true");
-  // Crossing from the Pull requests page leaves focus on the tab, not the new page's heading.
-  await expect.element(workTabs.getByRole("tab", { name: "Activity" })).toHaveFocus();
-  // Both pages put the tabs in the same place, so they hold still between them.
-  const workStrip = workTabs.element().getBoundingClientRect();
-  expect(Math.abs(workStrip.left - pageStrip.left)).toBeLessThanOrEqual(1);
-  expect(Math.abs(workStrip.top - pageStrip.top)).toBeLessThanOrEqual(1);
-  const workHeading = page.getByRole("heading", { name: "Work", level: 1 }).element();
-  // Switching tabs keeps the page mounted, so focus stays on the tab.
-  await userEvent.click(workTabs.getByRole("tab", { name: "Environments" }));
-  await expect
-    .element(workTabs.getByRole("tab", { name: "Environments" }))
-    .toHaveAttribute("aria-selected", "true");
-  await expect.element(workTabs.getByRole("tab", { name: "Environments" })).toHaveFocus();
-  expect(page.getByRole("heading", { name: "Work", level: 1 }).element()).toBe(workHeading);
-  await userEvent.click(workTabs.getByRole("tab", { name: "Pull requests", exact: true }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
-  await expect
-    .element(
-      page
-        .getByRole("tablist", { name: "Work tabs" })
-        .getByRole("tab", { name: "Pull requests", exact: true }),
-    )
-    .toHaveFocus();
-  await act(() =>
-    router.navigate({
-      to: "/view/$viewId",
-      params: { viewId: "work-map" },
-      search: { tab: "work-map:pull-requests" },
-    }),
-  );
-  expect(router.state.location.pathname).toBe("/pull-requests");
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "activity" } }));
-  expect(router.state.location.pathname).toBe("/view/work-map");
-  await expect
-    .element(
-      page.getByRole("tablist", { name: "Work tabs" }).getByRole("tab", { name: "Activity" }),
-    )
-    .toHaveAttribute("aria-selected", "true");
+  // No entry opens a tool as a page in place of the conversation.
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
+  await page.getByRole("combobox").fill("page");
+  await expect.element(page.getByRole("option", { name: /as a page/ })).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
 });
 
 it("keeps a thread's Environments and Activity open without orchestration reads, reading no map or pull requests, and claiming no Xwing state", async () => {
@@ -472,22 +417,4 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
     await expect.element(tab(name)).toHaveFocus();
     expect(tabs.element()).toBe(strip);
   }
-
-  // The full page opened without a tab shows Environments, and hands it back to the side panel.
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "work-map" } }));
-  await userEvent.click(page.getByRole("button", { name: "Open in side panel" }));
-  await vi.waitFor(() =>
-    expect(useToolSidebarStore.getState()).toMatchObject({
-      open: true,
-      view: "work-map",
-      workTab: "work-map:map",
-    }),
-  );
-
-  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
-  await page.getByRole("combobox").fill("Workmap page");
-  await userEvent.click(page.getByRole("option", { name: "Open Workmap as a page", exact: true }));
-  await expect.element(page.getByRole("heading", { name: "Work", level: 1 })).toBeVisible();
-  expect(router.state.location.pathname).toBe("/view/work-map");
-  expect(router.state.location.search).toMatchObject({ tab: "work-map:workmap" });
 });

@@ -6,8 +6,8 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { openThreadQuestions } from "../questions/openThreadQuestions";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
-import type { GoalRequest, GoalUnavailableLink } from "./goalRequests";
-import type { goalStatus } from "./goals";
+import type { GoalRequest, GoalUnavailableLink } from "@weave/client-runtime/goal-requests";
+import type { goalStatus } from "@weave/client-runtime/goals";
 
 type Status = ReturnType<typeof goalStatus>;
 type Links = ReadonlyArray<{

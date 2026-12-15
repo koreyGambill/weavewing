@@ -436,6 +436,7 @@ it("fills the channel routing template, marks a missing channel inline, and save
           schedule: {
             type: "event",
             event: "channel_post",
+            wakeOnRepeats: false,
             channelId: "8c1b8a4e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
             cooldownSeconds: 60,
           },

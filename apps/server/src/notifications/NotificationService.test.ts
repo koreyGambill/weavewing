@@ -926,6 +926,149 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("folds a sender's unchanged linked report into its latest post for that link", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const committed = yield* service.subscribePosts();
+    const author = { kind: "system", id: "ci" } as const;
+    const options = { sourceIdentity: "mcp:ci" };
+    const report = {
+      name: "Builds",
+      title: "main is green",
+      body: "All checks passed.",
+      outcome: "ok",
+      link: "https://ci.example.test/runs/1",
+      linkLabel: "Run 1",
+    } as const;
+    const first = yield* service.postChannel(report, author, options);
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: first.channelId,
+        postId: first.id,
+        action: { type: "flag" },
+      },
+      author,
+    );
+    yield* service.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: first.channelId,
+        postId: first.id,
+        action: { type: "acknowledge" },
+      },
+      author,
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.mark-read", channelId: first.channelId, postId: first.id },
+      author,
+    );
+    yield* TestClock.adjust("10 minutes");
+    const unrelated = yield* service.postChannel(
+      { ...report, link: "https://ci.example.test/runs/2" },
+      author,
+      options,
+    );
+    yield* TestClock.adjust("10 minutes");
+    const revision = () =>
+      service
+        .listChannels()
+        .pipe(
+          Effect.map((channels) => channels.find((c) => c.id === first.channelId)?.postsRevision),
+        );
+    const before = yield* revision();
+    const repeat = yield* service.postChannel(report, author, options);
+    assert.isAbove((yield* revision()) ?? 0, before ?? 0);
+
+    assert.strictEqual(repeat.id, first.id);
+    assert.strictEqual(repeat.createdAt, first.createdAt);
+    assert.deepStrictEqual(repeat.repeat, {
+      occurrences: 2,
+      lastSeenAt: DateTime.formatIso(yield* DateTime.now),
+    });
+    assert.strictEqual(repeat.flagged, true);
+    assert.notStrictEqual(repeat.acknowledgedAt, null);
+    assert.strictEqual(repeat.link, report.link);
+    const page = yield* service.pageChannel({ channelId: first.channelId });
+    assert.deepStrictEqual(
+      page.posts.map((post) => [post.id, post.repeat?.occurrences]),
+      [
+        [unrelated.id, undefined],
+        [first.id, 2],
+      ],
+    );
+    const [channel] = (yield* service.listChannels()).filter((c) => c.id === first.channelId);
+    assert.strictEqual(channel?.unreadCount, 1);
+    const events = Array.from(yield* Stream.runCollect(Stream.take(committed, 3)));
+    assert.deepStrictEqual(
+      events.map((event) => [event.post.id, event.repeat]),
+      [
+        [first.id, undefined],
+        [unrelated.id, undefined],
+        [first.id, true],
+      ],
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "posts a changed linked report anew and never folds across senders or unlinked posts",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* Service.NotificationService;
+      const ci = { kind: "system", id: "ci" } as const;
+      const report = {
+        name: "Builds",
+        title: "main is green",
+        outcome: "ok",
+        link: "https://ci.example.test/runs/1",
+      } as const;
+      const post = (
+        input: Parameters<typeof service.postChannel>[0],
+        author: Parameters<typeof service.postChannel>[1] = ci,
+        options: Parameters<typeof service.postChannel>[2] = { sourceIdentity: "mcp:ci" },
+      ) => service.postChannel(input, author, options);
+      const a = yield* post(report);
+      const b = yield* post({ ...report, outcome: "fail", title: "main is red" });
+      const backToA = yield* post(report);
+      assert.notStrictEqual(b.id, a.id);
+      assert.notStrictEqual(backToA.id, a.id);
+      assert.notStrictEqual(backToA.id, b.id);
+      for (const changed of [
+        { ...report, title: "main is still green" },
+        { ...report, body: "Now with a body." },
+        { ...report, linkLabel: "Run" },
+        { ...report, outcome: "warn" as const },
+      ]) {
+        const result = yield* post(changed);
+        assert.strictEqual(result.repeat, undefined);
+        yield* post(report);
+      }
+      const otherClient = yield* post(report, ci, { sourceIdentity: "mcp:other" });
+      const agentPost = yield* post(report, { kind: "agent", id: "thread-1" }, {});
+      const otherAgent = yield* post(report, { kind: "agent", id: "thread-2" }, {});
+      const granted = yield* post(report, ci, {
+        sourceIdentity: "mcp:ci",
+        feedGrant: { key: "grant-session", channels: ["builds"] },
+      });
+      assert.strictEqual(
+        new Set([otherClient.id, agentPost.id, otherAgent.id, granted.id, backToA.id]).size,
+        5,
+      );
+      const agentRepeat = yield* post(report, { kind: "agent", id: "thread-1" }, {});
+      assert.strictEqual(agentRepeat.id, agentPost.id);
+      const unlinked = { name: "Builds", title: "plain note" } as const;
+      const firstNote = yield* post(unlinked);
+      const secondNote = yield* post(unlinked);
+      assert.notStrictEqual(secondNote.id, firstNote.id);
+      assert.strictEqual(secondNote.repeat, undefined);
+      yield* TestClock.adjust("24 hours");
+      const nextDay = yield* post(report, { kind: "agent", id: "thread-1" }, {});
+      assert.notStrictEqual(nextDay.id, agentPost.id);
+      assert.strictEqual(nextDay.repeat, undefined);
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("only publishes visible alert changes to channel subscribers", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;

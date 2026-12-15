@@ -1,4 +1,7 @@
-import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  threadWaitingAttention,
+  type ThreadWaitingAttention,
+} from "@weave/client-runtime/waiting-attention";
 import {
   EnvironmentId,
   ThreadId,
@@ -8,11 +11,13 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  actionableWaitingGroups,
   groupWaitingRows,
+  listedActionableCount,
   waitingAttentionPhrase,
   waitingBadgeLabel,
-  waitingCountsPhrase,
-  waitingScopeStrip,
+  waitingEverywhere,
+  localControlTabs,
   waitingSummary,
   withQuestionRows,
   waitingThreadRows,
@@ -127,11 +132,40 @@ describe("groupWaitingRows", () => {
   });
 });
 
-it("phrases counts per kind and speaks nothing for a row with none waiting", () => {
-  expect(waitingCountsPhrase(counts({ question: 1, task: 2 }))).toBe("1 question, 2 tasks");
-  expect(waitingBadgeLabel(counts({ task: 2 }))).toBe("2 waiting on you: 2 tasks");
-  expect(waitingBadgeLabel(counts({ discussing: 1 }))).toBeNull();
-  expect(waitingBadgeLabel(undefined)).toBeNull();
+it("speaks every kind a row marks, decisions included, and nothing for a row with none", () => {
+  expect(
+    waitingBadgeLabel(
+      threadWaitingAttention(
+        { waitingCounts: counts({ question: 1, task: 2 }), pendingDecisionCount: 1 },
+        true,
+      ),
+    ),
+  ).toBe("4 waiting on you: 1 question, 2 tasks, 1 decision");
+  expect(
+    waitingBadgeLabel(threadWaitingAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
+  ).toBeNull();
+});
+
+describe("actionableWaitingGroups", () => {
+  it("keeps only rows waiting on the user, and a design group while any choice waits", () => {
+    const groups = actionableWaitingGroups(
+      groupWaitingRows([
+        row({ kind: "question", ref: "Q1", group: "G1", groupTitle: "Layout", sent: true }),
+        row({ kind: "question", ref: "Q2", group: "G1", groupTitle: "Layout" }),
+        row({ kind: "question", ref: "Q3", group: "G1", groupTitle: "Layout" }),
+        row({ kind: "question", ref: "Q4", group: "G2", groupTitle: "Icons", state: "deferred" }),
+        row({ kind: "question", ref: "Q5", state: "discussing" }),
+        row({ kind: "question", ref: "Q6", sent: true }),
+        row({ kind: "question", ref: "Q7" }),
+        row({ kind: "task", ref: "T1", state: "discussing" }),
+      ]),
+    );
+    expect(groups.map((group) => [group.kind, group.items.map((item) => item.ref)])).toEqual([
+      ["question", ["G1", "Q7"]],
+    ]);
+    // Q2 and Q3 wait in the one Layout row, so nothing is left to call unlisted.
+    expect(listedActionableCount(groups)).toBe(3);
+  });
 });
 
 describe("withQuestionRows", () => {
@@ -181,108 +215,93 @@ describe("waitingAttentionPhrase", () => {
   });
 });
 
-describe("waitingScopeStrip", () => {
-  it("hides when nothing anywhere needs the user and nothing is discussed", () => {
-    expect(
-      waitingScopeStrip({
-        thisThread: attention({}),
-        allThreads: 0,
-        threads: 0,
-        offline: [],
-        summary: null,
-      }),
-    ).toBeNull();
+describe("waitingEverywhere", () => {
+  it("hides when nothing in any thread needs the user, even with a machine offline", () => {
+    expect(waitingEverywhere({ allThreads: 0, threads: 0, offline: [] })).toBeNull();
+    expect(waitingEverywhere({ allThreads: 0, threads: 0, offline: ["Desktop"] })).toBeNull();
   });
 
-  it("shows this thread's count inside the all-threads count", () => {
-    expect(
-      waitingScopeStrip({
-        thisThread: attention({ questions: 1, decisions: 1 }),
-        allThreads: 7,
-        threads: 3,
-        offline: [],
-        summary: null,
-      }),
-    ).toEqual({
-      thisThread: {
-        count: "2",
-        label: "This thread: 2 waiting on you: 1 question, 1 decision",
-      },
-      allThreads: {
-        count: "7",
-        label: "All threads: 7 waiting on you in 3 threads, including this one",
-      },
-      notes: [],
+  it("counts what waits across threads", () => {
+    expect(waitingEverywhere({ allThreads: 7, threads: 3, offline: [] })).toEqual({
+      count: "7",
+      label: "7 waiting on you in 3 threads",
       stale: null,
     });
+    expect(waitingEverywhere({ allThreads: 1, threads: 1, offline: [] })?.label).toBe(
+      "1 waiting on you in 1 thread",
+    );
   });
 
-  it("shows zero for this thread while other threads need the user", () => {
-    const strip = waitingScopeStrip({
-      thisThread: attention({}),
-      allThreads: 7,
-      threads: 2,
-      offline: [],
-      summary: null,
-    });
-    expect(strip?.thisThread).toEqual({
-      count: "0",
-      label: "This thread: nothing waiting on you",
-    });
-    expect(strip?.allThreads).toEqual({
-      count: "7",
-      label: "All threads: 7 waiting on you in 2 threads",
-    });
-  });
-
-  it("says the all-threads count is last known while a machine is offline", () => {
-    const strip = waitingScopeStrip({
-      thisThread: attention({ tasks: 1 }),
-      allThreads: 3,
-      threads: 2,
-      offline: ["Desktop", "Laptop"],
-      summary: null,
-    });
-    expect(strip?.allThreads).toEqual({
+  it("says the count is last known while a machine is offline", () => {
+    expect(
+      waitingEverywhere({ allThreads: 3, threads: 2, offline: ["Desktop", "Laptop"] }),
+    ).toEqual({
       count: "3",
-      label:
-        "All threads: 3 waiting on you in 2 threads, including this one. Last known counts from Desktop, Laptop, offline now",
+      label: "3 waiting on you in 2 threads. Last known counts from Desktop, Laptop, offline now",
+      stale: "Last known counts from Desktop, Laptop, offline now",
     });
-    expect(strip?.stale).toBe("Last known counts from Desktop, Laptop, offline now");
+  });
+});
+
+describe("localControlTabs", () => {
+  const tabsFor = (
+    rows: ReadonlyArray<WaitingItemSummary>,
+    waitingCounts: WaitingCounts | undefined,
+    extra: { decisions?: number; proposals?: number; marks?: number } = {},
+  ) =>
+    localControlTabs({
+      summary: waitingSummary(rows, waitingCounts),
+      decisions: extra.decisions ?? 0,
+      proposals: extra.proposals ?? 0,
+      marks: extra.marks ?? 0,
+    });
+
+  it("shows and speaks only what waits on the user, every actionable kind in a stable order", () => {
+    const tabs = tabsFor(
+      [
+        row({ kind: "question", ref: "Q1" }),
+        row({ kind: "question", ref: "Q2", state: "discussing" }),
+        row({ kind: "question", ref: "Q3", state: "deferred" }),
+        row({ kind: "task", ref: "T1" }),
+        row({ kind: "task", ref: "T2" }),
+      ],
+      counts({ question: 1, task: 2, answer: 3, owed: 1, discussing: 1, live: 5 }),
+      { decisions: 2, proposals: 1, marks: 2 },
+    );
+    expect(tabs).toEqual([
+      { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
+      { kind: "answers", label: "Answers", count: 3, spoken: "3 answers to read" },
+      { kind: "tasks", label: "Tasks", count: 2, spoken: "2 tasks" },
+      {
+        kind: "decisions",
+        label: "Decisions",
+        count: 3,
+        spoken: "2 decisions to confirm, 1 record proposal to review",
+      },
+      { kind: "marks", label: "Marks", count: 2, spoken: "2 open marks" },
+    ]);
   });
 
-  it("hides while nothing waits, even with a machine offline", () => {
-    const strip = waitingScopeStrip({
-      thisThread: attention({}),
-      allThreads: 0,
-      threads: 0,
-      offline: ["Desktop"],
-      summary: null,
-    });
-    expect(strip).toBeNull();
+  it("clears the row when only deferred, discussed or owed items remain", () => {
+    expect(
+      tabsFor(
+        [
+          row({ kind: "question", ref: "Q1", state: "deferred" }),
+          row({ kind: "question", ref: "Q2", state: "discussing" }),
+          row({ kind: "task", ref: "T1", state: "discussing" }),
+        ],
+        counts({ owed: 2, discussing: 2, live: 3, liveQuestions: 2 }),
+      ),
+    ).toEqual([]);
+    expect(tabsFor([], counts({ discussing: 1, live: 1, liveQuestions: 1 }))).toEqual([]);
   });
 
-  it("never shows fewer for all threads than for this thread", () => {
-    const strip = waitingScopeStrip({
-      thisThread: attention({ questions: 3 }),
-      allThreads: 1,
-      threads: 0,
-      offline: [],
-      summary: null,
-    });
-    expect(strip?.allThreads.count).toBe("3");
-  });
-
-  it("keeps discussing and owed answers visible while nothing waits on the user", () => {
-    const strip = waitingScopeStrip({
-      thisThread: attention({}),
-      allThreads: 0,
-      threads: 0,
-      offline: [],
-      summary: { counts: [], discussing: 2, owedAnswers: 1, total: 0, unlisted: 0 },
-    });
-    expect(strip?.notes).toEqual(["1 answer owed", "2 discussing"]);
-    expect(strip?.thisThread.count).toBe("0");
+  it("shows decisions and marks while waiting cards are off and nothing for an idle thread", () => {
+    expect(tabsFor([], undefined, { proposals: 2, marks: 1 }).map((tab) => tab.kind)).toEqual([
+      "decisions",
+      "marks",
+    ]);
+    expect(tabsFor([], undefined)).toEqual([]);
   });
 });
 
@@ -298,23 +317,23 @@ describe("waitingThreadRows", () => {
     ...overrides,
   });
 
-  it("lists threads needing the user, this thread first, then the most recently changed", () => {
+  it("lists threads needing the user, the most recently changed first", () => {
     const rows = waitingThreadRows(
       [
         shell("old", { pendingDecisionCount: 1, updatedAt: "2026-01-01T00:00:00.000Z" }),
         shell("quiet"),
         shell("new", { recordDraftCount: 2, updatedAt: "2026-01-03T00:00:00.000Z" }),
-        shell("here", { waitingCounts: counts({ question: 1 }) }),
+        shell("mid", {
+          waitingCounts: counts({ question: 1 }),
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        }),
       ],
-      {
-        waitingCardsEnvironmentIds: [env],
-        current: { environmentId: env, threadId: ThreadId.make("here") },
-      },
+      { waitingCardsEnvironmentIds: [env] },
     );
-    expect(rows.map((row) => [row.title, row.isCurrent, row.attention.total])).toEqual([
-      ["Thread here", true, 1],
-      ["Thread new", false, 2],
-      ["Thread old", false, 1],
+    expect(rows.map((row) => [row.title, row.attention.total])).toEqual([
+      ["Thread new", 2],
+      ["Thread mid", 1],
+      ["Thread old", 1],
     ]);
   });
 
@@ -325,7 +344,7 @@ describe("waitingThreadRows", () => {
         shell("cards-off", { environmentId: other, waitingCounts: counts({ task: 2 }) }),
         shell("decision-off", { environmentId: other, pendingDecisionCount: 1 }),
       ],
-      { waitingCardsEnvironmentIds: [env], current: null },
+      { waitingCardsEnvironmentIds: [env] },
     );
     expect(rows.map((row) => row.title)).toEqual(["Thread decision-off"]);
   });

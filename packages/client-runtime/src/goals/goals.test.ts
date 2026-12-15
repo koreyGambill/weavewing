@@ -7,6 +7,7 @@ import {
   type Group,
   type GroupProjection,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   GOAL_CONFIRMATION_LIMIT_MS,
@@ -18,13 +19,14 @@ import {
   goalStatusCounts,
   goalStripCounts,
   initiativeRequests,
+  threadGoals,
   subgoalFinishOffer,
   subgoalProgress,
   subgoalSummary,
   visibleGoalRows,
   type GoalThread,
-} from "./goals";
-import type { GoalRequest } from "./goalRequests";
+} from "./goals.ts";
+import type { GoalRequest } from "./goalRequests.ts";
 import {
   assignmentSections,
   assignmentState,
@@ -34,7 +36,7 @@ import {
   goalRuntimeLabel,
   goalRuntimeSentence,
   prioritizeGoalRows,
-} from "./goalRuntime";
+} from "./goalRuntime.ts";
 
 const open = { status: null };
 const environmentId = EnvironmentId.make("env-1");
@@ -583,7 +585,7 @@ describe("initiative goals", () => {
 describe("goal staleness", () => {
   const added = "2026-12-01T00:00:00.000Z";
   const hour = 60 * 60 * 1000;
-  const later = (ms: number) => new Date(Date.parse(added) + ms).toISOString();
+  const later = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(Date.parse(added) + ms));
   const goal = { status: null, notesEditedAt: null, createdAt: added };
   const now = Date.parse(added) + GOAL_CONFIRMATION_LIMIT_MS + hour;
 
@@ -835,5 +837,121 @@ describe("nested goals", () => {
       ["G6", false],
     ]);
     expect(names(true)).toEqual(rows.map(({ goal }) => [goal.name, false]));
+  });
+});
+
+describe("thread goals", () => {
+  const at = "2026-12-09T00:00:00.000Z";
+  const id = (n: number) => GroupId.make(`00000000-0000-4000-8000-00000000010${n}`);
+  const lead = { environmentId, threadId: ThreadId.make("lead") };
+  const helper = { environmentId, threadId: ThreadId.make("helper") };
+  const group = (
+    n: number,
+    kind: Group["kind"],
+    parent: number | null,
+    status: Group["status"] = null,
+  ): Group => ({
+    id: id(n),
+    name: `G${n}`,
+    parentId: parent === null ? null : id(parent),
+    homeProject: { environmentId, projectId: ProjectId.make("project-1") },
+    kind,
+    order: n,
+    notes: "",
+    notesEditedAt: null,
+    status,
+    statusChangedAt: null,
+    leadThread: kind === "initiative" ? lead : null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+  });
+  const membership = (goal: number, relation: "member" | "watches") => ({
+    id: GroupMembershipId.make(`00000000-0000-4000-8000-00000000020${goal}`),
+    groupId: id(goal),
+    thread: helper,
+    relation,
+    order: 0,
+    addedBy: { kind: "user" as const },
+    createdAt: at,
+    updatedAt: at,
+  });
+  const projection = (
+    groups: Group[],
+    memberships: ReturnType<typeof membership>[] = [],
+  ): GroupProjection => ({ sequence: 1, groups, memberships });
+  const topLevel = {
+    lineage: { rootThreadId: lead.threadId, parentThreadId: null, relationshipToParent: null },
+    delegatedFrom: null,
+  } as const;
+  const subagent = {
+    lineage: {
+      rootThreadId: lead.threadId,
+      parentThreadId: lead.threadId,
+      relationshipToParent: "subagent",
+    },
+    delegatedFrom: null,
+  } as const;
+
+  it("gives a top-level lead the goals of its open initiatives, skipping finished ones", () => {
+    const view = threadGoals(
+      projection([
+        group(1, "initiative", null),
+        group(2, "goal", 1),
+        group(3, "goal", 2),
+        group(4, "initiative", null, "done"),
+        group(5, "goal", 4),
+      ]),
+      lead,
+      topLevel,
+    );
+    expect(view?.kind).toBe("lead");
+    expect(view?.kind === "lead" && view.goals.map((goal) => goal.id)).toEqual([id(2), id(3)]);
+  });
+
+  it("shows nothing for a lead whose initiatives have no goals, or for a side chat of it", () => {
+    expect(threadGoals(projection([group(1, "initiative", null)]), lead, topLevel)).toBeNull();
+    const withGoal = projection([group(1, "initiative", null), group(2, "goal", 1)]);
+    expect(
+      threadGoals(withGoal, lead, {
+        ...topLevel,
+        lineage: { ...topLevel.lineage, sideChat: true },
+      }),
+    ).toBeNull();
+  });
+
+  it("gives a subagent member its open goal with the initiative's lead, never a watched goal", () => {
+    const groups = [group(1, "initiative", null), group(2, "goal", 1), group(3, "goal", 1)];
+    const view = threadGoals(
+      projection(groups, [membership(2, "watches"), membership(3, "member")]),
+      helper,
+      subagent,
+    );
+    expect(view).toMatchObject({ kind: "helping", goal: { id: id(3) }, lead });
+    expect(
+      threadGoals(projection(groups, [membership(2, "watches")]), helper, subagent),
+    ).toBeNull();
+  });
+
+  it("treats a delegated thread as a helper and a top-level member as neither", () => {
+    const linked = projection(
+      [group(1, "initiative", null), group(2, "goal", 1)],
+      [membership(2, "member")],
+    );
+    const delegated = {
+      ...topLevel,
+      delegatedFrom: { environmentId, threadId: lead.threadId, title: "Lead" },
+    };
+    expect(threadGoals(linked, helper, delegated)?.kind).toBe("helping");
+    expect(threadGoals(linked, helper, topLevel)).toBeNull();
+  });
+
+  it("drops a helper's goal once it is done", () => {
+    const done = projection(
+      [group(1, "initiative", null), group(2, "goal", 1, "done")],
+      [membership(2, "member")],
+    );
+    expect(threadGoals(done, helper, subagent)).toBeNull();
   });
 });
