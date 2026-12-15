@@ -48,6 +48,7 @@ export function formatIssuedPairingCredential(
         credential: credential.credential,
         ...(credential.label ? { label: credential.label } : {}),
         scopes: credential.scopes,
+        ...(credential.feedChannels ? { feedChannels: credential.feedChannels } : {}),
         expiresAt: toIsoString(credential.expiresAt),
         ...(pairUrl ? { pairUrl } : {}),
       },
@@ -60,6 +61,11 @@ export function formatIssuedPairingCredential(
     [
       `Issued client pairing token ${credential.id}.`,
       `Token: ${credential.credential}`,
+      ...(credential.feedChannels
+        ? [
+            `Posts only to: ${credential.feedChannels.join(", ")}, as ${credential.label ?? "this code's sign-in"}`,
+          ]
+        : []),
       ...(pairUrl ? [`Pair URL: ${pairUrl}`] : []),
       `Expires at: ${toIsoString(credential.expiresAt)}`,
     ].join(newline) + newline
@@ -155,6 +161,7 @@ export function formatSessionList(
         sessionId: session.sessionId,
         method: session.method,
         scopes: session.scopes,
+        ...(session.feedChannels ? { feedChannels: session.feedChannels } : {}),
         subject: session.subject,
         client: session.client,
         connected: session.connected,
@@ -177,6 +184,7 @@ export function formatSessionList(
         [
           `${session.sessionId}${session.connected ? " connected" : ""}`,
           `  scopes: ${session.scopes.join(" ")}`,
+          ...(session.feedChannels ? [`  posts only to: ${session.feedChannels.join(", ")}`] : []),
           `  method: ${session.method}`,
           `  subject: ${session.subject}`,
           `  client: ${formatClientMetadata(session.client)}`,

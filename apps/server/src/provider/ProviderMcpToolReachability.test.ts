@@ -1066,7 +1066,7 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const scopes = new Map<string, McpInvocationContext.McpInvocationScope>([
+        const threadScopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
           [
             "thread",
             {
@@ -1082,6 +1082,8 @@ it.effect(
               issuedAt: 1,
             },
           ],
+        ]);
+        const clientScopes = new Map<string, McpInvocationContext.McpInvocationScope>([
           [
             "feeds",
             {
@@ -1104,7 +1106,15 @@ it.effect(
         ).pipe(
           Layer.provide(
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-              resolve: (token) => Effect.succeed(scopes.get(token)),
+              resolve: (token) => Effect.succeed(threadScopes.get(token)),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+              authenticate: (request) =>
+                Effect.succeed(
+                  clientScopes.get(request.headers.authorization?.replace(/^Bearer /u, "") ?? ""),
+                ),
             }),
           ),
           Layer.provide(McpToolCatalog.layer),

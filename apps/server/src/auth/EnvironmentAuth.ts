@@ -68,6 +68,8 @@ export interface IssuedPairingLink {
   readonly label?: string;
   readonly createdAt: DateTime.Utc;
   readonly expiresAt: DateTime.Utc;
+  /** The feeds a Post-to-feeds code allows. */
+  readonly feedChannels?: ReadonlyArray<string>;
 }
 
 export interface IssuedBearerSession {
@@ -1093,6 +1095,10 @@ export const make = Effect.gen(function* () {
   const issuePairingLink = Effect.fn("EnvironmentAuth.issuePairingLink")(
     function* (input: Parameters<EnvironmentAuth["Service"]["createPairingLink"]>[0]) {
       const createdAt = yield* DateTime.now;
+      // Every code that can post to feeds is bound to that level, so no other sign-in can spend it.
+      const mcpApproval = input?.scopes?.includes(AuthChannelsPostScope)
+        ? "post-to-feeds"
+        : input?.mcpApproval;
       const issued = yield* bootstrapCredentials.issueOneTimeToken({
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject: input?.subject ?? "one-time-token",
@@ -1100,7 +1106,7 @@ export const make = Effect.gen(function* () {
         ...(input?.label ? { label: input.label } : {}),
         ...(input?.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
         ...(input?.purpose ? { purpose: input.purpose } : {}),
-        ...(input?.mcpApproval ? { mcpApproval: input.mcpApproval } : {}),
+        ...(mcpApproval ? { mcpApproval } : {}),
         ...(input?.feedChannels ? { feedChannels: input.feedChannels } : {}),
       });
       return {
@@ -1111,6 +1117,7 @@ export const make = Effect.gen(function* () {
         ...(issued.label ? { label: issued.label } : {}),
         createdAt: DateTime.toUtc(createdAt),
         expiresAt: DateTime.toUtc(issued.expiresAt),
+        ...(input?.feedChannels ? { feedChannels: input.feedChannels } : {}),
       } satisfies IssuedPairingLink;
     },
     Effect.mapError((cause) => new ServerAuthPairingLinkCreationError({ cause })),
@@ -1205,7 +1212,6 @@ export const make = Effect.gen(function* () {
     );
 
   const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) => {
-    // Every code that can post to feeds is bound to that level, so no other sign-in can spend it.
     const access =
       input?.feedChannels !== undefined || input?.scopes?.includes(AuthChannelsPostScope)
         ? "post-to-feeds"
