@@ -27,6 +27,7 @@ import { environmentSession, useEnvironmentScope, readEnvironmentScope } from ".
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
+import { EnvironmentAccentSection } from "./EnvironmentAccentSection";
 import { EnvironmentClientsSection } from "./EnvironmentClientsSection";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
@@ -199,6 +200,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onUpdate={connections.onUpdateEnvironment}
               />
             </SettingsSection>
+            <EnvironmentAccentSection
+              environmentId={environmentId}
+              environmentLabel={environment.environmentLabel}
+            />
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}

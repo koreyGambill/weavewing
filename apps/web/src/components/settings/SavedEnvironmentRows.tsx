@@ -12,6 +12,7 @@ import {
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { EnvironmentAccentPicker } from "./EnvironmentAccentPicker";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import {
@@ -315,6 +316,7 @@ export function SavedBackendListRow({
           {blocked ? "Client not supported" : enabled ? "Switch off" : "Switch on"}
         </TooltipPopup>
       </Tooltip>
+      <EnvironmentAccentPicker environmentId={environmentId} environmentLabel={environment.label} />
       <Menu>
         <MenuTrigger
           render={

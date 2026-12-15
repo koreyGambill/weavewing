@@ -14,6 +14,7 @@ import {
 import { ServerUpdateAction, ServerUpdateProgress } from "../../ServerUpdateAction";
 import { Button } from "../../ui/button";
 import { Menu, MenuPopup, MenuTrigger } from "../../ui/menu";
+import { EnvironmentAccentPicker } from "../EnvironmentAccentPicker";
 import { EnvironmentIconMenu } from "../EnvironmentIconPicker";
 import { EnvironmentRow } from "../EnvironmentRow";
 import { accessSummary, ServerAccessDetail } from "./ServerAccessDetail";
@@ -126,6 +127,7 @@ export function LocalServerRow({
           label={updateState.status === "failed" ? "Retry update" : "Update"}
         />
       ) : null}
+      <EnvironmentAccentPicker environmentId={environmentId} environmentLabel={environment.label} />
       <Menu>
         <MenuTrigger
           render={

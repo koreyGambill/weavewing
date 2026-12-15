@@ -45,6 +45,7 @@ import { ChatEdgeSwipe } from "../layout/workspace/ChatEdgeSwipe";
 import { useForwardChat } from "../layout/workspace/RecentChatsSheet";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
+import { useEnvironmentAccents } from "../../state/environment-accents";
 
 export function HomeRouteScreen() {
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
@@ -131,6 +132,7 @@ export function HomeRouteScreen() {
     setSelectedLabel,
   } = useHomeListOptions(availableEnvironmentIds);
   const { themeAppearance } = useAppearancePreferences();
+  const environmentAccents = useEnvironmentAccents();
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
@@ -193,7 +195,8 @@ export function HomeRouteScreen() {
               labels: sidebarThreadLabels(threads),
               selectedLabel: listOptions.selectedLabel,
               onLabelChange: setSelectedLabel,
-              labelAppearance: themeAppearance,
+              appearance: themeAppearance,
+              environmentAccents,
               selectedEnvironmentId,
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,

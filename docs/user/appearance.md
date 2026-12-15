@@ -28,6 +28,17 @@ the conversation header, or choose **Reroll glyph** from the thread menu, to pic
 stays the same when you rename the thread or reopen it on another connected client. While an agent
 works, two contrasting embers follow a tilted orbit around the glyph.
 
+## Environment colors
+
+Give each environment a color to tell, for example, work machines from personal ones in mixed
+lists. On web and desktop, open **Settings → Environments** and use the color button on a server's
+row. On mobile, open **Settings → Environments**, choose the environment, and set **Color**.
+
+The color shows as a thin bar on the edge of that environment's thread rows, a dot beside the
+thread title, and a dot on the environment in the thread filter. Choose **None** to remove it.
+Colors are saved on each device and are not synced, so your phone and computer can use different
+ones. Environments without a color look as they did before.
+
 ## Tiled workspace
 
 On wider web and desktop windows, each thread remembers its own tiles and tab groups. Use a tile's

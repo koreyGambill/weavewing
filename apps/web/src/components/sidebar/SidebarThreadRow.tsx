@@ -1,3 +1,4 @@
+import { EnvironmentAccentEdge } from "../EnvironmentAccent";
 import { ThreadLabelDot, threadLabelStyle } from "./threadLabelAccent";
 import { Badge } from "../ui/badge";
 import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
@@ -1609,6 +1610,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               />
             }
           >
+            <EnvironmentAccentEdge environmentId={thread.environmentId} />
             {/* `contents` keeps one-line rows a single flex row. */}
             <div
               className={
@@ -1858,6 +1860,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             />
           }
         >
+          <EnvironmentAccentEdge environmentId={thread.environmentId} />
           <div className="relative z-10 ps-1.5 pe-(--sidebar-row-content-inset) py-(--sidebar-content-inset) @max-[15rem]/thread-list:pe-1.5 @max-[15rem]/thread-list:py-1.5">
             <div
               className={cn(
@@ -2317,7 +2320,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               }}
               onClick={props.onSelect}
               className={cn(
-                "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+                "group/sidebar-row group/v2-row relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
                 props.isHighlighted || props.isRouteActive
                   ? "bg-sidebar-row-active text-sidebar-foreground"
                   : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -2328,6 +2331,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             />
           }
         >
+          <EnvironmentAccentEdge environmentId={thread.environmentId} />
           {props.showProjectIcon !== false && props.project ? (
             <ProjectFavicon project={props.project} className="size-4 shrink-0" />
           ) : null}

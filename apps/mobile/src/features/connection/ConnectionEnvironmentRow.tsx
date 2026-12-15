@@ -12,7 +12,9 @@ import { Platform, Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { EnvironmentAccentDot } from "../../components/EnvironmentAccent";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useEnvironmentAccent } from "../../state/environment-accents";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
@@ -51,6 +53,7 @@ export function ConnectionEnvironmentRow(props: {
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
   const pairAgain = usePairAgain(props.environment.environmentId);
+  const accent = useEnvironmentAccent(props.environment.environmentId);
   const [label, setLabel] = useState(props.environment.environmentLabel);
   const [url, setUrl] = useState(props.environment.displayUrl);
   const serverConfig = useAtomValue(
@@ -123,6 +126,7 @@ export function ConnectionEnvironmentRow(props: {
             >
               {props.environment.environmentLabel}
             </Text>
+            {accent ? <EnvironmentAccentDot accent={accent} /> : null}
           </View>
           {props.environment.displayUrl.trim() ? (
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>

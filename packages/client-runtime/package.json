@@ -15,6 +15,10 @@
       "types": "./src/accentColors.ts",
       "default": "./src/accentColors.ts"
     },
+    "./environment-accents": {
+      "types": "./src/environmentAccents.ts",
+      "default": "./src/environmentAccents.ts"
+    },
     "./thread-glyphs": {
       "types": "./src/threadGlyphs.ts",
       "default": "./src/threadGlyphs.ts"

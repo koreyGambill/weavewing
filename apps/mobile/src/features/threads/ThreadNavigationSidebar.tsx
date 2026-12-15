@@ -81,6 +81,7 @@ import {
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
+import { useEnvironmentAccents } from "../../state/environment-accents";
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -123,6 +124,7 @@ export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
 function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { themeVariables: materialTheme, themeAppearance } = useAppearancePreferences();
+  const environmentAccents = useEnvironmentAccents();
   const drawerColor = materialTheme["--color-drawer"];
 
   const insets = useSafeAreaInsets();
@@ -570,7 +572,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             labels: sidebarThreadLabels(threads),
             selectedLabel: options.selectedLabel,
             onLabelChange: setSelectedLabel,
-            labelAppearance: themeAppearance,
+            appearance: themeAppearance,
+              environmentAccents,
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,

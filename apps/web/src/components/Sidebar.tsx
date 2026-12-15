@@ -1,6 +1,7 @@
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
+import { resolveEnvironmentAccent } from "@weave/client-runtime/environment-accents";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef, type Group } from "@weave/contracts";
 import type { EnvironmentServerConfig } from "@weave/client-runtime/connection";
@@ -292,6 +293,7 @@ import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchP
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
 import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
 import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
+import { EnvironmentAccentDot } from "./EnvironmentAccent";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import {
   SidebarComputerLocalityIcon,
@@ -1262,6 +1264,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const sidebarThreadSmallText = useClientSettings((settings) => settings.sidebarThreadSmallText);
   const sidebarThreadTitleWrap = useClientSettings((settings) => settings.sidebarThreadTitleWrap);
   const sidebarThreadHideLabels = useClientSettings((settings) => settings.sidebarThreadHideLabels);
+  const environmentAccents = useClientSettings((settings) => settings.environmentAccents);
   const [groupBy, setGroupBy] = useSidebarGrouping();
   const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
   const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
@@ -4535,6 +4538,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             </div>
                             {computer.servers.map((server) => {
                               const chosen = environmentScope?.has(server.environmentId) ?? false;
+                              const accent = resolveEnvironmentAccent(
+                                environmentAccents,
+                                server.environmentId,
+                              );
                               const localityLabel = sidebarComputerLocalityLabel(
                                 server.onThisComputer,
                               );
@@ -4557,6 +4564,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     className="size-3.5 shrink-0 text-muted-foreground"
                                   />
                                   <span className="min-w-0 flex-1 truncate">{server.label}</span>
+                                  {accent ? <EnvironmentAccentDot accent={accent} /> : null}
                                   <SidebarComputerLocalityIcon
                                     onThisComputer={server.onThisComputer}
                                     label={localityLabel}

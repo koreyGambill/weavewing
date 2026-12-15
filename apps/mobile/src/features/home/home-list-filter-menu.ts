@@ -1,3 +1,7 @@
+import {
+  type EnvironmentAccents,
+  resolveEnvironmentAccent,
+} from "@weave/client-runtime/environment-accents";
 import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
 import type { EnvironmentId } from "@weave/contracts";
 import * as Arr from "effect/Array";
@@ -36,7 +40,8 @@ export function buildHomeListFilterMenuItems(props: {
   readonly selectedProjectKey: string | null;
   readonly labels?: readonly string[];
   readonly selectedLabel?: string | null;
-  readonly labelAppearance?: "light" | "dark";
+  readonly appearance?: "light" | "dark";
+  readonly environmentAccents?: EnvironmentAccents;
   readonly onLabelChange?: (label: string | null) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
@@ -53,12 +58,19 @@ export function buildHomeListFilterMenuItems(props: {
           selected: props.selectedEnvironmentId === null,
           onPress: () => props.onEnvironmentChange(null),
         },
-        ...props.environments.map((environment) => ({
-          id: `environment:${environment.environmentId}`,
-          title: environment.label,
-          selected: props.selectedEnvironmentId === environment.environmentId,
-          onPress: () => props.onEnvironmentChange(environment.environmentId),
-        })),
+        ...props.environments.map((environment) => {
+          const accent = resolveEnvironmentAccent(
+            props.environmentAccents,
+            environment.environmentId,
+          );
+          return {
+            id: `environment:${environment.environmentId}`,
+            title: environment.label,
+            ...(accent ? { icon: "circle.fill", iconColor: accent[props.appearance ?? "light"] } : {}),
+            selected: props.selectedEnvironmentId === environment.environmentId,
+            onPress: () => props.onEnvironmentChange(environment.environmentId),
+          };
+        }),
       ],
     },
   ];
@@ -89,7 +101,7 @@ export function buildHomeListFilterMenuItems(props: {
     props.labels ?? [],
     props.selectedLabel ?? null,
     props.onLabelChange,
-    props.labelAppearance,
+    props.appearance,
   );
   if (labels.length > 0) items.push({ id: "label", title: "Labels", items: labels });
 

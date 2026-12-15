@@ -1,8 +1,9 @@
+import { ENVIRONMENT_ACCENTS } from "@weave/client-runtime/environment-accents";
 import type { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
-import { homeListFilterEnvironments } from "./home-list-filter-menu";
+import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
 function environment(
   environmentId: string,
@@ -31,4 +32,27 @@ it("offers only switched-on environments, sorted by label", () => {
     { environmentId: "env-desk", label: "Desk", connectionState: "connected" },
     { environmentId: "env-studio", label: "Studio", connectionState: "connected" },
   ]);
+});
+
+it("marks environments that have a color on this device with a dot in that color", () => {
+  const [environmentGroup] = buildHomeListFilterMenuItems({
+    environments: [
+      { environmentId: "env-work" as EnvironmentId, label: "Work" },
+      { environmentId: "env-home" as EnvironmentId, label: "Home" },
+    ],
+    environmentAccents: { "env-work": "Teal", "env-gone": "Red" },
+    appearance: "dark",
+    projects: [],
+    selectedEnvironmentId: null,
+    selectedProjectKey: null,
+    onEnvironmentChange: () => {},
+    onProjectChange: () => {},
+  });
+  const teal = ENVIRONMENT_ACCENTS.find((accent) => accent.name === "Teal")!;
+  const items = environmentGroup && "items" in environmentGroup ? environmentGroup.items : [];
+  expect(items.find((item) => item.id === "environment:env-work")).toMatchObject({
+    icon: "circle.fill",
+    iconColor: teal.dark,
+  });
+  expect(items.find((item) => item.id === "environment:env-home")).not.toHaveProperty("icon");
 });

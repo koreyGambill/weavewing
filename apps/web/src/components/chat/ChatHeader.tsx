@@ -1,6 +1,7 @@
 import { ThreadInitiativeChip } from "./ThreadInitiativeChip";
 import { ThreadHandoffLink } from "./ThreadHandoffDialog";
 import { Button } from "../ui/button";
+import { EnvironmentAccentMarker } from "../EnvironmentAccent";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { nextThreadGlyphSeed, resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
@@ -277,6 +278,7 @@ export const ChatHeader = memo(function ChatHeader({
           {glyph.colorName} {glyph.name} · Reroll glyph
         </TooltipPopup>
       </Tooltip>
+      <EnvironmentAccentMarker environmentId={activeThreadEnvironmentId} />
       <WorkspaceBreadcrumb
         ariaLabel="Thread breadcrumb"
         className={cn(

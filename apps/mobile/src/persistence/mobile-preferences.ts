@@ -114,6 +114,7 @@ const AppliedEnvironmentDefaultsRecord = Schema.Record(
   }),
 );
 const isAppliedEnvironmentDefaultsRecord = Schema.is(AppliedEnvironmentDefaultsRecord);
+const isEnvironmentAccents = Schema.is(Schema.Record(Schema.String, Schema.String));
 
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
@@ -130,6 +131,8 @@ export interface Preferences {
   readonly environmentThemeCache?: EnvironmentThemeCache;
   /** Per environment, the default theme and appearance generations this device applied. */
   readonly environmentDefaultsApplied?: Readonly<Record<string, AppliedEnvironmentDefaults>>;
+  /** Accent color names by environment id, chosen on this device. */
+  readonly environmentAccents?: Readonly<Record<string, string>>;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
   readonly terminalFontSize?: number | null;
@@ -230,6 +233,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     themeMode?: MobileThemeMode;
     environmentThemeCache?: EnvironmentThemeCache;
     environmentDefaultsApplied?: Readonly<Record<string, AppliedEnvironmentDefaults>>;
+    environmentAccents?: Readonly<Record<string, string>>;
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
     terminalFontSize?: number | null;
@@ -306,6 +310,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isAppliedEnvironmentDefaultsRecord(parsed.environmentDefaultsApplied)) {
     preferences.environmentDefaultsApplied = parsed.environmentDefaultsApplied;
+  }
+  if (isEnvironmentAccents(parsed.environmentAccents)) {
+    preferences.environmentAccents = parsed.environmentAccents;
   }
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;

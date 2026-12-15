@@ -14,6 +14,7 @@ import {
   getThreadListV2RowAppearance,
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { EnvironmentAccentEdge } from "../../components/EnvironmentAccent";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
@@ -1547,6 +1548,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }}
         style={rowAppearance.cardStyle}
       >
+        <EnvironmentAccentEdge environmentId={thread.environmentId} selected={selected} />
         {sidebarPane ? (
           fadedCardContent
         ) : (
@@ -1581,6 +1583,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }}
         style={rowAppearance.style}
       >
+        <EnvironmentAccentEdge environmentId={thread.environmentId} selected={selected} />
         <View
           className={cn(
             THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
@@ -1785,6 +1788,7 @@ export function RecentThreadRow(
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-1.5 border-b border-border-subtle py-3 pr-4 pl-2.5 active:bg-subtle"
     >
+      <EnvironmentAccentEdge environmentId={thread.environmentId} selected={false} />
       <ThreadGlyph
         threadId={thread.id}
         seed={thread.glyphSeed}

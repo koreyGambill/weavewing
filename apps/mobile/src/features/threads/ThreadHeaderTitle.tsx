@@ -1,8 +1,10 @@
 import { use } from "react";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { View, useWindowDimensions } from "react-native";
+import { EnvironmentAccentDot } from "../../components/EnvironmentAccent";
 import { AppText } from "../../components/ui/AppText";
 import { HeaderItemsWidthContext } from "../../native/header-items-width";
+import { useEnvironmentAccent } from "../../state/environment-accents";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
@@ -12,6 +14,7 @@ export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string)
   return (
     <ThreadHeaderTitle
       title={title}
+      environmentId={thread.environmentId}
       threadId={thread.id}
       seed={thread.glyphSeed}
       working={resolveThreadListV2GlyphWorking(thread, status)}
@@ -22,6 +25,7 @@ export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string)
 
 function ThreadHeaderTitle(props: {
   readonly title: string;
+  readonly environmentId: string;
   readonly threadId: string;
   readonly seed: number | undefined;
   readonly working: boolean;
@@ -31,6 +35,7 @@ function ThreadHeaderTitle(props: {
   const paneWidth = useWorkspaceSettledContentWidth() ?? width;
   const headerItemsWidth = use(HeaderItemsWidthContext) ?? 128;
   const titleWidth = Math.max(0, paneWidth - headerItemsWidth + 4);
+  const accent = useEnvironmentAccent(props.environmentId);
   return (
     <View className="min-w-0 flex-row items-center gap-4" style={{ width: titleWidth }}>
       <ThreadGlyph
@@ -41,12 +46,15 @@ function ThreadHeaderTitle(props: {
         size={44}
         markSize={40}
       />
-      <AppText
-        className="min-w-0 shrink text-base leading-5 font-weave-bold text-header-foreground"
-        numberOfLines={2}
-      >
-        {props.title}
-      </AppText>
+      <View className="min-w-0 shrink flex-row items-center gap-1.5">
+        <AppText
+          className="min-w-0 shrink text-base leading-5 font-weave-bold text-header-foreground"
+          numberOfLines={2}
+        >
+          {props.title}
+        </AppText>
+        {accent ? <EnvironmentAccentDot accent={accent} /> : null}
+      </View>
     </View>
   );
 }
