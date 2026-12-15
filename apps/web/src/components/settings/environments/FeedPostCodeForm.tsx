@@ -2,7 +2,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
-import type { AuthPairingCredentialResult, EnvironmentId } from "@weave/contracts";
+import {
+  type AuthPairingCredentialResult,
+  type EnvironmentId,
+  feedChannelsFromText,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { useId, useState } from "react";
 
@@ -11,7 +15,6 @@ import { authEnvironment } from "~/state/auth";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { linkFeeds } from "../LinkAccessPicker";
 
 /**
  * Issues a code that lets someone else's agent post to chosen channels here and do nothing else.
@@ -36,7 +39,7 @@ export function FeedPostCodeForm({
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<AuthPairingCredentialResult | null>(null);
   const [copied, setCopied] = useState(false);
-  const feedChannels = linkFeeds(feeds);
+  const feedChannels = feedChannelsFromText(feeds);
   const label = name.trim();
   const ready = !busy && label.length > 0 && feedChannels !== null;
 

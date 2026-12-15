@@ -1,5 +1,4 @@
-import { channelSlugFor, FeedPostChannels } from "@weave/contracts";
-import * as Schema from "effect/Schema";
+import { type FeedPostChannels, feedChannelsFromText } from "@weave/contracts";
 import { LockIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
@@ -241,18 +240,6 @@ export function LevelChoices({
   );
 }
 
-const isFeedPostChannels = Schema.is(FeedPostChannels);
-
-/** Channel names typed with commas or spaces, as the slugs a grant stores. */
-export const parseFeeds = (text: string) => [
-  ...new Set(
-    text
-      .split(/[,\s]+/u)
-      .map(channelSlugFor)
-      .filter((slug) => slug.length > 0),
-  ),
-];
-
 /** The channels a Post to feeds line may post to, with the button that sets them. */
 export function FeedsField({
   initial,
@@ -270,14 +257,14 @@ export function FeedsField({
 }) {
   const inputId = useId();
   const [text, setText] = useState(initial.join(", "));
-  const feeds = parseFeeds(text);
-  const valid = isFeedPostChannels(feeds);
+  const feeds = feedChannelsFromText(text);
+  const valid = feeds !== null;
   return (
     <form
       className="space-y-1.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && !busy) onSubmit(feeds);
+        if (feeds !== null && !busy) onSubmit(feeds);
       }}
     >
       <label htmlFor={inputId} className="block text-xs font-medium">

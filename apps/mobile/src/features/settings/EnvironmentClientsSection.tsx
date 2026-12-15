@@ -4,8 +4,10 @@ import { toServerClock } from "@weave/client-runtime/clock";
 import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
+  AuthSessionId,
   type AuthSessionState,
   type EnvironmentId,
+  feedChannelsFromText,
   sessionGrantsScope,
 } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -21,7 +23,7 @@ import { View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { StatusPill } from "../../components/StatusPill";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
@@ -245,6 +247,10 @@ function EnvironmentClients(props: AccessListProps) {
     reportFailure: false,
     reportDefect: false,
   });
+  const setClientFeedChannels = useAtomCommand(authEnvironment.setClientFeedChannels, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const pending = pendingClientRevoke(environmentId);
   const revoking = useAtomValue(pending);
   const confirmRevoke = useRevokeConfirmation(environmentId, access.transport, pending);
@@ -328,6 +334,25 @@ function EnvironmentClients(props: AccessListProps) {
               revoking={revoking === row.key}
               busy={revoking !== null}
               onRevoke={props.canRevoke && !row.current ? () => requestRevoke(row) : undefined}
+              onSetFeeds={
+                props.canRevoke && row.feedChannels !== undefined
+                  ? async (feedChannels) => {
+                      const outcome = await setClientFeedChannels({
+                        environmentId,
+                        input: { sessionId: AuthSessionId.make(row.key), feedChannels },
+                      });
+                      if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+                        Dialog.alert(
+                          "Could not change its channels",
+                          "Check the list and try again.",
+                        );
+                        return false;
+                      }
+                      access.refresh();
+                      return true;
+                    }
+                  : undefined
+              }
             />
           ))}
           {shown.length < view.rows.length ? (
@@ -469,36 +494,132 @@ function ClientRow(props: {
   readonly revoking: boolean;
   readonly busy: boolean;
   readonly onRevoke: (() => void) | undefined;
+  /** Replaces a Post to feeds sign-in's channels; settles to whether it worked. */
+  readonly onSetFeeds:
+    | ((feedChannels: NonNullable<ReturnType<typeof feedChannelsFromText>>) => Promise<boolean>)
+    | undefined;
 }) {
   const { row } = props;
   return (
-    <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
-      <View accessible className="min-w-0 flex-1 gap-1">
-        <View className="flex-row flex-wrap items-center gap-2">
-          <Text className="shrink text-base text-foreground">{row.label}</Text>
-          {row.current ? (
-            <StatusPill {...connectionTone("connected")} label="This device" size="compact" />
-          ) : null}
-        </View>
-        <Text className="text-sm text-foreground-muted">
-          {row.connected ? (
-            "Connected now"
-          ) : row.lastConnectedAt === null ? (
-            "Never connected"
-          ) : (
-            <>
-              Last connected <RelativeTime timestamp={row.lastConnectedAt} /> ago
-            </>
-          )}
-          <ExpiryLabel expiresAtMs={row.expiresAtMs} />
-        </Text>
+    <View className="px-4 py-3">
+      <View className="min-h-8 flex-row items-center gap-3">
+        <ClientRowSummary row={row} />
+        <RevokeButton
+          accessibilityLabel={`Revoke ${row.label}`}
+          revoking={props.revoking}
+          busy={props.busy}
+          onRevoke={props.onRevoke}
+        />
       </View>
-      <RevokeButton
-        accessibilityLabel={`Revoke ${row.label}`}
-        revoking={props.revoking}
-        busy={props.busy}
-        onRevoke={props.onRevoke}
+      {row.feedChannels !== undefined ? (
+        <FeedChannelsEditor
+          label={row.label}
+          channels={row.feedChannels}
+          busy={props.busy}
+          onSave={props.onSetFeeds}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** A Post to feeds sign-in's channels, and a field to change them when this session may. */
+function FeedChannelsEditor(props: {
+  readonly label: string;
+  readonly channels: ReadonlyArray<string>;
+  readonly busy: boolean;
+  readonly onSave:
+    | ((feedChannels: NonNullable<ReturnType<typeof feedChannelsFromText>>) => Promise<boolean>)
+    | undefined;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(props.channels.join(", "));
+  const [saving, setSaving] = useState(false);
+  const parsed = feedChannelsFromText(text);
+  if (!editing) {
+    return (
+      <View className="mt-1 flex-row items-center gap-2">
+        <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+          Posts only to {props.channels.join(", ") || "no channels"}
+        </Text>
+        {props.onSave ? (
+          <Button
+            label="Edit channels"
+            accessibilityLabel={`Edit the channels ${props.label} may post to`}
+            tone="text"
+            disabled={props.busy}
+            onPress={() => {
+              setText(props.channels.join(", "));
+              setEditing(true);
+            }}
+          />
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <View className="mt-2 gap-2">
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        editable={!saving}
+        placeholder="shared-work, releases"
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        accessibilityLabel={`Channels ${props.label} may post to`}
+        className="rounded-lg border border-border px-3 py-2 font-sans text-base text-foreground"
       />
+      {text.trim().length > 0 && parsed === null ? (
+        <Text className="text-xs text-foreground-muted">Up to 20 channels, and never alerts.</Text>
+      ) : null}
+      <View className="flex-row gap-2">
+        <Button
+          label="Save"
+          tone="primary"
+          loading={saving}
+          disabled={parsed === null || saving}
+          onPress={() => {
+            if (parsed === null || props.onSave === undefined) return;
+            setSaving(true);
+            void props.onSave(parsed).then((saved) => {
+              setSaving(false);
+              if (saved) setEditing(false);
+            });
+          }}
+        />
+        <Button
+          label="Cancel"
+          tone="secondary"
+          disabled={saving}
+          onPress={() => setEditing(false)}
+        />
+      </View>
+    </View>
+  );
+}
+
+function ClientRowSummary({ row }: { readonly row: EnvironmentClientRow }) {
+  return (
+    <View accessible className="min-w-0 flex-1 gap-1">
+      <View className="flex-row flex-wrap items-center gap-2">
+        <Text className="shrink text-base text-foreground">{row.label}</Text>
+        {row.current ? (
+          <StatusPill {...connectionTone("connected")} label="This device" size="compact" />
+        ) : null}
+      </View>
+      <Text className="text-sm text-foreground-muted">
+        {row.connected ? (
+          "Connected now"
+        ) : row.lastConnectedAt === null ? (
+          "Never connected"
+        ) : (
+          <>
+            Last connected <RelativeTime timestamp={row.lastConnectedAt} /> ago
+          </>
+        )}
+        <ExpiryLabel expiresAtMs={row.expiresAtMs} />
+      </Text>
     </View>
   );
 }

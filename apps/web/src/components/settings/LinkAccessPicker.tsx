@@ -1,19 +1,9 @@
-import { AuthMcpClientAccess, FeedPostChannels } from "@weave/contracts";
-import * as Schema from "effect/Schema";
+import { AuthMcpClientAccess, feedChannelsFromText } from "@weave/contracts";
 import { useId } from "react";
 
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Input } from "../ui/input";
-import { parseFeeds } from "./environments/LevelControls";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-
-const isFeedPostChannels = Schema.is(FeedPostChannels);
-
-/** The channels typed for a Post to feeds link, or null when they are not a valid set. */
-export const linkFeeds = (text: string): FeedPostChannels | null => {
-  const feeds = parseFeeds(text);
-  return isFeedPostChannels(feeds) ? feeds : null;
-};
 
 /** What agents here may do in an environment being linked, with what that does not allow. */
 export function LinkAccessPicker({
@@ -86,7 +76,7 @@ export function LinkAccessPicker({
             onChange={(event) => onFeedsChange(event.currentTarget.value)}
           />
           <p className="text-xs text-muted-foreground">
-            {feeds.trim().length > 0 && linkFeeds(feeds) === null
+            {feeds.trim().length > 0 && feedChannelsFromText(feeds) === null
               ? "Up to 20 channels, and never alerts."
               : "They can post there and do nothing else: no threads, projects or settings. A pasted code brings its own channels."}
           </p>

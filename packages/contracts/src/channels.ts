@@ -41,6 +41,21 @@ export const FeedPostChannels = Schema.Array(
   }),
 );
 export type FeedPostChannels = typeof FeedPostChannels.Type;
+
+const isFeedPostChannels = Schema.is(FeedPostChannels);
+
+/** Channel names typed with commas or spaces, as a grant's slugs; null when they are not a valid set. */
+export const feedChannelsFromText = (text: string): FeedPostChannels | null => {
+  const slugs = [
+    ...new Set(
+      text
+        .split(/[,\s]+/u)
+        .map(channelSlugFor)
+        .filter((slug) => slug.length > 0),
+    ),
+  ];
+  return isFeedPostChannels(slugs) ? slugs : null;
+};
 const ChannelOutcome = Schema.Literals(["none", "ok", "warn", "fail"]);
 const SingleParagraph = Schema.makeFilter(
   (value: string) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value),

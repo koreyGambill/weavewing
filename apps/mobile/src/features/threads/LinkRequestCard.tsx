@@ -22,6 +22,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
+  feedChannelsFromText,
   type OrchestrationV2ProjectedTurnItem,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
@@ -35,6 +36,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -43,7 +45,7 @@ import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
-/** The same five levels as web's access picker: read-only, then the runtime modes. */
+/** The same levels as web's access picker: read-only, the runtime modes, then Post to feeds. */
 const ACCESS_CHOICES: ReadonlyArray<{
   readonly access: AuthMcpClientAccess;
   readonly label: string;
@@ -55,6 +57,12 @@ const ACCESS_CHOICES: ReadonlyArray<{
     description: "Read projects and threads. Cannot start, message or change anything.",
   },
   ...RUNTIME_MODE_CHOICES.map((choice) => ({ ...choice, access: choice.mode })),
+  {
+    access: "post-to-feeds",
+    label: "Post to feeds",
+    description:
+      "Post to the channels you name there. Nothing else: no threads, projects or settings.",
+  },
 ];
 const accessLabel = (access: AuthMcpClientAccess) =>
   ACCESS_CHOICES.find((choice) => choice.access === access)?.label ?? access;
@@ -203,6 +211,8 @@ function LinkRequestSheet(props: {
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   const [pairingCode, setPairingCode] = useState("");
+  const [feeds, setFeeds] = useState("");
+  const here = useEnvironmentPresentation(props.environmentId).presentation?.entry.target.label;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -232,10 +242,15 @@ function LinkRequestSheet(props: {
     mayMint &&
     !mintFailed.has(targetId);
   const useExisting = target.kind === "machine" && target.linked;
+  // A minted Post to feeds code needs its channels; a pasted one carries its own.
+  const feedChannels = feedChannelsFromText(feeds);
+  const feedsReady = access !== "post-to-feeds" || !canMint || feedChannels !== null;
   const ready =
     target.kind !== "none" &&
     (useExisting ||
-      ((!needsAddress || address.trim().length > 0) && (canMint || pairingCode.trim().length > 0)));
+      ((!needsAddress || address.trim().length > 0) &&
+        feedsReady &&
+        (canMint || pairingCode.trim().length > 0)));
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
@@ -247,7 +262,16 @@ function LinkRequestSheet(props: {
     }
     let code = pairingCode;
     if (canMint && targetId !== null) {
-      const minted = await mintPairingCodeOn(targetId, access);
+      if (access === "post-to-feeds" && feedChannels === null) {
+        setError("Choose the channels agents here may post to there.");
+        return null;
+      }
+      const minted = await mintPairingCodeOn(
+        targetId,
+        access !== "post-to-feeds"
+          ? access
+          : { access, feedChannels: feedChannels!, label: here ?? "Linked machine" },
+      );
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
         setError(linkRequestFailureMessage(minted.failure));
@@ -414,10 +438,33 @@ function LinkRequestSheet(props: {
                 />
               ))}
             </SettingsSection>
-            <Text className="font-sans text-xs text-foreground-muted">
-              An agent here never gets more there than its own mode here either. Threads it starts
-              there cannot change that environment's own threads, projects or settings.
-            </Text>
+            {access === "post-to-feeds" ? (
+              <View className="gap-1.5">
+                <Text className="font-sans text-sm font-medium text-foreground">
+                  Channels agents here may post to there
+                </Text>
+                <TextInput
+                  value={feeds}
+                  onChangeText={setFeeds}
+                  editable={!busy}
+                  placeholder="shared-work, releases"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  spellCheck={false}
+                  className="rounded-lg border border-border px-3 py-2 font-sans text-base text-foreground"
+                />
+                <Text className="font-sans text-xs text-foreground-muted">
+                  {feeds.trim().length > 0 && feedChannels === null
+                    ? "Up to 20 channels, and never alerts."
+                    : "A pasted code brings its own channels."}
+                </Text>
+              </View>
+            ) : (
+              <Text className="font-sans text-xs text-foreground-muted">
+                An agent here never gets more there than its own mode here either. Threads it starts
+                there cannot change that environment's own threads, projects or settings.
+              </Text>
+            )}
           </>
         )}
         {error !== null ? (

@@ -21,6 +21,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
+  feedChannelsFromText,
   type OrchestrationV2ProjectedTurnItem,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
@@ -34,7 +35,7 @@ import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks"
 import { useAtomCommand } from "../../state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { LinkAccessPicker, linkFeeds } from "../settings/LinkAccessPicker";
+import { LinkAccessPicker } from "../settings/LinkAccessPicker";
 import { useEnvironment } from "../../state/environments";
 import { LinkAddressWarning, LinkMachineBadge } from "../settings/LinkMachineSelect";
 import { Button } from "../ui/button";
@@ -222,7 +223,7 @@ function LinkRequestDialog(props: {
   const machineReady =
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
   // A minted Post to feeds code needs its channels; a pasted one carries its own.
-  const feedsReady = access !== "post-to-feeds" || !canMint || linkFeeds(feeds) !== null;
+  const feedsReady = access !== "post-to-feeds" || !canMint || feedChannelsFromText(feeds) !== null;
   const ready =
     machineReady && feedsReady && (useExisting || canMint || pairingCode.trim().length > 0);
 
@@ -253,7 +254,7 @@ function LinkRequestDialog(props: {
     }
     let code = pairingCode;
     if (canMint && targetId !== null) {
-      const feedChannels = linkFeeds(feeds);
+      const feedChannels = feedChannelsFromText(feeds);
       if (access === "post-to-feeds" && feedChannels === null) {
         setError("Choose the channels agents here may post to there.");
         return null;

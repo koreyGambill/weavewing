@@ -34,6 +34,8 @@ export interface EnvironmentClientRow {
   /** ISO time of the last connection, or null when it never connected. */
   readonly lastConnectedAt: string | null;
   readonly expiresAtMs: number;
+  /** The channels a Post to feeds sign-in or link may post to. */
+  readonly feedChannels?: ReadonlyArray<string>;
 }
 
 export type EnvironmentClientsView =
@@ -81,6 +83,7 @@ function environmentClientRow(session: AuthClientSession): EnvironmentClientRow 
     lastConnectedAt:
       session.lastConnectedAt === null ? null : DateTime.formatIso(session.lastConnectedAt),
     expiresAtMs: DateTime.toEpochMillis(session.expiresAt),
+    ...(session.feedChannels === undefined ? {} : { feedChannels: session.feedChannels }),
   };
 }
 
