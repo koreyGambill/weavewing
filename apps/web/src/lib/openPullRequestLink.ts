@@ -12,7 +12,7 @@ import { sourceControlClients } from "@weave/client-runtime/source-control-clien
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useRightPanelStore } from "../rightPanelStore";
 import { openPullRequestInWork } from "../components/pullRequest/openPullRequestInWork";
@@ -99,13 +99,17 @@ export function useOpenChangeRequestLink(
         number,
       };
       if (resolvedPanelRef) {
-        useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {
-          // A Pull requests board's panel has a synthetic ref; each tab keeps its real environment.
-          ...(resolvedPanelRef.environmentId === project.environmentId
-            ? {}
-            : { environmentId: project.environmentId }),
-          ...pullRequest,
-        });
+        useRightPanelStore.getState().openPullRequest(
+          resolvedPanelRef,
+          {
+            // A Pull requests board's panel has a synthetic ref; each tab keeps its real environment.
+            ...(resolvedPanelRef.environmentId === project.environmentId
+              ? {}
+              : { environmentId: project.environmentId }),
+            ...pullRequest,
+          },
+          getClientSettings().linkTileDestination,
+        );
         return true;
       }
       openPullRequestInWork({ environmentId: project.environmentId, ...pullRequest });
@@ -175,7 +179,9 @@ export function useOpenChangeRequestLink(
             )
           ) {
             useDiffPanelStore.getState().selectCommit(resolvedThreadRef, commit.sha);
-            useRightPanelStore.getState().open(resolvedThreadRef, "diff");
+            useRightPanelStore
+              .getState()
+              .open(resolvedThreadRef, "diff", getClientSettings().linkTileDestination);
             return;
           }
           if (openPullRequest()) return;

@@ -51,6 +51,7 @@ import {
 } from "./indexedLinks.logic";
 import {
   ExternalToolLink,
+  PullRequestToolLink,
   LinkRowsTable,
   LinkTableRow,
   linkClass,
@@ -789,6 +790,7 @@ function indexedLinkRow(
   // A file path belongs to the workspace of the thread that mentioned it, so another thread's
   // file opens through that thread rather than through this one's workspace.
   const ownFile = file !== undefined && source.threadId === threadRef.threadId;
+  const pullRequest = entry.kind === "github" && /\/pull\/\d+/u.test(entry.target);
   const openFile =
     file && ownFile
       ? () =>
@@ -831,6 +833,10 @@ function indexedLinkRow(
     </div>
   ) : ticket ? (
     <span className="font-mono">{label}</span>
+  ) : pullRequest ? (
+    <PullRequestToolLink href={entry.target} threadRef={threadRef}>
+      {label}
+    </PullRequestToolLink>
   ) : (
     <ExternalToolLink href={entry.target}>{label}</ExternalToolLink>
   );
@@ -851,13 +857,7 @@ function indexedLinkRow(
   ) : ticket ? undefined : (
     entry.target
   );
-  const kind = ticket
-    ? "ticket"
-    : file
-      ? "file"
-      : entry.kind === "github" && /\/pull\/\d+/u.test(entry.target)
-        ? "pull-request"
-        : "mark";
+  const kind = ticket ? "ticket" : file ? "file" : pullRequest ? "pull-request" : "mark";
   return {
     key: `indexed:${entry.key}`,
     kind,

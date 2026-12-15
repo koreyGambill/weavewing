@@ -32,7 +32,12 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
-import { useRightPanelStore } from "../rightPanelStore";
+import {
+  pullRequestSurfaceId,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useOpenChangeRequestLink } from "./openPullRequestLink";
 
@@ -63,6 +68,38 @@ function CommitLink({ url = commitUrl }: { url?: string }) {
       Commit
     </a>
   );
+}
+
+function PullRequestLink({ url }: { url: string }) {
+  const open = useOpenChangeRequestLink(threadRef);
+  return (
+    <a href={url} onClick={(event) => open(event, url)}>
+      Pull request
+    </a>
+  );
+}
+
+const tileGroups = () =>
+  getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef));
+
+/** The chat focused in the first tile, with a second tile beside it unless `split` is false. */
+function focusChat(split: boolean) {
+  const store = useRightPanelStore.getState();
+  store.open(threadRef, "notes");
+  const [chat, panels] = tileGroups();
+  if (!split) {
+    store.applyTileAction(threadRef, {
+      type: "merge-groups",
+      groupId: panels!.id,
+      targetGroupId: chat!.id,
+    });
+  }
+  store.applyTileAction(threadRef, {
+    type: "activate",
+    groupId: chat!.id,
+    tabId: CONVERSATION_TAB_ID,
+  });
+  store.applyTileAction(threadRef, { type: "focus", groupId: chat!.id });
 }
 
 function setup() {
@@ -156,4 +193,70 @@ it("opens an available commit in the closed Diff pane without the pane resetting
       [scopedThreadKey(threadRef)]: { kind: "commit", sha, baseRef: null },
     }),
   );
+});
+
+const pullRequestId = pullRequestSurfaceId({
+  projectId: "project",
+  host: "github.com",
+  repository: "effect-ts/effect",
+  number: 1,
+});
+
+it.each([
+  ["overview", "https://github.com/Effect-TS/effect/pull/1", true],
+  ["files changed", "https://github.com/Effect-TS/effect/pull/1/files", false],
+  ["a changed line", "https://github.com/Effect-TS/effect/pull/1/files#diff-abcR5", true],
+  ["a review comment", "https://github.com/Effect-TS/effect/pull/1#discussion_r9", false],
+] as const)(
+  "opens a pull request link to %s in the second tile, keeping the focused chat",
+  async (_target, url, split) => {
+    setup();
+    focusChat(split);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <PullRequestLink url={url} />
+      </AppAtomRegistryProvider>,
+    );
+    await screen.getByRole("link", { name: "Pull request" }).click();
+    const [main, beside] = tileGroups();
+    expect(main?.activeTabId).toBe(CONVERSATION_TAB_ID);
+    expect(main?.tabs).not.toContain(pullRequestId);
+    expect(beside?.activeTabId).toBe(pullRequestId);
+    expect(tileGroups()).toHaveLength(2);
+  },
+);
+
+it("opens a pull request link in the focused tile when links open there", async () => {
+  setup();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    pullRequestLinksOpenInApp: true,
+    linkTileDestination: "focused",
+  });
+  focusChat(true);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <PullRequestLink url="https://github.com/Effect-TS/effect/pull/1" />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Pull request" }).click();
+  expect(tileGroups()[0]?.activeTabId).toBe(pullRequestId);
+  expect(tileGroups()[1]?.tabs).not.toContain(pullRequestId);
+});
+
+it("opens an available commit's Diff in the second tile, keeping the focused chat", async () => {
+  setup();
+  focusChat(false);
+  const sha = "a".repeat(40);
+  state.preview.mockResolvedValue(
+    AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }),
+  );
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  await vi.waitFor(() => expect(tileGroups()[1]?.activeTabId).toBe("diff"));
+  expect(tileGroups()[0]?.activeTabId).toBe(CONVERSATION_TAB_ID);
 });
