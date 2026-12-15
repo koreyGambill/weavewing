@@ -396,6 +396,9 @@ describe("side area", () => {
     expect(here).toMatchObject({ arrival: null, locked: threadB });
     const pinned = run(INITIAL_SIDE_AREA, { type: "show", view: "links" }, { type: "pin" });
     expect(run(pinned, { type: "routeChanged", context: elsewhere }).open).toBe(true);
+    // The start page only hands over to the default place, so leaving it switches no thread.
+    const fromStart = run(opened, { type: "routeChanged", context: elsewhere, fromStartPage: true });
+    expect(fromStart).toMatchObject({ open: true, arrival: null });
   });
 
   it("keeps Waiting open on arrival without locking it to the thread it was opened for", () => {

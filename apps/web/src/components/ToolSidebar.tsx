@@ -323,8 +323,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const routeThreadKey = useRouterState({
     select: (state) => threadKey(resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})),
   });
+  const routePath = useRouterState({ select: (state) => state.matches.at(-1)?.pathname });
   const router = useRouter();
-  const seenThreadKey = useRef(routeThreadKey);
+  const seenRoute = useRef({ threadKey: routeThreadKey, path: routePath });
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // The route's thread, and the thread the side area follows there: a focused side chat's, say.
   const readContext = useStableCallback(() => {
@@ -333,10 +334,13 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Switching threads by route, from a link or a shortcut, closes an unpinned side area unless the view was opened for that arrival.
   useEffect(() => {
-    if (seenThreadKey.current === routeThreadKey) return;
-    seenThreadKey.current = routeThreadKey;
-    useToolSidebarStore.getState().dispatch({ type: "routeChanged", context: readContext() });
-  }, [routeThreadKey, readContext]);
+    const seen = seenRoute.current;
+    seenRoute.current = { threadKey: routeThreadKey, path: routePath };
+    if (seen.threadKey === routeThreadKey) return;
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "routeChanged", context: readContext(), fromStartPage: seen.path === "/" });
+  }, [routeThreadKey, routePath, readContext]);
   const sidebar = useSidebar();
   // On a phone the side area is a sheet the thread drawer would cover, so the drawer gives way.
   const closeDrawer = useStableCallback((layout: HTMLElement) => {

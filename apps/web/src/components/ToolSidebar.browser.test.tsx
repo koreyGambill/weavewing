@@ -774,7 +774,11 @@ it.each([1280, 390])("opens a legacy view link's tool in the side panel at %i px
     "/view/calendar",
   );
   await using _app = stack;
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  // The start page hands over to the default place's thread, and the tool stays open beside it.
+  await expect
+    .element(screen.getByRole("tab", { name: "Main chat", includeHidden: true }))
+    .toBeInTheDocument();
+  expect(router.state.location.pathname).toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`));
   expect(screen.getByRole("heading", { name: "Calendar", level: 1 }).query()).toBeNull();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect
@@ -788,13 +792,18 @@ it.each([1280, 390])("opens a legacy view link's tool in the side panel at %i px
 
 it("opens legacy Work, Pull requests and initiative links in the side panel", async () => {
   const thread = threadWithHistory("legacy-work", 1);
-  const { stack, router } = await mountApp(
+  const { stack, screen, router } = await mountApp(
     [thread],
     1280,
     "/view/work-map?tab=work-map%3Aactivity",
   );
   await using _app = stack;
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  // The start page hands over to the default place's thread, and the tool stays open beside it.
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`)),
+  );
+  const landed = router.state.location.pathname;
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
     view: "work-map",
@@ -806,7 +815,8 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
       href: `/pull-requests?repository=acme%2Fweb&number=7&selectedProjectId=project-1&selectedEnvironmentId=${ENVIRONMENT_ID}`,
     }),
   );
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  // From a thread, the link opens beside it and stays there.
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(landed));
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
     view: "work-map",
