@@ -19,4 +19,4 @@ or choose **Track the answer** on a message you already sent.
 The message's marker shows whether the question is owed or answered. The
 answer appears in a card. Choose **Discuss** to ask a follow-up or **Got it**
 when you've read it. You can also choose **Got it** in **Waiting on you**.
-Find earlier answers under **Answers** in the **Checklist** view.
+Find earlier answers under **Answers** in the **Marks** view.

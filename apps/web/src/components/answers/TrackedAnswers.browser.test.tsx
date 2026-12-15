@@ -59,13 +59,30 @@ it("explains why a rolled-back question cannot be revealed", async () => {
     .not.toBeInTheDocument();
 });
 
+it("shows Track answer as an icon that says where the answer is kept", async () => {
+  await using screen = await render(
+    <TrackAnswerToggle pressed={false} shortcut="⌘⇧Y" onToggle={() => {}} />,
+  );
+  const toggle = screen.getByRole("button", { name: "Track answer" });
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(toggle.element().textContent).toBe("");
+  await toggle.hover();
+  await expect
+    .element(
+      page.getByText(
+        "Track the answer (⌘⇧Y). You get a card when the agent answers, and it stays in this thread's Marks.",
+      ),
+    )
+    .toBeVisible();
+});
+
 it("reaches Track answer before Send and changes its pressed state with Space and Enter", async () => {
   function Composer() {
     const [pressed, setPressed] = useState(false);
     return (
       <form>
         <textarea aria-label="Message" />
-        <TrackAnswerToggle pressed={pressed} compact onToggle={() => setPressed(!pressed)} />
+        <TrackAnswerToggle pressed={pressed} onToggle={() => setPressed(!pressed)} />
         <button type="button">Send</button>
       </form>
     );

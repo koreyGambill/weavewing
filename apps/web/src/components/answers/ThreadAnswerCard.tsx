@@ -289,7 +289,7 @@ export function ThreadAnswerCard({
             variant="default"
             ref={focus("card")}
             disabled={!canUpdate || busy}
-            help="Close this answer. It stays in this thread's Checklist under Answers."
+            help="Close this answer. It stays in this thread's Marks under Answers."
             onClick={() => void write("close")}
           >
             Got it

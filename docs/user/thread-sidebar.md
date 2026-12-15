@@ -496,8 +496,10 @@ when you last sent a message, with new conversations using their creation time.
 Running threads keep their status icon in the list. Streaming and completion do
 not move them into a separate section.
 
-Use **Fork conversation** under the composer to branch from the latest completed
-response when the provider supports it. **Open a side chat** sits beside it. Forks appear below their visible source
+Open the paper airplane menu under the composer and choose **Fork conversation** to
+branch from the latest completed response when the provider supports it. The same
+menu holds **Hand off** and **Open a side chat**. Opening the menu never sends your
+draft. Forks appear below their visible source
 conversation, including nested forks. A family's most recent message determines
 its place in the active list. Pinning, snoozing, or settling a fork gives it its
 own placement in that section.
