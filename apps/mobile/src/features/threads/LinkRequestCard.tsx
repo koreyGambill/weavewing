@@ -10,6 +10,7 @@ import {
   linkRequestFailureMessage,
   linkRequestInitialMachine,
   type LinkRequestItem,
+  linkRequestReady,
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
@@ -242,15 +243,15 @@ function LinkRequestSheet(props: {
     mayMint &&
     !mintFailed.has(targetId);
   const useExisting = target.kind === "machine" && target.linked;
-  // A minted Post to feeds code needs its channels; a pasted one carries its own.
   const feedChannels = feedChannelsFromText(feeds);
-  const feedsReady = access !== "post-to-feeds" || !canMint || feedChannels !== null;
-  const ready =
-    target.kind !== "none" &&
-    (useExisting ||
-      ((!needsAddress || address.trim().length > 0) &&
-        feedsReady &&
-        (canMint || pairingCode.trim().length > 0)));
+  const ready = linkRequestReady({
+    machineReady: target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0),
+    useExisting,
+    access,
+    canMint,
+    pairingCode,
+    feeds,
+  });
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;

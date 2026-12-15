@@ -2,6 +2,7 @@ import {
   AuthSessionId,
   AuthStandardClientScopes,
   channelSlugFor,
+  FeedGrantName,
   FeedPostChannels,
   mcpClientScopes,
 } from "@weave/contracts";
@@ -107,6 +108,7 @@ class FeedFlagError extends Schema.TaggedError<FeedFlagError>()("FeedFlagError",
 }) {}
 
 const decodeFeeds = Schema.decodeUnknownEffect(FeedPostChannels);
+const decodeFeedGrantName = Schema.decodeUnknownEffect(FeedGrantName);
 const feedsOrFail = (feeds: ReadonlyArray<string>) =>
   decodeFeeds(feeds).pipe(
     Effect.mapError(
@@ -141,21 +143,34 @@ const pairingCreateCommand = Command.make("create", {
       (environmentAuth) =>
         Effect.gen(function* () {
           const feeds = flags.feeds.length === 0 ? undefined : yield* feedsOrFail(flags.feeds);
-          if (feeds !== undefined && Option.isNone(flags.label)) {
-            return yield* new FeedFlagError({
-              message: `A Post to feeds code needs --label: the name its posts carry, such as "Sam's agents".`,
-            });
-          }
+          const grantName =
+            feeds === undefined
+              ? undefined
+              : yield* decodeFeedGrantName(Option.getOrElse(flags.label, () => "")).pipe(
+                  Effect.mapError(
+                    () =>
+                      new FeedFlagError({
+                        message: `A Post to feeds code needs --label: the name its posts carry, such as "Sam's agents", up to 256 characters.`,
+                      }),
+                  ),
+                );
           const issued = yield* environmentAuth.createPairingLink({
             scopes: feeds === undefined ? flags.scopes : mcpClientScopes("post-to-feeds"),
             subject: "one-time-token",
             ...(feeds === undefined ? {} : { feedChannels: feeds }),
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
-            ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
+            ...(grantName !== undefined
+              ? { label: grantName }
+              : Option.isSome(flags.label)
+                ? { label: flags.label.value }
+                : {}),
           });
+          // A FEEDS- code signs an agent in through /mcp; a /pair page cannot spend it.
           const output = formatIssuedPairingCredential(issued, {
             json: flags.json,
-            ...(Option.isSome(flags.baseUrl) ? { baseUrl: flags.baseUrl.value.href } : {}),
+            ...(Option.isSome(flags.baseUrl) && feeds === undefined
+              ? { baseUrl: flags.baseUrl.value.href }
+              : {}),
           });
           yield* Console.log(output);
         }),
@@ -311,11 +326,12 @@ const sessionSetFeedsCommand = Command.make("set-feeds", {
       Effect.gen(function* () {
         const feeds = yield* feedsOrFail(flags.feeds);
         const updated = yield* environmentAuth.setClientFeedChannels(flags.sessionId, feeds);
-        yield* Console.log(
-          updated
-            ? `${flags.sessionId} may now post only to ${feeds.join(", ")}.\n`
-            : `No active Post to feeds session found for ${flags.sessionId}.\n`,
-        );
+        if (!updated) {
+          return yield* new FeedFlagError({
+            message: `No active Post to feeds session found for ${flags.sessionId}. It may have expired or been removed.`,
+          });
+        }
+        yield* Console.log(`${flags.sessionId} may now post only to ${feeds.join(", ")}.\n`);
       }),
     ),
   ),

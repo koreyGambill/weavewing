@@ -48,3 +48,19 @@ it("resolves report and alert authors using the destination environment's titles
     channelSender({ kind: "system", id: "Backup reporter" }, laptop, threadTitles, taskTitles).name,
   ).toBe("Backup reporter");
 });
+
+it("names a post from a Post to feeds grant as from outside, not as a local script", () => {
+  const environmentId = EnvironmentId.make("laptop");
+  const author = { kind: "system", id: "Sam's agents" } as const;
+  expect(channelSender(author, environmentId, new Map(), new Map())).toEqual({
+    kind: "System",
+    name: "Sam's agents",
+    id: null,
+  });
+  expect(
+    channelSender(author, environmentId, new Map(), new Map(), {
+      kind: "feed-grant",
+      name: "Sam's agents",
+    }),
+  ).toEqual({ kind: "Outside", name: "Sam's agents", id: null });
+});

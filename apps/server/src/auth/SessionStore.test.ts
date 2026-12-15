@@ -156,6 +156,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect("changes only a live Post-to-feeds session's feeds, never an expired one", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const feeds = yield* sessions.issue({
+        subject: "mcp-client:feeds",
+        method: "bearer-access-token",
+        scopes: ["channels:post"],
+        feedChannels: ["shared-work"],
+        ttl: Duration.days(1),
+      });
+      const other = yield* sessions.issue({
+        subject: "mcp-client:auto",
+        method: "bearer-access-token",
+      });
+      expect(yield* sessions.setFeedChannels(feeds.sessionId, ["releases"])).toBe(true);
+      expect((yield* sessions.verify(feeds.token)).feedChannels).toEqual(["releases"]);
+      expect(yield* sessions.setFeedChannels(other.sessionId, ["releases"])).toBe(false);
+
+      yield* TestClock.adjust(Duration.days(2));
+      expect(yield* sessions.setFeedChannels(feeds.sessionId, ["shared-work"])).toBe(false);
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
   it.effect("writes an extension at most once per step of use", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

@@ -977,12 +977,16 @@ const make = Effect.gen(function* () {
       const input = yield* decodePostInput(raw).pipe(
         Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
       );
+      const feedGrant = options?.feedGrant;
       const slug = slugForChannelName(input.name);
+      // A channel a grant creates is named by its slug, not by the outside poster's wording.
+      const newChannelName = feedGrant === undefined ? input.name : slug;
       const outcome = input.outcome ?? "none";
+      // An outside poster never raises an urgent alert; its failures count as warnings.
       const severity =
-        input.importance === "urgent" || outcome === "fail"
+        feedGrant === undefined && (input.importance === "urgent" || outcome === "fail")
           ? "critical"
-          : input.importance === "important" || outcome === "warn"
+          : input.importance === "important" || outcome === "warn" || outcome === "fail"
             ? "warning"
             : "info";
       const id = `notification:${yield* random.uuidV4()}`;
@@ -992,7 +996,6 @@ const make = Effect.gen(function* () {
       const windowStart = DateTime.formatIso(
         DateTime.subtract(timestamp, { milliseconds: DEDUPE_WINDOW_MS }),
       );
-      const feedGrant = options?.feedGrant;
       const source = {
         kind: "report" as const,
         authorKind: author.kind,
@@ -1053,7 +1056,7 @@ const make = Effect.gen(function* () {
               () =>
                 new ChannelError({
                   reason: "rate-limited",
-                  channel: existing?.name ?? input.name,
+                  channel: existing?.name ?? newChannelName,
                   postsPerHour: limit,
                 }),
             ),
@@ -1061,7 +1064,7 @@ const make = Effect.gen(function* () {
           const displaced = yield* displace(victim ?? undefined, now);
           if (existing === undefined) {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
-              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${input.name}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
+              VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${newChannelName}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
           }
           const postId = repeat?.id ?? id;
           if (repeat === undefined) {
@@ -1091,7 +1094,7 @@ const make = Effect.gen(function* () {
             post: yield* toPost(row),
             displaced,
             created: repeat === undefined,
-            channelName: existing?.name ?? input.name,
+            channelName: existing?.name ?? newChannelName,
           };
         }),
       );

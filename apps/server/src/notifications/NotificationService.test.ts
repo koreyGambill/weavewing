@@ -1903,13 +1903,37 @@ it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks it
       { feedGrant: grant },
     );
     assert.deepStrictEqual(posted.postedThrough, { kind: "feed-grant", name: "Sam's agents" });
+    // The channel a grant creates takes its slug as its name, not the poster's wording.
+    assert.strictEqual(
+      (yield* service.listChannels()).find((channel) => channel.slug === "shared-work")?.name,
+      "shared-work",
+    );
+    // An outside poster's failure never becomes a critical alert.
+    const failed = yield* service.postChannel(
+      { name: "shared-work", title: "Build broke", outcome: "fail" },
+      sam,
+      { feedGrant: grant },
+    );
+    const ownFailure = yield* service.postChannel(
+      { name: "shared-work", title: "Our build broke", outcome: "fail" },
+      owner,
+    );
+    const sql = yield* SqlClient.SqlClient;
+    const severities = yield* sql<{ channel_sequence: number; severity: string }>`
+      SELECT channel_sequence, severity FROM notifications
+      WHERE channel_sequence IN (${failed.id}, ${ownFailure.id}) AND channel_id = ${failed.channelId}
+      ORDER BY channel_sequence`;
+    assert.deepStrictEqual(
+      severities.map((row) => row.severity),
+      ["warning", "critical"],
+    );
     assert.deepStrictEqual(posted.author, sam);
-    const [read] = (yield* service.pageChannelByName("shared-work", { limit: 1 })).posts;
+    const [read] = (yield* service.pageChannelByName("shared-work", { postId: posted.id })).posts;
     assert.deepStrictEqual(read?.postedThrough, { kind: "feed-grant", name: "Sam's agents" });
     const ownPost = yield* service.postChannel({ name: "Shared work", title: "Mine" }, owner);
     assert.isUndefined(ownPost.postedThrough);
 
-    for (let index = 1; index < Service.FEED_GRANT_POSTS_PER_HOUR; index++) {
+    for (let index = 2; index < Service.FEED_GRANT_POSTS_PER_HOUR; index++) {
       yield* service.postChannel({ name: "shared-work", title: `Update ${index}` }, sam, {
         feedGrant: grant,
       });

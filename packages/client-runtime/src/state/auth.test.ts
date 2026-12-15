@@ -1,8 +1,13 @@
 import { AuthSessionId } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
-import { applyAuthAccessStreamEvent, EMPTY_AUTH_ACCESS_SNAPSHOT } from "./auth.ts";
+import {
+  applyAuthAccessStreamEvent,
+  EMPTY_AUTH_ACCESS_SNAPSHOT,
+  requireFeedChannelsUpdated,
+} from "./auth.ts";
 
 describe("applyAuthAccessStreamEvent", () => {
   it("accumulates rapid pairing-link and client updates into one snapshot", () => {
@@ -75,3 +80,12 @@ describe("applyAuthAccessStreamEvent", () => {
     expect(snapshot).toEqual(EMPTY_AUTH_ACCESS_SNAPSHOT);
   });
 });
+
+it.effect("fails a channel edit that changed no sign-in, so no client shows it as saved", () =>
+  Effect.gen(function* () {
+    expect(yield* requireFeedChannelsUpdated({ updated: true })).toEqual({ updated: true });
+    const unchanged = yield* requireFeedChannelsUpdated({ updated: false }).pipe(Effect.flip);
+    expect(unchanged._tag).toBe("ClientFeedChannelsUnchangedError");
+    expect(unchanged.message).toContain("did not change");
+  }),
+);

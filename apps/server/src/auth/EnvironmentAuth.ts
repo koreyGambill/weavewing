@@ -2,6 +2,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthChannelsPostScope,
+  FeedGrantName,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
@@ -25,6 +26,8 @@ import {
   mcpClientScopes,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   EnvironmentId,
+  peerLinkSubject,
+  peerLinkSubjectEnvironmentId,
 } from "@weave/contracts";
 import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { encodeOAuthScope } from "@weave/shared/oauthScope";
@@ -108,7 +111,12 @@ export interface McpClientSession {
 export interface McpApprovalGrant {
   readonly access: AuthMcpClientAccess;
   /** A Post-to-feeds code's name and feeds, which its session takes in place of the client's. */
-  readonly feedGrant?: { readonly label: string; readonly feedChannels: ReadonlyArray<string> };
+  readonly feedGrant?: {
+    readonly label: string;
+    readonly feedChannels: ReadonlyArray<string>;
+    /** The code's id, which a Post-to-feeds link's session subject carries. */
+    readonly codeId: string;
+  };
 }
 
 export interface AuthenticatedSession {
@@ -536,6 +544,8 @@ export class EnvironmentAuth extends Context.Service<
       readonly peerLink: boolean;
       readonly peerEnvironmentId?: EnvironmentId;
       readonly feedChannels?: ReadonlyArray<string>;
+      /** The Post-to-feeds code a link signed in with; required for such a link. */
+      readonly feedGrantCodeId?: string;
       readonly client: AuthClientMetadata;
     }) => Effect.Effect<
       {
@@ -970,7 +980,7 @@ export const make = Effect.gen(function* () {
 
   type ResolvedBootstrapGrant = Pick<
     PairingGrantStore.BootstrapGrant,
-    "scopes" | "subject" | "label" | "feedChannels"
+    "scopes" | "subject" | "label" | "feedChannels" | "pairingLinkId"
   > & {
     readonly method: PairingGrantStore.BootstrapGrant["method"] | "reusable-dev-token";
   };
@@ -1429,11 +1439,8 @@ export const make = Effect.gen(function* () {
               }),
               peerLink: session.peerLink === true,
               ...(session.peerLink === true &&
-                session.subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX) &&
-                session.subject.length > MCP_PEER_LINK_SUBJECT_PREFIX.length && {
-                  peerEnvironmentId: EnvironmentId.make(
-                    session.subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length),
-                  ),
+                peerLinkSubjectEnvironmentId(session.subject) !== undefined && {
+                  peerEnvironmentId: peerLinkSubjectEnvironmentId(session.subject)!,
                 }),
             } satisfies McpClientSession)
           : Effect.fail(
@@ -1452,7 +1459,10 @@ export const make = Effect.gen(function* () {
       .issue({
         subject:
           input.peerLink && input.peerEnvironmentId
-            ? `${MCP_PEER_LINK_SUBJECT_PREFIX}${input.peerEnvironmentId}`
+            ? peerLinkSubject(
+                input.peerEnvironmentId,
+                input.access === "post-to-feeds" ? (input.feedGrantCodeId ?? "none") : undefined,
+              )
             : input.postingIdentity === undefined
               ? MCP_CLIENT_SUBJECT
               : `${MCP_CLIENT_IDENTITY_PREFIX}${input.postingIdentity}`,
@@ -1509,11 +1519,17 @@ export const make = Effect.gen(function* () {
         const level = mcpApprovalLevel(grant.subject) ?? access;
         if (level !== "post-to-feeds") return Effect.succeed({ access: level });
         // Its name and feeds come from whoever issued the code, never from the client.
-        return grant.feedChannels === undefined || grant.label === undefined
+        return grant.feedChannels === undefined ||
+          !isFeedGrantName(grant.label) ||
+          grant.pairingLinkId === undefined
           ? Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "insufficient_scope" }))
           : Effect.succeed({
               access: level,
-              feedGrant: { label: grant.label, feedChannels: grant.feedChannels },
+              feedGrant: {
+                label: grant.label,
+                feedChannels: grant.feedChannels,
+                codeId: grant.pairingLinkId,
+              },
             });
       }),
       Effect.withSpan("EnvironmentAuth.consumeMcpApprovalCode"),
@@ -1554,6 +1570,7 @@ export const make = Effect.gen(function* () {
 });
 
 const isMcpClientAccess = Schema.is(AuthMcpClientAccess);
+const isFeedGrantName = Schema.is(FeedGrantName);
 
 /** The level an approval code's subject names, or undefined for any other code. */
 const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {

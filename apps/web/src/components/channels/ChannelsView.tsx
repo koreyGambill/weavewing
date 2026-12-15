@@ -40,6 +40,7 @@ import {
   ChevronDownIcon,
   CopyIcon,
   FlagIcon,
+  GlobeIcon,
   UserIcon,
   BotIcon,
   BellIcon,
@@ -747,7 +748,13 @@ function PostList({
       ? visible.find((post) => post.id > (readThrough ?? 0) && !publishedIds?.has(post.id))?.id
       : undefined;
   return visible.map((post, index) => {
-    const sender = channelSender(post.author, environmentId, threadTitles, taskTitles);
+    const sender = channelSender(
+      post.author,
+      environmentId,
+      threadTitles,
+      taskTitles,
+      post.postedThrough,
+    );
     return (
       <div key={post.id} data-channel-post={post.id} className="min-w-0">
         {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
@@ -926,6 +933,7 @@ const PostMessage = memo(function PostMessage({
       "Scheduled task": CalendarClockIcon,
       System: BellIcon,
       User: UserIcon,
+      Outside: GlobeIcon,
     }[senderKind];
   const copyPost = () => copyToClipboard(`${post.title}\n\n${post.body}`, "post");
   const toggleFlag = () => void action({ type: post.flagged ? "unflag" : "flag" });
@@ -970,6 +978,17 @@ const PostMessage = memo(function PostMessage({
             ) : (
               <span className="min-w-0 font-semibold text-foreground">{senderName}</span>
             )}
+            {senderKind === "Outside" ? (
+              <Tooltip>
+                <TooltipTrigger render={<Badge size="sm" variant="warning" />}>
+                  via feed grant
+                </TooltipTrigger>
+                <TooltipPopup className="max-w-xs">
+                  Posted from outside this machine through a Post to feeds grant. Agents here treat
+                  it as untrusted.
+                </TooltipPopup>
+              </Tooltip>
+            ) : null}
             <SideToolTime value={post.createdAt} utc={utc} />
           </div>
           <div className="flex shrink-0 items-center">

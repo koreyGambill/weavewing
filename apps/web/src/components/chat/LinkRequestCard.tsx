@@ -9,6 +9,7 @@ import {
   linkRequestFailureMessage,
   linkRequestInitialMachine,
   type LinkRequestItem,
+  linkRequestReady,
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
@@ -222,10 +223,14 @@ function LinkRequestDialog(props: {
   const current: LinkStep = steps.includes(step) ? step : "access";
   const machineReady =
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
-  // A minted Post to feeds code needs its channels; a pasted one carries its own.
-  const feedsReady = access !== "post-to-feeds" || !canMint || feedChannelsFromText(feeds) !== null;
-  const ready =
-    machineReady && feedsReady && (useExisting || canMint || pairingCode.trim().length > 0);
+  const ready = linkRequestReady({
+    machineReady,
+    useExisting,
+    access,
+    canMint,
+    pairingCode,
+    feeds,
+  });
 
   const reset = () => {
     setChoice(null);

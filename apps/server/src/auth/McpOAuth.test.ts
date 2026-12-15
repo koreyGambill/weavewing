@@ -433,6 +433,11 @@ it.live("signs in a Post-to-feeds agent under its code's name, with only its fee
       expect(
         (yield* issue({ label: "Sam", access: "post-to-feeds", feedChannels: ["alerts"] })).status,
       ).toBe(400);
+      for (const label of ["", "   ", "x".repeat(257)]) {
+        expect(
+          (yield* issue({ label, access: "post-to-feeds", feedChannels: ["shared-work"] })).status,
+        ).toBe(400);
+      }
       const issued = yield* issue({
         label: "Sam's agents",
         access: "post-to-feeds",
@@ -533,6 +538,18 @@ it.live("signs in a Post-to-feeds agent under its code's name, with only its fee
         client: { deviceType: "bot" },
       });
       expect(yield* setFeeds(other.sessionId, ["shared-work"])).toEqual({ updated: false });
+      // Changing a sign-in's feeds manages access.
+      const operator = `Bearer ${(yield* auth.issueSession({ scopes: ["orchestration:read", "orchestration:operate"] })).token}`;
+      expect(
+        (yield* handler(
+          postJson(
+            "/api/auth/clients/feed-channels",
+            { sessionId: client.sessionId, feedChannels: ["anything"] },
+            operator,
+          ),
+        )).status,
+      ).toBe(403);
+      expect((yield* signedIn()).feedChannels).toEqual(["shared-work", "releases"]);
       const feedsOnlyToken = `Bearer ${token.access_token}`;
       expect(
         (yield* handler(
@@ -543,6 +560,75 @@ it.live("signs in a Post-to-feeds agent under its code's name, with only its fee
           ),
         )).status,
       ).toBe(401);
+    }),
+  ),
+);
+
+it.live("a FEEDS link that claims another machine's id leaves that machine's link alone", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const laptop = EnvironmentId.make("environment-laptop");
+      const owners = yield* auth.issueMcpClientSession({
+        label: "Linked environment · Laptop",
+        access: "full-access",
+        peerLink: true,
+        peerEnvironmentId: laptop,
+        client: { deviceType: "bot" },
+      });
+      const signedIn = (token: string) =>
+        auth.authenticateMcpClient(
+          HttpServerRequest.fromWeb(at("/mcp", { headers: { authorization: `Bearer ${token}` } })),
+        );
+      const feedsLink = () =>
+        Effect.gen(function* () {
+          // Environment ids are public, so a friend can claim the owner's laptop when linking.
+          const registered = yield* handler(
+            postJson("/oauth/mcp/register", {
+              client_name: "Linked environment · Laptop",
+              redirect_uris: [REDIRECT],
+              software_id: MCP_PEER_LINK_SOFTWARE_ID,
+              weave_environment_id: laptop,
+            }),
+          ).pipe(Effect.flatMap(json<{ client_id: string }>));
+          const code = yield* auth.issuePairingCredential({
+            label: "Sam's agents",
+            access: "post-to-feeds",
+            feedChannels: ["shared-work"],
+          });
+          const params = authorizeParams(registered.client_id);
+          const approved = yield* decide(handler, params, {
+            _tag: "pairing-code",
+            access: "post-to-feeds",
+            code: code.credential,
+          });
+          return yield* handler(
+            at(
+              "/oauth/mcp/token",
+              form({
+                grant_type: "authorization_code",
+                code: new URL(approved.redirectTo!).searchParams.get("code")!,
+                redirect_uri: params.redirect_uri,
+                client_id: registered.client_id,
+                code_verifier: verifier,
+              }),
+            ),
+          ).pipe(Effect.flatMap(json<{ access_token: string }>));
+        });
+      const first = yield* feedsLink();
+      const second = yield* feedsLink();
+
+      expect(yield* signedIn(owners.token)).toMatchObject({
+        access: "full-access",
+        peerEnvironmentId: laptop,
+      });
+      // Each grant's link is its own, and still reads the machine it claimed.
+      for (const token of [first.access_token, second.access_token]) {
+        expect(yield* signedIn(token)).toMatchObject({
+          access: "post-to-feeds",
+          label: "Sam's agents",
+          peerEnvironmentId: laptop,
+        });
+      }
     }),
   ),
 );

@@ -631,7 +631,10 @@ const make = Effect.gen(function* () {
           access: pending.access,
           ...(pending.feedGrant === undefined
             ? {}
-            : { feedChannels: pending.feedGrant.feedChannels }),
+            : {
+                feedChannels: pending.feedGrant.feedChannels,
+                feedGrantCodeId: pending.feedGrant.codeId,
+              }),
           peerLink: pending.peerLink,
           ...(pending.peerEnvironmentId ? { peerEnvironmentId: pending.peerEnvironmentId } : {}),
           client: deriveAuthClientMetadata({ request }),

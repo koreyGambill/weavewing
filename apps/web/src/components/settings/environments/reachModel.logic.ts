@@ -10,6 +10,7 @@ import {
   type FeedPostChannels,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   type PeerLinkSummary,
+  peerLinkSubjectEnvironmentId,
 } from "@weave/contracts";
 import {
   isLocalLoopbackHost,
@@ -229,9 +230,7 @@ function linkSessionLabel(session: AuthClientSession): string {
 
 /** The machine a link session belongs to: its id when the server recorded it. */
 function linkSessionEnvironmentId(session: AuthClientSession): EnvironmentId | null {
-  return session.subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX)
-    ? (session.subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length) as EnvironmentId)
-    : null;
+  return peerLinkSubjectEnvironmentId(session.subject) ?? null;
 }
 
 function deviceName(session: AuthClientSession): string {

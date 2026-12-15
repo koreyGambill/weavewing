@@ -486,9 +486,12 @@ const postsToFeeds = (input: {
   readonly access?: AuthMcpClientAccess;
 }) => input.access === "post-to-feeds" || input.scopes?.includes(AuthChannelsPostScope) === true;
 
+/** The name a Post-to-feeds grant's posts carry, such as `Sam's agents`. Set by its issuer. */
+export const FeedGrantName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
+
 export const AuthCreatePairingCredentialInput = Schema.Struct({
-  /** For a Post-to-feeds code, the name its posts carry here, such as `Sam's agents`. */
-  label: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  /** For a Post-to-feeds code, its `FeedGrantName`. */
+  label: Schema.optionalKey(FeedGrantName),
   scopes: Schema.optionalKey(AuthGrantScopes),
   /** Binds the code to one agent sign-in at this level. The server derives the scopes from it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
@@ -553,6 +556,26 @@ export const MCP_PEER_LINK_SOFTWARE_ID = "weave-peer-link";
 /** The `software_id` peers registered with before the Weave rename; still a peer link. */
 export const LEGACY_MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
 export const MCP_PEER_LINK_SUBJECT_PREFIX = "mcp-peer-link:";
+const FEED_GRANT_LINK_PREFIX = `${MCP_PEER_LINK_SUBJECT_PREFIX}feeds:`;
+
+/**
+ * A peer link's session subject. A Post-to-feeds link's names the code that granted it, so
+ * relinking replaces only that grant's session: the environment id is the peer's own claim, and a
+ * code handed to someone else must never replace another link that claims the same id.
+ */
+export const peerLinkSubject = (environmentId: string, feedGrantCodeId?: string) =>
+  feedGrantCodeId === undefined
+    ? `${MCP_PEER_LINK_SUBJECT_PREFIX}${environmentId}`
+    : `${FEED_GRANT_LINK_PREFIX}${feedGrantCodeId}:${environmentId}`;
+
+/** The environment a peer link's subject says it speaks for, or undefined for any other subject. */
+export const peerLinkSubjectEnvironmentId = (subject: string): EnvironmentId | undefined => {
+  if (!subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX)) return undefined;
+  const rest = subject.startsWith(FEED_GRANT_LINK_PREFIX)
+    ? subject.slice(subject.indexOf(":", FEED_GRANT_LINK_PREFIX.length) + 1)
+    : subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length);
+  return rest.length > 0 && !subject.endsWith(":") ? EnvironmentId.make(rest) : undefined;
+};
 
 export const AuthMcpClientRegistration = Schema.Struct({
   client_name: Schema.optionalKey(Schema.String),

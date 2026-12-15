@@ -1,7 +1,7 @@
 import { Channel } from "@weave/contracts";
 import { Schema } from "effect";
 import { expect, it } from "vite-plus/test";
-import { feedBellLabel, feedChannelCount } from "./feedLabels";
+import { feedBellLabel, feedChannelCount, feedPostSender } from "./feedLabels";
 
 const channel = Schema.decodeSync(Channel)({
   id: "ebfe481b-1075-488b-a572-4b88a8a15c22",
@@ -48,5 +48,13 @@ it("says a failing stream could not load instead of implying nothing is waiting"
   );
   expect(feedBellLabel({ urgent: 1, important: 0, unread: 0 }, 0, true)).toBe(
     "Feed, 1 urgent to acknowledge",
+  );
+});
+
+it("marks a post made through a Post to feeds grant as from outside", () => {
+  const author = { kind: "system", id: "Sam's agents" } as const;
+  expect(feedPostSender({ author })).toBe("Sam's agents");
+  expect(feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } })).toBe(
+    "Sam's agents · via feed grant, from outside",
   );
 });

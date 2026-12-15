@@ -1,4 +1,4 @@
-import type { Channel } from "@weave/contracts";
+import type { Channel, ChannelPost } from "@weave/contracts";
 import type { feedAttention } from "./feed.logic";
 
 export function feedChannelCount(channel: Channel) {
@@ -23,4 +23,11 @@ export function feedBellLabel(
   // A failing stream's zero proves nothing, so the label says so.
   if (parts.length === 1 && failed) parts.push("could not load");
   return parts.join(", ");
+}
+
+/** Who a post is from; one made through a Post to feeds grant says it came from outside. */
+export function feedPostSender(post: Pick<ChannelPost, "author" | "postedThrough">) {
+  return post.postedThrough === undefined
+    ? post.author.id
+    : `${post.postedThrough.name} · via feed grant, from outside`;
 }

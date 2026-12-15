@@ -3,8 +3,13 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
 import * as NodeHttps from "node:https";
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@weave/contracts";
+import {
+  ChannelPost,
+  type ExecutionEnvironmentDescriptor,
+  OrchestratorMcpFailure,
+} from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +37,11 @@ import {
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as ThreadHandlers from "../mcp/toolkits/thread/handlers.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
+import * as NotificationService from "../notifications/NotificationService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -437,6 +447,62 @@ it.effect("links at Post to feeds only with a FEEDS code, under the name its iss
       ).toEqual([["Laptop", ["shared-work"]]]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const FeedPostToolkit = Toolkit.make(ThreadToolkit.tools.weave_channel_post);
+
+/** B with the real feed post handler, over its own notifications. */
+const serveFeedsB = (descriptor: ExecutionEnvironmentDescriptor) =>
+  servePeer(
+    descriptor,
+    McpHttpServer.toolkitRegistration(
+      FeedPostToolkit,
+      McpToolAccess.toLayer(FeedPostToolkit, {
+        weave_channel_post: McpToolAccess.postsToFeeds(ThreadHandlers.postToChannel),
+      }),
+    ).pipe(
+      Layer.provide(NotificationService.layer),
+      Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
+      Layer.provide(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
+    ),
+  );
+
+it.effect(
+  "a Post to feeds link posts over the link, and the feeds B sets apply to its next post",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveFeedsB(box);
+        const a = yield* makeA(laptop);
+        const code = yield* b.auth.issuePairingCredential({
+          label: "Laptop",
+          access: "post-to-feeds",
+          feedChannels: ["shared-work"],
+        });
+        yield* a.links.link({ url: b.url, pairingCode: code.credential, access: "post-to-feeds" });
+        const post = (name: string) =>
+          a.peer.call({
+            environmentId: box.environmentId,
+            tool: "weave_channel_post",
+            arguments: { name, title: "Merged the API change" },
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: ChannelPost,
+          });
+
+        expect(yield* post("shared-work")).toMatchObject({
+          author: { kind: "system", id: "Laptop" },
+          postedThrough: { kind: "feed-grant", name: "Laptop" },
+        });
+        const [session] = (yield* b.auth.listSessions()).filter((candidate) =>
+          candidate.subject.startsWith("mcp-peer-link:"),
+        );
+        expect(yield* b.auth.setClientFeedChannels(session!.sessionId, ["releases"])).toBe(true);
+
+        const removed = yield* post("shared-work").pipe(Effect.flip);
+        expect(removed.message).toContain("may post only to releases, not shared-work");
+        expect(yield* post("releases")).toMatchObject({ postedThrough: { name: "Laptop" } });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a link whose row cannot be stored keeps none of its token", () =>

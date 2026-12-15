@@ -109,6 +109,7 @@ export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnec
 export const SetAuthSessionFeedChannelsInput = Schema.Struct({
   sessionId: AuthSessionId,
   feedChannels: Schema.Array(Schema.String),
+  now: Schema.DateTimeUtcFromString,
 });
 export type SetAuthSessionFeedChannelsInput = typeof SetAuthSessionFeedChannelsInput.Type;
 
@@ -156,8 +157,8 @@ export class AuthSessionRepository extends Context.Service<
       input: ExtendAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     /**
-     * Replaces the feeds of an active session that already has some, so no other level gains
-     * them. Returns whether a row changed.
+     * Replaces the feeds of an unrevoked, unexpired session that already has some, so no other
+     * level gains them. Returns whether a row changed.
      */
     readonly setFeedChannels: (
       input: SetAuthSessionFeedChannelsInput,
@@ -406,12 +407,13 @@ export const make = Effect.gen(function* () {
   const setFeedChannelRows = SqlSchema.findAll({
     Request: SetAuthSessionFeedChannelsInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ sessionId, feedChannels }) =>
+    execute: ({ sessionId, feedChannels, now }) =>
       sql`
         UPDATE auth_sessions
         SET feed_channels = ${JSON.stringify(feedChannels)}
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
+          AND expires_at > ${now}
           AND feed_channels IS NOT NULL
         RETURNING session_id AS "sessionId"
       `,

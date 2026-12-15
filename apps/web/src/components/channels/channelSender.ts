@@ -3,7 +3,8 @@ import { ThreadId, type ChannelPost, type EnvironmentId } from "@weave/contracts
 
 type Author = ChannelPost["author"];
 type ChannelSender = {
-  kind: "Agent" | "Scheduled task" | "User" | "System";
+  /** Outside: someone off this machine posting through a Post to feeds grant. */
+  kind: "Agent" | "Scheduled task" | "User" | "System" | "Outside";
   name: string;
   id: string | null;
 };
@@ -20,7 +21,11 @@ export function channelSender(
   environmentId: EnvironmentId,
   threadTitles: ReadonlyMap<string, string>,
   taskTitles: ReadonlyMap<EnvironmentId, ReadonlyMap<string, string>>,
+  postedThrough?: ChannelPost["postedThrough"],
 ): ChannelSender {
+  if (postedThrough !== undefined) {
+    return { kind: "Outside", name: postedThrough.name, id: null };
+  }
   if (author.kind === "agent") {
     const thread = channelSenderThread(author, environmentId);
     return {

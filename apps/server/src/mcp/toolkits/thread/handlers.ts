@@ -5,6 +5,7 @@ import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
   ChannelList,
+  type ChannelPostInput,
   ChannelPostsPage,
   type CommandId,
   type EnvironmentId,
@@ -199,6 +200,38 @@ const channelFailure = (error: ChannelError) =>
     message: error.message,
   });
 
+/** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
+export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* (
+  post: ChannelPostInput,
+) {
+  const notifications = yield* NotificationService.NotificationService;
+  const caller = yield* McpInvocationContext.McpInvocationContext;
+  const client = caller.thread === undefined ? caller.client : undefined;
+  const author =
+    caller.thread === undefined
+      ? {
+          kind: "system" as const,
+          id: caller.client?.label.trim().slice(0, 256) || "MCP client",
+        }
+      : { kind: "agent" as const, id: caller.thread.threadId };
+  const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+  const suppressNotification =
+    caller.thread !== undefined &&
+    Option.isSome(limits) &&
+    !(yield* limits.value.allowsNotify(caller.thread.threadId));
+  return yield* notifications
+    .postChannel(post, author, {
+      suppressNotification,
+      ...(caller.client === undefined
+        ? {}
+        : { sourceIdentity: clientPostingIdentity(caller.client) }),
+      ...(client?.access === "post-to-feeds"
+        ? { feedGrant: { key: client.sessionId, channels: client.feedChannels ?? [] } }
+        : {}),
+    })
+    .pipe(Effect.mapError(channelFailure));
+});
+
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   weave_context_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
@@ -235,36 +268,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .pipe(Effect.mapError(unavailable));
       }),
   ),
-  weave_channel_post: McpToolAccess.postsToFeeds((post) =>
-    Effect.gen(function* () {
-      const notifications = yield* NotificationService.NotificationService;
-      const caller = yield* McpInvocationContext.McpInvocationContext;
-      const client = caller.thread === undefined ? caller.client : undefined;
-      const author =
-        caller.thread === undefined
-          ? {
-              kind: "system" as const,
-              id: caller.client?.label.trim().slice(0, 256) || "MCP client",
-            }
-          : { kind: "agent" as const, id: caller.thread.threadId };
-      const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
-      const suppressNotification =
-        caller.thread !== undefined &&
-        Option.isSome(limits) &&
-        !(yield* limits.value.allowsNotify(caller.thread.threadId));
-      return yield* notifications
-        .postChannel(post, author, {
-          suppressNotification,
-          ...(caller.client === undefined
-            ? {}
-            : { sourceIdentity: clientPostingIdentity(caller.client) }),
-          ...(client?.access === "post-to-feeds"
-            ? { feedGrant: { key: client.sessionId, channels: client.feedChannels ?? [] } }
-            : {}),
-        })
-        .pipe(Effect.mapError(channelFailure));
-    }),
-  ),
+  weave_channel_post: McpToolAccess.postsToFeeds(postToChannel),
   weave_channel_alert: McpToolAccess.writes((post) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;

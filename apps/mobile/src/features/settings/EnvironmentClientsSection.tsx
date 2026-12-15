@@ -1,7 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { toServerClock } from "@weave/client-runtime/clock";
-import { isAtomCommandInterrupted } from "@weave/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   AuthSessionId,
@@ -341,15 +344,18 @@ function EnvironmentClients(props: AccessListProps) {
                         environmentId,
                         input: { sessionId: AuthSessionId.make(row.key), feedChannels },
                       });
-                      if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+                      access.refresh();
+                      if (outcome._tag === "Success") return true;
+                      if (!isAtomCommandInterrupted(outcome)) {
+                        const failure = squashAtomCommandFailure(outcome);
                         Dialog.alert(
                           "Could not change its channels",
-                          "Check the list and try again.",
+                          failure instanceof Error
+                            ? failure.message
+                            : "Check the list and try again.",
                         );
-                        return false;
                       }
-                      access.refresh();
-                      return true;
+                      return false;
                     }
                   : undefined
               }

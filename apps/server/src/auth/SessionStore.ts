@@ -1128,7 +1128,7 @@ const make = Effect.gen(function* () {
     "SessionStore.setFeedChannels",
   )(function* (sessionId, feedChannels) {
     const changed = yield* authSessions
-      .setFeedChannels({ sessionId, feedChannels })
+      .setFeedChannels({ sessionId, feedChannels, now: yield* DateTime.now })
       .pipe(Effect.mapError((cause) => new SessionFeedChannelsUpdateError({ sessionId, cause })));
     if (changed) {
       yield* loadActiveSession(sessionId).pipe(

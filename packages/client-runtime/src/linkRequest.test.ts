@@ -14,6 +14,7 @@ import {
   linkRequestDisplay,
   linkRequestFailureMessage,
   linkRequestInitialMachine,
+  linkRequestReady,
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
@@ -401,5 +402,32 @@ describe("linkRequestFailureMessage", () => {
     expect(linkRequestFailureMessage({ _tag: "SchemaError", message: "code=abc" })).toBe(
       "Could not answer the request. Try again.",
     );
+  });
+});
+
+describe("linkRequestReady", () => {
+  const base = {
+    machineReady: true,
+    useExisting: false,
+    access: "post-to-feeds" as const,
+    canMint: true,
+    pairingCode: "",
+    feeds: "",
+  };
+
+  it("answers with an existing link without asking for channels or a code", () => {
+    expect(linkRequestReady({ ...base, useExisting: true })).toBe(true);
+    expect(linkRequestReady({ ...base, useExisting: true, machineReady: false })).toBe(false);
+  });
+
+  it("needs channels for a minted Post to feeds code, and only a pasted code otherwise", () => {
+    expect(linkRequestReady(base)).toBe(false);
+    expect(linkRequestReady({ ...base, feeds: "alerts" })).toBe(false);
+    expect(linkRequestReady({ ...base, feeds: "shared-work" })).toBe(true);
+    expect(linkRequestReady({ ...base, canMint: false })).toBe(false);
+    expect(linkRequestReady({ ...base, canMint: false, pairingCode: "FEEDS-Q8RZ3NWD5KTC" })).toBe(
+      true,
+    );
+    expect(linkRequestReady({ ...base, access: "auto" })).toBe(true);
   });
 });

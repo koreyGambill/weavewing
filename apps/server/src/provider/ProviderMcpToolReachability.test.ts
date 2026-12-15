@@ -1059,7 +1059,19 @@ const notifications = Layer.mock(NotificationService)({
   },
 });
 // Request fibers carry the test's services, which override the server's own.
-const feedPostServices = Layer.merge(toolHandlerServices, notifications);
+const forwarded: Array<string> = [];
+const feedPostServices = Layer.mergeAll(
+  toolHandlerServices,
+  notifications,
+  // Links on and forwarding present, so only the caller check can stop a call bound elsewhere.
+  ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
+  Layer.mock(PeerForwarding)({
+    call: (_scope, tool) => {
+      forwarded.push(tool.name);
+      return Effect.die("forwarded");
+    },
+  }),
+);
 
 it.effect(
   "a Post-to-feeds client lists and reaches only weave_channel_post, limited to its feeds",
@@ -1224,13 +1236,17 @@ it.effect(
           },
         ]);
         // It cannot use this machine to reach a linked one.
-        expect(
-          yield* post({
-            name: "Shared work",
-            title: "Elsewhere",
-            environmentId: "environment-elsewhere",
-          }),
-        ).toMatchObject({ result: { isError: true } });
+        const elsewhere = yield* post({
+          name: "Shared work",
+          title: "Elsewhere",
+          environmentId: "environment-elsewhere",
+        });
+        expect(elsewhere.result?.isError).toBe(true);
+        expect(elsewhere.result?.content?.[0]?.text).toContain(
+          "approved only to post to feeds here",
+        );
+        expect(JSON.stringify(elsewhere.result)).toContain("capability_denied");
+        expect(forwarded).toEqual([]);
         expect(posted).toHaveLength(1);
       }),
     ).pipe(Effect.provide(feedPostServices)),
