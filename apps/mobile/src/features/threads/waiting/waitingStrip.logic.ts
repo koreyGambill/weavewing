@@ -40,8 +40,6 @@ export interface WaitingSummary {
   readonly total: number;
   /** Items still waiting that the thread's capped rows do not list. */
   readonly unlisted: number;
-  /** The same, by the control whose sheet would list them. */
-  readonly unlistedBy: Readonly<Record<"questions" | "answers" | "tasks", number>>;
 }
 
 export function trackedAnswerCountLabel(count: number, status: "to read" | "owed"): string {
@@ -70,9 +68,6 @@ export function waitingSummary(
   const unlistedItems = counts.live === undefined ? 0 : Math.max(0, counts.live - live.length);
   const unlistedAnswers =
     listedAnswers === null ? 0 : Math.max(0, (counts.answer ?? 0) + owedAnswers - listedAnswers);
-  const listedQuestions = live.filter((row) => row.kind === "question").length;
-  // Counts without a live-question count cannot split the items, so each kind names all of them.
-  const split = counts.live !== undefined && counts.liveQuestions !== undefined;
   return {
     counts: WAITING_KINDS.flatMap((kind) =>
       counts[kind] > 0 ? [{ kind, count: counts[kind] }] : [],
@@ -82,13 +77,6 @@ export function waitingSummary(
     ...(owedAnswers ? { owedAnswers } : {}),
     total,
     unlisted: unlistedItems + unlistedAnswers,
-    unlistedBy: {
-      questions: split ? Math.max(0, counts.liveQuestions! - listedQuestions) : unlistedItems,
-      answers: unlistedAnswers,
-      tasks: split
-        ? Math.max(0, counts.live! - counts.liveQuestions! - (live.length - listedQuestions))
-        : unlistedItems,
-    },
   };
 }
 
@@ -112,63 +100,45 @@ const spokenParts = (parts: ReadonlyArray<string | null>) =>
 /**
  * The controls above the composer, in a fixed order, for what waits on the user in this thread
  * alone. A kind shows only while it holds something to act on, so the row clears once the user
- * is caught up; deferred, discussed and owed items stay reachable from Collaboration.
+ * is caught up; deferred, discussed and owed items stay reachable from Collaboration, so neither
+ * the controls nor what they say count them.
  */
 export function localControlTabs(input: {
   readonly summary: WaitingSummary | null;
-  readonly groups: ReturnType<typeof groupWaitingRows>;
   readonly decisions: number;
   readonly proposals: number;
   /** The thread's open to-do bookmarks not snoozed. */
   readonly marks: number;
 }): ReadonlyArray<LocalControlTab> {
-  const { summary, groups } = input;
-  const listedIn = (kind: WaitingItemKind, state: WaitingItemSummary["state"]) =>
-    (groups.find((group) => group.kind === kind)?.items ?? []).filter(
-      (item) => item.state === state,
-    ).length;
+  const { summary } = input;
   const countOf = (kind: WaitingItemKind) =>
     summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
   const tabs: LocalControlTab[] = [];
   const asked = countOf("question");
   if (asked > 0) {
-    const talking = listedIn("question", "discussing");
-    const deferred = listedIn("question", "deferred");
     tabs.push({
       kind: "questions",
       label: "Questions",
       count: asked,
-      spoken: spokenParts([
-        plural(asked, "question", "questions"),
-        talking > 0 ? `${talking} discussing` : null,
-        deferred > 0 ? `${deferred} deferred` : null,
-      ]),
+      spoken: plural(asked, "question", "questions"),
     });
   }
   const toRead = summary?.answersToRead ?? 0;
   if (toRead > 0) {
-    const owed = summary?.owedAnswers ?? 0;
     tabs.push({
       kind: "answers",
       label: "Answers",
       count: toRead,
-      spoken: spokenParts([
-        trackedAnswerCountLabel(toRead, "to read"),
-        owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
-      ]),
+      spoken: trackedAnswerCountLabel(toRead, "to read"),
     });
   }
   const todo = countOf("task");
   if (todo > 0) {
-    const talkingTasks = listedIn("task", "discussing");
     tabs.push({
       kind: "tasks",
       label: "Tasks",
       count: todo,
-      spoken: spokenParts([
-        plural(todo, "task", "tasks"),
-        talkingTasks > 0 ? `${talkingTasks} discussing` : null,
-      ]),
+      spoken: plural(todo, "task", "tasks"),
     });
   }
   if (input.decisions + input.proposals > 0) {
@@ -225,6 +195,37 @@ export function groupWaitingRows(
     const items = collapseWaitingGroups(live.filter((item) => item.kind === kind));
     return items.length === 0 ? [] : [{ kind, items }];
   });
+}
+
+const isActionable = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
+
+/**
+ * `groups` with only the rows waiting on the user to act, leaving kinds left empty out. A design
+ * group's row stays while any of its choices waits on the user.
+ */
+export function actionableWaitingGroups(
+  groups: ReturnType<typeof groupWaitingRows>,
+): ReturnType<typeof groupWaitingRows> {
+  return groups.flatMap((group) => {
+    const items = group.items.filter((item) =>
+      (item.members ?? [item]).some((member) => isActionable(member)),
+    );
+    return items.length === 0 ? [] : [{ kind: group.kind, items }];
+  });
+}
+
+/** How many items waiting on the user `groups` list, counting each design group's choices. */
+export function listedActionableCount(groups: ReturnType<typeof groupWaitingRows>): number {
+  return groups.reduce(
+    (total, group) =>
+      total +
+      group.items.reduce(
+        (sum, item) =>
+          sum + (item.members ?? [item]).filter((member) => isActionable(member)).length,
+        0,
+      ),
+    0,
+  );
 }
 
 /** Per-kind counts in words, such as "1 question, 2 tasks". */

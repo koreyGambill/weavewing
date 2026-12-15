@@ -16,6 +16,8 @@ export function CollaborationShortcuts(props: {
 }) {
   const goals = useMobileThreadGoals(props.threadRef);
   const [goalsOpen, setGoalsOpen] = useState(false);
+  // The sheet unmounts without closing when the goals go away, so it must not reopen on return.
+  if (goals === null && goalsOpen) setGoalsOpen(false);
   return (
     <>
       <ComposerInlineControl
@@ -38,7 +40,7 @@ export function CollaborationShortcuts(props: {
           onPress={() => setGoalsOpen(true)}
         />
       )}
-      {goals !== null && goalsOpen ? (
+      {goalsOpen && goals !== null ? (
         <MobileGoalsSheet goals={goals} onClose={() => setGoalsOpen(false)} />
       ) : null}
     </>
