@@ -377,7 +377,7 @@ export function PullRequestPickerPanel({
                 <PickerRowButton key={row.key} row={row} onChoose={choose} onKeyDown={rowKeyDown} />
               ))
             )}
-            {list.data?.truncated ? (
+            {list.data?.truncated && openMatches.length > 0 ? (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">
                 Showing the {OPEN_PULL_REQUEST_LIMIT} most recent. Paste a URL or number to open an
                 older one.
