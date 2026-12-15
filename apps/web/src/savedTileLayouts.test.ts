@@ -130,6 +130,41 @@ describe("saved tile layouts", () => {
     });
   });
 
+  it("saves a pull request picker as the Pull request area, but not a chosen pull request", () => {
+    const layout: ThreadTileLayout = {
+      focusedGroupId: "a",
+      maximizedGroupId: null,
+      root: {
+        kind: "split",
+        id: "s1",
+        axis: "horizontal",
+        ratio: 0.5,
+        first: {
+          kind: "group",
+          id: "a",
+          tabs: [CONVERSATION_TAB_ID, "pull-request-picker:p1", "pull-requests"],
+          activeTabId: CONVERSATION_TAB_ID,
+        },
+        second: {
+          kind: "group",
+          id: "b",
+          tabs: ["pull-request-picker:p2"],
+          activeTabId: "pull-request-picker:p2",
+        },
+      },
+    };
+    expect(toSavedTileNode(layout)).toEqual({
+      dropped: false,
+      root: {
+        kind: "split",
+        axis: "horizontal",
+        ratio: 0.5,
+        first: { kind: "group", areas: ["chat", "pull-request", "pull-requests"] },
+        second: { kind: "group", areas: ["pull-request"] },
+      },
+    });
+  });
+
   it("lays out a fresh thread with placeholders that new surfaces fill in their own tiles", () => {
     const built = buildTileLayoutFromSaved(chatNotesTerminal, [], sequentialIds());
     const [chat, notes, terminal] = getTileGroups(built);

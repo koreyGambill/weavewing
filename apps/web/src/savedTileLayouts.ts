@@ -64,8 +64,11 @@ export function toSavedTileNode(layout: ThreadTileLayout): {
         if (pending) return [pending];
         if (isNewTab(tabId)) return [];
         const kind = tabArea(tabId);
+        // A picker saves as the Pull request area; a chosen pull request is this thread's alone.
         const area =
-          kind === "side-chat" || kind === "pull-request" || kind === "device" ? null : kind;
+          kind === "side-chat" || kind === "device" || tabId.startsWith("pull-request:")
+            ? null
+            : kind;
         if (!area) dropped = true;
         return area ? [area] : [];
       });
