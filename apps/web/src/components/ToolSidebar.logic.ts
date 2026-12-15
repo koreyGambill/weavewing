@@ -63,8 +63,28 @@ const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = DEFAULT_GROUP_TOOLS.map(
 const unnamedFirst = ["inbox", "questions", "work-map", "checklist"];
 const utilityTools = ["calendar", "automations", "throughput", "usage"];
 
+const beforeBitwing = [
+  "questions",
+  "automations",
+  "calendar",
+  "throughput",
+  "work-map",
+  "thread-map",
+  "usage",
+];
+
 /** Unnamed groups that earlier builds started with, exactly as they stored them. */
 const UNTOUCHED_DEFAULTS: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = [
+  [
+    ["inbox"],
+    ["checklist", "thread-record", "decisions", "artifacts", "links", "details"],
+    beforeBitwing,
+  ],
+  [
+    ["inbox"],
+    ["checklist", "thread-record", "initiative", "decisions", "artifacts", "links", "details"],
+    beforeBitwing,
+  ],
   // Feed, thread views and the rest, before Workmap, Decisions and Artifacts merged.
   [
     ["inbox"],

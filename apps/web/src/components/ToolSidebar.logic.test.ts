@@ -983,7 +983,34 @@ describe("tool groups", () => {
   });
   const oldFirst = ["inbox", "questions", "work-map", "checklist"];
   const oldUtilities = ["calendar", "automations", "throughput", "usage"];
+  const beforeBitwing = stored("g3", [
+    "questions",
+    "automations",
+    "calendar",
+    "throughput",
+    "work-map",
+    "thread-map",
+    "usage",
+  ]);
   const oldDefaults = {
+    "the December 11 nightly rail": [
+      stored("g1", ["inbox"]),
+      stored("g2", ["checklist", "thread-record", "decisions", "artifacts", "links", "details"]),
+      beforeBitwing,
+    ],
+    "the rail after Initiative arrived and before Bitwing": [
+      stored("g1", ["inbox"]),
+      stored("g2", [
+        "checklist",
+        "thread-record",
+        "initiative",
+        "decisions",
+        "artifacts",
+        "links",
+        "details",
+      ]),
+      beforeBitwing,
+    ],
     "the three-group rail from before Workmap, Decisions and Artifacts merged": [
       stored("g1", ["inbox"]),
       stored("g2", ["checklist", "initiative", "decisions", "artifacts", "links", "details"]),
