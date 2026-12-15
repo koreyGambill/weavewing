@@ -4285,7 +4285,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {showTrackAnswer && pendingPrimaryAction === null && !dictationTakesFooter ? (
                       <TrackAnswerToggle
                         pressed={answerDraft.track}
-                        compact={isComposerFooterCompact}
                         disabled={!canOperateThread}
                         unavailable={!trackAnswerAvailable}
                         shortcut={shortcutLabelForCommand(keybindings, "composer.trackAnswer", {

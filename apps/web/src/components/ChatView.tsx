@@ -8,9 +8,7 @@ import * as DateTime from "effect/DateTime";
 import { ContextArchiveRow } from "./chat/ContextArchiveRow";
 import SideChatPane from "./chat/SideChatPane";
 import { Button } from "./ui/button";
-import { ForkConversationButton } from "./chat/ForkConversationButton";
-import { OpenSideChatButton } from "./chat/OpenSideChatButton";
-import { SummaryHandoffAction } from "./chat/SummaryHandoffAction";
+import { ComposerConversationMenu } from "./chat/ComposerConversationMenu";
 import { SideChatContextButton } from "./chat/SideChatContextButton";
 import type { RightPanelSurface } from "../rightPanelStore";
 import { ThreadTileWorkspace } from "./chat/ThreadTileWorkspace";
@@ -4289,37 +4287,51 @@ export default function ChatView(props: ChatViewProps) {
                                         true) ? (
                                       <SideChatContextButton threadKey={routeThreadKey} />
                                     ) : null}
-                                    {/* A side chat pane has its own Hand off in its header. */}
-                                    {embedded ? null : (
-                                      <SummaryHandoffAction
-                                        source={scopeThreadRef(
-                                          activeThread.environmentId,
-                                          activeThread.id,
-                                        )}
-                                        composer
-                                      />
-                                    )}
-                                    {activeThread.lineage.sideChat !== true &&
-                                      (() => {
-                                        const source = resolveLatestForkableAssistantItem({
-                                          visibleTurnItems: serverVisibleTurnItems,
-                                          runs: serverProjection?.runs ?? [],
-                                        });
-                                        return source ? (
-                                          <ForkConversationButton
-                                            key={activeThreadKey}
-                                            environmentId={activeThread.environmentId}
-                                            source={source}
-                                            disabled={
-                                              !canOperateThread || activeEnvironmentUnavailable
-                                            }
-                                            onFork={onForkFromRunStable}
-                                          />
-                                        ) : null;
-                                      })()}
-                                    {sideChatsOffered && sideChat.available ? (
-                                      <OpenSideChatButton onOpen={openSideChatStable} />
-                                    ) : null}
+                                    {(() => {
+                                      const forkSource =
+                                        activeThread.lineage.sideChat === true
+                                          ? null
+                                          : resolveLatestForkableAssistantItem({
+                                              visibleTurnItems: serverVisibleTurnItems,
+                                              runs: serverProjection?.runs ?? [],
+                                            });
+                                      return (
+                                        <ComposerConversationMenu
+                                          key={activeThreadKey}
+                                          // A side chat pane has its own Hand off in its header.
+                                          handoffSource={
+                                            embedded
+                                              ? null
+                                              : scopeThreadRef(
+                                                  activeThread.environmentId,
+                                                  activeThread.id,
+                                                )
+                                          }
+                                          fork={
+                                            forkSource
+                                              ? {
+                                                  environmentId: activeThread.environmentId,
+                                                  source: forkSource,
+                                                  disabledReason: activeEnvironmentUnavailable
+                                                    ? "The environment is unavailable."
+                                                    : !canOperateThread
+                                                      ? "You don’t have permission to fork this thread."
+                                                      : null,
+                                                  onFork: onForkFromRunStable,
+                                                }
+                                              : null
+                                          }
+                                          sideChat={
+                                            sideChatsOffered && sideChat.available
+                                              ? {
+                                                  disabledReason: sideChatDisabledReason,
+                                                  onOpen: openSideChatStable,
+                                                }
+                                              : null
+                                          }
+                                        />
+                                      );
+                                    })()}
                                   </>
                                 ) : undefined
                               }
