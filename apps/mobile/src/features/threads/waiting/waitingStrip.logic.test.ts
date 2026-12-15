@@ -50,7 +50,6 @@ describe("waitingSummary", () => {
       total: 1,
       unlisted: 0,
       unlistedBy: { questions: 0, answers: 0, tasks: 0 },
-      hasQuestions: false,
     });
   });
 
@@ -83,7 +82,6 @@ describe("waitingSummary", () => {
     );
     expect(summary?.unlistedBy).toEqual({ questions: 2, answers: 1, tasks: 13 });
     expect(summary?.unlisted).toBe(16);
-    expect(summary?.hasQuestions).toBe(true);
   });
 
   it("falls back to the rows for discussing and claims nothing unlisted when an older server omits them", () => {
@@ -98,7 +96,6 @@ describe("waitingSummary", () => {
       total: 1,
       unlisted: 0,
       unlistedBy: { questions: 0, answers: 0, tasks: 0 },
-      hasQuestions: false,
     });
     // Only a discussion remains, so the strip still shows.
     expect(waitingSummary(rows.slice(1), counts({}))?.discussing).toBe(1);
@@ -112,7 +109,6 @@ describe("waitingSummary", () => {
       total: 0,
       unlisted: 2,
       unlistedBy: { questions: 0, answers: 2, tasks: 0 },
-      hasQuestions: false,
     });
     expect(waitingSummary([], counts({ answer: 3, owed: 4, live: 0 }), 5)).toMatchObject({
       answersToRead: 3,
@@ -236,18 +232,17 @@ describe("localControlTabs", () => {
   const tabsFor = (
     rows: ReadonlyArray<WaitingItemSummary>,
     waitingCounts: WaitingCounts | undefined,
-    extra: { answerRows?: number; decisions?: number; proposals?: number; goals?: boolean } = {},
+    extra: { decisions?: number; proposals?: number; marks?: number } = {},
   ) =>
     localControlTabs({
       summary: waitingSummary(rows, waitingCounts),
       groups: groupWaitingRows(rows),
-      answerRows: extra.answerRows ?? 0,
       decisions: extra.decisions ?? 0,
       proposals: extra.proposals ?? 0,
-      goals: extra.goals ?? false,
+      marks: extra.marks ?? 0,
     });
 
-  it("shows every kind in order with what waits on the user as its count", () => {
+  it("shows every actionable kind in a stable order with what waits on the user as its count", () => {
     const tabs = tabsFor(
       [
         row({ kind: "question", ref: "Q1" }),
@@ -257,7 +252,7 @@ describe("localControlTabs", () => {
         row({ kind: "task", ref: "T2" }),
       ],
       counts({ question: 1, task: 2, answer: 3, owed: 1, discussing: 1, live: 5 }),
-      { answerRows: 4, decisions: 2, proposals: 1, goals: true },
+      { decisions: 2, proposals: 1, marks: 2 },
     );
     expect(tabs).toEqual([
       {
@@ -274,30 +269,28 @@ describe("localControlTabs", () => {
         count: 3,
         spoken: "2 decisions to confirm, 1 record proposal to review",
       },
-      { kind: "goals", label: "Goals", count: 0, spoken: "" },
+      { kind: "marks", label: "Marks", count: 2, spoken: "2 open marks" },
     ]);
   });
 
-  it("shows only kinds with something to list, at zero when only the agent owes them", () => {
-    const tabs = tabsFor(
-      [row({ kind: "question", ref: "Q1", state: "deferred" })],
-      counts({ owed: 2, live: 1, liveQuestions: 1 }),
-    );
-    expect(tabs.map((tab) => [tab.kind, tab.count, tab.spoken])).toEqual([
-      ["questions", 0, "1 deferred"],
-      ["answers", 0, "2 answers owed"],
-    ]);
+  it("clears the row when only deferred, discussed or owed items remain", () => {
+    expect(
+      tabsFor(
+        [
+          row({ kind: "question", ref: "Q1", state: "deferred" }),
+          row({ kind: "question", ref: "Q2", state: "discussing" }),
+          row({ kind: "task", ref: "T1", state: "discussing" }),
+        ],
+        counts({ owed: 2, discussing: 2, live: 3, liveQuestions: 2 }),
+      ),
+    ).toEqual([]);
+    expect(tabsFor([], counts({ discussing: 1, live: 1, liveQuestions: 1 }))).toEqual([]);
   });
 
-  it("keeps Questions while a live question the rows leave out still waits", () => {
-    const tabs = tabsFor([], counts({ discussing: 1, live: 1, liveQuestions: 1 }));
-    expect(tabs.map((tab) => tab.kind)).toEqual(["questions"]);
-  });
-
-  it("shows decisions and goals while waiting cards are off and shows nothing for an idle thread", () => {
-    expect(tabsFor([], undefined, { proposals: 2, goals: true }).map((tab) => tab.kind)).toEqual([
+  it("shows decisions and marks while waiting cards are off and nothing for an idle thread", () => {
+    expect(tabsFor([], undefined, { proposals: 2, marks: 1 }).map((tab) => tab.kind)).toEqual([
       "decisions",
-      "goals",
+      "marks",
     ]);
     expect(tabsFor([], undefined)).toEqual([]);
   });

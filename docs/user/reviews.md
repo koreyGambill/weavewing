@@ -136,12 +136,22 @@ in your message box, as an answer or a discussion as on its card, and **Done** f
 also says how many of your turns ago it was asked, answered or proposed, such as **This
 turn** or **2 turns ago**. For other threads, open **Collaboration** beside the chat.
 
-On mobile, the same buttons sit above the composer, in the same order and with the
-same counts. With more than three, or three on a narrow phone, each shows only its
-icon and count. Tap one to open a sheet with only that kind; **Waiting and history**
-in the thread's menu still lists everything, with answered questions and answers.
-Rows show the same turn ages. **Waiting on you** at the top of the thread list counts
-what waits in every thread and lists those threads; tap one to open it.
+On mobile, the buttons above the composer show only what you can act on now:
+**Questions**, **Answers** to read, **Tasks**, **Decisions** and **Marks**, always in
+that order, each with its count. The row disappears once you are caught up. **Marks**
+lists your open follow-up flags in this thread as soon as you flag a message. Tap one
+to jump to its message, mark it done, or **Snooze** it: it stays hidden until the time
+you pick, or until you remove the reminder. **Show snoozed and done** in the Marks
+sheet lists the rest, where you can change or unsnooze one. With more than three
+buttons, or three on a narrow phone, each shows only its icon and count. Tap one to
+open a sheet with only that kind. Rows show the same turn ages.
+
+Below the message box, beside **Agents**, **Collaboration** is always there. It lists
+everything in the thread, including deferred questions, answers still owed, and the
+history of answered questions and answers, and then other threads waiting on you.
+**Goals** sits beside it when the thread has goals. The thread's menu opens
+Collaboration too. **Waiting on you** at the top of the thread list also counts what
+waits in every thread and lists those threads; tap one to open it.
 
 Snoozed questions and items you are discussing leave the count. A Checklist
 task card has **Discuss**, which puts a reference to the task in your message
