@@ -98,13 +98,14 @@ function ToolsRow(props: { readonly narrow?: boolean }) {
 
 const rowItem = (id: string) => document.querySelector(`[data-composer-row-item="${id}"]`);
 
-it("shows Tools after Agents in the row and requests nothing until it opens", async () => {
+it("shows Tools after Agents and Collaboration in the row and requests nothing until it opens", async () => {
   setup();
   await using screen = await render(<ToolsRow />);
   const trigger = screen.getByRole("button", { name: /^Tools \d+ off\./ });
   await expect.element(trigger).toBeVisible();
   expect(rowItem("tools")?.hasAttribute("data-in-menu")).toBe(false);
-  expect(rowItem("agents")?.nextElementSibling).toBe(rowItem("tools"));
+  expect(rowItem("agents")?.nextElementSibling).toBe(rowItem("collaboration"));
+  expect(rowItem("collaboration")?.nextElementSibling).toBe(rowItem("tools"));
   expect(state.inventory).not.toHaveBeenCalled();
 
   await userEvent.click(trigger);

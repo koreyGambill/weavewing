@@ -111,7 +111,7 @@ folder with the conversation carried over. Finish or stop any work before moving
 
 The thread's views open in the side panel on the right:
 
-- **Checklist**: the agent's checklist, your follow-up flags, and tracked answers.
+- **Marks**: your bookmark to-dos, the agent's checklist, and tracked answers.
 - **Collaboration**: questions, answers to read, tasks and decisions waiting on you in
   every thread, so you can answer from one list. Its **Decisions** tab lists the
   threads with decisions or standing instructions to confirm; choose one, or a
@@ -150,7 +150,7 @@ beside the panel instead, so it covers nothing; the panel remembers the choice. 
 threads. **Pin** keeps it open while you move between threads, and its views
 follow the thread you select. **Lock to thread** keeps showing one thread while
 you select others; the panel names the locked thread, and unlocking returns it to
-following. **Checklist** in a conversation's title menu shows that conversation;
+following. **Marks** in a conversation's title menu shows that conversation;
 when the panel follows another thread, such as a focused side chat, it locks to the
 conversation and names it. **Automations** opened from a thread lists that thread's
 automations; remove the **This thread** chip to list them all. Drag the panel's left edge to resize it; double-click the edge to
@@ -343,9 +343,10 @@ to navigate its versions. Answer the questions in a Markdown artifact's latest
 version, tap **Save answers**, then **Add to composer** and send your message.
 Earlier versions are read only.
 
-### Checklist
+### Marks
 
-**Checklist** holds the commitments you and agents track for a thread. New items are
+**Marks** holds the commitments you and agents track for a thread: your bookmark
+to-dos under **Your to-dos**, then the **Agent checklist**. New checklist items are
 yours; give one to the agent before adding it, or change who is responsible from
 the item's menu. Items nest up to three levels: indent and outdent from the item's
 menu, or press Tab and Shift+Tab while editing its text. Select an item's text to
@@ -354,7 +355,7 @@ and dropped items when you need them. These choices stay on this device. Your ow
 open items count in the thread's **Waiting on you** strip (see
 [Thread workspace](reviews.md#waiting-on-you)).
 
-On mobile, open **Checklist** from a saved thread's actions menu. It shows the same
+On mobile, the same view is **Checklist**; open it from a saved thread's actions menu. It shows the same
 items in their hierarchy, filters them by who is responsible, and shows closed items on
 request. Tap an item's circle to mark it done or reopen it, or use its menu to edit its
 text, details and owner or add a sub-item. Reordering and indenting stay on web and
@@ -374,10 +375,14 @@ step through them, and you can bind keys to them, and to **Chat: Bookmark
 Selection**, in Settings > Keybindings. To remove a bookmark, use its mark beside
 the message, hover its bar, or select its text again.
 
-In Checklist, the **Bookmarked** section at the top lists this thread's open bookmark
+In Marks, **Your to-dos** at the top lists this thread's open bookmark
 to-dos, not its plain bookmarks. Click one to jump to it, or tick it once you're
-finished. **All** at the top of Checklist lists bookmark to-dos across the
-environment. Its filter shows both open and finished to-dos under **All**, open
+finished. Its menu snoozes it until a time you choose, like a thread snooze; a snoozed
+to-do shows when it comes back, and **Unsnooze** or another time changes it. The snooze
+is the bookmark's reminder, so it holds across devices. Open to-dos that are not
+snoozed also show under **Marks** above the composer (see
+[Waiting on you](reviews.md#waiting-on-you)). **All** at the top of Marks lists
+bookmark to-dos across the environment. Its filter shows both open and finished to-dos under **All**, open
 ones under **To-do**, and finished ones under **Done**. Find plain bookmarks on the
 bookmark rail beside the timeline. Bookmarks are yours only: agents never see them.
 In the mobile app, the clock beside a bookmark in **Bookmarks** sets a reminder, and the same
@@ -617,7 +622,7 @@ follow-up or **Got it** to close the answer. You can also close it from
 **Answers** above the composer. An unanswered question stays tracked
 until you withdraw it.
 
-Open **Checklist** and expand **Answers** to find earlier answers. **Show
+Open **Marks** and expand **Answers** to find earlier answers. **Show
 tracked answers** in the command palette opens the same section. Use **Thread**
 for this conversation or **All** to look across the environment.
 

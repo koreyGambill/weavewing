@@ -2,6 +2,7 @@ import { EnvironmentId, MessageId, ThreadId, type MessageFollowUp } from "@weave
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeMarks,
   adjacentBookmark,
   bookmarkKey,
   bookmarkMenuActions,
@@ -9,6 +10,7 @@ import {
   bookmarkRailBars,
   bookmarkUpdate,
   findOverlappingBookmark,
+  isSnoozedBookmark,
   orderBookmarks,
   bookmarkNoteBlock,
   bookmarkToggle,
@@ -206,5 +208,37 @@ describe("bookmarkNoteBlock", () => {
       "> [from bookmark] first\n> second\ncheck the expiry case",
     );
     expect(bookmarkNoteBlock(item, "  ")).toBe("> [from bookmark] first\n> second");
+  });
+});
+
+describe("activeMarks", () => {
+  const now = Date.parse("2026-03-01T12:00:00.000Z");
+  const mark = (id: string, extra: Partial<MessageFollowUp> = {}): MessageFollowUp => ({
+    id,
+    threadId: ThreadId.make("thread-1"),
+    threadTitle: "Thread",
+    messageId: MessageId.make(`message-${id}`),
+    todo: true,
+    excerpt: id,
+    flaggedAt: "2026-03-01T10:00:00.000Z",
+    doneAt: null,
+    ...extra,
+  });
+
+  it("lists open to-dos and hides one snoozed until its reminder is due", () => {
+    const snoozed = mark("snoozed", { remindAt: "2026-03-01T13:00:00.000Z" });
+    const marks = [
+      mark("open"),
+      snoozed,
+      mark("due", { remindAt: "2026-03-01T11:59:00.000Z" }),
+      mark("done", { doneAt: "2026-03-01T11:00:00.000Z" }),
+      mark("plain", { todo: false }),
+    ];
+    expect(activeMarks(marks, now).map((item) => item.id)).toEqual(["due", "open"]);
+    expect(isSnoozedBookmark(snoozed, now)).toBe(true);
+    // Once its time comes, the same Mark is active again.
+    expect(activeMarks([snoozed], Date.parse(snoozed.remindAt!)).map((item) => item.id)).toEqual([
+      "snoozed",
+    ]);
   });
 });

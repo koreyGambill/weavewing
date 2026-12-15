@@ -189,7 +189,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   },
   checklist: threadView(
     "checklist",
-    "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
+    "Your Marks, the messages and passages you flagged as to-dos, and the agent's checklist for this thread. Agents update the checklist with list_update and never see your Marks; you can add and check items here.",
     ChecklistCount,
   ),
   links: threadView(

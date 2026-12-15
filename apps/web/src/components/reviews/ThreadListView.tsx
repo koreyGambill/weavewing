@@ -278,6 +278,11 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         threadId={threadRef.threadId}
         showDone={showClosed}
       />
+      {tree.length ? (
+        <h3 className="px-0.5 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
+          Agent checklist
+        </h3>
+      ) : null}
       <div role="list" aria-label="Todos">
         {tree.map((node) => renderBranch(node, 0))}
       </div>

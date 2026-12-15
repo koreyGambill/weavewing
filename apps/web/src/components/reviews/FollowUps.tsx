@@ -23,6 +23,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import {
   messageFollowUpsList,
@@ -32,7 +33,10 @@ import {
 import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../../state/query";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { formatElapsedDurationLabel } from "../../timestampFormat";
+import { formatElapsedDurationLabel, formatShortTimestamp } from "../../timestampFormat";
+import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
+import { keepFocusInList } from "../waiting/keepFocusInList";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Empty, EmptyDescription, EmptyMedia } from "../ui/empty";
@@ -41,6 +45,7 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
+  MenuItemDetail,
   MenuPopup,
   MenuSeparator,
   MenuTrigger,
@@ -49,12 +54,16 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  activeMarks,
+  bookmarkInPlaceNavigation,
   bookmarkKey,
   bookmarkMenuActions,
   bookmarkNavigation,
+  bookmarkText,
   bookmarkUpdate,
   isBookmarkTodo,
   isOpenBookmarkTodo,
+  isSnoozedBookmark,
   bookmarkToggle,
 } from "./bookmarks.logic";
 import { BookmarkNoteEditor } from "./BookmarkNoteEditor";
@@ -106,6 +115,15 @@ export function useMessageBookmarksSupported(environmentId: EnvironmentId | null
   return (
     environmentId !== null &&
     configs.get(environmentId)?.environment.capabilities.messageBookmarks === true
+  );
+}
+
+/** Whether the server keeps a reminder on each bookmark, which snoozes a Mark until it is due. */
+export function useMessageBookmarkRemindersSupported(environmentId: EnvironmentId | null) {
+  const configs = useServerConfigs();
+  return (
+    environmentId !== null &&
+    configs.get(environmentId)?.environment.capabilities.messageBookmarkReminders === true
   );
 }
 
@@ -486,6 +504,9 @@ function FollowUpRow({
         {item.note === undefined ? null : (
           <BookmarkNoteText note={item.note} className="mt-0.5 text-xs" />
         )}
+        {!done && isSnoozedBookmark(item, minuteTickMs(nowMinute)) ? (
+          <MarkSnoozedUntil remindAt={item.remindAt!} className="mt-0.5" />
+        ) : null}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5">
         <time dateTime={item.flaggedAt} className="text-3xs text-muted-foreground tabular-nums">
@@ -519,6 +540,9 @@ function FollowUpRow({
                 {label}
               </MenuItem>
             ))}
+            {!done && canWrite ? (
+              <MarkSnoozeItems environmentId={environmentId} item={item} separated />
+            ) : null}
           </MenuPopup>
         </Menu>
       </div>
@@ -595,12 +619,12 @@ export function FollowUpSection({
   return (
     <section
       data-follow-ups
-      aria-label={scoped ? "Bookmarked" : "Bookmark to-dos"}
+      aria-label="Your to-dos"
       className="space-y-1 border-b border-border/60 pb-2"
     >
       <h3 className="flex items-center gap-1.5 px-0.5 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
-        <BookmarkIcon aria-hidden className="size-3" />
-        {scoped ? "Bookmarked" : "Bookmark to-dos"}
+        <FlagIcon aria-hidden className="size-3" />
+        Your to-dos
         <span className="tabular-nums">
           {scoped ? items.filter((item) => item.doneAt === null).length : items.length}
         </span>
@@ -630,5 +654,205 @@ export function FollowUpSection({
         </div>
       ))}
     </section>
+  );
+}
+
+/** When a snoozed Mark comes back, by the user's timestamp format. */
+function MarkSnoozedUntil({ remindAt, className }: { remindAt: string; className?: string }) {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return (
+    <p className={cn("text-xs text-muted-foreground", className)}>
+      Snoozed until{" "}
+      <time dateTime={remindAt}>{formatShortTimestamp(remindAt, timestampFormat)}</time>
+    </p>
+  );
+}
+
+/**
+ * Snooze choices for an open Mark, as a menu group: the snooze presets, a custom time and, while
+ * snoozed, Unsnooze. Each sets the bookmark's reminder, which hides the Mark until it is due.
+ * Absent where the server keeps no reminders or the bookmark has no id to set one on.
+ */
+function MarkSnoozeItems({
+  environmentId,
+  item,
+  separated = false,
+  onSnooze,
+}: {
+  environmentId: EnvironmentId;
+  item: MessageFollowUp;
+  /** Sets the group off from menu items above it. */
+  separated?: boolean;
+  /** Runs as a choice snoozes the Mark, before it leaves a list of active Marks. */
+  onSnooze?: () => void;
+}) {
+  const supported = useMessageBookmarkRemindersSupported(environmentId);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const update = useMessageFollowUpUpdate();
+  const nowMinute = useNowMinute();
+  if (!supported || item.id === undefined) return null;
+  // Thread snoozes offer "until I unsnooze"; a reminder needs a time.
+  const presets = resolveSnoozePresets(
+    new Date(minuteTickMs(nowMinute)),
+    timestampFormat,
+    environmentId,
+  ).filter((preset) => preset.id !== "indefinite");
+  const remind = (remindAt?: string) => {
+    if (remindAt !== undefined) onSnooze?.();
+    void update(environmentId, {
+      ...bookmarkUpdate(item, "remind"),
+      ...(remindAt === undefined ? {} : { remindAt }),
+    });
+  };
+  const remindAtCustomTime = async () => {
+    const choice = await requestCustomSnooze({
+      title: "Snooze mark",
+      description: "Hide this to-do until the time you choose.",
+    });
+    if (choice !== null) remind(choice.snoozedUntil);
+  };
+  return (
+    <>
+      {separated ? <MenuSeparator /> : null}
+      <MenuGroup>
+        <MenuGroupLabel>Snooze until</MenuGroupLabel>
+        {presets.map((preset) => (
+          <MenuItem
+            key={preset.id}
+            onClick={() =>
+              remind(
+                pickSnoozePreset(
+                  presets,
+                  preset.id,
+                  timestampFormat,
+                  environmentId,
+                  "Could not snooze mark",
+                )?.snoozedUntil,
+              )
+            }
+          >
+            {preset.label}
+            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
+          </MenuItem>
+        ))}
+        <MenuItem onClick={() => void remindAtCustomTime()}>Custom…</MenuItem>
+        {item.remindAt === undefined ? null : (
+          <MenuItem onClick={() => remind()}>Unsnooze</MenuItem>
+        )}
+      </MenuGroup>
+    </>
+  );
+}
+
+/**
+ * One thread's active Marks for the area above its composer: open to-dos that are not snoozed,
+ * each with a jump to its passage, Done, and Snooze. Re-reads the clock each minute, so a Mark
+ * whose snooze ends comes back while the list is open.
+ */
+export function useActiveMarks(threadRef: ScopedThreadRef) {
+  const nowMinute = useNowMinute();
+  return activeMarks(useThreadFollowUpList(threadRef), minuteTickMs(nowMinute));
+}
+
+// Module-level, so React calls it once as the list opens and never refocuses it on a render.
+const focusOnOpen = (element: HTMLDivElement | null) => element?.focus({ preventScroll: true });
+
+export function ComposerMarksList({
+  threadRef,
+  marks,
+}: {
+  threadRef: ScopedThreadRef;
+  marks: ReadonlyArray<MessageFollowUp>;
+}) {
+  const { environmentId } = threadRef;
+  const canWrite = useAtomValue(messageFollowUpsUpdate.permissionAtom(environmentId));
+  return (
+    <div
+      role="group"
+      aria-label="Marks"
+      tabIndex={-1}
+      ref={focusOnOpen}
+      className="max-h-[min(18rem,40vh)] overflow-y-auto rounded-md outline-none"
+    >
+      <ul className="space-y-0.5">
+        {marks.map((item) => (
+          <ComposerMarkRow
+            key={bookmarkKey(item)}
+            environmentId={environmentId}
+            item={item}
+            canWrite={canWrite}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ComposerMarkRow({
+  environmentId,
+  item,
+  canWrite,
+}: {
+  environmentId: EnvironmentId;
+  item: MessageFollowUp;
+  canWrite: boolean;
+}) {
+  const navigate = useNavigate();
+  const update = useMessageFollowUpUpdate();
+  const text = bookmarkText(item);
+  const leave = (from: HTMLElement | null) => {
+    const refocus = from === null ? undefined : keepFocusInList(from);
+    // The row leaves as the list refetches; keep the keyboard on the next one.
+    if (refocus) requestAnimationFrame(refocus);
+  };
+  const snoozeTrigger = useRef<HTMLButtonElement>(null);
+  const canSnooze = useMessageBookmarkRemindersSupported(environmentId) && item.id !== undefined;
+  return (
+    <li
+      data-waiting-row
+      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-accent"
+    >
+      <FlagIcon aria-hidden className="size-3.5 shrink-0 fill-current text-warning" />
+      <button
+        type="button"
+        aria-label={`Jump to mark: ${text}`}
+        className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={() => void navigate(bookmarkInPlaceNavigation(environmentId, item))}
+      >
+        {text}
+      </button>
+      {canWrite ? (
+        <>
+          {canSnooze ? (
+            <Menu>
+              <MenuTrigger
+                ref={snoozeTrigger}
+                render={<Button size="xs" variant="outline" aria-label={`Snooze mark: ${text}`} />}
+              >
+                Snooze
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MarkSnoozeItems
+                  environmentId={environmentId}
+                  item={item}
+                  onSnooze={() => leave(snoozeTrigger.current)}
+                />
+              </MenuPopup>
+            </Menu>
+          ) : null}
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label={`Done: ${text}`}
+            onClick={(event) => {
+              leave(event.currentTarget);
+              void update(environmentId, bookmarkUpdate(item, "done"));
+            }}
+          >
+            Done
+          </Button>
+        </>
+      ) : null}
+    </li>
   );
 }

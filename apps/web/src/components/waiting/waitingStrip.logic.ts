@@ -41,13 +41,16 @@ export function decisionCountLabel(count: number): string {
   return `${count} ${count === 1 ? "decision" : "decisions"} to confirm`;
 }
 
-/** What the composer's row can open for the current thread. */
-export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "goals";
+/** The buttons above the composer: what in the current thread waits on the user to act. */
+export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "marks";
+
+/** What the area above the composer can show: a button's kind, or Goals from the row below. */
+export type LocalAreaKind = LocalControlKind | "goals";
 
 export interface LocalControlTab {
   readonly kind: LocalControlKind;
   readonly label: string;
-  /** What waits on the user, shown on the button; zero shows none. */
+  /** What waits on the user, shown on the button. */
   readonly count: number;
   /** What the button's content is made of, for screen readers. */
   readonly spoken: string;
@@ -56,69 +59,45 @@ export interface LocalControlTab {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * The buttons above the composer, in a fixed order, for what this thread alone has to show. A
- * kind with nothing to show has no button, so a thread with nothing gets no row at all.
+ * The buttons above the composer, in a fixed order, for what this thread alone asks the user to
+ * act on. Snoozed, discussed and owed items wait on someone else and live in Collaboration, so a
+ * kind with nothing actionable has no button, and a caught-up thread gets no row at all.
  */
 export function localControlTabs(input: {
   readonly summary: WaitingStripSummary | null;
-  readonly groups: ReturnType<typeof groupWaitingItems>;
-  readonly answerRows: number;
   readonly decisions: number;
   readonly proposals: number;
-  readonly goals: boolean;
+  /** The thread's open personal to-dos that are not snoozed. */
+  readonly marks: number;
 }): ReadonlyArray<LocalControlTab> {
-  const { summary, groups } = input;
-  const listed = (kind: WaitingItemKind) =>
-    groups.find((group) => group.kind === kind)?.items ?? [];
-  const listedIn = (kind: WaitingItemKind, state: WaitingItemSummary["state"]) =>
-    listed(kind).filter((item) => item.state === state).length;
+  const { summary } = input;
   const countOf = (kind: WaitingItemKind) =>
     summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
   const tabs: LocalControlTab[] = [];
-  if (summary !== null) {
-    const asked = countOf("question");
-    const talking = listedIn("question", "discussing");
-    const snoozed = listedIn("question", "deferred");
-    if (asked + talking > 0 || listed("question").length > 0 || summary.hasQuestions) {
-      tabs.push({
-        kind: "questions",
-        label: "Questions",
-        count: asked,
-        spoken: spokenParts([
-          asked > 0 ? plural(asked, "question", "questions") : null,
-          talking > 0 ? `${talking} discussing` : null,
-          snoozed > 0 ? `${snoozed} snoozed` : null,
-        ]),
-      });
-    }
-    // Answers owed wait on the agent, not the user, so they show without counting.
-    const toRead = summary.answersToRead ?? 0;
-    const owed = summary.owedAnswers ?? 0;
-    if (toRead + owed + input.answerRows > 0) {
-      tabs.push({
-        kind: "answers",
-        label: "Answers",
-        count: toRead,
-        spoken: spokenParts([
-          toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
-          owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
-        ]),
-      });
-    }
-    const todo = countOf("task");
-    if (todo > 0 || listed("task").length > 0) {
-      const talkingTasks = listedIn("task", "discussing");
-      tabs.push({
-        kind: "tasks",
-        label: "Tasks",
-        count: todo,
-        spoken: spokenParts([
-          todo > 0 ? plural(todo, "task", "tasks") : null,
-          talkingTasks > 0 ? `${talkingTasks} discussing` : null,
-        ]),
-      });
-    }
-  }
+  const asked = countOf("question");
+  if (asked > 0)
+    tabs.push({
+      kind: "questions",
+      label: "Questions",
+      count: asked,
+      spoken: plural(asked, "question", "questions"),
+    });
+  const toRead = summary?.answersToRead ?? 0;
+  if (toRead > 0)
+    tabs.push({
+      kind: "answers",
+      label: "Answers",
+      count: toRead,
+      spoken: trackedAnswerCountLabel(toRead, "to read"),
+    });
+  const todo = countOf("task");
+  if (todo > 0)
+    tabs.push({
+      kind: "tasks",
+      label: "Tasks",
+      count: todo,
+      spoken: plural(todo, "task", "tasks"),
+    });
   if (input.decisions + input.proposals > 0) {
     tabs.push({
       kind: "decisions",
@@ -130,8 +109,24 @@ export function localControlTabs(input: {
       ]),
     });
   }
-  if (input.goals) tabs.push({ kind: "goals", label: "Goals", count: 0, spoken: "" });
+  if (input.marks > 0)
+    tabs.push({
+      kind: "marks",
+      label: "Marks",
+      count: input.marks,
+      spoken: plural(input.marks, "to-do", "to-dos"),
+    });
   return tabs;
+}
+
+/** `groups` with only the items waiting on the user to act, leaving kinds left empty out. */
+export function actionableWaitingGroups(
+  groups: ReturnType<typeof groupWaitingItems>,
+): ReturnType<typeof groupWaitingItems> {
+  return groups.flatMap((group) => {
+    const items = group.items.filter((item) => item.state === "open" && item.sent !== true);
+    return items.length === 0 ? [] : [{ kind: group.kind, items }];
+  });
 }
 
 const spokenParts = (parts: ReadonlyArray<string | null>) =>

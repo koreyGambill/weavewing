@@ -94,13 +94,14 @@ export function openComposerRowControl(
 
 /**
  * Leave order: lower numbers leave into ⋯ first. Tools and Automations are actions people
- * reach for, so they leave last. Agents, diff, computer and location never leave.
+ * reach for, so they leave last. Agents, Collaboration, diff, computer and location never leave.
  */
 export const COMPOSER_ROW_PRIORITY = {
   wake: 10,
   pullRequest: 20,
   branch: 40,
   automation: 50,
+  goals: 55,
   tools: 60,
 } as const;
 

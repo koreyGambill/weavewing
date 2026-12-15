@@ -55,7 +55,7 @@ describe("view tiles", () => {
     expect(viewAreaTitle("view:timeline")).toBe("Activity");
     expect(viewAreaTitle("view:activity:runs")).toBe("Activity");
     expect(viewAreaTitle("view:pull-requests")).toBe("Pull requests");
-    expect(viewAreaTitle("view:todos")).toBe("Checklist");
+    expect(viewAreaTitle("view:todos")).toBe("Marks");
     expect(viewAreaTitle("view:retired")).toBeNull();
   });
 

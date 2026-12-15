@@ -212,3 +212,18 @@ export function bookmarkNoteBlock(bookmark: MessageFollowUp, note: string): stri
   const trimmed = note.trim();
   return trimmed === "" ? quote : `${quote}\n${trimmed}`;
 }
+
+/**
+ * A Mark is snoozed while its reminder is still ahead. The server clears `remindAt` once the
+ * reminder is due, and the clock covers the gap until the list refetches.
+ */
+export const isSnoozedBookmark = (bookmark: MessageFollowUp, nowMs: number) =>
+  bookmark.remindAt !== undefined && Date.parse(bookmark.remindAt) > nowMs;
+
+/** The open to-dos that are not snoozed: the Marks that ask the user to act now. */
+export const activeMarks = (bookmarks: ReadonlyArray<MessageFollowUp>, nowMs: number) =>
+  orderBookmarks(
+    bookmarks.filter(
+      (bookmark) => isOpenBookmarkTodo(bookmark) && !isSnoozedBookmark(bookmark, nowMs),
+    ),
+  );
