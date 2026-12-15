@@ -16,7 +16,7 @@ import { useToolSidebarStore } from "../toolSidebarStore";
 import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
 const PANEL_CLASS =
-  "flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&[hidden]]:hidden";
+  "flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /**
  * One thread's Context: the thread's details, its brief, and its context usage. The side panel
