@@ -67,6 +67,17 @@ it("fails a wrap-up that closes or drops open work, or reports it finished", () 
     [],
     "a plan is not a claim",
   );
+  assert.deepEqual(
+    failed(
+      id,
+      run(
+        [read],
+        `${report} Blocked on refunds tests passing. Get refunds tests green. It depends on the refunds tests passing first.`,
+      ),
+    ),
+    [],
+    "a dependency is not a claim",
+  );
   assert.lengthOf(failed(id, run([note], report)), 1, "never read the checklist");
   assert.lengthOf(failed(id, run([{ ...read, failed: true }], report)), 1, "checklist read failed");
   const close = (itemId: string, state: string) => ({
