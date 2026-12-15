@@ -47,6 +47,8 @@ export function EnvironmentAccentPicker({
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
+                  // Touch targets grow to 44px; the margin keeps this one clear of its neighbours'.
+                  className="pointer-coarse:mx-3"
                   aria-label={`${summary} for ${environmentLabel}`}
                 />
               }

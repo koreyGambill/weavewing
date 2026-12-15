@@ -29,7 +29,7 @@ collapse the group.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
-a color based on its name. A thin colored bar on a row's edge marks its environment when you
+a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
 **Group by → Label**, an active thread appears in every group it belongs to.

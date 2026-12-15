@@ -1,9 +1,15 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { page } from "vite-plus/test/browser";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
+import { readBrowserClientSettings } from "../../clientPersistenceStorage";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  ensureClientSettingsHydrated,
+  getClientSettings,
+} from "../../hooks/useSettings";
 import { EnvironmentAccentEdge } from "../EnvironmentAccent";
 import { EnvironmentAccentPicker } from "./EnvironmentAccentPicker";
 
@@ -19,7 +25,7 @@ describe("EnvironmentAccentPicker", () => {
       <div>
         <EnvironmentAccentPicker environmentId="env-work" environmentLabel="Work laptop" />
         <div data-testid="row" className="relative h-9">
-          <EnvironmentAccentEdge environmentId="env-work" />
+          <EnvironmentAccentEdge environmentId="env-work" selected={false} />
         </div>
       </div>,
     );
@@ -32,6 +38,12 @@ describe("EnvironmentAccentPicker", () => {
       .element(screen.getByRole("button", { name: "Color: Teal for Work laptop" }))
       .toBeVisible();
     expect(row.element().querySelector('[data-environment-accent="Teal"]')).not.toBeNull();
+    await vi.waitFor(() =>
+      expect(readBrowserClientSettings()?.environmentAccents).toEqual({
+        "env-other": "Red",
+        "env-work": "Teal",
+      }),
+    );
 
     await screen.getByRole("button", { name: "Color: Teal for Work laptop" }).click();
     await page.getByRole("menuitemradio", { name: "Pink" }).click();
@@ -45,6 +57,14 @@ describe("EnvironmentAccentPicker", () => {
       .element(screen.getByRole("button", { name: "Color: None for Work laptop" }))
       .toBeVisible();
     expect(row.element().querySelector("[data-environment-accent]")).toBeNull();
+    expect(getClientSettings().environmentAccents).toEqual({ "env-other": "Red" });
+
+    // A fresh load reads only what reached storage.
+    await vi.waitFor(() =>
+      expect(readBrowserClientSettings()?.environmentAccents).toEqual({ "env-other": "Red" }),
+    );
+    __resetClientSettingsPersistenceForTests();
+    await ensureClientSettingsHydrated();
     expect(getClientSettings().environmentAccents).toEqual({ "env-other": "Red" });
   });
 });

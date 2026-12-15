@@ -50,15 +50,27 @@ export function EnvironmentAccentDot({
   );
 }
 
-/** A thin bar on a row's leading edge; the row must be positioned. */
-export function EnvironmentAccentEdge({ environmentId }: { readonly environmentId: string }) {
+/**
+ * A thin bar on a row's leading edge; the row must be positioned. On a selected row the bar gets
+ * an outline in the row's text color, since some accents nearly match a theme's selected fill.
+ */
+export function EnvironmentAccentEdge({
+  environmentId,
+  selected,
+}: {
+  readonly environmentId: string;
+  readonly selected: boolean;
+}) {
   const accent = useEnvironmentAccent(environmentId);
   if (accent === null) return null;
   return (
     <span
       aria-hidden
       data-environment-accent={accent.name}
-      className="pointer-events-none absolute inset-y-1.5 start-0 w-0.5 rounded-full"
+      className={cn(
+        "pointer-events-none absolute inset-y-1.5 start-0 w-0.5 rounded-full",
+        selected && "start-px ring-1 ring-sidebar-foreground/80",
+      )}
       style={{ backgroundColor: environmentAccentCssColor(accent) }}
     />
   );

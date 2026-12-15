@@ -1165,6 +1165,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     }
   };
 
+  const rowHasSelectedFill = props.isActive || isSelected || props.sweepAction !== null;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     props.isActive
@@ -1179,8 +1180,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-    (props.isActive || isSelected || props.sweepAction !== null) &&
-      "ring-1 ring-inset ring-sidebar-border/70",
+    rowHasSelectedFill && "ring-1 ring-inset ring-sidebar-border/70",
     activeThreadBorder(props.activeOutlineColor),
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
@@ -1610,7 +1610,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               />
             }
           >
-            <EnvironmentAccentEdge environmentId={thread.environmentId} />
+            <EnvironmentAccentEdge
+              environmentId={thread.environmentId}
+              selected={rowHasSelectedFill}
+            />
             {/* `contents` keeps one-line rows a single flex row. */}
             <div
               className={
@@ -1860,7 +1863,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             />
           }
         >
-          <EnvironmentAccentEdge environmentId={thread.environmentId} />
+          <EnvironmentAccentEdge
+            environmentId={thread.environmentId}
+            selected={rowHasSelectedFill}
+          />
           <div className="relative z-10 ps-1.5 pe-(--sidebar-row-content-inset) py-(--sidebar-content-inset) @max-[15rem]/thread-list:pe-1.5 @max-[15rem]/thread-list:py-1.5">
             <div
               className={cn(
@@ -2331,7 +2337,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             />
           }
         >
-          <EnvironmentAccentEdge environmentId={thread.environmentId} />
+          <EnvironmentAccentEdge
+            environmentId={thread.environmentId}
+            selected={props.isHighlighted || props.isRouteActive}
+          />
           {props.showProjectIcon !== false && props.project ? (
             <ProjectFavicon project={props.project} className="size-4 shrink-0" />
           ) : null}
