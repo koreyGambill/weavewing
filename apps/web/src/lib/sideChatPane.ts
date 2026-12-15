@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type {
   EnvironmentId,
+  LinkTileDestination,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
@@ -148,7 +149,7 @@ export function openThreadInWorkspace(
   hint: WorkspaceThreadHint = {},
 ) {
   const workspace = rightPanelHostRef(host);
-  openThreadTile(host, workspace, target, shell, hint);
+  openThreadTile(host, workspace, target, shell, hint, getClientSettings().linkTileDestination);
   const coveredBefore = useToolSidebarStore.getState().open;
   makeRoomBesideSideArea();
   // A closing sheet hands focus back to what opened it, which the new tile now covers.
@@ -158,6 +159,31 @@ export function openThreadInWorkspace(
       area: "document",
       selector: `[data-tile-content="${CSS.escape(tabId)}"]`,
     });
+}
+
+/**
+ * Opens `target` in `host`'s tiles as a dropped thread: a thread already there keeps its one tab,
+ * which `place` then moves to where it was dropped. Returns false for the workspace's own thread
+ * and for a deleted one.
+ */
+export function placeThreadInWorkspace(
+  host: ScopedThreadRef,
+  target: ScopedThreadRef,
+  shell:
+    | (Pick<OrchestrationV2ThreadShell, "lineage" | "title"> & { readonly deletedAt: unknown })
+    | null,
+  hint: WorkspaceThreadHint,
+  place: (tabId: string) => void,
+): boolean {
+  const workspace = rightPanelHostRef(host);
+  if (scopedThreadKey(workspace) === scopedThreadKey(target) || shell?.deletedAt != null)
+    return false;
+  if (workspaceTabOf(workspace, target) === null)
+    openThreadTile(host, workspace, target, shell, hint, undefined);
+  const tabId = workspaceTabOf(workspace, target);
+  if (tabId === null) return false;
+  place(tabId);
+  return true;
 }
 
 /** What the opener knows of a thread its shell may not show, such as an omitted delegate's task. */
@@ -173,10 +199,10 @@ function openThreadTile(
   target: ScopedThreadRef,
   shell: Pick<OrchestrationV2ThreadShell, "lineage" | "title"> | null,
   hint: WorkspaceThreadHint,
+  destination: LinkTileDestination | undefined,
 ) {
   if (revealWorkspaceThread(workspace, target)) return;
   const panels = useRightPanelStore.getState();
-  const destination = getClientSettings().linkTileDestination;
   const lineage = shell?.lineage;
   if (
     target.environmentId === workspace.environmentId &&

@@ -19,7 +19,7 @@ import {
 } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -33,6 +33,7 @@ import {
   TILE_MIN_WIDTH_PX,
 } from "../../threadTileLayout";
 import { tileLayoutPaletteItems } from "./tilePaletteItems";
+import { startPaletteThreadDrag } from "../CommandPalette.drag";
 import { ThreadTileWorkspace } from "./ThreadTileWorkspace";
 import { bindTilePinch } from "./tilePinch";
 import {
@@ -2049,4 +2050,99 @@ it("sends tile keys and menu actions only to the workspace that owns focus, else
   await screen.rerender(tree(false));
   dispatchMenuAction("workspace.tile.splitDown");
   expect(groups()).toEqual([7, 5]);
+});
+
+/** Drags `thread` with the command palette's document-owned pointer sensor through `points`. */
+function dragThread(
+  thread: { environmentId: EnvironmentId; threadId: ThreadId },
+  title: string,
+  points: ReadonlyArray<{ x: number; y: number }>,
+) {
+  const pointer = (type: string, { x, y }: { x: number; y: number }) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 7,
+      isPrimary: true,
+      pointerType: "mouse",
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    });
+  const source = document.createElement("button");
+  source.addEventListener("pointerdown", (event) => startPaletteThreadDrag(event, thread, title));
+  document.body.append(source);
+  const start = { x: 2, y: 2 };
+  source.dispatchEvent(pointer("pointerdown", start));
+  document.dispatchEvent(pointer("pointermove", { x: start.x + 20, y: start.y }));
+  for (const point of points) document.dispatchEvent(pointer("pointermove", point));
+  return {
+    release: (point: { x: number; y: number }) => {
+      document.dispatchEvent(pointer("pointerup", point));
+      source.remove();
+    },
+    cancel: () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true }));
+      source.remove();
+    },
+  };
+}
+
+it("opens a dragged thread at a tile edge or in a tab strip, previewing the target once", async () => {
+  await using fixture = await setup();
+  const { screen, threadRef, layout } = fixture;
+  const other = { environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("other") };
+  const tabId = `related-thread:${other.environmentId}:${other.threadId}`;
+  const tile = screen
+    .getByRole("region", { name: /^Tile:/ })
+    .first()
+    .element();
+  const bounds = tile.getBoundingClientRect();
+  const rightEdge = { x: bounds.right - 12, y: bounds.top + bounds.height / 2 };
+  const preview = () => document.querySelector<HTMLElement>("[data-tile-drop-preview]");
+  const before = layout();
+
+  const cancelled = await act(() => dragThread(other, "Other chat", [rightEdge]));
+  await vi.waitFor(() => expect(preview()?.dataset.tileDropPreview).toBe("right"));
+  await act(() => cancelled.cancel());
+  await vi.waitFor(() => expect(preview()).toBeNull());
+  expect(layout()).toEqual(before);
+
+  const own = await act(() => dragThread(threadRef, "This chat", [rightEdge]));
+  expect(preview()).toBeNull();
+  await act(() => own.release(rightEdge));
+  expect(layout()).toEqual(before);
+
+  const split = await act(() => dragThread(other, "Other chat", [rightEdge]));
+  await vi.waitFor(() => expect(preview()?.dataset.tileDropPreview).toBe("right"));
+  await act(() => split.release(rightEdge));
+  const tileCount = getTileGroups(before).length;
+  await vi.waitFor(() => expect(getTileGroups(layout())).toHaveLength(tileCount + 1));
+  const [first, second] = getTileGroups(layout());
+  expect(first?.id).toBe(getTileGroups(before)[0]?.id);
+  expect(second?.tabs).toEqual([tabId]);
+  expect(preview()).toBeNull();
+  const surfaces = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces;
+  expect(surfaces().find((surface) => surface.id === tabId)).toMatchObject({
+    kind: "related-thread",
+    relation: "thread",
+    title: "Other chat",
+    threadRef: other,
+  });
+
+  const firstBounds = screen
+    .getByRole("region", { name: /^Tile:/ })
+    .first()
+    .element()
+    .getBoundingClientRect();
+  const tabStrip = { x: firstBounds.left + firstBounds.width / 2, y: firstBounds.top + 8 };
+  const tabbed = await act(() => dragThread(other, "Other chat", [tabStrip]));
+  await vi.waitFor(() => expect(preview()?.dataset.tileDropPreview).toBe("tabs"));
+  await act(() => tabbed.release(tabStrip));
+  await vi.waitFor(() => expect(getTileGroups(layout())).toHaveLength(tileCount));
+  expect(getTileGroups(layout())[0]?.tabs.filter((id) => id === tabId)).toHaveLength(1);
+  expect(getTileGroups(layout())[0]?.activeTabId).toBe(tabId);
+  expect(surfaces().filter((surface) => surface.id === tabId)).toHaveLength(1);
 });

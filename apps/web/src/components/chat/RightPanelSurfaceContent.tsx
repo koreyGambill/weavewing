@@ -32,6 +32,7 @@ import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavail
 import { WaitingTool } from "../questions/WaitingTool";
 import { APP_BASE_NAME } from "~/branding";
 import { ViewTile } from "./ViewTile";
+import { RelatedThreadBanner } from "./RelatedThreadBanner";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -238,24 +239,34 @@ export function RightPanelSurfaceContent(props: {
         <div
           key={surface.id}
           data-related-thread-pane={scopedThreadKey(surface.threadRef)}
-          className="flex min-h-0 flex-1"
+          className="@container/related-thread flex min-h-0 flex-1 flex-col"
         >
-          <RelatedThreadWorkspaceContext value={threadRef}>
-            <WorkspaceTitlebarHost value={null}>
-              <WorkspaceTitlebarControlsHost value={null}>
-                <WorkspaceStripControlsHost value={null}>
-                  <ComposerHandleContext value={null}>
-                    <ChatView
-                      environmentId={surface.threadRef.environmentId}
-                      threadId={surface.threadRef.threadId}
-                      routeKind="server"
-                      reserveTitleBarControlInset={false}
-                    />
-                  </ComposerHandleContext>
-                </WorkspaceStripControlsHost>
-              </WorkspaceTitlebarControlsHost>
-            </WorkspaceTitlebarHost>
-          </RelatedThreadWorkspaceContext>
+          {/* A subagent's chat already names its parent and how to reach it. */}
+          {surface.relation === "subagent" ? null : (
+            <RelatedThreadBanner
+              threadRef={surface.threadRef}
+              hostRef={threadRef}
+              fallbackTitle={surface.title}
+            />
+          )}
+          <div className="flex min-h-0 flex-1">
+            <RelatedThreadWorkspaceContext value={threadRef}>
+              <WorkspaceTitlebarHost value={null}>
+                <WorkspaceTitlebarControlsHost value={null}>
+                  <WorkspaceStripControlsHost value={null}>
+                    <ComposerHandleContext value={null}>
+                      <ChatView
+                        environmentId={surface.threadRef.environmentId}
+                        threadId={surface.threadRef.threadId}
+                        routeKind="server"
+                        reserveTitleBarControlInset={false}
+                      />
+                    </ComposerHandleContext>
+                  </WorkspaceStripControlsHost>
+                </WorkspaceTitlebarControlsHost>
+              </WorkspaceTitlebarHost>
+            </RelatedThreadWorkspaceContext>
+          </div>
         </div>
       );
     case "view":
