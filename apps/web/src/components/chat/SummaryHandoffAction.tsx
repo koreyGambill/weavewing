@@ -30,6 +30,7 @@ import { Button } from "../ui/button";
 import {
   Dialog,
   DialogAction,
+  DialogClose,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -106,6 +107,8 @@ export function SummaryHandoffAction({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- cancel the in-flight summary RPC when the action unmounts
   useEffect(() => () => request.current?.abort(), []);
   const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [pending, setPending] = useState(false);
+  const [preparedWith, setPreparedWith] = useState<ModelSelection | null>(null);
   const [portable, setPortable] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -121,6 +124,8 @@ export function SummaryHandoffAction({
     setHandoff(null);
     setText("");
     setPortable(useSavedConversation);
+    setPending(true);
+    setPreparedWith(override);
     const result = await prepare(
       {
         environmentId,
@@ -135,6 +140,7 @@ export function SummaryHandoffAction({
     );
     if (controller.signal.aborted) return;
     request.current = null;
+    setPending(false);
     if (result._tag === "Success") {
       setHandoff(result.value);
       setText(result.value.kind === "native_unavailable" ? "" : result.value.text);
@@ -146,17 +152,19 @@ export function SummaryHandoffAction({
     );
   };
 
+  // Opening only shows the choices; a summary is requested when the person asks for one.
   const changeOpen = (next: boolean) => {
     setOpen(next);
+    request.current?.abort();
+    request.current = null;
+    setPending(false);
     if (next) {
       setHandoff(null);
       setText("");
+      setError(null);
+      setPortable(false);
       setDestination(null);
       setModelOverride(null);
-      void prepareHandoff(false, null);
-    } else {
-      request.current?.abort();
-      request.current = null;
     }
   };
   useImperativeHandle(handle, () => ({ open: () => changeOpen(true) }));
@@ -207,7 +215,7 @@ export function SummaryHandoffAction({
         <DialogHeader>
           <DialogTitle>Hand off summary</DialogTitle>
           <DialogDescription>
-            Review the text and add it to another thread’s draft.
+            Generate a summary, review it, and add it to another thread’s draft.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -237,7 +245,6 @@ export function SummaryHandoffAction({
                       ? null
                       : { instanceId, model };
                   setModelOverride(override);
-                  void prepareHandoff(override !== null, override);
                 }}
               />
             ) : null}
@@ -256,16 +263,33 @@ export function SummaryHandoffAction({
               </p>
             ) : null}
             {handoff === null ? (
-              error ? (
-                <Button variant="outline" size="sm" onClick={() => void prepareHandoff(portable)}>
-                  Retry
-                </Button>
-              ) : (
+              pending ? (
                 <p role="status" className="text-sm text-muted-foreground">
                   {portable ? "Preparing from saved messages…" : "Preparing from native history…"}
                 </p>
+              ) : error ? null : (
+                <p className="text-sm text-muted-foreground">
+                  Generating sends this conversation
+                  {throughRunId ? " through this reply" : ""} to the selected model and uses tokens.
+                  Nothing reaches another thread until you review the summary and add it to a draft.
+                </p>
               )
-            ) : handoff.kind === "native_unavailable" ? (
+            ) : modelOverride?.instanceId !== preparedWith?.instanceId ||
+              modelOverride?.model !== preparedWith?.model ? (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  This text came from the previous model.
+                </p>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void prepareHandoff(modelOverride !== null)}
+                >
+                  Generate again
+                </Button>
+              </div>
+            ) : null}
+            {handoff === null ? null : handoff.kind === "native_unavailable" ? (
               <>
                 <p role="status" className="text-sm text-muted-foreground">
                   {handoff.reason}
@@ -319,12 +343,24 @@ export function SummaryHandoffAction({
           </div>
         </DialogPanel>
         <DialogFooter>
-          <DialogAction
-            disabled={!text.trim() || targetShell === null || targetShell.archivedAt !== null}
-            onClick={() => void stage()}
-          >
-            Add to draft
-          </DialogAction>
+          <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+          {handoff === null ? (
+            <DialogAction
+              disabled={pending}
+              onClick={() =>
+                void prepareHandoff((error !== null && portable) || modelOverride !== null)
+              }
+            >
+              {error ? "Retry" : "Generate summary"}
+            </DialogAction>
+          ) : (
+            <DialogAction
+              disabled={!text.trim() || targetShell === null || targetShell.archivedAt !== null}
+              onClick={() => void stage()}
+            >
+              Add to draft
+            </DialogAction>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

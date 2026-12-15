@@ -2547,6 +2547,101 @@ it("gathers Hand off, Fork and Side chat under one composer menu that never send
   expect(document.querySelector("[data-composer-row-menu]")?.hasAttribute("inert")).toBe(true);
 });
 
+it("opens Hand off idle and requests a summary only when Generate summary is clicked", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initial.width, initial.height));
+  await page.viewport(1400, 860);
+  const thread = threadWithHistory("row-handoff-idle", 1);
+  using _environment = installFakeEnvironment([thread], {
+    // Thread commands run one at a time, so an unanswered visit would hold the summary request.
+    acceptCommands: true,
+    summaryHandoff: true,
+    summaryHandoffOptions: true,
+  });
+  const calls: unknown[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  using _prepare = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
+    (input: unknown) => {
+      calls.push(input);
+      return Effect.promise(() => held).pipe(
+        Effect.as({ kind: "summary", text: "Summary of the work.", truncated: false }),
+      );
+    },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore.getState().setPrompt(threadRef, "Keep this draft");
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const menu = page.getByRole("button", { name: "Hand off, fork, or side chat" });
+  const dialog = page.getByRole("dialog", { name: "Hand off summary" });
+  const openHandoff = async () => {
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Hand off", exact: true }).click();
+    await expect.element(dialog).toBeVisible();
+  };
+
+  await openHandoff();
+  await dialog.getByRole("button", { name: "Summary model" }).click();
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  await expect
+    .element(dialog.getByText("A different model summarizes saved messages."))
+    .toBeVisible();
+  expect(calls).toHaveLength(0);
+  await expect.element(dialog.getByText(/uses tokens/)).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Generate summary" })).toBeEnabled();
+
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(menu).toHaveFocus();
+  await openHandoff();
+  await expect
+    .element(dialog.getByText("A different model summarizes saved messages."))
+    .not.toBeInTheDocument();
+  expect(calls).toHaveLength(0);
+
+  const generate = dialog.getByRole("button", { name: "Generate summary" });
+  await generate.click();
+  await expect.element(generate).toBeDisabled();
+  await vi.waitFor(() => expect(calls).toEqual([{ threadId: thread.id }]));
+  release();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Handoff text" }))
+    .toHaveValue("Summary of the work.");
+  expect(calls).toHaveLength(1);
+
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await openHandoff();
+  await expect.element(dialog.getByRole("button", { name: "Generate summary" })).toBeVisible();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Handoff text" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(calls).toHaveLength(1);
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+    "Keep this draft",
+  );
+});
+
 it("hides the branch's pull request while the branch picker shows another ref", async () => {
   const pr = {
     number: 7,

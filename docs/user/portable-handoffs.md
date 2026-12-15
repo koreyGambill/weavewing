@@ -22,10 +22,12 @@ the fork again. The fork’s details show which kind of history it received.
 
 ## Hand off a summary
 
-Choose **Hand off** in the chat header or **Conversation history**. To summarize only
-through a particular reply, choose **Hand off from here** under that completed reply.
-Review the text, choose a destination on the same environment, and add it to the draft.
-The handoff is appended to any existing draft text. Send it when you’re ready.
+Choose **Hand off** in the composer's conversation menu, a side chat, or **Conversation
+history**. To summarize only through a particular reply, choose **Hand off from here** under
+that completed reply. The dialog opens without starting a summary, so you can pick a summary
+model or cancel without using tokens. Choose **Generate summary** to prepare it. Review the
+text, choose a destination on the same environment, and add it to the draft. The handoff is
+appended to any existing draft text. Send it when you’re ready.
 
 Codex and supported Claude Code profiles prepare the summary in a temporary native
 fork, using the thread’s selected model and reasoning settings. The source conversation
