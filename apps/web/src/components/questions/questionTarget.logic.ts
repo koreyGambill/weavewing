@@ -1,6 +1,6 @@
 import type { Group, GroupId, GroupProjection } from "@weave/contracts";
 
-import { goalInitiative, groupAncestors, initiativeGoalTree } from "../initiative/goals";
+import { goalInitiative, groupAncestors, initiativeGoalTree } from "@weave/client-runtime/goals";
 
 /** One goal or initiative a question can be tagged with, in menu order. */
 export interface QuestionTargetOption {

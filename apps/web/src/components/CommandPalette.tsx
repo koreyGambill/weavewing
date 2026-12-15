@@ -1,7 +1,7 @@
 import { openInitiative } from "./initiative/openInitiative";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import { useCanEditGoals, useGroupProjection } from "./initiative/state";
-import { sameThread } from "./initiative/goals";
+import { sameThread } from "@weave/client-runtime/goals";
 import {
   canHandoffThreadAtom,
   cannotHandoffThreadAtom,

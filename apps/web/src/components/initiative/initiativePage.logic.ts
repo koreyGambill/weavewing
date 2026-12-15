@@ -8,7 +8,7 @@ import type {
   GroupTicketStates,
   ScopedProjectRef,
 } from "@weave/contracts";
-import { sameThread } from "./goals";
+import { sameThread } from "@weave/client-runtime/goals";
 
 export type InitiativeThreadShell = Pick<
   EnvironmentThreadShell,

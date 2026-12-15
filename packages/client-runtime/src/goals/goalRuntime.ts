@@ -1,6 +1,6 @@
 import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import type { GroupMembership } from "@weave/contracts";
-import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "../state/models.ts";
 
 /** The thread fields that say what a goal's assigned thread is doing now. */
 export type AssignmentThread = Pick<EnvironmentThreadShell, "runtime" | "updatedAt"> &
@@ -104,6 +104,12 @@ export function assignmentState(shell: AssignmentThread | undefined): Assignment
   }
 }
 
+/** An assignment's state in words: live and idle as they are, past states as the latest run's. */
+export function assignmentStateLabel(state: AssignmentState) {
+  if (assignmentIsLive(state) || state === "idle") return state;
+  return state === "unknown" ? "state unknown" : `last run ${state}`;
+}
+
 /** When the assignment's current or latest run started or ended; null when nothing says. */
 function assignmentAt(shell: AssignmentThread | undefined, state: AssignmentState) {
   if (!shell || state === "unknown") return null;
@@ -137,7 +143,7 @@ export function goalAssignments<L extends { live: AssignmentThread | undefined }
       const state = assignmentState(link.live);
       return { ...link, state, at: assignmentAt(link.live, state) };
     })
-    .toSorted((a, b) => rank(a.state) - rank(b.state) || latestFirst(a.at, b.at));
+    .sort((a, b) => rank(a.state) - rank(b.state) || latestFirst(a.at, b.at));
 }
 
 /**
@@ -157,7 +163,7 @@ export function goalRuntime(
   const latest = helpers.find((link) => RUN_OUTCOMES.has(link.state));
   const newest = helpers
     .filter((link) => link.at !== null)
-    .toSorted((a, b) => latestFirst(a.at, b.at))[0];
+    .sort((a, b) => latestFirst(a.at, b.at))[0];
   return {
     helpers: helpers.length,
     running: count("running"),
@@ -263,7 +269,7 @@ export function prioritizeGoalRows<
   };
   const ordered: R[] = [];
   const visit = (parent: string | null) => {
-    const siblings = (children.get(parent) ?? []).toSorted((a, b) => {
+    const siblings = [...(children.get(parent) ?? [])].sort((a, b) => {
       const left = summarize(a);
       const right = summarize(b);
       return (

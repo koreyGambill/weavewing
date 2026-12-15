@@ -131,6 +131,18 @@
       "types": "./src/visualGrid.ts",
       "default": "./src/visualGrid.ts"
     },
+    "./goals": {
+      "types": "./src/goals/goals.ts",
+      "default": "./src/goals/goals.ts"
+    },
+    "./goal-runtime": {
+      "types": "./src/goals/goalRuntime.ts",
+      "default": "./src/goals/goalRuntime.ts"
+    },
+    "./goal-requests": {
+      "types": "./src/goals/goalRequests.ts",
+      "default": "./src/goals/goalRequests.ts"
+    },
     "./waiting-attention": {
       "types": "./src/waitingAttention.ts",
       "default": "./src/waitingAttention.ts"

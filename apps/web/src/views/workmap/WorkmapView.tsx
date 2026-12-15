@@ -54,10 +54,10 @@ import {
   useHiddenThreadKeys,
   useThreadShells,
 } from "../../state/entities";
-import { goalReason } from "../../components/initiative/goals";
+import { goalReason } from "@weave/client-runtime/goals";
 import { groupProjectionsAtom } from "../../state/groups";
 import { useOpenGoalRequest } from "../../components/initiative/GoalRequestList";
-import { goalRequestIndex, type GoalRequest } from "../../components/initiative/goalRequests";
+import { goalRequestIndex, type GoalRequest } from "@weave/client-runtime/goal-requests";
 import { useGoalRequestScope } from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";

@@ -1,11 +1,8 @@
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentThreadShell,
-} from "@weave/client-runtime/state/models";
+import { scopedThreadKey } from "../environment/index.ts";
+import { threadRuntimeIsActive, type EnvironmentThreadShell } from "../state/models.ts";
 
-import { waitingRowKey } from "../questions/waitingTool.logic";
+import { waitingRowKey } from "../designGroups.ts";
 
 /** The shell fields the request index reads. */
 export type GoalRequestThread = Pick<
@@ -73,7 +70,7 @@ const time = (since: string | null) => (since === null ? 0 : Date.parse(since));
 
 /** Questions that stop their thread first, then the longest waiting. */
 function byUrgency(requests: readonly GoalRequest[]) {
-  return requests.toSorted(
+  return [...requests].sort(
     (a, b) => Number(b.blocking) - Number(a.blocking) || time(a.since) - time(b.since),
   );
 }

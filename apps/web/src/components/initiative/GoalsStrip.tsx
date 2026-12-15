@@ -18,19 +18,19 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
-import { prioritizeGoalRows } from "./goalRuntime";
+import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
 import {
   goalFinished,
   goalInitiative,
   goalLinkedThreads,
   goalStripCounts,
-  initiativeGoalTree,
   initiativeGoals,
-  sameThread,
   siblingOrders,
+  threadGoals,
   visibleGoalRows,
   type InitiativeGoalRow,
-} from "./goals";
+  type ThreadGoalsView,
+} from "@weave/client-runtime/goals";
 import {
   useCanEditGoals,
   useGroupProjection,
@@ -38,71 +38,27 @@ import {
   useGoalRequestScope,
 } from "./state";
 
-/**
- * The goals a thread shows above its composer: those of the open initiatives it leads, or, for a
- * helper, the one goal it works on. Null when it has neither.
- */
+/** A thread's goals as `threadGoals` finds them, with what the lead view renders from. */
 export type ThreadGoals =
-  | {
-      readonly kind: "lead";
-      readonly initiatives: readonly Group[];
-      readonly goals: readonly Group[];
+  | Extract<ThreadGoalsView, { kind: "helping" }>
+  | (Extract<ThreadGoalsView, { kind: "lead" }> & {
       readonly projection: GroupProjection;
       /** The goal the URL asks to reveal, when it is one of these. */
       readonly focusedGoal: string | undefined;
-    }
-  | {
-      readonly kind: "helping";
-      readonly goal: Group;
-      readonly initiative: Group;
-      readonly lead: NonNullable<Group["leadThread"]>;
-    };
+    });
 
 export function useThreadGoals(ref: ScopedThreadRef): ThreadGoals | null {
   const focusedGoal = useSearch({ strict: false, select: (search) => search.focusGoal });
   const { data } = useGroupProjection(ref.environmentId);
   const thread = useThreadShell(data ? ref : null);
-  if (!data || !thread) return null;
-  const initiatives = data.groups
-    .filter(
-      (group) =>
-        group.kind === "initiative" && group.status !== "done" && sameThread(group.leadThread, ref),
-    )
-    .toSorted((a, b) => a.order - b.order);
-  const isSubagent =
-    thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
-  if (
-    initiatives.length > 0 &&
-    !isSubagent &&
-    !thread.lineage.sideChat &&
-    thread.lineage.parentThreadId == null
-  ) {
-    const goals = initiatives.flatMap((initiative) =>
-      initiativeGoalTree(data.groups, initiative).map(({ goal }) => goal),
-    );
-    if (goals.length === 0) return null;
-    return {
-      kind: "lead",
-      initiatives,
-      goals,
-      projection: data,
-      focusedGoal: goals.find((goal) => goal.id === focusedGoal)?.id,
-    };
-  }
-  if (!isSubagent) return null;
-  const goal = data.groups.find(
-    (group) =>
-      group.kind === "goal" &&
-      group.status !== "done" &&
-      group.status !== "dropped" &&
-      data.memberships.some(
-        (link) =>
-          link.groupId === group.id && link.relation === "member" && sameThread(link.thread, ref),
-      ),
-  );
-  const initiative = goal && goalInitiative(data.groups, goal);
-  if (!goal || !initiative?.leadThread) return null;
-  return { kind: "helping", goal, initiative, lead: initiative.leadThread };
+  const view = data && thread ? threadGoals(data, ref, thread) : null;
+  if (!data || !view) return null;
+  if (view.kind === "helping") return view;
+  return {
+    ...view,
+    projection: data,
+    focusedGoal: view.goals.find((goal) => goal.id === focusedGoal)?.id,
+  };
 }
 
 function WorkmapButton({
