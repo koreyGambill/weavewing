@@ -1450,6 +1450,21 @@ function itemsByThreadKey(items: ReadonlyArray<ThreadListV2ListItem>) {
 }
 
 describe("threadListV2ListItemsAreEqual", () => {
+  it("refreshes a collapsed header when only its selection changes", () => {
+    const header = {
+      type: "v2-group" as const,
+      key: "v2-group:named:Work",
+      groupKey: "named:Work",
+      label: "Work",
+      count: 2,
+      expanded: false,
+      holdsSelectedThread: false,
+    };
+    expect(threadListV2ListItemsAreEqual(header, { ...header, holdsSelectedThread: true })).toBe(
+      false,
+    );
+  });
+
   const thread = makeThread({
     id: ThreadId.make("eq"),
     title: "eq",

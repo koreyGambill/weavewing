@@ -934,7 +934,9 @@ function useSidebarThreads(input: {
     ),
     orderedThreadKeys: [...new Set(orderedThreads.map(threadShellKey))],
     traversalThreadKeys: [...new Set(traversalThreads.map(threadShellKey))],
-    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    threadByKey: new Map(
+      traversalThreads.map((thread) => [threadShellKey(thread), thread] as const),
+    ),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
@@ -2409,6 +2411,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
+  const traversalThreadKeysRef = useRef(traversalThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
@@ -2591,7 +2594,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
-    const orderedKeys = orderedThreadKeysRef.current;
+    const orderedKeys = traversalThreadKeysRef.current;
     const settledKeys = settledThreadKeysRef.current;
     const snoozedKeys = snoozedThreadKeysRef.current;
     const currentIndex = orderedKeys.indexOf(threadKey);
@@ -2890,7 +2893,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               row.key === target.beforeKey &&
               (row.groupId === target.groupId ||
                 // Folder rows name no section, or a named group; a label's second copy names its own.
-                (folders !== null &&
+                (!groupHit &&
+                  folders !== null &&
                   !folders.groups.some(({ group }) => group.id === row.groupId))),
           ) ?? geometry.rows.find((row) => row.kind === "end" && row.groupId === target.groupId));
     if (target === null || anchor === undefined) {
@@ -2960,6 +2964,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
+    traversalThreadKeysRef.current = traversalThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;

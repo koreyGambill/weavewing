@@ -538,6 +538,7 @@ export function threadListV2ListItemsAreEqual(
       return (
         previous.type === "v2-group" &&
         previous.groupKey === item.groupKey &&
+        previous.holdsSelectedThread === item.holdsSelectedThread &&
         previous.label === item.label &&
         previous.count === item.count &&
         previous.expanded === item.expanded

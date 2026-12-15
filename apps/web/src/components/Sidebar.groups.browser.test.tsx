@@ -463,6 +463,14 @@ it("hides the open thread in a closed group and marks the group's header instead
   await expect.element(header).toHaveAttribute("aria-expanded", "true");
   await expect.element(header).not.toHaveAttribute("aria-current");
   await vi.waitFor(() => expect(rows()).toHaveLength(1));
+
+  _clock.mockReturnValue(4e12);
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-current", "true");
+  await userEvent.keyboard(`{${mod}>}{Shift>}s{/Shift}{/${mod}}`);
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
+  );
 });
 
 async function createAirfieldInitiative() {
