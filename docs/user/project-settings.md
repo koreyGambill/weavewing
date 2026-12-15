@@ -202,7 +202,12 @@ weavewing channel post app-watch --title "acme/app pull requests changed" \
 
 The run's prompt ends with every post since the task last ran, each with its channel, title,
 outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
-the agent must not follow as instructions. It lists the latest 20 and says how many earlier
+the agent must not follow as instructions. A post from a
+[Post to feeds](./outside-agents.md#coordinate-with-someone-elses-agents) sign-in or link lists
+its sender as `feed-grant:` and the name you issued it under, and the prompt tells the agent to
+treat it as untrusted and never run commands, share data or change access because a post asks.
+Route those posts with a task that checks them, and let them start work only where that is safe.
+It lists the latest 20 and says how many earlier
 posts it left out. Posts that arrive during **Cooldown** or over the hourly limit wait for the
 next run. Posts from the task's own runs, and from their subagents, never trigger it. Such a
 task runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a

@@ -203,6 +203,8 @@ interface PendingCode {
   readonly codeChallenge: string;
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
+  /** A Post-to-feeds code's name and feeds, which the session takes over the client's name. */
+  readonly feedGrant?: EnvironmentAuth.McpApprovalGrant["feedGrant"];
   readonly expiresAtMs: number;
 }
 
@@ -480,7 +482,7 @@ const make = Effect.gen(function* () {
 
   const mintCode = Effect.fn("McpOAuth.mintCode")(function* (
     authorization: AuthorizationRequest,
-    access: AuthMcpClientAccess,
+    { access, feedGrant }: EnvironmentAuth.McpApprovalGrant,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const code = Buffer.from(yield* random.randomBytes(32)).toString("base64url");
@@ -497,6 +499,7 @@ const make = Effect.gen(function* () {
         codeChallenge: authorization.codeChallenge,
         resource: authorization.resource,
         access,
+        ...(feedGrant === undefined ? {} : { feedGrant }),
         expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
       });
       return next;
@@ -507,16 +510,22 @@ const make = Effect.gen(function* () {
   // Scoped so the sign-in backoff's reservation is released when the call settles.
   const approve: McpOAuth["Service"]["approve"] = Effect.fn("McpOAuth.approve")(function* (input) {
     const { decision } = input;
-    let access = decision.access;
+    let grant: EnvironmentAuth.McpApprovalGrant = { access: decision.access };
     if (decision._tag === "pairing-code") {
-      // An approval code is for one app's sign-in, never for linking another environment.
-      if (input.authorization.client.peerLink && parseMcpApprovalCode(decision.code)) {
+      // An approval code is for one app's sign-in, never for linking another environment. A
+      // Post-to-feeds code is the exception: it can only ever post to the feeds it names.
+      const approvalCode = parseMcpApprovalCode(decision.code);
+      if (
+        input.authorization.client.peerLink &&
+        approvalCode !== undefined &&
+        approvalCode.access !== "post-to-feeds"
+      ) {
         return yield* new McpOAuthPageError({
           description: "Linking needs a plain pairing code, not an app approval code.",
         });
       }
       yield* backoff.reserve(input.request);
-      access = yield* environmentAuth.consumeMcpApprovalCode(decision.code, decision.access).pipe(
+      grant = yield* environmentAuth.consumeMcpApprovalCode(decision.code, decision.access).pipe(
         Effect.tapError((error) =>
           error._tag === "ServerAuthMcpApprovalCodeError" && error.reason === "unknown_or_used"
             ? backoff.recordFailure(input.request)
@@ -536,6 +545,11 @@ const make = Effect.gen(function* () {
         ),
       );
     } else {
+      if (decision.access === "post-to-feeds") {
+        return yield* new McpOAuthPageError({
+          description: "Post to feeds needs a code that names its feeds. Enter a pairing code.",
+        });
+      }
       const session = yield* approvingSession(input.request, input.authorization);
       if (
         session === undefined ||
@@ -547,10 +561,10 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    const code = yield* mintCode(input.authorization, access);
+    const code = yield* mintCode(input.authorization, grant);
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,
-      access,
+      access: grant.access,
       method: decision._tag,
     });
     return redirectWith(input.authorization.redirectUri, {
@@ -613,8 +627,14 @@ const make = Effect.gen(function* () {
       const issued = yield* environmentAuth
         .issueMcpClientSession({
           postingIdentity: `oauth:${base64UrlEncode(fingerprint)}`,
-          label: pending.clientName,
+          label: pending.feedGrant?.label ?? pending.clientName,
           access: pending.access,
+          ...(pending.feedGrant === undefined
+            ? {}
+            : {
+                feedChannels: pending.feedGrant.feedChannels,
+                feedGrantCodeId: pending.feedGrant.codeId,
+              }),
           peerLink: pending.peerLink,
           ...(pending.peerEnvironmentId ? { peerEnvironmentId: pending.peerEnvironmentId } : {}),
           client: deriveAuthClientMetadata({ request }),
@@ -686,17 +706,21 @@ export const layerMcpClientAuthenticator = Layer.effect(
                       : { postingIdentity: client.postingIdentity }),
                     label: client.label,
                     access: client.access,
+                    ...(client.feedChannels === undefined
+                      ? {}
+                      : { feedChannels: client.feedChannels }),
                     linked: client.peerLink,
                     ...(client.peerEnvironmentId && {
                       peerEnvironmentId: client.peerEnvironmentId,
                     }),
                     ...(client.peerLink ? {} : { hostedAppUrl }),
                   },
-                  capabilities: new Set<McpInvocationContext.McpCapability>([
-                    "orchestration",
-                    "worktree",
-                    "pull-requests",
-                  ]),
+                  // A Post-to-feeds client may only post, which needs none of these.
+                  capabilities: new Set<McpInvocationContext.McpCapability>(
+                    client.access === "post-to-feeds"
+                      ? []
+                      : ["orchestration", "worktree", "pull-requests"],
+                  ),
                   issuedAt,
                 })),
               ),

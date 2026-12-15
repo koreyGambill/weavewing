@@ -1,9 +1,17 @@
-import { AuthSessionId, AuthStandardClientScopes } from "@weave/contracts";
+import {
+  AuthSessionId,
+  AuthStandardClientScopes,
+  channelSlugFor,
+  FeedGrantName,
+  FeedPostChannels,
+  mcpClientScopes,
+} from "@weave/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
@@ -87,36 +95,102 @@ const tokenOnlyFlag = Flag.Boolean("token-only").pipe(
   Flag.withDefault(false),
 );
 
+/** Channel names or slugs, as the slugs a Post-to-feeds grant stores. */
+const feedFlag = Flag.String("feed").pipe(
+  Flag.withDescription(
+    "A channel a Post-to-feeds code or sign-in may post to, by name or slug. Repeat for more.",
+  ),
+  Flag.atLeast(0),
+  Flag.map((names) => [...new Set(names.map(channelSlugFor))]),
+);
+
+/** An expected refusal: one line on stderr and a failing exit, not a stack trace. */
+class FeedFlagError extends Schema.TaggedError<FeedFlagError>()("FeedFlagError", {
+  message: Schema.String,
+}) {
+  override readonly [Runtime.errorReported] = false;
+}
+
+const isFeedFlagError = Schema.is(FeedFlagError);
+
+const reportFeedFlagErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.tapError((error) =>
+      isFeedFlagError(error) ? Console.error(error.message) : Effect.void,
+    ),
+  );
+
+const decodeFeeds = Schema.decodeUnknownEffect(FeedPostChannels);
+const decodeFeedGrantName = Schema.decodeUnknownEffect(FeedGrantName);
+const feedsOrFail = (feeds: ReadonlyArray<string>) =>
+  decodeFeeds(feeds).pipe(
+    Effect.mapError(
+      () =>
+        new FeedFlagError({
+          message: `--feed takes 1 to 20 channels other than alerts; got ${feeds.join(", ") || "none"}.`,
+        }),
+    ),
+  );
+
 const pairingCreateCommand = Command.make("create", {
   ...authLocationFlags,
   scopes: authScopesFlag(AuthStandardClientScopes),
+  feeds: feedFlag,
   ttl: ttlFlag,
   label: labelFlag,
   baseUrl: baseUrlFlag,
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Issue a new client pairing token."),
+  Command.withDescription(
+    "Issue a new client pairing token. With --feed and --label, issue a Post to feeds code: the agent that signs in with it may only post to those channels, under that name.",
+  ),
+  Command.withExamples([
+    {
+      command: `weavewing auth pairing create --label "Sam's agents" --feed shared-work`,
+      description: "A code for someone else's agent to post to one channel.",
+    },
+  ]),
   Command.withHandler((flags) =>
     runWithEnvironmentAuth(
       flags,
       (environmentAuth) =>
         Effect.gen(function* () {
+          const feeds = flags.feeds.length === 0 ? undefined : yield* feedsOrFail(flags.feeds);
+          const grantName =
+            feeds === undefined
+              ? undefined
+              : yield* decodeFeedGrantName(Option.getOrElse(flags.label, () => "")).pipe(
+                  Effect.mapError(
+                    () =>
+                      new FeedFlagError({
+                        message: `A Post to feeds code needs --label: the name its posts carry, such as "Sam's agents", up to 256 characters.`,
+                      }),
+                  ),
+                );
           const issued = yield* environmentAuth.createPairingLink({
-            scopes: flags.scopes,
+            scopes: feeds === undefined ? flags.scopes : mcpClientScopes("post-to-feeds"),
             subject: "one-time-token",
+            ...(feeds === undefined ? {} : { feedChannels: feeds }),
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
-            ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
+            ...(grantName !== undefined
+              ? { label: grantName }
+              : Option.isSome(flags.label)
+                ? { label: flags.label.value }
+                : {}),
           });
+          // A FEEDS- code signs an agent in through /mcp; a /pair page cannot spend it.
           const output = formatIssuedPairingCredential(issued, {
             json: flags.json,
-            ...(Option.isSome(flags.baseUrl) ? { baseUrl: flags.baseUrl.value.href } : {}),
+            ...(Option.isSome(flags.baseUrl) && feeds === undefined
+              ? { baseUrl: flags.baseUrl.value.href }
+              : {}),
           });
           yield* Console.log(output);
         }),
       {
         quietLogs: flags.json,
       },
-    ),
+    ).pipe(reportFeedFlagErrors),
   ),
 );
 
@@ -243,9 +317,47 @@ const sessionRevokeCommand = Command.make("revoke", {
   ),
 );
 
+const sessionSetFeedsCommand = Command.make("set-feeds", {
+  ...authLocationFlags,
+  sessionId: Flag.String("session").pipe(
+    Flag.withSchema(AuthSessionId),
+    Flag.withDescription("The Post-to-feeds sign-in or link to change, from `auth session list`."),
+  ),
+  feeds: feedFlag,
+}).pipe(
+  Command.withDescription(
+    "Replace the channels a Post-to-feeds sign-in or link may post to. Its next post sees them.",
+  ),
+  Command.withExamples([
+    {
+      command: "weavewing auth session set-feeds --session <session-id> --feed shared-work",
+      description: "Let it post to shared-work only.",
+    },
+  ]),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(flags, (environmentAuth) =>
+      Effect.gen(function* () {
+        const feeds = yield* feedsOrFail(flags.feeds);
+        const updated = yield* environmentAuth.setClientFeedChannels(flags.sessionId, feeds);
+        if (!updated) {
+          return yield* new FeedFlagError({
+            message: `No active Post to feeds session found for ${flags.sessionId}. It may have expired or been removed.`,
+          });
+        }
+        yield* Console.log(`${flags.sessionId} may now post only to ${feeds.join(", ")}.\n`);
+      }),
+    ).pipe(reportFeedFlagErrors),
+  ),
+);
+
 const sessionCommand = Command.make("session").pipe(
   Command.withDescription("Manage bearer sessions."),
-  Command.withSubcommands([sessionIssueCommand, sessionListCommand, sessionRevokeCommand]),
+  Command.withSubcommands([
+    sessionIssueCommand,
+    sessionListCommand,
+    sessionRevokeCommand,
+    sessionSetFeedsCommand,
+  ]),
 );
 
 export const authCommand = Command.make("auth").pipe(

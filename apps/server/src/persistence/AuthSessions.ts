@@ -43,6 +43,8 @@ export const AuthSessionRecord = Schema.Struct({
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   /** Each use moves `expiresAt` to that time plus the session's lifetime. */
   extendsOnUse: Schema.Boolean,
+  /** The feeds a Post-to-feeds session may post to; null at every other level. */
+  feedChannels: Schema.NullOr(Schema.Array(Schema.String)),
 });
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
@@ -56,6 +58,7 @@ export const CreateAuthSessionInput = Schema.Struct({
   expiresAt: Schema.DateTimeUtcFromString,
   proofKeyThumbprint: Schema.optionalKey(Schema.String),
   extendsOnUse: Schema.optionalKey(Schema.Boolean),
+  feedChannels: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type CreateAuthSessionInput = typeof CreateAuthSessionInput.Type;
 
@@ -103,6 +106,13 @@ export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
 });
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
 
+export const SetAuthSessionFeedChannelsInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  feedChannels: Schema.Array(Schema.String),
+  now: Schema.DateTimeUtcFromString,
+});
+export type SetAuthSessionFeedChannelsInput = typeof SetAuthSessionFeedChannelsInput.Type;
+
 export const ExtendAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   expiresAt: Schema.DateTimeUtcFromString,
@@ -146,6 +156,13 @@ export class AuthSessionRepository extends Context.Service<
     readonly extendExpiry: (
       input: ExtendAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
+    /**
+     * Replaces the feeds of an unrevoked, unexpired session that already has some, so no other
+     * level gains them. Returns whether a row changed.
+     */
+    readonly setFeedChannels: (
+      input: SetAuthSessionFeedChannelsInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     readonly getProofKeyThumbprint: (
       input: GetAuthSessionByIdInput,
     ) => Effect.Effect<Option.Option<string>, AuthSessionRepositoryError>;
@@ -171,6 +188,7 @@ const AuthSessionDbRow = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   extendsOnUse: Schema.Literals([0, 1]),
+  feedChannels: Schema.NullOr(Schema.fromJsonString(Schema.Array(Schema.String))),
 });
 
 const AuthSessionRawDbRow = Schema.Struct({
@@ -189,6 +207,7 @@ const AuthSessionRawDbRow = Schema.Struct({
   lastConnectedAt: Schema.Unknown,
   revokedAt: Schema.Unknown,
   extendsOnUse: Schema.Unknown,
+  feedChannels: Schema.Unknown,
 });
 
 const decodeAuthSessionDbRow = Schema.decodeUnknownEffect(AuthSessionDbRow);
@@ -212,6 +231,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
     lastConnectedAt: row.lastConnectedAt,
     revokedAt: row.revokedAt,
     extendsOnUse: row.extendsOnUse === 1,
+    feedChannels: row.feedChannels,
   };
 }
 
@@ -254,7 +274,8 @@ export const make = Effect.gen(function* () {
           expires_at,
           revoked_at,
           proof_key_thumbprint,
-          extends_on_use
+          extends_on_use,
+          feed_channels
         )
         VALUES (
           ${input.sessionId},
@@ -271,7 +292,8 @@ export const make = Effect.gen(function* () {
           ${input.expiresAt},
           NULL,
           ${input.proofKeyThumbprint ?? null},
-          ${input.extendsOnUse === true ? 1 : 0}
+          ${input.extendsOnUse === true ? 1 : 0},
+          ${input.feedChannels === undefined ? null : JSON.stringify(input.feedChannels)}
         )
         ${ignoreExisting ? sql`ON CONFLICT(session_id) DO NOTHING` : sql``}
       `,
@@ -299,7 +321,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          extends_on_use AS "extendsOnUse"
+          extends_on_use AS "extendsOnUse",
+          feed_channels AS "feedChannels"
         FROM auth_sessions
         WHERE session_id = ${sessionId}
       `,
@@ -344,7 +367,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          extends_on_use AS "extendsOnUse"
+          extends_on_use AS "extendsOnUse",
+          feed_channels AS "feedChannels"
         FROM auth_sessions
         WHERE revoked_at IS NULL
           AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})
@@ -376,6 +400,21 @@ export const make = Effect.gen(function* () {
           AND revoked_at IS NULL
           AND expires_at > ${observedAt}
           AND expires_at < ${onlyIfExpiresBefore}
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
+  const setFeedChannelRows = SqlSchema.findAll({
+    Request: SetAuthSessionFeedChannelsInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, feedChannels, now }) =>
+      sql`
+        UPDATE auth_sessions
+        SET feed_channels = ${JSON.stringify(feedChannels)}
+        WHERE session_id = ${sessionId}
+          AND revoked_at IS NULL
+          AND expires_at > ${now}
+          AND feed_channels IS NOT NULL
         RETURNING session_id AS "sessionId"
       `,
   });
@@ -541,6 +580,18 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.length > 0),
     );
 
+  const setFeedChannels: AuthSessionRepository["Service"]["setFeedChannels"] = (input) =>
+    setFeedChannelRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.setFeedChannels:query",
+          "AuthSessionRepository.setFeedChannels:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const revokeAllExcept: AuthSessionRepository["Service"]["revokeAllExcept"] = (input) =>
     revokeOtherSessionRows(input).pipe(
       Effect.mapError(
@@ -610,6 +661,7 @@ export const make = Effect.gen(function* () {
     listActive,
     revoke,
     revokeAllExcept,
+    setFeedChannels,
     setLastConnectedAt,
     extendExpiry,
     getProofKeyThumbprint,

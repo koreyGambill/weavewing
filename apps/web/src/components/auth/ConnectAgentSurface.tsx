@@ -10,7 +10,7 @@ import {
 } from "@weave/contracts";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { isLoopbackHost } from "@weave/shared/preview";
-import { EyeIcon, type LucideIcon } from "lucide-react";
+import { EyeIcon, type LucideIcon, RssIcon } from "lucide-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -42,7 +42,16 @@ export const accessConfig: Record<
     icon: EyeIcon,
   },
   ...runtimeModeConfig,
+  "post-to-feeds": {
+    label: "Post to feeds",
+    description:
+      "Post to the channels its code names, under the name given with the code. Nothing else.",
+    icon: RssIcon,
+  },
 };
+
+/** Post to feeds needs a code naming its feeds, so the page never offers it on its own. */
+const pickableAccess = AuthMcpClientAccess.literals.filter((level) => level !== "post-to-feeds");
 
 const ARM_DELAY_MS = 700;
 const UNSAFE_REDIRECT = "The environment returned an address this page will not open.";
@@ -326,6 +335,11 @@ function McpConsent({
           <p className="text-sm">
             <span className="text-muted-foreground">Access</span>{" "}
             <span className="font-medium">{accessConfig[codeAccess].label}</span>
+            {codeAccess === "post-to-feeds" ? (
+              <span className="block text-xs text-muted-foreground">
+                {accessConfig[codeAccess].description}
+              </span>
+            ) : null}
           </p>
         ) : (
           <div className="space-y-2">
@@ -337,7 +351,7 @@ function McpConsent({
               value={access}
               onValueChange={(value) => setAccess(value as AuthMcpClientAccess)}
             >
-              {AuthMcpClientAccess.literals.map((option) => (
+              {pickableAccess.map((option) => (
                 <AccessOption
                   key={option}
                   access={option}
@@ -397,6 +411,7 @@ function ceilingReason(details: AuthMcpApprovalDetails, access: AuthMcpClientAcc
   const ceiling = details.runtimeModeCeiling;
   return ceiling === undefined ||
     access === "read-only" ||
+    access === "post-to-feeds" ||
     !isRuntimeModeAbove(access, ceiling.maxRuntimeMode)
     ? undefined
     : managedRuntimeModeCeilingMessage(ceiling.organization, ceiling.maxRuntimeMode);

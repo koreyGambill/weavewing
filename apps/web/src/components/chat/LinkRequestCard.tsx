@@ -9,6 +9,7 @@ import {
   linkRequestFailureMessage,
   linkRequestInitialMachine,
   type LinkRequestItem,
+  linkRequestReady,
   linkRequestTarget,
   linkRequestTargetName,
   rankMachinesByHint,
@@ -21,6 +22,7 @@ import {
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
+  feedChannelsFromText,
   type OrchestrationV2ProjectedTurnItem,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
@@ -35,6 +37,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
+import { useEnvironment } from "../../state/environments";
 import { LinkAddressWarning, LinkMachineBadge } from "../settings/LinkMachineSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -179,6 +182,8 @@ function LinkRequestDialog(props: {
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   const [pairingCode, setPairingCode] = useState("");
+  const [feeds, setFeeds] = useState("");
+  const here = useEnvironment(props.environmentId);
   const [step, setStep] = useState<LinkStep>("machine");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,13 +223,21 @@ function LinkRequestDialog(props: {
   const current: LinkStep = steps.includes(step) ? step : "access";
   const machineReady =
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
-  const ready = machineReady && (useExisting || canMint || pairingCode.trim().length > 0);
+  const ready = linkRequestReady({
+    machineReady,
+    useExisting,
+    access,
+    canMint,
+    pairingCode,
+    feeds,
+  });
 
   const reset = () => {
     setChoice(null);
     setAddress(item.url ?? "");
     setAccess(linkRequestDefaultAccess(item));
     setPairingCode("");
+    setFeeds("");
     setStep("machine");
     setError(null);
   };
@@ -246,7 +259,17 @@ function LinkRequestDialog(props: {
     }
     let code = pairingCode;
     if (canMint && targetId !== null) {
-      const minted = await mintPairingCodeOn(targetId, access);
+      const feedChannels = feedChannelsFromText(feeds);
+      if (access === "post-to-feeds" && feedChannels === null) {
+        setError("Choose the channels agents here may post to there.");
+        return null;
+      }
+      const minted = await mintPairingCodeOn(
+        targetId,
+        access !== "post-to-feeds"
+          ? access
+          : { access, feedChannels: feedChannels!, label: here?.label ?? "Linked machine" },
+      );
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
         setError(linkRequestFailureMessage(minted.failure));
@@ -385,7 +408,13 @@ function LinkRequestDialog(props: {
                         </span>
                       </label>
                     )}
-                    <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+                    <LinkAccessPicker
+                      value={access}
+                      onChange={setAccess}
+                      feeds={feeds}
+                      onFeedsChange={setFeeds}
+                      disabled={busy}
+                    />
                   </>
                 )}
               </>

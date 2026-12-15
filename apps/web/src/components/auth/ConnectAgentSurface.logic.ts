@@ -18,6 +18,7 @@ export function resolveMcpAccess(
 ): AuthMcpClientAccess {
   const access = requested ?? (hasCode ? "auto" : "read-only");
   return access !== "read-only" &&
+    access !== "post-to-feeds" &&
     ceiling !== undefined &&
     isRuntimeModeAbove(access, ceiling.maxRuntimeMode)
     ? ceiling.maxRuntimeMode

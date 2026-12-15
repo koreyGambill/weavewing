@@ -1,6 +1,8 @@
 import {
   authScopeRequiredResponse,
   AuthAccessWriteScope,
+  AuthChannelsPostScope,
+  AuthOrchestrationOperateScope,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   CLIENT_WIRE_REVISION_QUERY_PARAM,
   MINIMUM_CLIENT_WIRE_REVISION,
@@ -608,9 +610,12 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
-            const delegatedScopes = args.payload.access
-              ? mcpClientScopes(args.payload.access)
-              : (args.payload.scopes ?? AuthStandardClientScopes);
+            const delegatedScopes =
+              args.payload.feedChannels !== undefined
+                ? mcpClientScopes("post-to-feeds")
+                : args.payload.access
+                  ? mcpClientScopes(args.payload.access)
+                  : (args.payload.scopes ?? AuthStandardClientScopes);
             if (
               delegatedScopes.length === 0 ||
               new Set<AuthEnvironmentScope>(delegatedScopes).size !== delegatedScopes.length
@@ -618,8 +623,13 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_scope");
             }
             for (const delegatedScope of delegatedScopes) {
-              if (!session.scopes.has(delegatedScope)) {
-                return yield* failEnvironmentScopeRequired(delegatedScope);
+              // Posting to a feed is part of operating here, which no session holds on its own.
+              const held =
+                delegatedScope === AuthChannelsPostScope
+                  ? AuthOrchestrationOperateScope
+                  : delegatedScope;
+              if (!session.scopes.has(held)) {
+                return yield* failEnvironmentScopeRequired(held);
               }
             }
             return yield* serverAuth.issuePairingCredential(args.payload);
@@ -665,6 +675,23 @@ export const layer = HttpApiBuilder.group(
           }),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("client_session_revoke_failed", error),
+          ),
+        ),
+      )
+      .handle(
+        "setClientFeedChannels",
+        Effect.fn("environment.auth.setClientFeedChannels")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthAccessWriteScope);
+            const updated = yield* serverAuth.setClientFeedChannels(
+              args.payload.sessionId,
+              args.payload.feedChannels,
+            );
+            return { updated };
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("client_session_feeds_update_failed", error),
           ),
         ),
       )

@@ -9,7 +9,7 @@ import {
 } from "@weave/contracts";
 
 import {
-  type LinkLevelChoice,
+  type RelinkLevelChoice,
   type ReachModel,
   type ReachParty,
   type ReachSquare,
@@ -37,15 +37,15 @@ export function deviceScopes(
 export interface ConnectChoice {
   /** Servers the new computer may use, at `usesLevel`. */
   readonly uses: ReadonlyArray<ReachParty>;
-  readonly usesLevel: LinkLevelChoice;
+  readonly usesLevel: RelinkLevelChoice;
   /** Servers that may use the new computer, at `usedByLevel`. */
   readonly usedBy: ReadonlyArray<ReachParty>;
-  readonly usedByLevel: LinkLevelChoice;
+  readonly usedByLevel: RelinkLevelChoice;
 }
 
 export interface ConnectLine {
   readonly square: ReachSquare;
-  readonly target: LinkLevelChoice;
+  readonly target: RelinkLevelChoice;
   /** Why this line cannot be made from here; it is shown and skipped. */
   readonly blocked: string | null;
 }
@@ -56,7 +56,7 @@ export function planConnect(
   computer: ReachParty,
   choice: ConnectChoice,
 ): ReadonlyArray<ConnectLine> {
-  const line = (from: ReachParty, to: ReachParty, target: LinkLevelChoice): ConnectLine[] => {
+  const line = (from: ReachParty, to: ReachParty, target: RelinkLevelChoice): ConnectLine[] => {
     const square = model.squares.get(squareKey(from.id, to.id));
     if (square === undefined) return [];
     const current = square.state.kind === "level" ? square.state.level : null;

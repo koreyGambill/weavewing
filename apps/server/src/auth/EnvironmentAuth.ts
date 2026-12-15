@@ -1,6 +1,8 @@
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthChannelsPostScope,
+  FeedGrantName,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
@@ -22,8 +24,11 @@ import {
   DpopFailureReason,
   type DpopFailureReason as DpopFailureReasonType,
   mcpClientScopes,
+  MCP_FEED_GRANT_LINK_SUBJECT_PREFIX,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   EnvironmentId,
+  peerLinkSubject,
+  peerLinkSubjectEnvironmentId,
 } from "@weave/contracts";
 import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { encodeOAuthScope } from "@weave/shared/oauthScope";
@@ -67,6 +72,8 @@ export interface IssuedPairingLink {
   readonly label?: string;
   readonly createdAt: DateTime.Utc;
   readonly expiresAt: DateTime.Utc;
+  /** The feeds a Post-to-feeds code allows. */
+  readonly feedChannels?: ReadonlyArray<string>;
 }
 
 export interface IssuedBearerSession {
@@ -85,7 +92,8 @@ const MCP_CLIENT_IDENTITY_PREFIX = "mcp-client:";
 const isMcpClientSubject = (subject: string) =>
   subject === MCP_CLIENT_SUBJECT ||
   subject.startsWith(MCP_CLIENT_IDENTITY_PREFIX) ||
-  subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX);
+  subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX) ||
+  subject.startsWith(MCP_FEED_GRANT_LINK_SUBJECT_PREFIX);
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 
 export interface McpClientSession {
@@ -93,10 +101,24 @@ export interface McpClientSession {
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /** The feeds a Post-to-feeds session may post to, read on each request; empty allows none. */
+  readonly feedChannels?: ReadonlyArray<string>;
   /** Another Weavewing environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
   /** The environment the link was approved for, as its session records it. */
   readonly peerEnvironmentId?: EnvironmentId;
+}
+
+/** What a spent approval code grants one agent sign-in. */
+export interface McpApprovalGrant {
+  readonly access: AuthMcpClientAccess;
+  /** A Post-to-feeds code's name and feeds, which its session takes in place of the client's. */
+  readonly feedGrant?: {
+    readonly label: string;
+    readonly feedChannels: ReadonlyArray<string>;
+    /** The code's id, which a Post-to-feeds link's session subject carries. */
+    readonly codeId: string;
+  };
 }
 
 export interface AuthenticatedSession {
@@ -233,6 +255,17 @@ export class ServerAuthOtherSessionsRevocationError extends Schema.TaggedError<S
   }
 }
 
+export class ServerAuthClientFeedChannelsError extends Schema.TaggedError<ServerAuthClientFeedChannelsError>()(
+  "ServerAuthClientFeedChannelsError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to change a sign-in's feeds.";
+  }
+}
+
 export class ServerAuthWebSocketTokenIssueError extends Schema.TaggedError<ServerAuthWebSocketTokenIssueError>()(
   "ServerAuthWebSocketTokenIssueError",
   {
@@ -278,6 +311,7 @@ export const ServerAuthInternalError = Schema.Union([
   ServerAuthSessionsListError,
   ServerAuthSessionRevocationError,
   ServerAuthOtherSessionsRevocationError,
+  ServerAuthClientFeedChannelsError,
   ServerAuthWebSocketTokenIssueError,
   ServerAuthDpopReplayStateRecordError,
   ServerAuthDpopReplayKeyCalculationError,
@@ -422,6 +456,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly proofKeyThumbprint?: string;
       readonly purpose?: "startup";
       readonly mcpApproval?: AuthMcpClientAccess;
+      readonly feedChannels?: ReadonlyArray<string>;
     }) => Effect.Effect<
       IssuedPairingLink,
       ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
@@ -463,6 +498,20 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeOtherClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<number, ServerAuthInternalError>;
+    /**
+     * Ends the agent or link session `token` holds, and nothing else. Possessing the token is the
+     * authority, so no other credential is needed; anything but a live MCP client token is ignored.
+     * Fails when it could not check or end the session, so a caller never takes that as done.
+     */
+    readonly revokeMcpClientToken: (token: string) => Effect.Effect<void, ServerAuthInternalError>;
+    /**
+     * Replaces the feeds a Post-to-feeds sign-in or link may post to. Its next request sees them.
+     * False when no active Post-to-feeds session has this id.
+     */
+    readonly setClientFeedChannels: (
+      sessionId: AuthSessionId,
+      feedChannels: ReadonlyArray<string>,
+    ) => Effect.Effect<boolean, ServerAuthInternalError>;
     /** Fails with `AuthAttemptBackoffError` only after the credential fails verification. */
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
@@ -502,6 +551,9 @@ export class EnvironmentAuth extends Context.Service<
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
       readonly peerEnvironmentId?: EnvironmentId;
+      readonly feedChannels?: ReadonlyArray<string>;
+      /** The Post-to-feeds code a link signed in with; required for such a link. */
+      readonly feedGrantCodeId?: string;
       readonly client: AuthClientMetadata;
     }) => Effect.Effect<
       {
@@ -518,10 +570,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly consumeMcpApprovalCode: (
       code: string,
       access: AuthMcpClientAccess,
-    ) => Effect.Effect<
-      AuthMcpClientAccess,
-      ServerAuthMcpApprovalCodeError | ServerAuthInternalError
-    >;
+    ) => Effect.Effect<McpApprovalGrant, ServerAuthMcpApprovalCodeError | ServerAuthInternalError>;
   }
 >()("weave/auth/EnvironmentAuth") {}
 
@@ -939,7 +988,7 @@ export const make = Effect.gen(function* () {
 
   type ResolvedBootstrapGrant = Pick<
     PairingGrantStore.BootstrapGrant,
-    "scopes" | "subject" | "label"
+    "scopes" | "subject" | "label" | "feedChannels" | "pairingLinkId"
   > & {
     readonly method: PairingGrantStore.BootstrapGrant["method"] | "reusable-dev-token";
   };
@@ -1064,6 +1113,10 @@ export const make = Effect.gen(function* () {
   const issuePairingLink = Effect.fn("EnvironmentAuth.issuePairingLink")(
     function* (input: Parameters<EnvironmentAuth["Service"]["createPairingLink"]>[0]) {
       const createdAt = yield* DateTime.now;
+      // Every code that can post to feeds is bound to that level, so no other sign-in can spend it.
+      const mcpApproval = input?.scopes?.includes(AuthChannelsPostScope)
+        ? "post-to-feeds"
+        : input?.mcpApproval;
       const issued = yield* bootstrapCredentials.issueOneTimeToken({
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject: input?.subject ?? "one-time-token",
@@ -1071,7 +1124,8 @@ export const make = Effect.gen(function* () {
         ...(input?.label ? { label: input.label } : {}),
         ...(input?.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
         ...(input?.purpose ? { purpose: input.purpose } : {}),
-        ...(input?.mcpApproval ? { mcpApproval: input.mcpApproval } : {}),
+        ...(mcpApproval ? { mcpApproval } : {}),
+        ...(input?.feedChannels ? { feedChannels: input.feedChannels } : {}),
       });
       return {
         id: issued.id,
@@ -1081,6 +1135,7 @@ export const make = Effect.gen(function* () {
         ...(issued.label ? { label: issued.label } : {}),
         createdAt: DateTime.toUtc(createdAt),
         expiresAt: DateTime.toUtc(issued.expiresAt),
+        ...(input?.feedChannels ? { feedChannels: input.feedChannels } : {}),
       } satisfies IssuedPairingLink;
     },
     Effect.mapError((cause) => new ServerAuthPairingLinkCreationError({ cause })),
@@ -1174,21 +1229,26 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"),
     );
 
-  const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) =>
-    createPairingLink({
-      scopes: input?.access
-        ? mcpClientScopes(input.access)
-        : (input?.scopes ?? AuthStandardClientScopes),
+  const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) => {
+    const access =
+      input?.feedChannels !== undefined || input?.scopes?.includes(AuthChannelsPostScope)
+        ? "post-to-feeds"
+        : input?.access;
+    return createPairingLink({
+      scopes: access ? mcpClientScopes(access) : (input?.scopes ?? AuthStandardClientScopes),
       subject: "one-time-token",
       ...(input?.label ? { label: input.label } : {}),
-      ...(input?.access ? { mcpApproval: input.access } : {}),
+      ...(access ? { mcpApproval: access } : {}),
+      ...(input?.feedChannels ? { feedChannels: input.feedChannels } : {}),
     }).pipe(
       Effect.map((issued) => ({
         ...toPairingCredential(issued),
-        ...(input?.access ? { access: input.access } : {}),
+        ...(access ? { access } : {}),
+        ...(input?.feedChannels ? { feedChannels: input.feedChannels } : {}),
       })),
       Effect.withSpan("EnvironmentAuth.issuePairingCredential"),
     );
+  };
 
   const issueStartupPairingCredential: EnvironmentAuth["Service"]["issueStartupPairingCredential"] =
     () => {
@@ -1377,16 +1437,18 @@ export const make = Effect.gen(function* () {
                 postingIdentity: session.subject.slice(MCP_CLIENT_IDENTITY_PREFIX.length),
               }),
               label: session.client.label ?? "MCP client",
-              access: session.scopes.includes(AuthOrchestrationOperateScope)
-                ? (session.runtimeModeCeiling ?? "approval-required")
-                : "read-only",
+              access: session.scopes.includes(AuthChannelsPostScope)
+                ? "post-to-feeds"
+                : session.scopes.includes(AuthOrchestrationOperateScope)
+                  ? (session.runtimeModeCeiling ?? "approval-required")
+                  : "read-only",
+              ...(session.scopes.includes(AuthChannelsPostScope) && {
+                feedChannels: session.feedChannels ?? [],
+              }),
               peerLink: session.peerLink === true,
               ...(session.peerLink === true &&
-                session.subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX) &&
-                session.subject.length > MCP_PEER_LINK_SUBJECT_PREFIX.length && {
-                  peerEnvironmentId: EnvironmentId.make(
-                    session.subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length),
-                  ),
+                peerLinkSubjectEnvironmentId(session.subject) !== undefined && {
+                  peerEnvironmentId: peerLinkSubjectEnvironmentId(session.subject)!,
                 }),
             } satisfies McpClientSession)
           : Effect.fail(
@@ -1405,7 +1467,10 @@ export const make = Effect.gen(function* () {
       .issue({
         subject:
           input.peerLink && input.peerEnvironmentId
-            ? `${MCP_PEER_LINK_SUBJECT_PREFIX}${input.peerEnvironmentId}`
+            ? peerLinkSubject(
+                input.peerEnvironmentId,
+                input.access === "post-to-feeds" ? (input.feedGrantCodeId ?? "none") : undefined,
+              )
             : input.postingIdentity === undefined
               ? MCP_CLIENT_SUBJECT
               : `${MCP_CLIENT_IDENTITY_PREFIX}${input.postingIdentity}`,
@@ -1413,7 +1478,10 @@ export const make = Effect.gen(function* () {
         method: "bearer-access-token",
         scopes: mcpClientScopes(input.access),
         ttl: MCP_CLIENT_SESSION_TTL,
-        ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
+        ...(input.access === "read-only" || input.access === "post-to-feeds"
+          ? {}
+          : { runtimeModeCeiling: input.access }),
+        ...(input.access === "post-to-feeds" ? { feedChannels: input.feedChannels ?? [] } : {}),
         peerLink: input.peerLink,
         // Only a link that relinking replaces extends; without an environment id, old sessions stay behind.
         extendsOnUse: input.peerLink && input.peerEnvironmentId !== undefined,
@@ -1429,6 +1497,30 @@ export const make = Effect.gen(function* () {
         Effect.withSpan("EnvironmentAuth.issueMcpClientSession"),
       );
 
+  const revokeMcpClientToken: EnvironmentAuth["Service"]["revokeMcpClientToken"] = (token) =>
+    sessions.verify(token).pipe(
+      Effect.asSome,
+      Effect.catchIf(SessionStore.isSessionCredentialInvalidError, () => Effect.succeedNone),
+      Effect.flatMap((session) =>
+        Option.isSome(session) &&
+        isMcpClientSubject(session.value.subject) &&
+        session.value.method === "bearer-access-token"
+          ? sessions.revoke(session.value.sessionId).pipe(Effect.asVoid)
+          : Effect.void,
+      ),
+      Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
+      Effect.withSpan("EnvironmentAuth.revokeMcpClientToken"),
+    );
+
+  const setClientFeedChannels: EnvironmentAuth["Service"]["setClientFeedChannels"] = (
+    sessionId,
+    feedChannels,
+  ) =>
+    sessions.setFeedChannels(sessionId, feedChannels).pipe(
+      Effect.mapError((cause) => new ServerAuthClientFeedChannelsError({ cause })),
+      Effect.withSpan("EnvironmentAuth.setClientFeedChannels"),
+    );
+
   const consumeMcpApprovalCode: EnvironmentAuth["Service"]["consumeMcpApprovalCode"] = (
     code,
     access,
@@ -1443,11 +1535,26 @@ export const make = Effect.gen(function* () {
         ServerAuthScopeNotGrantedError: () =>
           Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "insufficient_scope" })),
       }),
-      Effect.flatMap((grant) =>
-        grant.method !== "one-time-token" && grant.method !== "reusable-dev-token"
-          ? Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "not_a_pairing_code" }))
-          : Effect.succeed(mcpApprovalLevel(grant.subject) ?? access),
-      ),
+      Effect.flatMap((grant): Effect.Effect<McpApprovalGrant, ServerAuthMcpApprovalCodeError> => {
+        if (grant.method !== "one-time-token" && grant.method !== "reusable-dev-token") {
+          return Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "not_a_pairing_code" }));
+        }
+        const level = mcpApprovalLevel(grant.subject) ?? access;
+        if (level !== "post-to-feeds") return Effect.succeed({ access: level });
+        // Its name and feeds come from whoever issued the code, never from the client.
+        return grant.feedChannels === undefined ||
+          !isFeedGrantName(grant.label) ||
+          grant.pairingLinkId === undefined
+          ? Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "insufficient_scope" }))
+          : Effect.succeed({
+              access: level,
+              feedGrant: {
+                label: grant.label,
+                feedChannels: grant.feedChannels,
+                codeId: grant.pairingLinkId,
+              },
+            });
+      }),
       Effect.withSpan("EnvironmentAuth.consumeMcpApprovalCode"),
     );
 
@@ -1474,6 +1581,8 @@ export const make = Effect.gen(function* () {
     listClientSessions,
     revokeClientSession,
     revokeOtherClientSessions,
+    setClientFeedChannels,
+    revokeMcpClientToken,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,
     issueWebSocketTicket,
@@ -1485,6 +1594,7 @@ export const make = Effect.gen(function* () {
 });
 
 const isMcpClientAccess = Schema.is(AuthMcpClientAccess);
+const isFeedGrantName = Schema.is(FeedGrantName);
 
 /** The level an approval code's subject names, or undefined for any other code. */
 const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {

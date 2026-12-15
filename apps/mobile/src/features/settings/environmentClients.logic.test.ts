@@ -137,6 +137,23 @@ describe("environmentClientsView", () => {
   });
 });
 
+describe("Post to feeds clients", () => {
+  it("carries a sign-in's channels on its row, and none for any other client", () => {
+    const view = environmentClientsView(
+      AsyncResult.success([
+        session({
+          sessionId: AuthSessionId.make("session-feeds"),
+          scopes: ["channels:post"],
+          feedChannels: ["shared-work"],
+        }),
+        session(),
+      ]),
+    );
+    if (view.kind !== "list") throw new Error(`Expected a list, got ${view.kind}`);
+    expect(view.rows.map((row) => row.feedChannels)).toEqual([["shared-work"], undefined]);
+  });
+});
+
 describe("canSignOutOtherClients", () => {
   const current = session({ current: true });
   it.each([

@@ -51,8 +51,8 @@ import {
 import { isLoopbackHostname } from "~/environments/primary";
 import { type DeviceLevel, deviceScopes, joinsTrusted, planConnect } from "./connectPlan.logic";
 import {
-  LINK_LEVEL_CHOICES,
-  type LinkLevelChoice,
+  RELINK_LEVEL_CHOICES,
+  type RelinkLevelChoice,
   REACH_LEVEL_LABELS,
   type ReachModel,
   type ReachParty,
@@ -960,15 +960,15 @@ function LevelSelect({
   onChange,
   label,
 }: {
-  readonly value: LinkLevelChoice;
-  readonly onChange: (next: LinkLevelChoice) => void;
+  readonly value: RelinkLevelChoice;
+  readonly onChange: (next: RelinkLevelChoice) => void;
   readonly label: string;
 }) {
   return (
     <Select
       value={value}
       onValueChange={(next) => {
-        const picked = LINK_LEVEL_CHOICES.find((option) => option === next);
+        const picked = RELINK_LEVEL_CHOICES.find((option) => option === next);
         if (picked) onChange(picked);
       }}
     >
@@ -976,7 +976,7 @@ function LevelSelect({
         <SelectValue>{REACH_LEVEL_LABELS[value]}</SelectValue>
       </SelectTrigger>
       <SelectPopup alignItemWithTrigger={false}>
-        {LINK_LEVEL_CHOICES.map((option) => (
+        {RELINK_LEVEL_CHOICES.map((option) => (
           <SelectItem hideIndicator key={option} value={option}>
             {REACH_LEVEL_LABELS[option]}
           </SelectItem>
@@ -1040,8 +1040,8 @@ function ConnectComputerForm({
   const others = connected.filter((column) => column.id !== computer?.id);
   const [uses, setUses] = useState<ReadonlySet<string>>(() => new Set(others.map((o) => o.id)));
   const [usedBy, setUsedBy] = useState<ReadonlySet<string>>(() => new Set(others.map((o) => o.id)));
-  const [usesLevel, setUsesLevel] = useState<LinkLevelChoice>("full-access");
-  const [usedByLevel, setUsedByLevel] = useState<LinkLevelChoice>("full-access");
+  const [usesLevel, setUsesLevel] = useState<RelinkLevelChoice>("full-access");
+  const [usedByLevel, setUsedByLevel] = useState<RelinkLevelChoice>("full-access");
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<ReadonlyMap<string, string | null>>(new Map());
   if (computer === null) {

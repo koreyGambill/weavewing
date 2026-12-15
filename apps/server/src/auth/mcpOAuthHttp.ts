@@ -8,6 +8,7 @@ import {
   mcpClientScopes,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -15,7 +16,8 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as ConnectionAttemptLog from "./ConnectionAttemptLog.ts";
-import { failEnvironmentTooManyAttempts } from "./http.ts";
+import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import { failEnvironmentInternal, failEnvironmentTooManyAttempts } from "./http.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
 
@@ -71,6 +73,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const oauth = yield* McpOAuth.McpOAuth;
     const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
+    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const protectedResource = () =>
       requestUrls.pipe(Effect.map(McpOAuth.protectedResourceMetadata));
 
@@ -192,6 +195,18 @@ export const layer = HttpApiBuilder.group(
                   : Effect.void,
               ),
               Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
+            );
+        }),
+      )
+      .handle("revoke", ({ payload }) =>
+        Effect.gen(function* () {
+          yield* noStore;
+          yield* environmentAuth
+            .revokeMcpClientToken(Redacted.value(payload.token))
+            .pipe(
+              Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+                failEnvironmentInternal("client_session_revoke_failed", error),
+              ),
             );
         }),
       );

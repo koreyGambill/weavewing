@@ -22,8 +22,10 @@ import {
   sortDesktopPairingLinks,
   toDesktopPairingLinkRecord,
 } from "../ConnectionsSettings.logic";
+import { FeedPostCodeForm } from "./FeedPostCodeForm";
 import { ImportConversations } from "./ImportConversations";
 import {
+  FeedsField,
   ArrivalTag,
   expiryText,
   RenewButton,
@@ -75,6 +77,11 @@ export function AccessLine({
   const level = state.kind === "level" ? state.level : null;
   const choice = LINK_LEVEL_CHOICES.find((candidate) => candidate === level) ?? null;
   const busy = change.busyKey !== null;
+  const [choosingFeeds, setChoosingFeeds] = useState(false);
+  // A Post to feeds line changes its channels on this server alone.
+  const feedsShown =
+    (level === "post-to-feeds" && changes.lockedReason === null) ||
+    (choosingFeeds && changes.canRelink);
   const { offer, daysLeft } = renewalOf(square, change);
   return (
     <div className="py-1">
@@ -93,7 +100,11 @@ export function AccessLine({
             value={choice ?? ""}
             onValueChange={(next) => {
               const picked = LINK_LEVEL_CHOICES.find((option) => option === next);
-              if (picked !== undefined) change.request(square, picked);
+              if (picked === "post-to-feeds") setChoosingFeeds(true);
+              else if (picked !== undefined) {
+                setChoosingFeeds(false);
+                change.request(square, picked);
+              }
             }}
           >
             <SelectTrigger
@@ -131,6 +142,18 @@ export function AccessLine({
       </div>
       {offer?.kind === "elsewhere" ? (
         <p className="mt-1 text-xs text-muted-foreground">{offer.advice}</p>
+      ) : null}
+      {feedsShown ? (
+        <div className="mt-1.5">
+          <FeedsField
+            key={(square.feedChannels ?? []).join(",")}
+            initial={square.feedChannels ?? []}
+            posted={level === "post-to-feeds"}
+            busy={busy}
+            from={name}
+            onSubmit={(feeds) => change.request(square, { feeds })}
+          />
+        </div>
       ) : null}
       <SquareChangeStatus change={change} square={square} />
     </div>
@@ -248,6 +271,11 @@ export function ServerAccessDetail({
             ))
           )}
           <WaitingLinks server={server} />
+          {input.canManage && input.appScopes !== null ? (
+            <div className="pt-1">
+              <FeedPostCodeForm environmentId={input.environmentId} serverLabel={input.label} />
+            </div>
+          ) : null}
         </>
       )}
       {input.appScopes !== null ? (

@@ -1,20 +1,27 @@
-import { AuthMcpClientAccess } from "@weave/contracts";
+import { AuthMcpClientAccess, feedChannelsFromText } from "@weave/contracts";
 import { useId } from "react";
 
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 /** What agents here may do in an environment being linked, with what that does not allow. */
 export function LinkAccessPicker({
   value,
   onChange,
+  feeds,
+  onFeedsChange,
   disabled = false,
 }: {
   readonly value: AuthMcpClientAccess;
   readonly onChange: (access: AuthMcpClientAccess) => void;
+  /** The channels typed for Post to feeds; the field shows only at that level. */
+  readonly feeds: string;
+  readonly onFeedsChange: (feeds: string) => void;
   readonly disabled?: boolean;
 }) {
   const labelId = useId();
+  const feedsId = useId();
   const selected = accessConfig[value];
   return (
     <div className="space-y-1.5">
@@ -53,11 +60,34 @@ export function LinkAccessPicker({
           })}
         </SelectPopup>
       </Select>
-      <p className="text-xs text-muted-foreground">
-        {selected.description} An agent never gets more access there than its own mode here. Below
-        full access, it can change only threads this link started, not that machine's own threads,
-        projects or settings.
-      </p>
+      {value === "post-to-feeds" ? (
+        <div className="space-y-1">
+          <label htmlFor={feedsId} className="block text-xs font-medium">
+            Channels agents here may post to there
+          </label>
+          <Input
+            id={feedsId}
+            size="sm"
+            value={feeds}
+            disabled={disabled}
+            placeholder="shared-work, releases"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => onFeedsChange(event.currentTarget.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {feeds.trim().length > 0 && feedChannelsFromText(feeds) === null
+              ? "Up to 20 channels, and never alerts."
+              : "They can post there and do nothing else: no threads, projects or settings. A pasted code brings its own channels."}
+          </p>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {selected.description} An agent never gets more access there than its own mode here. Below
+          full access, it can change only threads this link started, not that machine's own threads,
+          projects or settings.
+        </p>
+      )}
     </div>
   );
 }

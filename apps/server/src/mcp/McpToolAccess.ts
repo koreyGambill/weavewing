@@ -122,12 +122,14 @@ export class Declaration<out Handler> {
 
 const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) =>
-    scope.client?.access === "read-only"
+    scope.client?.access === "read-only" || scope.client?.access === "post-to-feeds"
       ? Effect.fail(
           new OrchestratorMcpFailure({
             code: "capability_denied",
             message:
-              "This tool changes the environment, and this MCP client was approved for read-only access.",
+              scope.client.access === "read-only"
+                ? "This tool changes the environment, and this MCP client was approved for read-only access."
+                : "This MCP client was approved only to post to feeds here, with weave_channel_post.",
           }),
         )
       : Effect.void,
@@ -217,6 +219,27 @@ export const writes = <P, A, E, R>(
           options?.linkedCallers === "allowed"
             ? Effect.void
             : assertNotLinked(caller, "change this environment's scheduled tasks"),
+        ),
+        Effect.flatMap(() => handle(params)),
+      ),
+    () => orchestratingCaller,
+  );
+
+/**
+ * Posts to a feed. A Post-to-feeds client, linked or not, holds no other capability and is let
+ * through here; the post itself keeps it to its grant's feeds. Everyone else is checked as for
+ * `writes`, so a fenced link still cannot post.
+ */
+export const postsToFeeds = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare(
+    (params: P) =>
+      McpInvocationContext.McpInvocationContext.pipe(
+        Effect.flatMap((scope) =>
+          scope.thread === undefined && scope.client?.access === "post-to-feeds"
+            ? Effect.void
+            : orchestratingCaller.pipe(
+                Effect.tap((caller) => assertNotLinked(caller, "post to this environment's feeds")),
+              ),
         ),
         Effect.flatMap(() => handle(params)),
       ),

@@ -3,9 +3,14 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
 import * as NodeHttps from "node:https";
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@weave/contracts";
-import { expect, it } from "@effect/vitest";
+import {
+  ChannelPost,
+  type ExecutionEnvironmentDescriptor,
+  OrchestratorMcpFailure,
+} from "@weave/contracts";
+import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -32,6 +37,11 @@ import {
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as ThreadHandlers from "../mcp/toolkits/thread/handlers.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
+import * as NotificationService from "../notifications/NotificationService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -105,18 +115,25 @@ const makeA = (
       peer: Context.get(context, PeerMcpClient.PeerMcpClient),
       sql: Context.get(context, SqlClient.SqlClient),
       settings: Context.get(context, ServerSettings.ServerSettingsService),
+      secrets: Context.get(context, ServerSecretStore.ServerSecretStore),
     })),
   );
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
+/**
+ * Box for a test that needs nothing else to answer as it: other files serve `box` at random
+ * loopback ports, which a link that looks for its peer on nearby ports could find.
+ */
+const boxAlone = descriptorOf("environment-box-alone", "Box");
 const probe = (
   a: Effect.Success<ReturnType<typeof makeA>>,
   limits: PeerMcpClient.PeerCallLimits = { runtimeMode: "full-access", interactionMode: "default" },
   tool = "probe",
+  peer: ExecutionEnvironmentDescriptor = box,
 ) =>
   a.peer.call({
-    environmentId: box.environmentId,
+    environmentId: peer.environmentId,
     tool,
     arguments: {},
     limits,
@@ -393,6 +410,336 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("links at Post to feeds only with a FEEDS code, under the name its issuer gave", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const peerSessions = b.auth
+        .listSessions()
+        .pipe(
+          Effect.map((sessions) =>
+            sessions.filter((session) => session.subject.startsWith("mcp-feed-link:")),
+          ),
+        );
+      const feeds = () =>
+        b.auth.issuePairingCredential({
+          label: "Laptop",
+          access: "post-to-feeds",
+          feedChannels: ["shared-work"],
+        });
+
+      // A plain code names no feeds, and a FEEDS code grants nothing else.
+      const plain = yield* b.auth.issuePairingCredential();
+      expect(
+        (yield* a.links
+          .link({ url: b.url, pairingCode: plain.credential, access: "post-to-feeds" })
+          .pipe(Effect.flip)).reason,
+      ).toBe("pairing_rejected");
+      expect(
+        (yield* a.links
+          .link({ url: b.url, pairingCode: (yield* feeds()).credential, access: "auto" })
+          .pipe(Effect.flip)).reason,
+      ).toBe("pairing_rejected");
+      expect(yield* peerSessions).toEqual([]);
+
+      const linked = yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* feeds()).credential,
+        access: "post-to-feeds",
+      });
+      expect(linked.access).toBe("post-to-feeds");
+      expect(
+        (yield* peerSessions).map((session) => [session.client.label, session.feedChannels]),
+      ).toEqual([["Laptop", ["shared-work"]]]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const FeedPostToolkit = Toolkit.make(ThreadToolkit.tools.weave_channel_post);
+
+/** B with the real feed post handler, over its own notifications. */
+const serveFeedsB = (descriptor: ExecutionEnvironmentDescriptor) =>
+  servePeer(
+    descriptor,
+    McpHttpServer.toolkitRegistration(
+      FeedPostToolkit,
+      McpToolAccess.toLayer(FeedPostToolkit, {
+        weave_channel_post: McpToolAccess.postsToFeeds(ThreadHandlers.postToChannel),
+      }),
+    ).pipe(
+      Layer.provide(NotificationService.layer),
+      Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
+      Layer.provide(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),
+    ),
+  );
+
+it.effect(
+  "a Post to feeds link posts over the link, and the feeds B sets apply to its next post",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveFeedsB(box);
+        const a = yield* makeA(laptop);
+        const code = yield* b.auth.issuePairingCredential({
+          label: "Laptop",
+          access: "post-to-feeds",
+          feedChannels: ["shared-work"],
+        });
+        yield* a.links.link({ url: b.url, pairingCode: code.credential, access: "post-to-feeds" });
+        const post = (name: string) =>
+          a.peer.call({
+            environmentId: box.environmentId,
+            tool: "weave_channel_post",
+            arguments: { name, title: "Merged the API change" },
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: ChannelPost,
+          });
+
+        expect(yield* post("shared-work")).toMatchObject({
+          author: { kind: "system", id: "Laptop" },
+          postedThrough: { kind: "feed-grant", name: "Laptop" },
+        });
+        const [session] = (yield* b.auth.listSessions()).filter((candidate) =>
+          candidate.subject.startsWith("mcp-feed-link:"),
+        );
+        expect(yield* b.auth.setClientFeedChannels(session!.sessionId, ["releases"])).toBe(true);
+
+        const removed = yield* post("shared-work").pipe(Effect.flip);
+        expect(removed.message).toContain("may post only to releases, not shared-work");
+        expect(yield* post("releases")).toMatchObject({ postedThrough: { name: "Laptop" } });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** The token A holds for its link to `environmentId`. */
+const linkToken = (a: Effect.Success<ReturnType<typeof makeA>>, environmentId: string) =>
+  Effect.gen(function* () {
+    const [row] = yield* a.sql<{ readonly secret_name: string }>`
+      SELECT secret_name FROM peer_environment_links WHERE environment_id = ${environmentId}`;
+    const stored = yield* a.secrets.get(row!.secret_name);
+    return new TextDecoder().decode(Option.getOrThrow(stored));
+  });
+
+it.effect("relinking at Post to feeds ends the full-access session the old token held there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const full = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: full.credential, access: "full-access" });
+      const fullToken = yield* linkToken(a, box.environmentId);
+      const signedIn = (token: string) =>
+        b.auth.authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            new Request(`${b.url}/mcp`, { headers: { authorization: `Bearer ${token}` } }),
+          ),
+        );
+      expect(yield* signedIn(fullToken)).toMatchObject({ access: "full-access" });
+
+      const feeds = yield* b.auth.issuePairingCredential({
+        label: "Laptop",
+        access: "post-to-feeds",
+        feedChannels: ["shared-work"],
+      });
+      yield* a.links.link({ url: b.url, pairingCode: feeds.credential, access: "post-to-feeds" });
+
+      expect((yield* signedIn(fullToken).pipe(Effect.flip))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+      expect(yield* signedIn(yield* linkToken(a, box.environmentId))).toMatchObject({
+        access: "post-to-feeds",
+      });
+      expect(
+        (yield* b.auth.listSessions())
+          .filter((session) => session.subject.startsWith("mcp-feed-link:"))
+          .map((session) => session.feedChannels),
+      ).toEqual([["shared-work"]]);
+
+      // Forgetting the link ends its session there too.
+      const feedsToken = yield* linkToken(a, box.environmentId);
+      expect(yield* a.links.unlink(box.environmentId)).toBe(true);
+      expect((yield* signedIn(feedsToken).pipe(Effect.flip))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** The bodies of revocation requests a server receives. */
+const recordRevocations = (seen: Ref.Ref<ReadonlyArray<string>>) =>
+  HttpRouter.middleware(
+    (httpEffect) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        if (request.url.startsWith("/oauth/mcp/revoke")) {
+          const body = yield* request.text;
+          yield* Ref.update(seen, (bodies) => [...bodies, body]);
+        }
+        return yield* httpEffect;
+      }),
+    { global: true },
+  );
+
+describe("linking again ends the earlier link first, only where it was", () => {
+  const linkedAtFull = Effect.gen(function* () {
+    const b = yield* serveB(box);
+    const a = yield* makeA(laptop);
+    const full = yield* b.auth.issuePairingCredential();
+    yield* a.links.link({ url: b.url, pairingCode: full.credential, access: "full-access" });
+    const fullToken = yield* linkToken(a, box.environmentId);
+    const accepts = (token: string) =>
+      b.auth
+        .authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            new Request(`${b.url}/mcp`, { headers: { authorization: `Bearer ${token}` } }),
+          ),
+        )
+        .pipe(Effect.isSuccess);
+    const feedsCode = b.auth.issuePairingCredential({
+      label: "Laptop",
+      access: "post-to-feeds",
+      feedChannels: ["shared-work"],
+    });
+    const peerSessions = b.auth
+      .listSessions()
+      .pipe(
+        Effect.map((sessions) =>
+          sessions.filter((session) => /^mcp-(peer|feed)-link:/u.test(session.subject)),
+        ),
+      );
+    return { a, b, fullToken, accepts, feedsCode, peerSessions };
+  });
+
+  it.live("never sends the earlier token to a new address that claims the peer's id", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b, fullToken } = yield* linkedAtFull;
+        const received = yield* Ref.make<ReadonlyArray<string>>([]);
+        const impostor = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+          Effect.flatMap((server) =>
+            servePeer(
+              box,
+              McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+              recordRevocations(received),
+            ).pipe(Effect.provideContext(server)),
+          ),
+        );
+        const code = yield* impostor.auth.issuePairingCredential();
+        // Box is silent at the link's own address, so only the new one could answer.
+        yield* Ref.set(b.asleep, true);
+        const failed = yield* a.links
+          .link({
+            url: impostor.url,
+            pairingCode: code.credential,
+            access: "full-access",
+            expectedEnvironmentId: box.environmentId,
+          })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain(`did not answer at ${new URL(b.url).origin}`);
+        expect(failed.message).toContain("nothing changed");
+        expect(
+          (yield* Ref.get(received)).some(
+            (body) => new URLSearchParams(body).get("token") === fullToken,
+          ),
+        ).toBe(false);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("changes nothing when the peer cannot store the revocation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b, fullToken, accepts, feedsCode, peerSessions } = yield* linkedAtFull;
+        yield* b.sql`CREATE TRIGGER refuse_revoke BEFORE UPDATE OF revoked_at ON auth_sessions
+          BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
+        const code = yield* feedsCode;
+        const failed = yield* a.links
+          .link({ url: b.url, pairingCode: code.credential, access: "post-to-feeds" })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain("nothing changed");
+        expect(yield* accepts(fullToken)).toBe(true);
+        expect(yield* linkToken(a, box.environmentId)).toBe(fullToken);
+        expect((yield* peerSessions).map((session) => session.feedChannels)).toEqual([undefined]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("changes nothing when a current peer's revoke route answers 404", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const notFound = HttpRouter.middleware(
+          (httpEffect) =>
+            Effect.gen(function* () {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              return request.url.startsWith("/oauth/mcp/revoke")
+                ? HttpServerResponse.empty({ status: 404 })
+                : yield* httpEffect;
+            }),
+          { global: true },
+        );
+        const b = yield* servePeer(
+          box,
+          McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+          notFound,
+        );
+        const a = yield* makeA(laptop);
+        const full = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: full.credential, access: "full-access" });
+        const fullToken = yield* linkToken(a, box.environmentId);
+        const code = yield* b.auth.issuePairingCredential({
+          label: "Laptop",
+          access: "post-to-feeds",
+          feedChannels: ["shared-work"],
+        });
+        const failed = yield* a.links
+          .link({ url: b.url, pairingCode: code.credential, access: "post-to-feeds" })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain("nothing changed");
+        expect(yield* linkToken(a, box.environmentId)).toBe(fullToken);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("leaves no link, and says so, when the new sign-in fails after the old one ended", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b, fullToken, accepts } = yield* linkedAtFull;
+        const failed = yield* a.links
+          .link({ url: b.url, pairingCode: "not-a-code", access: "post-to-feeds" })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain("The earlier link to Box was ended");
+        expect(failed.message).toContain("Link again with a new pairing code");
+        expect(yield* a.links.list).toEqual([]);
+        expect(yield* accepts(fullToken)).toBe(false);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("changes nothing when the earlier link's own address does not answer", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b, fullToken, accepts, feedsCode } = yield* linkedAtFull;
+        const gone = "http://127.0.0.1:9";
+        yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([gone])}`;
+        const code = yield* feedsCode;
+        const failed = yield* a.links
+          .link({
+            url: b.url,
+            pairingCode: code.credential,
+            access: "post-to-feeds",
+            expectedEnvironmentId: box.environmentId,
+          })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain(`did not answer at ${gone}`);
+        expect(failed.message).toContain("nothing changed");
+        expect(yield* accepts(fullToken)).toBe(true);
+        expect(yield* linkToken(a, box.environmentId)).toBe(fullToken);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+});
+
 it.effect("a link whose row cannot be stored keeps none of its token", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -520,17 +867,17 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
 it.effect("never sends a link's token to an address that stops answering as that peer", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveB(box);
+      const b = yield* serveB(boxAlone);
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-      yield* probe(a);
+      yield* probe(a, undefined, undefined, boxAlone);
       expect((yield* Ref.get(b.bearers)).length).toBeGreaterThan(0);
 
       // The address now answers as another environment, as a reused LAN address would.
       yield* Ref.set(b.descriptor, descriptorOf("environment-impostor", "Impostor"));
       yield* Ref.set(b.bearers, []);
-      const failed = yield* probe(a).pipe(Effect.flip);
+      const failed = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(failed.message).toContain("Box did not answer");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unreachable"]);
@@ -1060,25 +1407,27 @@ it.effect("a link stored without a granted lifetime keeps its expiry however it 
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveB(box);
+      const b = yield* serveB(boxAlone);
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-      yield* probe(a);
+      yield* probe(a, undefined, undefined, boxAlone);
 
       const [session] = yield* linkedSessions(b);
       yield* b.auth.revokeSession(session!.sessionId);
-      const revoked = yield* probe(a).pipe(Effect.flip);
+      const revoked = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(revoked.code).toBe("capability_denied");
       expect(revoked.message).toContain("revoked there");
       // B still answers, but it refuses the link's credential.
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
 
       yield* Ref.set(b.descriptor, laptop);
-      expect((yield* probe(a).pipe(Effect.flip)).code).toBe("orchestration_error");
-      yield* Ref.set(b.descriptor, box);
+      expect((yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip)).code).toBe(
+        "orchestration_error",
+      );
+      yield* Ref.set(b.descriptor, boxAlone);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
-      yield* a.links.recordOutcome(yield* a.links.resolve(box.environmentId), {
+      yield* a.links.recordOutcome(yield* a.links.resolve(boxAlone.environmentId), {
         error: "A later transport failure.",
       });
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
@@ -1091,20 +1440,23 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
       // A link made with a peer that later answers without the fence, as
       // one made before the fence or a peer moved back to such a version.
-      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf(boxAlone.environmentId, "Box", { linkFence: false }),
+      );
       yield* Ref.set(b.bearers, []);
-      const unfenced = yield* probe(a).pipe(Effect.flip);
+      const unfenced = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(unfenced.code).toBe("capability_denied");
       expect(unfenced.message).toContain("cannot keep a linked agent's limits");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
-      yield* Ref.set(b.descriptor, box);
+      yield* Ref.set(b.descriptor, boxAlone);
 
       // A link stored before links were marked: its session there is not a
       // link's, so the peer would not fence its work even though it can.
       yield* a.sql`UPDATE peer_environment_links SET fenced = 0`;
       // Linking again is its only way back, as for an expired link.
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
-      const legacy = yield* probe(a).pipe(Effect.flip);
+      const legacy = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(legacy.code).toBe("capability_denied");
       expect(legacy.message).toContain("Link it again");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
@@ -1113,12 +1465,12 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
-      yield* probe(a);
+      yield* probe(a, undefined, undefined, boxAlone);
 
       yield* TestClock.adjust(Duration.days(31));
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
       yield* Ref.set(b.bearers, []);
-      const expired = yield* probe(a).pipe(Effect.flip);
+      const expired = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(expired.code).toBe("capability_denied");
       expect(expired.message).toContain("expired");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
@@ -1141,7 +1493,10 @@ it.effect(
           .pipe(Effect.flip);
         expect(older.reason).toBe("incompatible");
         // Nor one whose link's work could reach the user's own threads there.
-        yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+        yield* Ref.set(
+          b.descriptor,
+          descriptorOf(boxAlone.environmentId, "Box", { linkFence: false }),
+        );
         const unfenced = yield* a.links
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
@@ -1284,6 +1639,17 @@ it.effect(
         const dropped = yield* known.resolve(box.environmentId).pipe(Effect.flip);
         expect(dropped.message).toContain("Tailscale no longer lists");
         expect(yield* Ref.get(peersRead)).toBe(3);
+        // Linking again never sends the earlier token there either, to end that link.
+        const relinkThere = yield* known
+          .link({
+            url: b.url,
+            pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+            access: "post-to-feeds",
+            expectedEnvironmentId: box.environmentId,
+          })
+          .pipe(Effect.flip);
+        expect(relinkThere.message).toContain("Tailscale no longer lists");
+        expect(relinkThere.message).toContain("nothing changed");
         // A stopped Tailscale replaces the saved listing, so a later failed read confirms none.
         yield* Ref.set(unreadable, true);
         const afterStop = yield* relink(yield* restarted()).pipe(Effect.flip);

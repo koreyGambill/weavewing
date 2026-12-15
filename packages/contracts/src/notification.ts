@@ -27,6 +27,8 @@ export const NotificationSource = Schema.Union([
     kind: Schema.Literal("report"),
     authorKind: Schema.Literals(["user", "agent", "system"]),
     authorId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+    /** A Post-to-feeds grant posted it; `authorId` is the name the grant was issued under. */
+    postedThrough: Schema.optionalKey(Schema.Literal("feed-grant")),
   }),
   Schema.Struct({
     kind: Schema.Literal("automation"),

@@ -36,6 +36,10 @@ export interface BootstrapGrant {
   readonly label?: string;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt: DateTime.DateTime;
+  /** The feeds a Post-to-feeds code allows. */
+  readonly feedChannels?: ReadonlyArray<string>;
+  /** The issued code's id, for a sign-in that must stay tied to it. */
+  readonly pairingLinkId?: string;
 }
 
 export class UnknownBootstrapCredentialError extends Schema.TaggedError<UnknownBootstrapCredentialError>()(
@@ -222,6 +226,7 @@ export class PairingGrantStore extends Context.Service<
       readonly purpose?: "startup";
       /** Issues a hidden `<LEVEL>-` code that only an agent sign-in at this level can spend. */
       readonly mcpApproval?: AuthMcpClientAccess;
+      readonly feedChannels?: ReadonlyArray<string>;
     }) => Effect.Effect<IssuedBootstrapCredential, BootstrapCredentialInternalError>;
     readonly listActive: () => Effect.Effect<
       ReadonlyArray<AuthPairingLink>,
@@ -419,6 +424,7 @@ const make = Effect.gen(function* () {
         proofKeyThumbprint: input?.proofKeyThumbprint ?? null,
         createdAt: now,
         expiresAt: expiresAt,
+        ...(input?.feedChannels === undefined ? {} : { feedChannels: input.feedChannels }),
       })
       .pipe(
         Effect.mapError(
@@ -590,6 +596,10 @@ const make = Effect.gen(function* () {
             ? { proofKeyThumbprint: consumed.value.proofKeyThumbprint }
             : {}),
           expiresAt: consumed.value.expiresAt,
+          pairingLinkId: consumed.value.id,
+          ...(consumed.value.feedChannels === null
+            ? {}
+            : { feedChannels: consumed.value.feedChannels }),
         } satisfies BootstrapGrant;
       }
 

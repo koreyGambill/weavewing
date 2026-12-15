@@ -33,6 +33,7 @@ import {
   type FeedFilter,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
+import { feedPostSender } from "./feedLabels";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
 
@@ -335,7 +336,7 @@ function TimelineList({
               <View className="gap-2 rounded-xl bg-secondary p-3">
                 <Text className="text-sm text-foreground-secondary">
                   {[
-                    post.author.id,
+                    feedPostSender(post),
                     new Date(post.createdAt).toLocaleTimeString([], {
                       hour: "numeric",
                       minute: "2-digit",

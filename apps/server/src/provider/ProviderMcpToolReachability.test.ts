@@ -1038,3 +1038,216 @@ it.effect(
       }),
     ).pipe(Effect.provide(toolHandlerServices)),
 );
+
+const posted: Array<{ readonly name: string; readonly options: unknown }> = [];
+const notifications = Layer.mock(NotificationService)({
+  postChannel: (input, author, options) => {
+    posted.push({ name: input.name, options });
+    return Effect.succeed({
+      id: 1,
+      channelId: "00000000-0000-4000-8000-000000000002" as never,
+      title: input.title,
+      body: "",
+      outcome: "none",
+      author,
+      createdAt: "2026-12-14T00:00:00.000Z",
+      flagged: false,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      postedThrough: { kind: "feed-grant", name: author.id },
+    });
+  },
+});
+// Request fibers carry the test's services, which override the server's own.
+const forwarded: Array<string> = [];
+const feedPostServices = Layer.mergeAll(
+  toolHandlerServices,
+  notifications,
+  // Links on and forwarding present, so only the caller check can stop a call bound elsewhere.
+  ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
+  Layer.mock(PeerForwarding)({
+    call: (_scope, tool) => {
+      forwarded.push(tool.name);
+      return Effect.die("forwarded");
+    },
+  }),
+);
+
+it.effect(
+  "a Post-to-feeds client lists and reaches only weave_channel_post, limited to its feeds",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadScopes = new Map<string, McpInvocationContext.McpThreadInvocationScope>([
+          [
+            "thread",
+            {
+              environmentId,
+              requestNamespace: "thread",
+              thread: {
+                threadId: ThreadId.make("thread-everything"),
+                providerSessionId: "thread",
+                providerInstanceId: ProviderInstanceId.make("codex"),
+              },
+              client: undefined,
+              capabilities: new Set(ALL_TEST_CAPABILITIES),
+              issuedAt: 1,
+            },
+          ],
+        ]);
+        const clientScopes = new Map<string, McpInvocationContext.McpInvocationScope>([
+          [
+            "feeds",
+            {
+              environmentId,
+              requestNamespace: "client:feeds",
+              thread: undefined,
+              client: {
+                sessionId: "feeds-session",
+                label: "Sam's agents",
+                access: "post-to-feeds",
+                feedChannels: ["shared-work"],
+              },
+              capabilities: new Set(),
+              issuedAt: 1,
+            },
+          ],
+        ]);
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(McpHttpServer.layerTools, McpHttpServer.layerToolSearch),
+        ).pipe(
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(threadScopes.get(token)),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+              authenticate: (request) =>
+                Effect.succeed(
+                  clientScopes.get(request.headers.authorization?.replace(/^Bearer /u, "") ?? ""),
+                ),
+            }),
+          ),
+          Layer.provide(McpToolCatalog.layer),
+          Layer.provide(feedPostServices),
+        );
+        const appContext = yield* HttpRouter.serve(serverLayer, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.build);
+        const httpClient = yield* HttpClient.HttpClient.pipe(Effect.provide(appContext));
+        const session = (token: string) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const init = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "initialize",
+                  params: {
+                    protocolVersion: "2025-06-18",
+                    capabilities: {},
+                    clientInfo: { name: "feeds-probe", version: "1.0.0" },
+                  },
+                }),
+                "application/json",
+              ),
+            });
+            let nextId = 2;
+            return (method: string, params: object) =>
+              Effect.gen(function* () {
+                const id = nextId++;
+                const response = yield* httpClient.post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": init.headers["mcp-session-id"]!,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.text(
+                    JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+                    "application/json",
+                  ),
+                });
+                const text = yield* response.text;
+                return text
+                  .split("\n")
+                  .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+                  .map(
+                    (line) =>
+                      JSON.parse(line.replace(/^data: /u, "")) as {
+                        id?: number;
+                        error?: { message: string };
+                        result?: {
+                          tools?: ReadonlyArray<{ name: string }>;
+                          resources?: ReadonlyArray<unknown>;
+                          prompts?: ReadonlyArray<unknown>;
+                          isError?: boolean;
+                          content?: ReadonlyArray<{ text: string }>;
+                        };
+                      },
+                  )
+                  .find((message) => message.id === id)!;
+              });
+          });
+
+        const everything = yield* session("thread");
+        const allTools = ((yield* everything("tools/list", {})).result?.tools ?? []).map(
+          (tool) => tool.name,
+        );
+        expect(allTools.length).toBeGreaterThanOrEqual(80);
+
+        const feeds = yield* session("feeds");
+        expect((yield* feeds("tools/list", {})).result?.tools?.map((tool) => tool.name)).toEqual([
+          "weave_channel_post",
+        ]);
+        for (const method of ["resources/list", "prompts/list"]) {
+          const listed = (yield* feeds(method, {})).result;
+          expect([...(listed?.resources ?? []), ...(listed?.prompts ?? [])]).toEqual([]);
+        }
+        // Every other tool, and the pre-rename name of one, is refused before its handler runs.
+        for (const name of [
+          ...allTools.filter((tool) => tool !== "weave_channel_post"),
+          "tool_search",
+          "t3_thread_list",
+        ]) {
+          const reply = yield* feeds("tools/call", { name, arguments: {} });
+          expect({ name, result: reply.result }).toEqual({ name, result: undefined });
+          expect(reply.error?.message).toMatch(/not found/i);
+        }
+        expect(posted).toEqual([]);
+
+        const post = (args: Record<string, unknown>) =>
+          feeds("tools/call", { name: "weave_channel_post", arguments: args });
+        const allowed = yield* post({ name: "Shared work", title: "Merged the API change" });
+        expect(allowed.result?.content?.[0]?.text).not.toMatch(/error/i);
+        expect(allowed.result?.isError).not.toBe(true);
+        expect(posted).toEqual([
+          {
+            name: "Shared work",
+            options: expect.objectContaining({
+              feedGrant: { key: "feeds-session", channels: ["shared-work"] },
+            }),
+          },
+        ]);
+        // It cannot use this machine to reach a linked one.
+        const elsewhere = yield* post({
+          name: "Shared work",
+          title: "Elsewhere",
+          environmentId: "environment-elsewhere",
+        });
+        expect(elsewhere.result?.isError).toBe(true);
+        expect(elsewhere.result?.content?.[0]?.text).toContain(
+          "approved only to post to feeds here",
+        );
+        expect(JSON.stringify(elsewhere.result)).toContain("capability_denied");
+        expect(forwarded).toEqual([]);
+        expect(posted).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(feedPostServices)),
+);

@@ -96,11 +96,13 @@ const environmentLinkCommand = Command.make("link", {
     Flag.atLeast(0),
   ),
   pairingCode: Flag.String("pairing-code").pipe(
-    Flag.withDescription("A pairing code from the other environment (`weavewing pair` there)."),
+    Flag.withDescription(
+      "A pairing code from the other environment: `weavewing pair` there, or for post-to-feeds `weavewing auth pairing create --label <this machine> --feed <channel>` there.",
+    ),
   ),
   access: Flag.Literals("access", AuthMcpClientAccess.literals).pipe(
     Flag.withDescription(
-      "What this environment's agents may do there: read-only, or the broadest runtime mode.",
+      "What this environment's agents may do there: read-only, the broadest runtime mode, or post-to-feeds, which only posts to the channels its FEEDS- code names.",
     ),
     Flag.withDefault("approval-required" as const),
   ),
@@ -108,6 +110,17 @@ const environmentLinkCommand = Command.make("link", {
   Command.withDescription(
     "Link another Weavewing environment, so agents here can work there. It shows up there in Settings → Environments, where it can be removed.",
   ),
+  Command.withExamples([
+    {
+      command: "weavewing environment link https://vps.example.ts.net --pairing-code <code>",
+      description: "Link with a code from `weavewing pair` there.",
+    },
+    {
+      command:
+        "weavewing environment link https://home.example.ts.net --pairing-code FEEDS-<code> --access post-to-feeds",
+      description: "Only post to the channels a FEEDS- code from there names.",
+    },
+  ]),
   Command.withHandler((flags) =>
     runWithPeerLinks(flags, (links) =>
       Effect.gen(function* () {

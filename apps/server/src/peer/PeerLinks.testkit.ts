@@ -23,7 +23,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as McpOAuthHttp from "../auth/mcpOAuthHttp.ts";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -55,6 +55,7 @@ export const descriptorOf = (
     forkAwareRepositoryIdentity: true,
     mcpModeLimitHeader: true,
     linkFence: true,
+    feedGrants: true,
     ...capabilities,
   },
 });
@@ -83,7 +84,7 @@ export const servePeer = <E, R, RE = never, RR = never>(
     const authContext = yield* EnvironmentAuth.layer.pipe(
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provideMerge(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
-      Layer.provide(Sqlite.layerMemory),
+      Layer.provideMerge(Sqlite.layerMemory),
       Layer.provideMerge(ServerSecretStore.layer),
       Layer.provideMerge(ServerEnvironment.layerIdentity),
       Layer.provideMerge(
@@ -150,6 +151,8 @@ export const servePeer = <E, R, RE = never, RR = never>(
       auth,
       /** Its settings, as for turning its Linked environments beta off. */
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
+      /** Its database, as for making its storage fail. */
+      sql: Context.get(authContext, SqlClient.SqlClient),
       descriptor,
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */

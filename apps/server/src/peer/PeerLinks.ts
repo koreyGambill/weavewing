@@ -5,6 +5,7 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
+  type ExecutionEnvironmentDescriptor,
   isManagedSettingPath,
   managedPolicyDeniedMessage,
   LEGACY_MCP_PEER_LINK_SOFTWARE_ID,
@@ -38,6 +39,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import {
@@ -353,7 +355,8 @@ const make = Effect.gen(function* () {
     ),
     TAILNET_MEMBERSHIP_TTL,
   );
-  // Relinking revokes the earlier peer credential, so exchange and local persistence must stay ordered.
+  // Relinking ends the earlier link, there and here, before it exchanges the new code and saves the
+  // new token, so those steps must stay ordered.
   const linking = yield* Semaphore.make(1);
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
@@ -381,6 +384,95 @@ const make = Effect.gen(function* () {
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
   );
+
+  /**
+   * Whether the session `token` holds at `origin` has ended. `origin` must be one of the link's own
+   * addresses, answering as `peer`, the environment that issued the token. A 404 is an ended
+   * session only from a peer too old to grant Post to feeds: its relinks still replace the earlier
+   * session by subject. From a current one it means something in between drops the route.
+   */
+  const revokeAt = (origin: string, token: string, peer: ExecutionEnvironmentDescriptor) =>
+    peerHttpClient
+      .execute(
+        HttpClientRequest.post(new URL("/oauth/mcp/revoke", origin).toString()).pipe(
+          HttpClientRequest.bodyUrlParams({ token }),
+        ),
+      )
+      .pipe(
+        Effect.timeout(probeTimeout(origin)),
+        Effect.map(
+          (response) =>
+            response.status === 200 ||
+            (response.status === 404 && peer.capabilities.feedGrants !== true),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+
+  /**
+   * The link's addresses its token may still go to: a 100.x route was a tailnet node when linked,
+   * and another network may route it now. Fails when none is left, naming the addresses it had.
+   */
+  const credentialOrigins = Effect.fn("PeerLinks.credentialOrigins")(function* (link: PeerLink) {
+    const urls = yield* Effect.filter(link.urls, (url) =>
+      peerOrigin(url, tailnetAddresses).pipe(Effect.isSuccess),
+    );
+    if (urls.length === 0 && link.urls.length > 0) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: `${link.label} is linked only at ${link.urls.join(", ")}, which this machine's Tailscale no longer lists.`,
+      });
+    }
+    return urls;
+  });
+
+  /**
+   * Ends the link this machine holds to `environmentId`, there first and then here, before a new
+   * one is made. Only the link's own addresses that still answer as that environment receive its
+   * token: a new address could be anything claiming the id. Fails, changing nothing, when no
+   * address answers or the session does not end.
+   */
+  const endEarlierLink = Effect.fn("PeerLinks.endEarlierLink")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const row = yield* readRow(environmentId);
+    if (Option.isNone(row)) return false;
+    const earlier = yield* toLink(row.value);
+    const token = yield* secrets.get(row.value.secret_name).pipe(Effect.catch(failStorage));
+    if (Option.isSome(token)) {
+      const origins = yield* credentialOrigins(earlier).pipe(
+        Effect.mapError(
+          (error) =>
+            new PeerLinkError({
+              reason: error.reason,
+              message: `${error.message} Its earlier link could not be ended there, so nothing changed; forget the link here first.`,
+            }),
+        ),
+      );
+      const found = yield* firstAnswering(origins, environmentId);
+      if (Option.isNone(found)) {
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${earlier.label} did not answer at ${earlier.urls.join(", ")}, where this machine's earlier link to it is, so that link could not be ended and nothing changed. Check that it is running there, or forget the link here first.`,
+        });
+      }
+      const ended = yield* revokeAt(
+        found.value.url,
+        new TextDecoder().decode(token.value),
+        found.value.peer,
+      );
+      if (!ended) {
+        return yield* new PeerLinkError({
+          reason: "unreachable",
+          message: `${earlier.label} did not end this machine's earlier link there, so nothing changed. Try again, or remove that link in ${earlier.label}'s access list first.`,
+        });
+      }
+    }
+    yield* sql`DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}`.pipe(
+      Effect.catch(failStorage),
+    );
+    yield* secrets.remove(row.value.secret_name).pipe(Effect.ignore);
+    return true;
+  });
 
   const clientFor = (origin: string) =>
     HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
@@ -697,11 +789,24 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a Weavewing version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
+    // Linking again ends the earlier link first, so a link moved to a lower level never leaves its
+    // higher one live there. If the new sign-in then fails, there is no link: losing access is the
+    // safe way to fail.
+    const endedEarlier = yield* endEarlierLink(peer.environmentId);
     const issued = yield* signIn(
       primary,
       input,
       `Linked environment · ${self.label}`,
       self.environmentId,
+    ).pipe(
+      Effect.mapError((error) =>
+        endedEarlier
+          ? new PeerLinkError({
+              reason: error.reason,
+              message: `The earlier link to ${peer.label} was ended, and linking again failed: ${error.message} Link again with a new pairing code from ${peer.label}.`,
+            })
+          : error,
+      ),
     );
     const now = yield* DateTime.now;
     const linked: PeerLink = {
@@ -844,8 +949,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const endSessionThere = Effect.fn("PeerLinks.endSessionThere")(
+    function* (environmentId: EnvironmentId) {
+      const row = yield* readRow(environmentId);
+      if (Option.isNone(row)) return;
+      const token = yield* secrets.get(row.value.secret_name);
+      if (Option.isNone(token)) return;
+      const link = yield* toLink(row.value);
+      const found = yield* firstAnswering(yield* credentialOrigins(link), environmentId).pipe(
+        Effect.timeoutOption(LIST_PROBE_TIMEOUT),
+        Effect.map(Option.flatten),
+      );
+      if (Option.isSome(found)) {
+        yield* revokeAt(found.value.url, new TextDecoder().decode(token.value), found.value.peer);
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
+      // The peer ends the session too when it answers as itself, so forgetting a link leaves
+      // nothing live there. Forgetting never waits on it: a peer that is gone keeps no one out.
+      yield* endSessionThere(environmentId);
       const deleted = yield* sql<{ secret_name: string }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name
@@ -885,16 +1011,7 @@ const make = Effect.gen(function* () {
           message: `The link to ${link.label} lost its credential. Link it again.`,
         });
       }
-      // A 100.x route was a tailnet node when linked; another network may route it now.
-      const urls = yield* Effect.filter(link.urls, (url) =>
-        peerOrigin(url, tailnetAddresses).pipe(Effect.isSuccess),
-      );
-      if (urls.length === 0 && link.urls.length > 0) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} is linked only at ${link.urls.join(", ")}, which this machine's Tailscale no longer lists.`,
-        });
-      }
+      const urls = yield* credentialOrigins(link);
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it.
       const direct = yield* firstAnswering(urls, environmentId);

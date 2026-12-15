@@ -2,6 +2,7 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  feedChannelsFromText,
   type OrchestrationV2TurnItem,
   type PeerLinkRequestAnswerInput,
   type PeerLinkSummary,
@@ -358,4 +359,22 @@ export function linkRequestFailureMessage(failure: unknown): string {
     return failure.message;
   }
   return "Could not answer the request. Try again.";
+}
+
+/**
+ * Whether the link dialog can be answered: an existing link needs nothing more, and a new one needs
+ * a code, plus the channels a minted Post to feeds code allows. A pasted code carries its own.
+ */
+export function linkRequestReady(input: {
+  readonly machineReady: boolean;
+  readonly useExisting: boolean;
+  readonly access: AuthMcpClientAccess;
+  readonly canMint: boolean;
+  readonly pairingCode: string;
+  readonly feeds: string;
+}): boolean {
+  if (!input.machineReady) return false;
+  if (input.useExisting) return true;
+  if (!input.canMint) return input.pairingCode.trim().length > 0;
+  return input.access !== "post-to-feeds" || feedChannelsFromText(input.feeds) !== null;
 }

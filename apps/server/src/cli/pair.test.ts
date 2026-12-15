@@ -782,6 +782,97 @@ describe("auth scope options", () => {
   );
 });
 
+describe("auth Post to feeds codes", () => {
+  it.effect(
+    "issues a FEEDS code bound to channel slugs and a name, and refuses one without a name",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cli-feeds-test-"));
+        const base = ["auth", "pairing", "create", "--base-dir", baseDir];
+        const output = yield* captureStdout(
+          runCli([
+            ...base,
+            "--json",
+            "--label",
+            "Sam's agents",
+            "--feed",
+            "Shared Work",
+            "--feed",
+            "releases",
+          ]),
+        );
+        const issued = JSON.parse(output) as {
+          readonly credential: string;
+          readonly label: string;
+          readonly scopes: ReadonlyArray<string>;
+          readonly feedChannels: ReadonlyArray<string>;
+        };
+        assert.match(issued.credential, /^FEEDS-/);
+        assert.deepEqual(issued.scopes, ["channels:post"]);
+        assert.deepEqual(issued.feedChannels, ["shared-work", "releases"]);
+        assert.equal(issued.label, "Sam's agents");
+        // A FEEDS- code is spent by an agent's sign-in, never on a /pair page.
+        const withBase = JSON.parse(
+          yield* captureStdout(
+            runCli([
+              ...base,
+              "--json",
+              "--label",
+              "Sam's agents",
+              "--feed",
+              "shared-work",
+              "--base-url",
+              "https://example.com",
+            ]),
+          ),
+        ) as { readonly pairUrl?: string };
+        assert.isUndefined(withBase.pairUrl);
+
+        const unnamed = yield* runCli([...base, "--feed", "shared-work"]).pipe(
+          Effect.provide(layerCliRuntime),
+          Effect.flip,
+        );
+        assert.include(String(unnamed), "needs --label");
+        for (const label of ["", "   ", "x".repeat(257)]) {
+          const badName = yield* runCli([...base, "--label", label, "--feed", "shared-work"]).pipe(
+            Effect.provide(layerCliRuntime),
+            Effect.flip,
+          );
+          assert.include(String(badName), "needs --label");
+        }
+        const alerts = yield* runCli([...base, "--label", "Sam", "--feed", "Alerts"]).pipe(
+          Effect.provide(layerCliRuntime),
+          Effect.flip,
+        );
+        assert.include(String(alerts), "other than alerts");
+      }),
+  );
+
+  it.effect("auth session set-feeds fails for a session that does not post to feeds", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-cli-feeds-test-"));
+      const issued = JSON.parse(
+        yield* captureStdout(runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"])),
+      ) as { readonly sessionId: string };
+      const missing = yield* runCli([
+        "auth",
+        "session",
+        "set-feeds",
+        "--base-dir",
+        baseDir,
+        "--session",
+        issued.sessionId,
+        "--feed",
+        "shared-work",
+      ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
+      assert.include(
+        String(missing),
+        `No active Post to feeds session found for ${issued.sessionId}`,
+      );
+    }),
+  );
+});
+
 describe("auth pairing create --base-url", () => {
   it.effect.each(["192.168.1.5:3773", "localhost:3773", "ftp://localhost:3773"])(
     "rejects %s before issuing a token",

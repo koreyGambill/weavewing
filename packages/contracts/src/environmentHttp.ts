@@ -25,10 +25,12 @@ import {
   AuthMcpRegisteredClient,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
+  AuthMcpRevokeRequest,
   AuthMcpTokenRequest,
   AuthMcpTokenResult,
   AuthPairingCredentialResult,
   AuthRevokeClientSessionInput,
+  AuthSetClientFeedChannelsInput,
   AuthRevokePairingLinkInput,
   AuthEnvironmentScope,
   AuthTokenExchangeRequest,
@@ -142,6 +144,7 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "pairing_link_revoke_failed",
   "client_sessions_load_failed",
   "client_session_revoke_failed",
+  "client_session_feeds_update_failed",
   "project_snapshot_failed",
   "project_mutation_failed",
   "orchestration_snapshot_failed",
@@ -467,6 +470,12 @@ export const AuthClientSessionRevokeResult = Schema.Struct({
 });
 export type AuthClientSessionRevokeResult = typeof AuthClientSessionRevokeResult.Type;
 
+/** False when no active Post-to-feeds sign-in or link has that session id. */
+export const AuthClientFeedChannelsResult = Schema.Struct({
+  updated: Schema.Boolean,
+});
+export type AuthClientFeedChannelsResult = typeof AuthClientFeedChannelsResult.Type;
+
 export const AuthOtherClientSessionsRevokeResult = Schema.Struct({
   revokedCount: Schema.Number,
 });
@@ -551,6 +560,14 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    HttpApiEndpoint.post("setClientFeedChannels", "/api/auth/clients/feed-channels", {
+      headers: OptionalBearerHeaders,
+      payload: AuthSetClientFeedChannelsInput,
+      success: AuthClientFeedChannelsResult,
+      error: [EnvironmentRequestInvalidError, ...EnvironmentScopedOperationErrors],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     HttpApiEndpoint.post("revokeOtherClients", "/api/auth/clients/revoke-others", {
       headers: OptionalBearerHeaders,
       success: AuthOtherClientSessionsRevokeResult,
@@ -605,6 +622,14 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
       payload: AuthMcpTokenRequest,
       success: AuthMcpTokenResult,
       error: [AuthMcpTokenError, EnvironmentTooManyAttemptsError],
+    }),
+  )
+  .add(
+    // Answers 200 whether or not the token was live, as RFC 7009 asks.
+    HttpApiEndpoint.post("revoke", "/oauth/mcp/revoke", {
+      payload: AuthMcpRevokeRequest,
+      success: Schema.Void,
+      error: EnvironmentInternalError,
     }),
   ) {}
 
