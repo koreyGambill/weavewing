@@ -73,28 +73,35 @@ function setup() {
 
 const threadRoute = { to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) };
 
-it("marks each kind with its own icon and opens the thread on its questions first", async () => {
+it("opens the matching Collaboration tab for each thread icon", async () => {
   setup();
   await using screen = await render(
     <Chip
-      counts={{ question: 1, task: 2 }}
+      counts={{ question: 1, task: 2, answer: 1 }}
       waiting={[questionRow, taskRow]}
       pendingDecisionCount={1}
     />,
     { router: false },
   );
-  const chip = screen.getByRole("button", {
-    name: "4 waiting on you: 1 question, 2 tasks, 1 decision to confirm. Open thread.",
+  const chip = screen.getByRole("group", {
+    name: "5 waiting on you: 1 question, 1 answer to read, 2 tasks, 1 decision to confirm",
   });
   await expect.element(chip).toHaveTextContent("2");
   expect(
     [...chip.element().querySelectorAll("[data-attention-kind]")].map(
       (node) => (node as HTMLElement).dataset.attentionKind,
     ),
-  ).toEqual(["questions", "tasks", "decisions"]);
-  await userEvent.click(chip);
-  expect(navigate).toHaveBeenCalledWith(threadRoute);
+  ).toEqual(["questions", "answers", "tasks", "decisions"]);
+  await userEvent.click(chip.getByRole("button", { name: "Open Questions (1)" }));
   expect(openThreadQuestions).toHaveBeenCalledWith(threadRef, true);
+  await userEvent.click(chip.getByRole("button", { name: "Open Answers (1)" }));
+  expect(openThreadQuestions).toHaveBeenLastCalledWith(threadRef, true, { tab: "answers" });
+  await userEvent.click(chip.getByRole("button", { name: "Open Tasks (2)" }));
+  expect(openThreadQuestions).toHaveBeenLastCalledWith(threadRef, true, { tab: "tasks" });
+  await userEvent.click(chip.getByRole("button", { name: "Open Decisions (1)" }));
+  expect(openPendingDecisions).toHaveBeenCalledWith(threadRef, true);
+  expect(navigate).toHaveBeenCalledTimes(4);
+  expect(navigate).toHaveBeenCalledWith(threadRoute);
 });
 
 it("opens Collaboration on the thread's tasks when only tasks wait", async () => {
@@ -105,7 +112,7 @@ it("opens Collaboration on the thread's tasks when only tasks wait", async () =>
       router: false,
     },
   );
-  await userEvent.click(screen.getByRole("button", { name: /Open thread/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Open Tasks (1)" }));
   expect(navigate).toHaveBeenCalledWith(threadRoute);
   expect(openThreadQuestions).toHaveBeenCalledWith(threadRef, true, { tab: "tasks" });
 });
@@ -118,7 +125,7 @@ it("shows decisions where waiting cards are off and opens them", async () => {
   );
   await userEvent.click(
     screen.getByRole("button", {
-      name: "2 waiting on you: 2 decisions to confirm. Open thread.",
+      name: "Open Decisions (2)",
     }),
   );
   expect(navigate).toHaveBeenCalledWith(threadRoute);

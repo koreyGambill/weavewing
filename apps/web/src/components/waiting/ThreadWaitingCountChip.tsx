@@ -34,7 +34,7 @@ const ATTENTION_ICON: Record<WaitingAttentionKind, LucideIcon> = {
   decisions: WaitingDecisionIcon,
 };
 
-/** Opens Collaboration beside the thread on the first kind the row marks. */
+/** Opens Collaboration beside the thread on the chosen tab. */
 function openAttention(threadRef: ScopedThreadRef, kind: WaitingAttentionKind) {
   if (kind === "decisions") openPendingDecisions(threadRef, true);
   else if (kind === "questions") openThreadQuestions(threadRef, true);
@@ -52,8 +52,7 @@ const STATE_NOTE: Partial<Record<WaitingItemSummary["state"], string>> = {
 /**
  * A row's icons for what waits on the user, one per kind with its count when more than one.
  * Hovering lists the thread's waiting items by kind from the row's own data, so a hover reads
- * nothing from the server. Clicking opens the thread this belongs to with Collaboration on the
- * first kind shown, so a cross-thread item is answerable from wherever its indicator shows.
+ * nothing from the server. Each icon opens its own tab in Collaboration.
  */
 export function ThreadWaitingCountChip({
   attention,
@@ -80,39 +79,31 @@ export function ThreadWaitingCountChip({
       : (waitingStripSummary(waiting, counts, answers?.length)?.unlisted ?? 0);
   const answered =
     counts === undefined ? [] : (answers ?? []).filter((row) => row.state === "answered");
-  const first = parts[0];
-  if (first === undefined) return null;
-  const open = (event: MouseEvent) => {
+  if (parts.length === 0) return null;
+  const open = (event: MouseEvent, kind: WaitingAttentionKind) => {
     event.preventDefault();
     event.stopPropagation();
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
-    openAttention(threadRef, first.kind);
+    openAttention(threadRef, kind);
   };
   return (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          <Badge
-            variant="info"
-            size="sm"
-            render={
-              <button
-                type="button"
-                aria-label={`${label}. Open thread.`}
-                onClick={open}
-                onPointerDown={(event) => event.stopPropagation()}
-              />
-            }
-          />
-        }
-      >
+      <TooltipTrigger render={<Badge variant="info" size="sm" role="group" aria-label={label} />}>
         {parts.map(({ kind, count }) => {
           const Icon = ATTENTION_ICON[kind];
           return (
-            <span key={kind} data-attention-kind={kind} className="inline-flex items-center gap-px">
+            <button
+              key={kind}
+              type="button"
+              data-attention-kind={kind}
+              aria-label={`Open ${kind[0]!.toUpperCase()}${kind.slice(1)} (${count})`}
+              onClick={(event) => open(event, kind)}
+              onPointerDown={(event) => event.stopPropagation()}
+              className="inline-flex h-full cursor-pointer items-center gap-px rounded-sm px-0.5 hover:bg-info/15 focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring"
+            >
               <Icon aria-hidden />
               {count > 1 ? <span className="tabular-nums">{count}</span> : null}
-            </span>
+            </button>
           );
         })}
       </TooltipTrigger>
