@@ -1,11 +1,13 @@
 import {
   AuthAccessWriteScope,
+  AuthChannelsPostScope,
   type AuthClientSession,
   type AuthEnvironmentScope,
   type AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type EnvironmentId,
+  type FeedPostChannels,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   type PeerLinkSummary,
 } from "@weave/contracts";
@@ -59,15 +61,28 @@ export const REACH_LEVEL_LABELS: Record<ReachLevel, string> = {
   "auto-accept-edits": "Auto-accept edits",
   auto: "Auto",
   "full-access": "Full access",
+  "post-to-feeds": "Post to feeds",
   "can-change": "Can make changes",
   custom: "Custom",
 };
 
 /** The levels a link may be set to from this page. */
-export const LINK_LEVEL_CHOICES = ["read-only", "approval-required", "full-access"] as const;
+export const LINK_LEVEL_CHOICES = [
+  "post-to-feeds",
+  "read-only",
+  "approval-required",
+  "full-access",
+] as const;
 export type LinkLevelChoice = (typeof LINK_LEVEL_CHOICES)[number];
+/** The levels a link moves to in one step; Post to feeds also needs its channels. */
+export const RELINK_LEVEL_CHOICES = LINK_LEVEL_CHOICES.filter(
+  (level): level is Exclude<LinkLevelChoice, "post-to-feeds"> => level !== "post-to-feeds",
+);
+export type RelinkLevelChoice = (typeof RELINK_LEVEL_CHOICES)[number];
 
 const LEVEL_RANK: Record<ReachLevel, number> = {
+  // It reads nothing, and posts only where its feeds allow.
+  "post-to-feeds": 0,
   "read-only": 1,
   custom: 2,
   "approval-required": 2,
@@ -144,6 +159,8 @@ export interface ReachSquare {
   /** The linking side's record, when it could be read. */
   readonly link: PeerLinkSummary | null;
   readonly changes: SquareChanges;
+  /** The channels a Post to feeds line may post to, as the receiving server records them. */
+  readonly feedChannels?: ReadonlyArray<string>;
 }
 
 export interface ReachModel {
@@ -177,14 +194,26 @@ function grants(session: AuthClientSession, scope: AuthEnvironmentScope): boolea
 
 /** The level a link session holds, which its scopes only tell apart at the ends. */
 function linkSessionLevel(session: AuthClientSession): ReachLevel {
+  if (grants(session, AuthChannelsPostScope)) return "post-to-feeds";
   if (!grants(session, AuthOrchestrationOperateScope)) return "read-only";
   return grants(session, AuthSettingsWriteScope) ? "full-access" : "can-change";
 }
 
 /** Full access manages who else has access; anything short of it is hand-picked. */
 function deviceLevel(scopes: ReadonlyArray<AuthEnvironmentScope>): ReachLevel {
+  if (scopes.includes(AuthChannelsPostScope)) return "post-to-feeds";
   if (!scopes.includes(AuthOrchestrationOperateScope)) return "read-only";
   return scopes.includes(AuthAccessWriteScope) ? "full-access" : "custom";
+}
+
+/** The channels the sessions behind a line may post to, or nothing when none posts to feeds. */
+function feedChannelsOf(sessions: ReadonlyArray<AuthClientSession>): {
+  readonly feedChannels?: ReadonlyArray<string>;
+} {
+  const feeds = sessions.flatMap((session) => session.feedChannels ?? []);
+  return sessions.some((session) => session.feedChannels !== undefined)
+    ? { feedChannels: [...new Set(feeds)] }
+    : {};
 }
 
 function isLinkSession(session: AuthClientSession): boolean {
@@ -401,6 +430,7 @@ function serverSquare(
     to,
     link,
     sessionIds: sessionsFrom.map((session) => session.sessionId),
+    ...feedChannelsOf(sessionsFrom),
   };
   const changes = (hasAccess: boolean): SquareChanges => ({
     lockedReason: lockedReason(to, toServer),
@@ -523,6 +553,7 @@ function deviceSquare(
   return {
     ...base,
     sessionIds: sessions.map((session) => session.sessionId),
+    ...feedChannelsOf(sessions),
     // This app's own session is the current one and never a device, so no device is known local.
     ...(sessions[0] ? sessionArrival(sessions[0], false) : { arrivedVia: null, arrivedFrom: null }),
     state:
@@ -859,8 +890,15 @@ export function accessHolders(model: ReachModel, to: ReachParty): ReadonlyArray<
 export const deviceParties = (model: ReachModel): ReadonlyArray<ReachParty> =>
   model.rows.filter((row) => row.kind === "device" || row.kind === "agent");
 
-/** "renew" links again at the link's own level, which may be one this page does not offer. */
-export type SquareTarget = LinkLevelChoice | "none" | "renew";
+/**
+ * "renew" links again at the link's own level, which may be one this page does not offer.
+ * Post to feeds always names its channels.
+ */
+export type SquareTarget =
+  | Exclude<LinkLevelChoice, "post-to-feeds">
+  | "none"
+  | "renew"
+  | { readonly feeds: FeedPostChannels };
 
 export type SquareChangePlan =
   | { readonly kind: "blocked"; readonly reason: string }
@@ -869,9 +907,23 @@ export type SquareChangePlan =
       /** What will happen, shown before a raise or before giving up one's own access. */
       readonly sentence: string | null;
     } & (
-      | { readonly action: "relink"; readonly target: AuthMcpClientAccess }
+      | {
+          readonly action: "relink";
+          readonly target: AuthMcpClientAccess;
+          /** Set when `target` is Post to feeds. */
+          readonly feedChannels?: FeedPostChannels;
+        }
       | { readonly action: "remove"; readonly target: "none" }
+      /** Changes a Post to feeds line's channels on the receiving server, without relinking. */
+      | {
+          readonly action: "set-feeds";
+          readonly target: "post-to-feeds";
+          readonly feedChannels: FeedPostChannels;
+        }
     ));
+
+const sameFeeds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.length === right.length && left.every((channel) => right.includes(channel));
 
 /**
  * How a click on a level plays out. Raising, and renewing an expired or refused link, show what
@@ -906,14 +958,73 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
       };
     }
     const target = square.link.access;
+    const feeds = target === "post-to-feeds" ? square.feedChannels : undefined;
+    if (target === "post-to-feeds" && (feeds === undefined || feeds.length === 0)) {
+      return {
+        kind: "blocked",
+        reason: `${to.label} no longer says which feeds it allowed. Choose Post to feeds again.`,
+      };
+    }
+    const renewed = {
+      action: "relink",
+      target,
+      ...(feeds === undefined ? {} : { feedChannels: feeds }),
+    } as const;
     return broken
       ? {
           kind: "confirm",
-          action: "relink",
-          target,
+          ...renewed,
           sentence: `${from.label} gets ${REACH_LEVEL_LABELS[target]} on ${to.label} again. ${to.label} issues a new code and ${from.label} links again with it.`,
         }
-      : { kind: "apply", action: "relink", target, sentence: null };
+      : { kind: "apply", ...renewed, sentence: null };
+  }
+  if (typeof target === "object") {
+    const feedChannels = target.feeds;
+    // A working Post to feeds line changes its channels in place on the receiving server.
+    if (
+      current === "post-to-feeds" &&
+      !broken &&
+      square.sessionIds.length > 0 &&
+      changes.lockedReason === null
+    ) {
+      return sameFeeds(square.feedChannels ?? [], feedChannels)
+        ? { kind: "blocked", reason: "Those are already its feeds" }
+        : {
+            kind: "apply",
+            action: "set-feeds",
+            target: "post-to-feeds",
+            feedChannels,
+            sentence: null,
+          };
+    }
+    if (!changes.canRelink) {
+      return { kind: "blocked", reason: changes.relinkBlockedReason ?? "Cannot change this here" };
+    }
+    const label = REACH_LEVEL_LABELS["post-to-feeds"];
+    const feeds = feedChannels.join(", ");
+    return current === null || broken
+      ? {
+          kind: "confirm",
+          action: "relink",
+          target: "post-to-feeds",
+          feedChannels,
+          sentence: `${from.label} may post to ${feeds} on ${to.label}, and nothing else. ${to.label} issues a new code and ${from.label} links again with it.`,
+        }
+      : changes.ownOutbound
+        ? {
+            kind: "confirm",
+            action: "relink",
+            target: "post-to-feeds",
+            feedChannels,
+            sentence: `${from.label} drops to ${label} on ${to.label}, posting only to ${feeds}. ${getBack}`,
+          }
+        : {
+            kind: "apply",
+            action: "relink",
+            target: "post-to-feeds",
+            feedChannels,
+            sentence: null,
+          };
   }
   if (!changes.canRelink) {
     return { kind: "blocked", reason: changes.relinkBlockedReason ?? "Cannot change this here" };

@@ -4,6 +4,7 @@ import type {
   AuthAccessStreamSnapshotEvent,
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
+  AuthSetClientFeedChannelsInput,
   AuthRevokePairingLinkInput,
 } from "@weave/contracts";
 import { WS_METHODS } from "@weave/contracts";
@@ -119,6 +120,18 @@ export function createAuthEnvironmentAtoms<R, E>(
           url: (urls) => urls.revokeClient(),
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.revokeClient({ headers, payload: input }),
+        }),
+    }),
+    setClientFeedChannels: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-set-client-feed-channels",
+      execute: (input: AuthSetClientFeedChannelsInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.setClientFeedChannels(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) =>
+            client.setClientFeedChannels({ headers, payload: input }),
         }),
     }),
     revokeOtherClients: createEnvironmentCommand(runtime, {

@@ -7,6 +7,7 @@ import {
   type AuthCreatePairingCredentialInput,
   type AuthMcpClientAccess,
   type AuthPairingCredentialResult,
+  type FeedPostChannels,
   mcpClientScopes,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
@@ -81,6 +82,18 @@ const mintOnEnvironment = Effect.fnUntraced(function* (payload: AuthCreatePairin
 });
 
 /**
+ * What a minted code grants a link: a level, or Post to feeds with the channels it may post to and
+ * the name its posts carry on the environment that mints it.
+ */
+export type PeerLinkGrant =
+  | Exclude<AuthMcpClientAccess, "post-to-feeds">
+  | {
+      readonly access: "post-to-feeds";
+      readonly feedChannels: FeedPostChannels;
+      readonly label: string;
+    };
+
+/**
  * Mints a code on the environment it runs in. Each run mints its own: a code
  * is one-use, so two overlapping answers must never share one.
  */
@@ -89,9 +102,11 @@ export function createPeerPairingCodeCommand<R, E>(
 ) {
   return createEnvironmentCommand(runtime, {
     label: "environment-data:peer-pairing-code:mint",
-    execute: (access: AuthMcpClientAccess) =>
-      mintOnEnvironment({ label: PEER_PAIRING_CODE_LABEL, scopes: mcpClientScopes(access) }).pipe(
-        Effect.map((minted) => minted.credential),
-      ),
+    execute: (grant: PeerLinkGrant) =>
+      mintOnEnvironment(
+        typeof grant === "string"
+          ? { label: PEER_PAIRING_CODE_LABEL, scopes: mcpClientScopes(grant) }
+          : { label: grant.label, access: grant.access, feedChannels: grant.feedChannels },
+      ).pipe(Effect.map((minted) => minted.credential)),
   });
 }

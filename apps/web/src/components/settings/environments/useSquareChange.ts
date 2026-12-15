@@ -4,7 +4,8 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
-import type { AuthMcpClientAccess, EnvironmentId } from "@weave/contracts";
+import type { PeerLinkGrant } from "@weave/client-runtime/state/peerPairingCode";
+import type { AuthMcpClientAccess, EnvironmentId, FeedPostChannels } from "@weave/contracts";
 import * as Result from "effect/Result";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useRef, useState } from "react";
@@ -71,6 +72,9 @@ export function useSquareChange(): SquareChangeState {
   const link = useAtomCommand(peerLinkEnvironment.link, { reportFailure: false });
   const unlink = useAtomCommand(peerLinkEnvironment.unlink, { reportFailure: false });
   const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
+  const setClientFeedChannels = useAtomCommand(authEnvironment.setClientFeedChannels, {
+    reportFailure: false,
+  });
   const [pending, setPending] = useState<SquareChangeState["pending"]>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -82,7 +86,11 @@ export function useSquareChange(): SquareChangeState {
   const [uncertain, setUncertain] = useState<
     ReadonlyMap<
       string,
-      { readonly square: ReachSquare; readonly target: AuthMcpClientAccess | null }
+      {
+        readonly square: ReachSquare;
+        readonly target: AuthMcpClientAccess | null;
+        readonly feedChannels?: FeedPostChannels;
+      }
     >
   >(new Map());
   const registry = useContext(RegistryContext);
@@ -108,6 +116,7 @@ export function useSquareChange(): SquareChangeState {
   const relink = async (
     square: ReachSquare,
     target: AuthMcpClientAccess,
+    feedChannels: FeedPostChannels | undefined,
   ): Promise<RelinkOutcome> => {
     const fromId = square.from.environmentId!;
     const toId = square.to.environmentId!;
@@ -127,7 +136,14 @@ export function useSquareChange(): SquareChangeState {
             : { broken: square.state.broken === "expired" ? "expired" : "refused" },
       hasAddress: url !== undefined,
       mint: async () => {
-        const code = await mintPairingCodeOn(toId, target);
+        const grant: PeerLinkGrant | null =
+          target !== "post-to-feeds"
+            ? target
+            : feedChannels === undefined
+              ? null
+              : { access: target, feedChannels, label: square.from.label };
+        if (grant === null) return { failure: "Choose the feeds it may post to." };
+        const code = await mintPairingCodeOn(toId, grant);
         return Result.isSuccess(code)
           ? { code: code.success }
           : { failure: linkRequestFailureMessage(code.failure) };
@@ -176,6 +192,21 @@ export function useSquareChange(): SquareChangeState {
       : `${square.from.label} could not forget its link: ${failureText(unlinked)}`;
   };
 
+  // Each session behind the line takes the new feeds; the next post it makes sees them.
+  const setFeeds = async (square: ReachSquare, feedChannels: FeedPostChannels) => {
+    const toId = square.to.environmentId!;
+    for (const sessionId of square.sessionIds) {
+      const result = await setClientFeedChannels({
+        environmentId: toId,
+        input: { sessionId, feedChannels },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        return `Could not change ${square.from.label}'s feeds on ${square.to.label}: ${failureText(result)}`;
+      }
+    }
+    return null;
+  };
+
   const run = async (square: ReachSquare, plan: Exclude<SquareChangePlan, { kind: "blocked" }>) => {
     if (inFlight.current) return "Another change is still running.";
     inFlight.current = true;
@@ -184,9 +215,9 @@ export function useSquareChange(): SquareChangeState {
     setError(key, null);
     const settled = await settlePromise((): Promise<RelinkOutcome> =>
       plan.action === "relink"
-        ? relink(square, plan.target)
-        : remove(square).then((message) =>
-            message === null ? { kind: "done" } : { kind: "unchanged", message },
+        ? relink(square, plan.target, plan.feedChannels)
+        : (plan.action === "set-feeds" ? setFeeds(square, plan.feedChannels) : remove(square)).then(
+            (message) => (message === null ? { kind: "done" } : { kind: "unchanged", message }),
           ),
     );
     // A relink that threw may have stopped after the target changed, so it is left uncertain.
@@ -198,7 +229,14 @@ export function useSquareChange(): SquareChangeState {
             message: failureText(settled),
           };
     const target = plan.action === "relink" ? plan.target : null;
-    setUncertain((current) => settleUncertain(current, key, outcome.kind, { square, target }));
+    const feedChannels = plan.action === "remove" ? undefined : plan.feedChannels;
+    setUncertain((current) =>
+      settleUncertain(current, key, outcome.kind, {
+        square,
+        target,
+        ...(feedChannels === undefined ? {} : { feedChannels }),
+      }),
+    );
     inFlight.current = false;
     setBusyKey(null);
     const failure = outcome.kind === "done" ? null : outcome.message;
@@ -259,6 +297,7 @@ export function useSquareChange(): SquareChangeState {
         kind: "apply",
         action: "relink",
         target: entry.target,
+        ...(entry.feedChannels === undefined ? {} : { feedChannels: entry.feedChannels }),
         sentence: null,
       });
   };

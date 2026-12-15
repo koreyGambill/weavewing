@@ -46,6 +46,22 @@ it("checks a typed code even in a signed-in browser, and approves without one at
   expect(resolveApprovalDecision({ code: "", access, details: signedOut })).toBeNull();
 });
 
+it("approves a FEEDS code at Post to feeds, which no managed ceiling lowers", () => {
+  const details = {
+    clientName: "Sam's Claude Code",
+    redirectHost: "localhost:51234",
+    environmentHost: "environment.example.com",
+  };
+  expect(resolveApprovalDecision({ code: "FEEDS-Q8RZ3NWD5KTC", access: "auto", details })).toEqual({
+    _tag: "pairing-code",
+    access: "post-to-feeds",
+    code: "FEEDS-Q8RZ3NWD5KTC",
+  });
+  expect(
+    resolveMcpAccess("post-to-feeds", { organization: "Example", maxRuntimeMode: "auto" }, true),
+  ).toBe("post-to-feeds");
+});
+
 it("follows only https or loopback http redirects to an agent", () => {
   expect(agentRedirectUrl("https://www.cursor.com/cb?code=x")).toBe(
     "https://www.cursor.com/cb?code=x",

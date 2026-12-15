@@ -1,8 +1,11 @@
+import { channelSlugFor, FeedPostChannels } from "@weave/contracts";
+import * as Schema from "effect/Schema";
 import { LockIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
+import { Input } from "../../ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import {
   ARRIVAL_LABELS,
@@ -24,6 +27,7 @@ const LEVEL_TONE: Record<ReachLevel, string> = {
   "can-change": "text-warning",
   custom: "text-warning",
   "read-only": "text-info",
+  "post-to-feeds": "text-info",
 };
 
 const LEVEL_GLYPH: Record<ReachLevel, string> = {
@@ -34,6 +38,7 @@ const LEVEL_GLYPH: Record<ReachLevel, string> = {
   "can-change": "◐",
   custom: "◐",
   "read-only": "○",
+  "post-to-feeds": "◇",
 };
 
 /** One square's state as a glyph, with its words for screen readers. */
@@ -68,6 +73,7 @@ export const GRID_LEGEND: ReadonlyArray<{
   { glyph: "●", label: "Full access", tone: "text-success" },
   { glyph: "◐", label: "Ask before changes", tone: "text-warning" },
   { glyph: "○", label: "View only", tone: "text-info" },
+  { glyph: "◇", label: "Post to feeds", tone: "text-info" },
   { glyph: "–", label: "No access", tone: "text-muted-foreground" },
   { glyph: "no path", label: "Nothing can reach it", tone: "text-muted-foreground" },
   { glyph: "?", label: "Unknown here", tone: "text-muted-foreground" },
@@ -187,30 +193,116 @@ export function LevelChoices({
   const current = uncertain ? undefined : square.state.kind === "level" ? square.state.level : null;
   const busy = change.busyKey !== null;
   const { changes } = square;
+  const [choosingFeeds, setChoosingFeeds] = useState(false);
+  const feedsShown = choosingFeeds || current === "post-to-feeds";
+  // A Post to feeds line edits its feeds on the receiving server, which needs only that server.
+  const canSetFeeds =
+    current === "post-to-feeds" ? changes.lockedReason === null : changes.canRelink;
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {LINK_LEVEL_CHOICES.map((level) => (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {LINK_LEVEL_CHOICES.map((level) => (
+          <Button
+            key={level}
+            size="xs"
+            variant={current === level ? "secondary" : "outline"}
+            aria-pressed={level === "post-to-feeds" ? feedsShown : current === level}
+            disabled={busy || (level === "post-to-feeds" ? !canSetFeeds : !changes.canRelink)}
+            onClick={() =>
+              level === "post-to-feeds"
+                ? setChoosingFeeds(current !== "post-to-feeds" && !choosingFeeds)
+                : change.request(square, level)
+            }
+          >
+            {REACH_LEVEL_LABELS[level]}
+          </Button>
+        ))}
         <Button
-          key={level}
           size="xs"
-          variant={current === level ? "secondary" : "outline"}
-          aria-pressed={current === level}
-          disabled={busy || !changes.canRelink}
-          onClick={() => change.request(square, level)}
+          variant={current === null ? "secondary" : "outline"}
+          aria-pressed={current === null}
+          disabled={busy || !changes.canRemove}
+          onClick={() => change.request(square, "none")}
         >
-          {REACH_LEVEL_LABELS[level]}
+          No access
         </Button>
-      ))}
-      <Button
-        size="xs"
-        variant={current === null ? "secondary" : "outline"}
-        aria-pressed={current === null}
-        disabled={busy || !changes.canRemove}
-        onClick={() => change.request(square, "none")}
-      >
-        No access
-      </Button>
+      </div>
+      {feedsShown && canSetFeeds ? (
+        <FeedsField
+          key={(square.feedChannels ?? []).join(",")}
+          initial={square.feedChannels ?? []}
+          posted={current === "post-to-feeds"}
+          busy={busy}
+          from={square.from.label}
+          onSubmit={(feeds) => change.request(square, { feeds })}
+        />
+      ) : null}
     </div>
+  );
+}
+
+const isFeedPostChannels = Schema.is(FeedPostChannels);
+
+/** Channel names typed with commas or spaces, as the slugs a grant stores. */
+export const parseFeeds = (text: string) => [
+  ...new Set(
+    text
+      .split(/[,\s]+/u)
+      .map(channelSlugFor)
+      .filter((slug) => slug.length > 0),
+  ),
+];
+
+/** The channels a Post to feeds line may post to, with the button that sets them. */
+export function FeedsField({
+  initial,
+  posted,
+  busy,
+  from,
+  onSubmit,
+}: {
+  readonly initial: ReadonlyArray<string>;
+  /** Whether the line already posts to feeds, so saving changes its feeds rather than its level. */
+  readonly posted: boolean;
+  readonly busy: boolean;
+  readonly from: string;
+  readonly onSubmit: (feeds: FeedPostChannels) => void;
+}) {
+  const inputId = useId();
+  const [text, setText] = useState(initial.join(", "));
+  const feeds = parseFeeds(text);
+  const valid = isFeedPostChannels(feeds);
+  return (
+    <form
+      className="space-y-1.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid && !busy) onSubmit(feeds);
+      }}
+    >
+      <label htmlFor={inputId} className="block text-xs font-medium">
+        Channels it may post to
+      </label>
+      <div className="flex items-center gap-1.5">
+        <Input
+          id={inputId}
+          size="sm"
+          value={text}
+          placeholder="shared-work, releases"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => setText(event.currentTarget.value)}
+        />
+        <Button size="xs" type="submit" disabled={busy || !valid}>
+          {posted ? "Save channels" : "Allow posting"}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {text.trim().length > 0 && !valid
+          ? "Up to 20 channels, and never alerts."
+          : `${from} may post to these channels and do nothing else there. A channel that does not exist yet is created by its first post. Its posts are marked as from ${from}.`}
+      </p>
+    </form>
   );
 }
 
