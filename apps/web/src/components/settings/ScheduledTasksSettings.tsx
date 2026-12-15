@@ -492,6 +492,23 @@ function EventTriggerFields({
           </p>
         </Field>
       ) : null}
+      {channelPost ? (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-4">
+            <Label htmlFor="scheduled-task-event-repeats">Also run on repeated reports</Label>
+            <Switch
+              id="scheduled-task-event-repeats"
+              checked={draft.eventWakeOnRepeats}
+              onCheckedChange={(eventWakeOnRepeats) => update({ eventWakeOnRepeats })}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            A feed folds a sender&apos;s unchanged report for the same link into its earlier post
+            for a day. Off, those repeats only update the post&apos;s count; on, each one runs this
+            automation too.
+          </p>
+        </div>
+      ) : null}
       {draft.eventKind === "run_ended" ? (
         <Field label="Every" hint="turns" htmlFor="scheduled-task-event-every-turns">
           <Input

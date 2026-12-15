@@ -1,5 +1,6 @@
 import { newReviewDraft } from "./reviewAgentDraft.logic";
 import {
+  ChannelId,
   EnvironmentId,
   ProjectId,
   DEFAULT_SERVER_SETTINGS,
@@ -214,6 +215,23 @@ describe("choosing an event trigger kind", () => {
       eventKind: "thread_created",
       eventCooldownSeconds: "",
     });
+  });
+
+  it("round-trips a channel trigger's repeat wake and sends it switched off by default", () => {
+    const schedule = {
+      type: "event" as const,
+      event: "channel_post" as const,
+      channelId: ChannelId.make("00000000-0000-4000-8000-0000000000b1"),
+      wakeOnRepeats: true,
+    };
+    const draft = taskToDraft({ ...legacyTask, schedule });
+    expect(draft.eventWakeOnRepeats).toBe(true);
+    expect(scheduleFromDraft(draft)).toMatchObject({ wakeOnRepeats: true });
+    expect(scheduleFromDraft({ ...draft, eventWakeOnRepeats: false })).toMatchObject({
+      wakeOnRepeats: false,
+    });
+    const { wakeOnRepeats: _wake, ...unset } = schedule;
+    expect(taskToDraft({ ...legacyTask, schedule: unset }).eventWakeOnRepeats).toBe(false);
   });
 
   it("keeps a typed cooldown and a saved task's cooldown", () => {

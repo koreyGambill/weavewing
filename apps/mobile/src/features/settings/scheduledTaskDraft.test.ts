@@ -293,6 +293,7 @@ describe("event trigger drafts", () => {
     { type: "event", event: "run_ended", cooldownSeconds: 60, coalesceSeconds: 0 },
     { type: "event", event: "run_ended", everyTurns: 5 },
     { type: "event", event: "channel_post", channelId: channel, cooldownSeconds: 300 },
+    { type: "event", event: "channel_post", channelId: channel, wakeOnRepeats: true },
     { type: "event", event: "run_ended", contextPercent: 80, unlessToolUsed: "question_ask" },
   ])("saves an untouched trigger exactly as stored: %j", (schedule) => {
     expect(scheduleFromDraft(withEvent(schedule))).toEqual(schedule);

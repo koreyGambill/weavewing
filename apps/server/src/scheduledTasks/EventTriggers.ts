@@ -41,6 +41,8 @@ const ListedPost = Schema.Struct({
   postedAt: Schema.String,
   body: Schema.String,
   bodyTruncated: Schema.optional(Schema.Boolean),
+  /** Set on a repeat: how many times the sender has posted this report so far. */
+  occurrences: Schema.optional(Schema.Number),
 });
 type ListedPost = typeof ListedPost.Type;
 
@@ -57,6 +59,8 @@ export interface EventFact {
   /** Set on a channel post fact: the channel it went to and the post as the prompt lists it. */
   readonly channelId?: string;
   readonly post?: ListedPost;
+  /** A channel post fact for a repeat folded into an earlier post; only opted-in tasks see it. */
+  readonly repeat?: true;
   readonly detail: string;
   readonly occurredAt: string;
 }
@@ -121,11 +125,23 @@ export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFac
       };
 }
 
-/** A post committed to a channel. An agent's post names its thread, so its own runs can be told. */
-export function factFromChannelPost(post: ChannelPost, channelName: string): EventFact {
+/**
+ * A post committed to a channel. An agent's post names its thread, so its own runs can be told.
+ * Each repeat of a folded post is its own fact, keyed by its occurrence, and dated when it was seen.
+ */
+export function factFromChannelPost(
+  post: ChannelPost,
+  channelName: string,
+  repeat?: true,
+): EventFact {
   const body = post.body ?? "";
   const truncated = body.length > MAX_POST_BODY_CHARS;
-  const key = `post:${post.channelId}:${post.id}`;
+  const occurrence = repeat === true ? post.repeat : undefined;
+  const key =
+    occurrence === undefined
+      ? `post:${post.channelId}:${post.id}`
+      : `post:${post.channelId}:${post.id}:${occurrence.occurrences}`;
+  const postedAt = occurrence?.lastSeenAt ?? post.createdAt;
   return {
     kind: "channel_post",
     subject: `channel:${post.channelId}`,
@@ -142,12 +158,17 @@ export function factFromChannelPost(post: ChannelPost, channelName: string): Eve
         post.postedThrough === undefined
           ? `${post.author.kind}:${post.author.id}`
           : `${FEED_GRANT_SENDER_PREFIX}${post.postedThrough.name}`,
-      postedAt: post.createdAt,
+      postedAt,
       body: truncated ? body.slice(0, MAX_POST_BODY_CHARS).toWellFormed() : body,
       ...(truncated ? { bodyTruncated: true } : {}),
+      ...(occurrence === undefined ? {} : { occurrences: occurrence.occurrences }),
     },
-    detail: `A post arrived in channel "${channelName}".`,
-    occurredAt: post.createdAt,
+    detail:
+      occurrence === undefined
+        ? `A post arrived in channel "${channelName}".`
+        : `A post was repeated in channel "${channelName}".`,
+    occurredAt: postedAt,
+    ...(occurrence === undefined ? {} : { repeat: true as const }),
   };
 }
 
@@ -158,7 +179,12 @@ function matchesEventSchedule(
   thread: { readonly projectId: string | null; readonly lineage: ReadonlyArray<string> } | null,
 ): boolean {
   if (schedule.event !== fact.kind) return false;
-  if (fact.kind === "channel_post") return schedule.channelId === fact.channelId;
+  if (fact.kind === "channel_post") {
+    return (
+      schedule.channelId === fact.channelId &&
+      (fact.repeat !== true || schedule.wakeOnRepeats === true)
+    );
+  }
   if (thread === null) return false;
   if (!scheduledTaskEventMatchesProject(schedule, thread.projectId)) return false;
   if (schedule.threadIds === undefined || schedule.threadIds.length === 0) return true;

@@ -339,6 +339,19 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
   });
 });
 
+it("shows how often a folded report was posted and when it was last seen", async () => {
+  const lastSeenAt = "2026-12-15T12:30:00.000Z";
+  const mounted = await mountFeed(
+    [feed],
+    [post(1, { title: "main is green", repeat: { occurrences: 3, lastSeenAt } }), post(2)],
+  );
+  await using _app = mounted.stack;
+  const repeated = mounted.feed.getByText(/^Posted 3 times · last/);
+  await expect.element(repeated).toBeVisible();
+  expect(repeated.element().querySelector("time")?.getAttribute("datetime")).toBe(lastSeenAt);
+  expect(mounted.feed.getByText(/^Posted \d+ times/).elements()).toHaveLength(1);
+});
+
 it("keeps rendered posts when an unrelated channel list update arrives", async () => {
   const other: Channel = {
     ...feed,

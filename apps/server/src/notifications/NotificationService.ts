@@ -91,10 +91,12 @@ export interface ChannelEventInput {
   readonly groupIds: ReadonlyArray<GroupId>;
 }
 
-/** A new post committed to a channel, with the channel's name when it was posted. */
+/** A post committed to a channel, with the channel's name when it was posted. */
 export interface CommittedChannelPost {
   readonly post: ChannelPost;
   readonly channelName: string;
+  /** The post is an earlier one that a sender's identical linked report was folded into. */
+  readonly repeat?: true;
 }
 
 export interface RaiseResult {
@@ -805,6 +807,9 @@ const make = Effect.gen(function* () {
       ...(row.source_label === null ? {} : { linkLabel: row.source_label }),
       author,
       createdAt: row.created_at,
+      ...(row.channel_id !== ALERTS_ID && row.repeat_count > 0
+        ? { repeat: { occurrences: row.repeat_count + 1, lastSeenAt: row.updated_at } }
+        : {}),
       ...(row.channel_id === ALERTS_ID
         ? {
             alert: {
@@ -1037,7 +1042,36 @@ const make = Effect.gen(function* () {
               ),
             );
           }
-          const dedupeKey = isAlert ? `${identity}\n${input.dedupeKey ?? input.title}` : id;
+          // A feed folds a sender's linked report into its latest one for that link when nothing
+          // about it changed, so a report that flips state and back still posts each change.
+          const linkedReport = !isAlert && input.link !== undefined;
+          const dedupeKey = isAlert
+            ? `${identity}\n${input.dedupeKey ?? input.title}`
+            : linkedReport
+              ? `link\n${identity}\n${authorJson}\n${input.link}`
+              : id;
+          const [latestReport] =
+            linkedReport && existing !== undefined
+              ? yield* sql<{
+                  id: string;
+                  created_at: string;
+                  title: string;
+                  body: string | null;
+                  source_label: string | null;
+                  outcome: string;
+                }>`SELECT id, created_at, title, body, source_label, outcome FROM notifications
+                  WHERE channel_id = ${existing.id} AND dedupe_key = ${dedupeKey} AND ${delivered}
+                  ORDER BY channel_sequence DESC LIMIT 1`
+              : [];
+          const fold =
+            latestReport !== undefined &&
+            latestReport.created_at > windowStart &&
+            latestReport.title === input.title &&
+            latestReport.body === (input.body ?? null) &&
+            latestReport.source_label === (input.linkLabel ?? null) &&
+            latestReport.outcome === outcome
+              ? latestReport.id
+              : undefined;
           const [repeat] = isAlert
             ? yield* sql<{ id: string; pending: number }>`SELECT id,
                 (read_at IS NULL AND dismissed_at IS NULL) AS pending FROM notifications
@@ -1046,7 +1080,7 @@ const make = Effect.gen(function* () {
                 ORDER BY created_at DESC LIMIT 1`
             : [];
           const victim =
-            existing === undefined || repeat?.pending === 1
+            existing === undefined || repeat?.pending === 1 || fold !== undefined
               ? undefined
               : yield* backlogVictim(existing.id, severity);
           if (existing === undefined) yield* requireChannelCapacity();
@@ -1069,8 +1103,11 @@ const make = Effect.gen(function* () {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
               VALUES (${channelId}, ${slug || `channel-${channelId}`}, ${newChannelName}, 'list-only', ${FEED_POSTS_PER_HOUR})`;
           }
-          const postId = repeat?.id ?? id;
-          if (repeat === undefined) {
+          const postId = fold ?? repeat?.id ?? id;
+          if (fold !== undefined) {
+            yield* sql`UPDATE notifications SET updated_at = ${now},
+              repeat_count = repeat_count + 1 WHERE id = ${fold}`;
+          } else if (repeat === undefined) {
             yield* sql`INSERT INTO notifications (
               id, created_at, updated_at, severity, title, body, source_json,
               dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed
@@ -1096,14 +1133,19 @@ const make = Effect.gen(function* () {
           return {
             post: yield* toPost(row),
             displaced,
-            created: repeat === undefined,
+            created: repeat === undefined && fold === undefined,
+            folded: fold !== undefined,
             channelName: existing?.name ?? newChannelName,
           };
         }),
       );
       const { post, displaced } = posted;
-      if (posted.created) {
-        yield* PubSub.publish(committedPosts, { post, channelName: posted.channelName });
+      if (posted.created || posted.folded) {
+        yield* PubSub.publish(committedPosts, {
+          post,
+          channelName: posted.channelName,
+          ...(posted.folded ? { repeat: true as const } : {}),
+        });
       }
       const rows =
         post.alert === undefined || post.notificationSuppressed === true

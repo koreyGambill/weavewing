@@ -175,6 +175,16 @@ export const ChannelPost = Schema.Struct({
       repeatCount: NonNegativeInt,
     }),
   ),
+  /**
+   * Set on a feed post whose sender repeated the same linked report: how many times it was posted
+   * in all, and when it was last posted. A repeat never moves the post or marks it unread.
+   */
+  repeat: Schema.optionalKey(
+    Schema.Struct({
+      occurrences: NonNegativeInt,
+      lastSeenAt: Timestamp,
+    }),
+  ),
   /** Set on a post the server wrote for a subscribed event. */
   event: Schema.optionalKey(ChannelPostEvent),
   /**

@@ -33,7 +33,7 @@ import {
   type FeedFilter,
 } from "./feed.logic";
 import { updateFeed } from "./updateFeed";
-import { feedPostSender } from "./feedLabels";
+import { feedPostRepeatLabel, feedPostSender } from "./feedLabels";
 
 import { feedNewDivider, mergeFeedPages, reconcileFeedHead } from "./feedScrollback";
 
@@ -342,6 +342,7 @@ function TimelineList({
                       minute: "2-digit",
                     }),
                     { none: null, ok: "Passed", warn: "Warning", fail: "Failed" }[post.outcome],
+                    feedPostRepeatLabel(post),
                     post.alert?.importance === "urgent" ? "P0" : post.alert ? "P1" : null,
                     post.flagged ? "Flagged" : null,
                     post.acknowledgedAt
