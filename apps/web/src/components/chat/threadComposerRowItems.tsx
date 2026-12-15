@@ -119,7 +119,7 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
           }
         >
           <HourglassIcon />
-          <span className="@max-md/composer-surface:hidden">Collaboration</span>
+          <span className="@max-[44rem]/composer-surface:hidden">Collaboration</span>
         </ComposerControl>
       </TooltipTrigger>
       <TooltipPopup>Questions, answers, tasks and decisions, with their history</TooltipPopup>
@@ -141,7 +141,7 @@ function GoalsToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
       onClick={(event) => toggle("goals", event.currentTarget)}
     >
       <FlagIcon />
-      Goals
+      <span className="@max-[44rem]/composer-surface:sr-only">Goals</span>
     </ComposerControl>
   );
 }

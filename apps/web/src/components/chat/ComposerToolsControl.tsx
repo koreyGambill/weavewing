@@ -175,24 +175,26 @@ export function ComposerToolsControl({
   const label = toolsLabel(showClaudeTools ? provider : null, thread.toolOverrides);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <ComposerControl
-            size="xs"
-            aria-label={
-              label.text
-                ? `${label.text}. Change tools for this thread`
-                : "Change tools for this thread"
+      <Tooltip>
+        <TooltipTrigger render={<span className="flex" />}>
+          <PopoverTrigger
+            render={
+              <ComposerControl
+                size="xs"
+                aria-label={
+                  label.text
+                    ? `${label.text}. Change tools for this thread`
+                    : "Change tools for this thread"
+                }
+              />
             }
-          />
-        }
-        data-thread-tools-trigger=""
-      >
-        <WrenchIcon aria-hidden="true" />
-        <span className="whitespace-nowrap">
-          <span className="font-medium text-foreground">Tools</span> {label.value}
-        </span>
-      </PopoverTrigger>
+            data-thread-tools-trigger=""
+          >
+            <WrenchIcon aria-hidden="true" />
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipPopup>{label.text || "Tools"}</TooltipPopup>
+      </Tooltip>
       {rowPlacement?.menuValue ? createPortal(label.value, rowPlacement.menuValue) : null}
       {open ? (
         <PopoverPopup

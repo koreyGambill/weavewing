@@ -152,7 +152,9 @@ function ComposerRowAutomationChip({
         <TooltipTrigger render={<span className="flex min-w-0" />}>
           <MenuTrigger render={<ComposerControl size="xs" aria-label={description} />}>
             <ZapIcon aria-hidden />
-            <span className="font-medium text-foreground">Automations</span>
+            <span className="font-medium text-foreground @max-[44rem]/composer-surface:sr-only">
+              Automations
+            </span>
             {active > 0 ? (
               <span aria-hidden className="tabular-nums">
                 {active}

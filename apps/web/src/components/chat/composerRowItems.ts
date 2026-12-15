@@ -166,10 +166,14 @@ export function resolveComposerRowHiddenIds(input: {
   readonly menuHasOwnRows: boolean;
   readonly previousHiddenIds: ReadonlyArray<string>;
 }): ReadonlyArray<string> {
+  // On a phone-sized row the menu remains the fallback for controls that cannot fit.
   const leavers = input.items
     .map((item, index) => ({ item, index }))
     .flatMap(({ item, index }) =>
-      item.priority === null ? [] : [{ id: item.id, priority: item.priority, index }],
+      item.priority === null ||
+      (input.availableWidth >= 400 && (item.id === "branch" || item.id === "automation"))
+        ? []
+        : [{ id: item.id, priority: item.priority, index }],
     )
     .toSorted((a, b) => a.priority - b.priority || b.index - a.index)
     .map(({ id }) => id);
