@@ -7,7 +7,7 @@ import type {
   WaitingItemSummary,
 } from "@weave/contracts";
 
-import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
+import { collapseWaitingGroups, waitingRowKey } from "@weave/client-runtime/design-groups";
 
 export const WAITING_TABS = ["questions", "answers", "tasks", "decisions"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];
@@ -85,20 +85,6 @@ function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): s
 }
 
 const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
-
-/**
- * The Waiting row key for a thread's item, or for its whole design group when it has one, so a
- * caller elsewhere can open exactly that row. `threadKey` is the thread's `scopedThreadKey`.
- */
-export function waitingRowKey(
-  threadKey: string,
-  tab: WaitingRowTab,
-  item: { readonly key: string; readonly group?: string | undefined },
-  setAside = false,
-) {
-  // A group can have open and set-aside choices at once, and each list shows it as a row.
-  return `${threadKey}:${tab}:${item.group === undefined ? item.key : `group:${item.group}${setAside ? ":deferred" : ""}`}`;
-}
 
 /** Whether a thread has any items that could contribute to the Waiting lists. */
 export function hasWaitingItems(

@@ -17,7 +17,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
-import type { GoalRequestScope } from "./goalRequests";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { threadFamilies } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";

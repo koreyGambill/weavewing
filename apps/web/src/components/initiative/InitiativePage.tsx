@@ -58,7 +58,12 @@ import { GoalList } from "./GoalsStrip";
 import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
-import { goalLinkedThreads, initiativeGoals, initiativeRequests, sameThread } from "./goals";
+import {
+  goalLinkedThreads,
+  initiativeGoals,
+  initiativeRequests,
+  sameThread,
+} from "@weave/client-runtime/goals";
 import { useOpenGoalRequest } from "./GoalRequestList";
 import {
   initiativeProjects,

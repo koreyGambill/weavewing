@@ -10,8 +10,13 @@ import { ThreadSymbol } from "../ThreadTitle";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { assignmentIsLive, assignmentSections, type AssignmentState } from "./goalRuntime";
-import type { InitiativeGoalRow } from "./goals";
+import {
+  assignmentIsLive,
+  assignmentSections,
+  assignmentStateLabel,
+  type AssignmentState,
+} from "@weave/client-runtime/goal-runtime";
+import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
@@ -29,11 +34,6 @@ type Assignment = InitiativeGoalRow["assignments"][number];
 
 /** Past attempts shown before the rest fold away. */
 const RECENT_LIMIT = 3;
-
-function stateLabel(state: AssignmentState) {
-  if (assignmentIsLive(state) || state === "idle") return state;
-  return state === "unknown" ? "state unknown" : `last run ${state}`;
-}
 
 function AssignmentMarker({ state }: { state: AssignmentState }) {
   if (state === "running")
@@ -100,7 +100,7 @@ function AssignmentTile({
       <p className="flex flex-wrap gap-x-2 text-2xs text-muted-foreground">
         <span>{relation === "watches" ? "Watching" : "Helping"}</span>
         <span className={cn(state === "running" && "text-info-foreground")}>
-          {stateLabel(state)}
+          {assignmentStateLabel(state)}
           {at && (
             <>
               {state === "running" ? (started ? " · started " : " · updated ") : " "}

@@ -25,15 +25,17 @@ import {
   goalReason,
   goalStale,
   goalStatusLabel,
+  goalStatusSentence,
+  goalRuntimeChip,
   subgoalFinishOffer,
   subgoalProgress,
   subgoalSummary,
   type InitiativeGoalRow,
   type ReasonStatus,
-} from "./goals";
+} from "@weave/client-runtime/goals";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
-import { assignmentIsLive, goalRuntimeLabel, goalRuntimeSentence } from "./goalRuntime";
+import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, ThreadLink } from "./GoalAssignments";
 import { Spinner } from "../ui/spinner";
 import { useGoalMutation } from "./state";
@@ -173,34 +175,6 @@ function GoalMarker({ row }: { row: Row }) {
               ? "border border-muted-foreground"
               : "bg-muted-foreground/60";
   return <span className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
-}
-
-/** What the goal asks of the user and its recorded status, in words, without helper activity. */
-function goalStatusSentence(row: Row) {
-  const { status, goal } = row;
-  switch (status.kind) {
-    case "on you":
-      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
-    case "marked":
-      return "marked needs you, no question tagged";
-    case "done":
-    case "dropped":
-      return status.kind;
-    default:
-      return `recorded ${goalStatusLabel(goal.status) ?? "open"}`;
-  }
-}
-
-/**
- * Short helper state for the one-line row, naming the thread when only one is live; null when
- * nothing is live or unknown.
- */
-function runtimeChip({ runtime, assignments }: Pick<Row, "runtime" | "assignments">) {
-  const live = assignments.filter(
-    (assignment) => assignment.relation === "member" && assignmentIsLive(assignment.state),
-  );
-  if (live.length === 1 && live[0]!.shell) return `${live[0]!.shell.title} ${live[0]!.state}`;
-  return goalRuntimeLabel(runtime) ?? (runtime.unknown > 0 ? "helper unknown" : null);
 }
 
 const LATEST_LABEL = {
@@ -656,7 +630,7 @@ export function GoalRow({
     </>
   );
   if (line) {
-    const chip = runtimeChip(row);
+    const chip = goalRuntimeChip(row);
     return (
       <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
         <GoalGuides depth={row.depth} />
