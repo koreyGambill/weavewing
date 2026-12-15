@@ -111,7 +111,7 @@ import {
   type ViewTarget,
 } from "../views/viewRegistry";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
-import { useWorkLockSubject } from "../views/workLockSubject";
+import { usePanelWorkTab, useWorkLockSubject } from "../views/workTabAccess";
 import { promoteViewToTile } from "./chat/viewTileActions";
 import { useRouteDraft, useSelectedThreadRef, useSideAreaThreadRef } from "./threadToolsHost";
 import {
@@ -142,6 +142,7 @@ import {
   workTabFollowsThread,
   type LockedThreadState,
   type ViewId,
+  type WorkTab,
   SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
@@ -533,10 +534,11 @@ function SideArea({
 }) {
   const storedView = useToolSidebarStore((state) => state.view);
   const locked = useToolSidebarStore((state) => state.locked);
-  const workTab = useToolSidebarStore((state) => state.workTab);
+  const libraryTab = useToolSidebarStore((state) => state.libraryTab);
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const takesRoom = useToolSidebarStore((state) => state.takesRoom);
   const threadRef = useSideAreaThreadRef();
+  const workTab = usePanelWorkTab(threadRef);
   const selectedThread = useSelectedThreadRef();
   // A stored view this connection may not use opens as the default view, as an unknown id does.
   const view = useUnavailableViews(selectedThread).includes(storedView)
@@ -903,6 +905,7 @@ function SideArea({
                         tileOwner,
                         view,
                         viewThread,
+                        sideAreaTab({ workTab, libraryTab }, view),
                         motion.active && panel
                           ? { from: panel.getBoundingClientRect(), duration: motion.durationMs }
                           : undefined,
@@ -985,6 +988,7 @@ function SideArea({
           definition={definition}
           followsThread={followsThread}
           target={target}
+          workTab={workTab}
           layout={layout}
           width={maximized ? maximizedWidth : width}
           slots={{ actions }}
@@ -1101,6 +1105,7 @@ function SideAreaBody({
   definition,
   followsThread,
   target,
+  workTab,
   layout,
   width,
   slots,
@@ -1108,6 +1113,7 @@ function SideAreaBody({
   definition: ViewDefinition;
   followsThread: boolean;
   target: ViewTarget;
+  workTab: WorkTab;
   layout: "compact" | "full";
   width: number;
   slots: ViewSlots;
@@ -1132,6 +1138,7 @@ function SideAreaBody({
           target,
           layout: resolveHostedViewLayout(definition, { layout, width }),
           host: "panel",
+          workTab,
           width,
           slots,
         })}
@@ -1140,10 +1147,12 @@ function SideAreaBody({
   );
 }
 
+/** `workTab` is the Work tab the side panel shows for `thread`, which a Work tile opens on. */
 function toolTileDragProps(
   entry: ViewDefinition,
   owner: ScopedThreadRef | null,
   thread: ScopedThreadRef | null,
+  workTab?: WorkTab,
 ) {
   if (!owner || !canPromoteToTile(entry) || (entry.scope === "thread" && !thread)) return {};
   return {
@@ -1151,7 +1160,7 @@ function toolTileDragProps(
     onDragStart: (event: DragEvent<HTMLElement>) => {
       event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
       event.dataTransfer.effectAllowed = "move";
-      const state = useToolSidebarStore.getState();
+      const state = { ...useToolSidebarStore.getState(), ...(workTab ? { workTab } : {}) };
       const target = viewFollowsThread(entry.id, state.workTab, state.locked) ? thread : null;
       const tab = sideAreaTab(state, entry.id);
       useViewDragStore.setState({
@@ -1168,6 +1177,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
   const active = useToolSidebarStore((state) => (state.open ? state.view : null));
   const dispatch = useToolSidebarStore((state) => state.dispatch);
   const thread = useSideAreaThreadRef();
+  const workTab = usePanelWorkTab(thread);
   const tileOwner = useRouterState({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
@@ -1269,7 +1279,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                         aria-pressed={active === entry.id}
                         size={expanded ? "sm" : "icon-sm"}
                         variant="ghost-toggle"
-                        {...toolTileDragProps(entry, tileOwner, thread)}
+                        {...toolTileDragProps(entry, tileOwner, thread, workTab)}
                         onClick={() => pressTool(entry.id)}
                       />
                     }
@@ -1333,7 +1343,7 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                     {section.tools.map(viewDefinition).map((entry) => (
                       <MenuItem
                         key={entry.id}
-                        {...toolTileDragProps(entry, tileOwner, thread)}
+                        {...toolTileDragProps(entry, tileOwner, thread, workTab)}
                         onClick={() => pressTool(entry.id)}
                       >
                         <entry.icon />

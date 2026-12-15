@@ -34,6 +34,8 @@ import { getRouter } from "~/router";
 import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { useClosedViewStore } from "~/closedViewStore";
+import { initiativeSection } from "../initiative/openInitiative";
 import { useViewDragStore } from "~/views/viewDragStore";
 import { canPromoteToTile, viewDefinition } from "~/views/viewRegistry";
 import {
@@ -872,6 +874,80 @@ it("keeps an Initiative tile's choice in the tile, and carries the panel's initi
   await userEvent.click(page.getByRole("option", { name: "Beta initiative" }));
   await expectTileShows("Beta initiative");
   await expect.element(panelChoice).toHaveTextContent("Gamma initiative");
+});
+
+it("forgets an Initiative tile's choice when the tile closes or changes tab, and carries none from a closed panel", async () => {
+  const ref = refOf(here);
+  const { stack, screen } = await mountApp(
+    THREADS,
+    () =>
+      useRightPanelStore
+        .getState()
+        .openView(ref, "work-map", null, "tile-2", "work-map:initiative"),
+    { groups },
+  );
+  await using _app = stack;
+  const chooseInTile = async (name: string) => {
+    await userEvent.click(await tileChoice());
+    await userEvent.click(page.getByRole("option", { name }));
+    await expectTileShows(name);
+  };
+  await expectTileShows("Alpha initiative");
+  await chooseInTile("Beta initiative");
+  expect(localStorage.getItem("weave:right-panel-state:v2")).not.toContain(BETA);
+
+  // Showing another tab and coming back starts from the thread's first initiative.
+  await act(() =>
+    useRightPanelStore.getState().selectViewTab(ref, "view:initiative", "work-map:workmap"),
+  );
+  await act(() =>
+    useRightPanelStore.getState().selectViewTab(ref, "view:thread-map", "work-map:initiative"),
+  );
+  await expectTileShows("Alpha initiative");
+
+  // A closed tile forgets its choice, so neither reopening it nor opening a new one brings it back.
+  await chooseInTile("Beta initiative");
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "view:initiative"));
+  const closed = useClosedViewStore
+    .getState()
+    .entries.find((entry) => entry.kind === "panel-tab" && entry.surface.id === "view:initiative");
+  expect(closed?.kind === "panel-tab" ? closed.surface : null).toEqual({
+    id: "view:initiative",
+    kind: "view",
+    viewId: "work-map",
+  });
+  await act(() => {
+    if (closed?.kind === "panel-tab")
+      useRightPanelStore.getState().restoreSurface(ref, closed.surface);
+  });
+  await expectTileShows("Alpha initiative");
+  await chooseInTile("Beta initiative");
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "view:initiative"));
+  await act(() =>
+    useRightPanelStore.getState().openView(ref, "work-map", null, "tile-2", "work-map:initiative"),
+  );
+  await expectTileShows("Alpha initiative");
+
+  // Dragging Work from the rail with the panel closed ignores the initiative it last showed.
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "view:initiative"));
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({
+      type: "show",
+      view: "work-map",
+      section: initiativeSection(ENVIRONMENT_ID, GAMMA),
+    });
+    side.dispatch({ type: "close" });
+  });
+  expect(useToolSidebarStore.getState().open).toBe(false);
+  const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
+  const chat = screen.getByRole("region", { name: "Tile: Main chat", exact: true });
+  const box = chat.element().getBoundingClientRect();
+  await userEvent.dragAndDrop(grip, chat, {
+    targetPosition: { x: 12, y: box.height / 2 },
+    force: true,
+  });
+  await expectTileShows("Alpha initiative");
 });
 
 it("says a restored Bitwing tile is unavailable without reading Bitwing, and keeps the other Work tabs", async () => {

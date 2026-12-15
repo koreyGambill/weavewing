@@ -1,5 +1,6 @@
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   AuthStandardClientScopes,
   AuthOrchestrationReadScope,
@@ -25,6 +26,8 @@ import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { useViewDragStore } from "~/views/viewDragStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
@@ -576,4 +579,80 @@ it("offers Bitwing from the palette and names it in the lock only where the lock
   await expect.element(page.getByRole("option", { name: "Work", exact: true })).toBeVisible();
   expect(page.getByRole("option", { name: "Bitwing", exact: true }).elements()).toHaveLength(0);
   await userEvent.keyboard("{Escape}");
+});
+
+it("treats a stored Bitwing tab as the Workmap the panel shows where Bitwing is off", async () => {
+  const lead = threadWithHistory("off-lead", 1);
+  const other = threadWithHistory("off-other", 1);
+  await page.viewport(1280, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  useRightPanelStore.setState({ byThreadKey: {} });
+  using _environment = installFakeEnvironment([lead, other]);
+  using _workMap = answerRpc(WS_METHODS.workMapSnapshot, () =>
+    Effect.succeed(workMapWithOnePiece(lead)),
+  );
+  using _pullRequests = watchPullRequestReads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${lead.id}.`)).toBeVisible();
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  const tabs = side.getByRole("tablist", { name: "Work tabs" });
+  const sideText = () => document.querySelector("#side-area")?.textContent ?? "";
+
+  await act(() => appAtomRegistry.set(bitwing.on!, false));
+  await act(() => {
+    const store = useToolSidebarStore.getState();
+    store.dispatch({ type: "show", view: "work-map", section: "work-map:bitwing" });
+    store.dispatch({ type: "pin" });
+  });
+  expect(useToolSidebarStore.getState().workTab).toBe("work-map:bitwing");
+  await expect
+    .element(tabs.getByRole("tab", { name: "Workmap", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  // Workmap spans threads, so the header offers no lock.
+  expect(side.getByRole("button", { name: "Lock to thread" }).elements()).toHaveLength(0);
+
+  // The rail and Open as tile both open the Workmap the panel shows.
+  const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
+  grip.dispatchEvent(
+    new DragEvent("dragstart", { bubbles: true, dataTransfer: new DataTransfer() }),
+  );
+  expect(useViewDragStore.getState().drag).toEqual({
+    viewId: "work-map",
+    thread: null,
+    tab: "work-map:workmap",
+  });
+  grip.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+  await userEvent.click(side.getByRole("button", { name: "Open as tile" }));
+  await vi.waitFor(() =>
+    expect(
+      useRightPanelStore
+        .getState()
+        .byThreadKey[
+          scopedThreadKey({ environmentId: ENVIRONMENT_ID, threadId: lead.id })
+        ]?.surfaces.map((surface) => surface.id),
+    ).toEqual(["view:thread-map"]),
+  );
+
+  // Locked, the bar names the tabs the lock holds while Workmap shows.
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "lock", thread: { environmentId: ENVIRONMENT_ID, threadId: other.id } }),
+  );
+  await vi.waitFor(() =>
+    expect(sideText()).toContain(
+      `Initiative, Environments and Activity are locked to ${other.title}`,
+    ),
+  );
+  await expect
+    .element(tabs.getByRole("tab", { name: "Workmap", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
 });

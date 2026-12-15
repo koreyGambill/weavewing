@@ -12,9 +12,8 @@ import {
 } from "../../rightPanelStore";
 import { DeferEnvironmentQueries } from "../../state/query";
 import { getTileGroups } from "../../threadTileLayout";
-import { setTileInitiative, useTileInitiative } from "../../views/initiativeTileStore";
 import { useUnavailableViews, viewDefinition } from "../../views/viewRegistry";
-import { useWorkLockSubject } from "../../views/workLockSubject";
+import { useWorkLockSubject } from "../../views/workTabAccess";
 import {
   viewSurface,
   viewTileTab,
@@ -82,7 +81,6 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
   }, [deleted, owner, surface.id]);
 
   const tab = viewTileTab(surface);
-  const initiative = useTileInitiative(owner, surface.id);
   const lockSubject = useWorkLockSubject(thread);
   const selectTab = (next: ViewTab) => {
     const store = useRightPanelStore.getState();
@@ -159,8 +157,9 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             ...(shownWorkTab ? { workTab: shownWorkTab } : {}),
             ...(shownLibraryTab ? { libraryTab: shownLibraryTab } : {}),
             onWorkTabChange: selectTab,
-            initiative,
-            onInitiativeChange: (section) => setTileInitiative(owner, surface.id, section),
+            initiative: surface.initiative ?? null,
+            onInitiativeChange: (section) =>
+              useRightPanelStore.getState().setViewInitiative(owner, surface.id, section),
             onLibraryTabChange: selectTab,
           })}
         </DeferEnvironmentQueries>

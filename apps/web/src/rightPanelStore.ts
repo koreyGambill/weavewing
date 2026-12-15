@@ -139,6 +139,8 @@ export type RightPanelSurface =
       kind: "view";
       viewId: ViewId;
       threadRef?: ScopedThreadRef;
+      /** The initiative an Initiative tile shows while open; never stored, so it ends with the tile. */
+      initiative?: `initiative:${string}`;
     };
 
 const RIGHT_PANEL_STORAGE_KEY = "weave:right-panel-state:v2";
@@ -286,6 +288,12 @@ interface RightPanelStoreState {
   ) => void;
   /** Clears the surface's pending link only while it is still `revealUrl`. */
   settlePullRequestReveal: (ref: ScopedThreadRef, surfaceId: string, revealUrl: string) => void;
+  /** Shows `initiative` in the open Initiative tile `surfaceId`, or its thread's first when null. */
+  setViewInitiative: (
+    ref: ScopedThreadRef,
+    surfaceId: string,
+    initiative: `initiative:${string}` | null,
+  ) => void;
   openTerminal: (
     ref: ScopedThreadRef,
     terminalId: string,
@@ -438,8 +446,15 @@ export function pullRequestSurface(target: {
   };
 }
 
-/** A pending link belongs to the click that made it, not to a reload or a reopen. */
+/**
+ * A pending link belongs to the click that made it, and a tile's chosen initiative to the open
+ * tile, not to a reload or a reopen.
+ */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
+  if (surface.kind === "view" && surface.initiative !== undefined) {
+    const { initiative: _chosen, ...rest } = surface;
+    return rest;
+  }
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
   const { revealUrl: _pending, ...rest } = surface;
   return rest;
@@ -633,9 +648,13 @@ const userAction = (
   closesView = false,
   fillChooser = true,
 ): Partial<RightPanelStoreState> => {
+  return userActionOnThread(state, hostThreadKey(guestKey), updater, closesView, fillChooser);
+};
+
+/** The thread whose tiles a guest thread's tabs open in. */
+const hostThreadKey = (guestKey: string) => {
   const host = panelHosts.get(guestKey);
-  const threadKey = host === undefined ? guestKey : scopedThreadKey(rightPanelHostRef(host));
-  return userActionOnThread(state, threadKey, updater, closesView, fillChooser);
+  return host === undefined ? guestKey : scopedThreadKey(rightPanelHostRef(host));
 };
 
 /** A user opening a thread tab; a dropped one never fills a New tab chooser. */
@@ -1327,6 +1346,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ...current,
             surfaces: current.surfaces.map((surface) =>
               surface.id === surfaceId ? withoutReveal(surface) : surface,
+            ),
+          }));
+        }),
+      setViewInitiative: (ref, surfaceId, initiative) =>
+        set((state) => {
+          const threadKey = hostThreadKey(scopedThreadKey(ref));
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.id === surfaceId,
+          );
+          if (existing?.kind !== "view" || (existing.initiative ?? null) === initiative)
+            return state;
+          const { initiative: _previous, ...rest } = existing;
+          const next = initiative ? { ...rest, initiative } : rest;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId ? next : surface,
             ),
           }));
         }),

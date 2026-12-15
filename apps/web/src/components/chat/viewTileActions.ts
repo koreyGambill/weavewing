@@ -4,17 +4,13 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { focusSideArea, useToolSidebarStore } from "../../toolSidebarStore";
 import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
 import {
-  initiativeOfSection,
-  setTileInitiative,
-  takeTileInitiative,
-} from "../../views/initiativeTileStore";
-import {
   viewSurface,
   viewTileThread,
   viewTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
-import { sideAreaTab, type ViewId, type ViewTab } from "../ToolSidebar.logic";
+import { initiativeOfSection } from "../initiative/openInitiative";
+import type { ViewId, ViewTab } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
@@ -57,7 +53,10 @@ function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
   });
 }
 
-/** An Initiative tile opened from the side panel shows the initiative the panel showed. */
+/**
+ * An Initiative tile opened from an open Work side panel shows the initiative the panel showed; a
+ * closed panel or another view carries nothing, so the tile shows its thread's first initiative.
+ */
 function carryInitiative(
   owner: ScopedThreadRef,
   surfaceId: string,
@@ -65,8 +64,10 @@ function carryInitiative(
   tab: ViewTab | undefined,
 ) {
   if (viewId !== "work-map" || tab !== "work-map:initiative") return;
-  const section = initiativeOfSection(useToolSidebarStore.getState().revealSection);
-  setTileInitiative(owner, surfaceId, section);
+  const side = useToolSidebarStore.getState();
+  const section =
+    side.open && side.view === "work-map" ? initiativeOfSection(side.revealSection) : null;
+  useRightPanelStore.getState().setViewInitiative(owner, surfaceId, section);
 }
 
 /** After a view moves into a tile, an unpinned side panel closes and focus follows the view. */
@@ -76,17 +77,17 @@ function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
   focusTileContent(surfaceId, motion);
 }
 
-/** Opens the side panel's view as a tab beside the chat of `owner`'s tiles; it keeps its tab. */
+/** Opens the side panel's view as a tab beside the chat of `owner`'s tiles, on the tab it shows. */
 export function promoteViewToTile(
   owner: ScopedThreadRef,
   viewId: ViewId,
   thread: ScopedThreadRef | null,
+  tab: ViewTab | undefined,
   motion?: PromotionMotion,
 ) {
-  const tab = sideAreaTab(useToolSidebarStore.getState(), viewId);
   const surfaceId = viewSurface(viewId, owner, thread, tab).id;
-  carryInitiative(owner, surfaceId, viewId, tab);
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
+  carryInitiative(owner, surfaceId, viewId, tab);
   finishPromotion(surfaceId, motion);
 }
 
@@ -100,8 +101,8 @@ export function placeDroppedView(
   place: (surfaceId: string) => void,
 ) {
   const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.tab).id;
-  carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
+  carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);
@@ -114,8 +115,7 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
   const tab = viewTileTab(surface);
-  const section =
-    (tab === "work-map:initiative" ? takeTileInitiative(owner, surface.id) : null) ?? tab;
+  const section = (tab === "work-map:initiative" ? surface.initiative : undefined) ?? tab;
   side.dispatch({
     type: "show",
     view: surface.viewId,

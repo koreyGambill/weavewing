@@ -178,15 +178,15 @@ export function WorkView({
   target: ViewTarget;
   width: number;
   host: ViewHost;
+  /** The tab to show; the side panel passes the one it shows for its thread. */
   workTab?: WorkTab;
   onWorkTabChange?: (tab: WorkTab) => void;
   /** The initiative section a tile shows; the side panel keeps its own. */
   initiative?: string | null;
   onInitiativeChange?: (section: `initiative:${string}`) => void;
 }) {
-  const panelTab = useToolSidebarStore((state) => state.workTab);
   const panelSection = useToolSidebarStore((state) => state.revealSection);
-  const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
+  const preferredTab = selectedTab ?? DEFAULT_WORK_TAB;
   const thread = target.threadRef;
   const { allowed, off } = useWorkTabAccess(thread, thread !== null);
   // A tile restored on an optional tab this connection lost says so under that tab's name; the

@@ -145,8 +145,8 @@ export function restoreViewSurface(
   };
 }
 
-/** The stored form uses IDs a build before the view merge can reopen. */
-export function persistViewSurface(surface: ViewSurface) {
+/** The stored form uses IDs a build before the view merge can reopen, without a tile's choices. */
+export function persistViewSurface({ initiative: _chosen, ...surface }: ViewSurface) {
   const tab = viewTileTab(surface);
   const viewId =
     tab === "work-map:workmap" ||
