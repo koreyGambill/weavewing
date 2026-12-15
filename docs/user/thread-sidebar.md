@@ -120,8 +120,10 @@ The thread's views open in the side panel on the right:
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
-- **Context**: the checklist summary, history and handoff controls, usage and the
-  context window, then the thread brief, then context and token use with file reads.
+- **Context** has three tabs. **Thread** holds the checklist summary, history and
+  handoff controls, usage and the context window. **Brief** edits the thread brief;
+  an unsaved edit stays while you switch tabs. **Usage** shows context and token use
+  with file reads.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
 **Environments** tab, and its related threads in Work's **Activity** tab. Both show the
