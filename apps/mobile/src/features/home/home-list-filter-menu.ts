@@ -66,7 +66,9 @@ export function buildHomeListFilterMenuItems(props: {
           return {
             id: `environment:${environment.environmentId}`,
             title: environment.label,
-            ...(accent ? { icon: "circle.fill", iconColor: accent[props.appearance ?? "light"] } : {}),
+            ...(accent
+              ? { icon: "circle.fill", iconColor: accent[props.appearance ?? "light"] }
+              : {}),
             selected: props.selectedEnvironmentId === environment.environmentId,
             onPress: () => props.onEnvironmentChange(environment.environmentId),
           };

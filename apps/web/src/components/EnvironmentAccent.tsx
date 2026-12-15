@@ -65,7 +65,11 @@ export function EnvironmentAccentEdge({ environmentId }: { readonly environmentI
 }
 
 /** A dot naming its environment on hover, for headers that show one environment's content. */
-export function EnvironmentAccentMarker({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function EnvironmentAccentMarker({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId;
+}) {
   const accent = useEnvironmentAccent(environmentId);
   const label = useEnvironment(environmentId)?.label;
   if (accent === null) return null;

@@ -573,7 +573,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedLabel: options.selectedLabel,
             onLabelChange: setSelectedLabel,
             appearance: themeAppearance,
-              environmentAccents,
+            environmentAccents,
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
