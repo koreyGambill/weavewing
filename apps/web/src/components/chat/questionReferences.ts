@@ -2,6 +2,7 @@ import type { MessageId, OrchestrationMessageContext } from "@weave/contracts";
 import {
   sentContextBlocks,
   sentMessageContext,
+  sentReferenceQuestionId,
   threadQuestionReferenceMode,
 } from "@weave/shared/sentContext";
 
@@ -33,8 +34,7 @@ export function threadQuestionReferences(
     if (message.role !== "user" || !message.context) continue;
     for (const block of sentContextBlocks(sentMessageContext(message))) {
       const mode = threadQuestionReferenceMode(block.record);
-      if (mode === null || block.record.kind !== "artifact-answer") continue;
-      if (block.record.questionId !== questionId) continue;
+      if (mode === null || sentReferenceQuestionId(block.record) !== questionId) continue;
       references.push({ messageId: message.id, mode });
     }
   }

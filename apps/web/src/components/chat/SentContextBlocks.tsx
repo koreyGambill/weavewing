@@ -67,7 +67,7 @@ const KIND_NAMES: Record<string, string> = {
 
 const kindName = (block: SentContextBlock) => KIND_NAMES[block.kind] ?? block.kind;
 
-// An answer shows without a click; opening it, like opening a Discuss reference, shows the question.
+// An answer or a discussed question shows without a click; opening it shows the full question.
 const canExpand = (block: SentContextBlock) =>
   block.display === "expandable" || sentReferenceQuestionId(block.record) !== null;
 
@@ -264,13 +264,17 @@ function OpenBlock({ block }: { block: SentContextBlock }) {
   );
 }
 
+/** An answer to, comment on or discussion of a question, or an answer to an artifact. */
 function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: boolean }) {
   const { block, messageId } = props;
   const ctx = use(TimelineRowCtx);
   const expansion = use(SentContextExpansionCtx);
-  const record = block.record.kind === "artifact-answer" ? block.record : null;
+  const record =
+    block.record.kind === "artifact-answer" || block.record.kind === "waiting-item"
+      ? block.record
+      : null;
   const mode = threadQuestionReferenceMode(block.record);
-  const questionId = record && mode !== null ? record.questionId : null;
+  const questionId = sentReferenceQuestionId(block.record);
   const marked = useQuestionReferenceMark(ctx.threadRef, messageId, questionId ?? "");
   const open = props.open && questionId !== null;
   const question = useSentQuestion(ctx.threadRef, questionId, open);
@@ -278,7 +282,10 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
   const [prompt, ...rest] = block.sections;
   const promptSection = prompt?.label === null ? prompt : null;
   const details = promptSection ? rest : block.sections;
-  const noteImages = open && expansion ? sentChipNoteImages(record, expansion.images) : [];
+  const noteImages =
+    open && expansion && record.kind === "artifact-answer"
+      ? sentChipNoteImages(record, expansion.images)
+      : [];
   return (
     <div
       id={questionId === null ? undefined : questionReferenceElementId(messageId, questionId)}
@@ -289,7 +296,11 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
       <div data-thread-find-ignore className="mb-1 flex flex-wrap items-center gap-2 text-xs">
         <span className="min-w-0 truncate font-medium">
           {questionId ?? record.title}
-          {mode === "discuss" ? <span className="text-muted-foreground"> · comment</span> : null}
+          {mode === "discuss" ? (
+            <span className="text-muted-foreground">
+              {record.kind === "waiting-item" ? " · discussion" : " · comment"}
+            </span>
+          ) : null}
         </span>
         {open && question ? <SentQuestionStatus question={question} /> : null}
         {questionId === null ? null : <ShowQuestionButton questionId={questionId} />}
@@ -315,7 +326,7 @@ function AnswerBlock(props: { block: SentContextBlock; messageId: string; open: 
             question={question}
             threadRef={ctx.threadRef}
             chosenOptionIds={
-              mode === "answer"
+              mode === "answer" && record.kind === "artifact-answer"
                 ? sentAnswerChosenOptionIds(question, {
                     messageId,
                     answerRevision: record.answerRevision,
@@ -376,18 +387,10 @@ function ReferencePanel(props: {
   findActive: boolean;
 }) {
   const { block, expansion, findActive } = props;
-  const { threadRef } = use(TimelineRowCtx);
   const open = expansion.expanded.has(block.contextId);
-  const questionId = sentReferenceQuestionId(block.record);
-  const question = useSentQuestion(threadRef, questionId, open);
   const revealRef = findRevealRef(() => expansion.setExpanded([block.contextId], true));
   // Collapsed panels mount only while find is open, as hidden text find can reveal.
   if (!open && !findActive) return null;
-  // A Discuss note reads after the question it was written about, once.
-  const noteSection =
-    block.record.kind === "waiting-item"
-      ? block.sections.find((section) => section.label === "Note")
-      : undefined;
   return (
     <section
       ref={open ? undefined : revealRef}
@@ -403,45 +406,24 @@ function ReferencePanel(props: {
         <span className="min-w-0 truncate">
           <span className="font-medium text-foreground">{kindName(block)}</span> · {block.label}
         </span>
-        {question ? <SentQuestionStatus question={question} /> : null}
-        {questionId === null ? null : <ShowQuestionButton questionId={questionId} />}
       </div>
       {/* Find scrolls the list to a match, so the cap lifts while find is open. */}
       <div className={cn("space-y-2 px-3 py-2", !findActive && "max-h-80 overflow-auto")}>
         {/* Section labels are unique within a block; element sections are numbered when several. */}
-        {block.sections
-          .filter((section) => section !== noteSection)
-          .map((section) => (
-            <div key={section.label ?? ""} className="space-y-0.5">
-              {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
-              <SectionBody section={section} />
-            </div>
-          ))}
-        {question ? (
-          <>
-            <div
-              data-thread-find-ignore
-              className="font-medium whitespace-pre-wrap wrap-break-word text-foreground"
-            >
-              {question.prompt}
-            </div>
-            <SentQuestionOffer question={question} threadRef={threadRef} chosenOptionIds={[]} />
-          </>
-        ) : null}
-        {noteSection ? (
-          <div className="space-y-0.5">
-            <SectionLabel>Note</SectionLabel>
-            <SectionBody section={shownNoteSection(noteSection, questionId)} />
+        {block.sections.map((section) => (
+          <div key={section.label ?? ""} className="space-y-0.5">
+            {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
+            <SectionBody section={section} />
           </div>
-        ) : null}
+        ))}
       </div>
     </section>
   );
 }
 
 /**
- * What a sent message's references carried, under its text: answers always, other references
- * when opened from their chip or by find. Render order matches the server's find index.
+ * What a sent message's references carried, under its text: answers and discussed questions
+ * always, other references when opened from their chip or by find. Render order matches the server's find index.
  */
 export function SentContextBlocks() {
   const expansion = use(SentContextExpansionCtx);
@@ -470,7 +452,9 @@ export function SentContextBlocks() {
         </div>
       ) : null}
       {expansion.blocks.map((block) =>
-        block.display === "open" && block.record.kind !== "artifact-answer" ? (
+        block.display === "open" &&
+        block.record.kind !== "artifact-answer" &&
+        block.record.kind !== "waiting-item" ? (
           <OpenBlock key={block.contextId} block={block} />
         ) : block.display === "open" ? (
           <AnswerBlock

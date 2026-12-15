@@ -211,6 +211,17 @@ const RECORDS = {
     title: "Check the retry toast",
     note: "It overlaps the close button.\nOnly on narrow windows.",
   },
+  discussedQuestion: {
+    version: 1,
+    kind: "waiting-item",
+    contextId: id("waiting-item_question-Q10"),
+    label: "Q10 · discuss · Which region hosts the cache?",
+    itemKind: "question",
+    key: "Q10",
+    ref: "Q10",
+    title: "Which region hosts the cache?",
+    note: "Does us-east cost more?",
+  },
   pageAnswer: {
     version: 1,
     kind: "page-answer",
@@ -367,6 +378,15 @@ describe("sentContextBlocks", () => {
         ["Note", "It overlaps the close button.\nOnly on narrow windows."],
       ],
     ],
+    [
+      "a discussed question shows its prompt and note like an answer, without the About line",
+      RECORDS.discussedQuestion,
+      "open",
+      [
+        [null, "Which region hosts the cache?"],
+        ["Note", "Does us-east cost more?"],
+      ],
+    ],
   ] as const)("%s", (_name, record, display, sections) => {
     const [block] = blocksFor([record]);
     expect(block?.display).toBe(display);
@@ -401,6 +421,26 @@ describe("sentContextBlocks", () => {
 });
 
 describe("sentContextSearchSegments", () => {
+  it("indexes a discussed question between the answers around it, as the timeline shows it", () => {
+    const after = { ...RECORDS.answer, contextId: id("answer_q11"), note: "" };
+    const records = [RECORDS.answer, RECORDS.discussedQuestion, after];
+    const text = records.map((record) => formatComposerContextReference(record)).join(" ");
+    expect(sentContextBlocks({ text, records }).map((block) => block.display)).toEqual([
+      "open",
+      "open",
+      "open",
+    ]);
+    expect(sentContextSearchSegments({ text, context: { records } })).toEqual([
+      "Which cache should the build use? It runs on every push.",
+      "Shared cache",
+      "Q1: Pick a cache",
+      "Which region hosts the cache?",
+      "Does us-east cost more?",
+      "Which cache should the build use? It runs on every push.",
+      "Shared cache",
+    ]);
+  });
+
   it("joins wrapped lines with spaces and keeps preformatted lines", () => {
     const text = [RECORDS.answer, RECORDS.terminal]
       .map((record) => formatComposerContextReference(record))

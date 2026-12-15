@@ -100,10 +100,11 @@ describe("waitingItemReferenceIndex", () => {
     ]);
     expect(index.get("question:Q1")).toEqual([
       { messageId: "m1", target: "block" },
-      { messageId: "m2", target: "message" },
+      // A discussed question shows its own block; a discussed task marks only its message.
+      { messageId: "m2", target: "block" },
       { messageId: "m3", target: "block" },
     ]);
-    expect(ids(index.get("task:task-2"))).toEqual(["m2"]);
+    expect(index.get("task:task-2")).toEqual([{ messageId: "m2", target: "message" }]);
     expect(ids(index.get("task:task-1"))).toEqual(["m3"]);
   });
 
