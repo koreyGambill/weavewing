@@ -2869,7 +2869,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             (row) =>
               row.kind === "thread" &&
               row.key === target.beforeKey &&
-              (folders !== null || row.groupId === target.groupId),
+              (row.groupId === target.groupId ||
+                // Folder rows name no section, or a named group; a label's second copy names its own.
+                (folders !== null &&
+                  !folders.groups.some(({ group }) => group.id === row.groupId))),
           ) ?? geometry.rows.find((row) => row.kind === "end" && row.groupId === target.groupId));
     if (target === null || anchor === undefined) {
       groupDropStore.set(null);
@@ -3252,7 +3255,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? undefined
           : fixedSectionArrangement?.groups.find((entry) => entry.group.id === drop.target.groupId);
       if (drop !== null && folder !== undefined) {
-        const key = String(event.active.id);
+        const key = draggedThreadKey;
         const heads = new Set(folder.families.map((family) => family[0]!));
         const selected = useThreadSelectionStore.getState().selectedThreadKeys;
         // Selected threads in the same folder move with it as one block.
@@ -3286,24 +3289,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : [key];
         const destination = groupRecords.find((group) => group.id === drop.target.groupId);
         const draggedRef = parseScopedThreadKey(key);
-        if (
-          !draggedRef ||
-          !serverGroups.writable.has(draggedRef.environmentId) ||
-          (destination && destination.homeProject.environmentId !== draggedRef.environmentId)
-        )
-          return;
         const sourceGroupId = typeof eventGroupId === "string" ? eventGroupId : null;
         const adding = event.activatorEvent instanceof MouseEvent && event.activatorEvent.altKey;
+        const leaving = adding ? null : sourceGroupId;
+        // Ungrouped to Ungrouped changes only this browser's order, so it needs no group grant.
+        const localMove = drop.target.groupId === null && leaving === null;
+        if (
+          !draggedRef ||
+          (!localMove &&
+            (!serverGroups.writable.has(draggedRef.environmentId) ||
+              (destination && destination.homeProject.environmentId !== draggedRef.environmentId)))
+        )
+          return;
         setThreadGroups((current) =>
           placeSidebarThreads(
             current,
             arrangement,
-            keys.filter(
-              (candidate) =>
-                parseScopedThreadKey(candidate)?.environmentId === draggedRef.environmentId,
-            ),
+            localMove
+              ? keys
+              : keys.filter(
+                  (candidate) =>
+                    parseScopedThreadKey(candidate)?.environmentId === draggedRef.environmentId,
+                ),
             drop.target,
-            adding ? null : sourceGroupId,
+            leaving,
           ),
         );
         if (sectionByThreadKey.get(key) === "active") return;

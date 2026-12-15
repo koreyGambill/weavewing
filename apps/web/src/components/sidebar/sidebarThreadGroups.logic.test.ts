@@ -413,10 +413,10 @@ describe("project folder order", () => {
       ...folders,
       groups: [folders.groups[0]!, { ...folders.groups[1]!, families: families("b1", "a2", "b2") }],
     };
-    const inB = { kind: "thread", key: "b2", after: false, groupId: "B" } as const;
+    const inB = { kind: "thread", key: "b1", after: false, groupId: "B" } as const;
     expect(resolveSidebarFolderDrop(labels, "a2", inB, "B")).toEqual({
       groupId: "B",
-      beforeKey: "b2",
+      beforeKey: "b1",
     });
     expect(resolveSidebarFolderDrop(labels, "a2", inB, "A")).toBe(null);
     // A row outside every section, such as one in a named group, falls back to the first match.
