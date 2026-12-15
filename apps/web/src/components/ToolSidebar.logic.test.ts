@@ -975,86 +975,139 @@ describe("tool groups", () => {
     group("g3", ["calendar"]),
   ];
 
-  it("separates workspace tools from utilities on new and unchanged rails", () => {
-    const groups = defaultToolGroups();
-    expect(groups).toHaveLength(2);
-    expect(groups[0]!.tools.slice(0, 3)).toEqual(["inbox", "questions", "work-map"]);
-    expect(groups[1]!.tools).toEqual(["calendar", "automations", "throughput", "usage"]);
-    expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
-    const stored = (id: string, tools: ReadonlyArray<string>) => ({
-      id,
-      label: "",
-      mark: "",
-      tools,
-    });
-    const previous = [
+  const stored = (id: string, tools: ReadonlyArray<string>) => ({
+    id,
+    label: "",
+    mark: "",
+    tools,
+  });
+  const oldFirst = ["inbox", "questions", "work-map", "checklist"];
+  const oldUtilities = ["calendar", "automations", "throughput", "usage"];
+  const oldDefaults = {
+    "the three-group rail from before Workmap, Decisions and Artifacts merged": [
       stored("g1", ["inbox"]),
-      stored("g2", ["checklist", "initiative", "links", "details"]),
+      stored("g2", ["checklist", "initiative", "decisions", "artifacts", "links", "details"]),
       stored("g3", [
         "questions",
         "automations",
         "calendar",
         "throughput",
         "work-map",
+        "thread-map",
         "bitwing",
         "usage",
       ]),
-    ];
-    const current = [
-      group("g1", ["inbox"]),
-      group("g2", ["checklist", "links", "details"]),
-      group("g3", ["questions", "automations", "calendar", "throughput", "work-map", "usage"]),
-    ];
-    const legacy = [
-      previous[0]!,
-      {
-        ...previous[1]!,
-        tools: ["checklist", "initiative", "decisions", "artifacts", "links", "details"],
-      },
-      {
-        ...previous[2]!,
-        tools: [
-          "questions",
-          "automations",
-          "calendar",
-          "throughput",
-          "work-map",
-          "thread-map",
-          "bitwing",
-          "usage",
-        ],
-      },
-    ];
-    expect(restoreToolGroups(legacy, undefined)).toEqual(groups);
-    const named = restoreToolGroups(
-      [{ ...legacy[0]!, label: "Feed" }, ...legacy.slice(1)],
-      undefined,
+    ],
+    "the two-group rail from before Library took in Artifacts": [
+      stored("g1", [...oldFirst, "initiative", "artifacts", "links", "details", "bitwing"]),
+      stored("g2", oldUtilities),
+    ],
+    "the two-group rail from before Initiative and Bitwing became Work tabs": [
+      stored("g1", [...oldFirst, "initiative", "links", "details", "bitwing"]),
+      stored("g2", oldUtilities),
+    ],
+    "the two-group rail from after Initiative and Bitwing became Work tabs": [
+      stored("g1", [...oldFirst, "links", "details"]),
+      stored("g2", oldUtilities),
+    ],
+  };
+
+  const grouped = [
+    group("g1", ["inbox", "questions", "checklist"], "Attention"),
+    group("g2", ["work-map", "links", "details"], "Workspace"),
+    group("g3", ["calendar", "automations", "throughput", "usage"], "Utilities"),
+  ];
+
+  it("starts new rails with Attention, Workspace and Utilities, each tool once", () => {
+    const groups = defaultToolGroups();
+    expect(groups).toEqual(grouped);
+    expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
+    expect(restoreToolGroups(undefined, undefined)).toEqual(groups);
+    expect(toolOrderOf(groups)).toHaveLength(10);
+    expect(new Set(toolOrderOf(groups))).toEqual(
+      new Set(toolOrderOf(restoreToolGroups([stored("g1", [])], undefined))),
     );
-    expect(named[0]!.label).toBe("Feed");
-    expect(named[1]!.tools).toEqual(["checklist", "questions", "links", "details"]);
-    expect(named[2]!.tools).toEqual(["automations", "calendar", "throughput", "work-map", "usage"]);
-    const flat = [group("g1", toolOrderOf(current))];
-    expect(
-      restoreToolGroups(
-        undefined,
-        previous.flatMap((entry) => entry.tools),
-      ),
-    ).toEqual(flat);
-    expect(restoreToolGroups(previous, undefined)).toEqual(current);
-    for (const layout of [current, flat]) {
-      expect(run(INITIAL_SIDE_AREA, { type: "arrangeTools", groups: layout }).toolGroups).toEqual(
-        layout,
-      );
-      expect(restoreToolGroups(layout, undefined)).toEqual(layout);
-    }
-    const custom = [group("g1", ["inbox"], "Feed"), ...current.slice(1)];
-    expect(restoreToolGroups(custom, undefined)).toEqual(custom);
-    const reordered = [
-      group("g1", ["inbox"]),
-      group("g2", ["links", "checklist", "details"]),
-      current[2]!,
+  });
+
+  it.each(Object.entries(oldDefaults))("moves %s to the new groups", (_name, layout) => {
+    expect(restoreToolGroups(layout, toolOrderOf(grouped))).toEqual(grouped);
+    expect(restoreSideArea({ ...basePanel, toolGroups: layout, hidden: ["usage"] })).toMatchObject({
+      toolGroups: grouped,
+      hidden: ["usage"],
+    });
+  });
+
+  it("keeps an old default that was renamed, marked, reordered, regrouped or flattened", () => {
+    const current =
+      oldDefaults["the two-group rail from after Initiative and Bitwing became Work tabs"];
+    const preFold =
+      oldDefaults["the two-group rail from before Initiative and Bitwing became Work tabs"];
+    const settled = [
+      group("g1", ["inbox", "questions", "work-map", "checklist", "links", "details"]),
+      group("g2", ["calendar", "automations", "throughput", "usage"]),
     ];
-    expect(restoreToolGroups(reordered, undefined)).toEqual(reordered);
+    const named = [{ ...current[0]!, label: "Mine" }, current[1]!];
+    expect(restoreToolGroups(named, undefined)).toEqual([
+      { ...settled[0]!, label: "Mine" },
+      settled[1],
+    ]);
+    const marked = [current[0]!, { ...current[1]!, mark: "UT" }];
+    expect(restoreToolGroups(marked, undefined)).toEqual([
+      settled[0],
+      { ...settled[1]!, mark: "UT" },
+    ]);
+    const reordered = [
+      stored("g1", ["questions", "inbox", ...current[0]!.tools.slice(2)]),
+      current[1]!,
+    ];
+    expect(toolOrderOf(restoreToolGroups(reordered, undefined)).slice(0, 2)).toEqual([
+      "questions",
+      "inbox",
+    ]);
+    const preFoldReordered = [
+      stored("g1", [
+        "inbox",
+        "questions",
+        "work-map",
+        "checklist",
+        "links",
+        "initiative",
+        "details",
+        "bitwing",
+      ]),
+      preFold[1]!,
+    ];
+    expect(restoreToolGroups(preFoldReordered, undefined)).toEqual(settled);
+    const extraGroup = [...current, stored("g3", [])];
+    expect(restoreToolGroups(extraGroup, undefined)).toEqual([...settled, group("g3", [])]);
+    const renumbered = [stored("g2", current[0]!.tools), stored("g1", current[1]!.tools)];
+    expect(restoreToolGroups(renumbered, undefined)).toEqual([
+      { ...settled[0]!, id: "g2" },
+      { ...settled[1]!, id: "g1" },
+    ]);
+    const flat = [
+      stored(
+        "g1",
+        current.flatMap((entry) => entry.tools),
+      ),
+    ];
+    expect(restoreToolGroups(flat, undefined)).toEqual([group("g1", toolOrderOf(settled))]);
+    expect(restoreToolGroups(undefined, flat[0]!.tools)).toEqual([
+      group("g1", toolOrderOf(settled)),
+    ]);
+  });
+
+  it("keeps the new groups once renamed, and resets to them from any layout", () => {
+    const renamed = updateToolGroup(defaultToolGroups(), "g2", { label: "Build" });
+    expect(restoreToolGroups(renamed, undefined)).toEqual(renamed);
+    const custom = run(INITIAL_SIDE_AREA, { type: "arrangeTools", groups: renamed });
+    expect(custom.toolGroups).toEqual(renamed);
+    expect(run(custom, { type: "arrangeTools", groups: defaultToolGroups() }).toolGroups).toEqual(
+      defaultToolGroups(),
+    );
+    expect(run(custom, { type: "arrangeTools", groups: [] }).toolGroups).toEqual(
+      defaultToolGroups(),
+    );
   });
 
   it("drops Initiative and Bitwing from stored groups and leaves Work where it was stored", () => {
@@ -1148,8 +1201,8 @@ describe("tool groups", () => {
     const restored = restoreToolGroups(undefined, ["calendar", "inbox", "checklist", "usage"]);
     expect(toolOrderOf(restored)).toEqual(expect.arrayContaining(["questions", "automations"]));
     const groups = defaultToolGroups();
-    expect(groups[1]!.tools).not.toContain("questions");
-    expect(groups[1]!.tools).toContain("automations");
+    expect(groups.at(-1)!.tools).not.toContain("questions");
+    expect(groups.at(-1)!.tools).toContain("automations");
     expect(groups[0]!.tools).toContain("questions");
   });
 

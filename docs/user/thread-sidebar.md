@@ -161,7 +161,7 @@ conversation and names it. **Automations** opened from a thread lists that threa
 automations; remove the **This thread** chip to list them all. Drag the panel's left edge to resize it; double-click the edge to
 reset it. On narrow screens the panel opens over the conversation.
 
-The default strip groups workspace tools above a divider and utilities such as Calendar and Usage below it. Your custom groups stay in place.
+The default strip sorts its tools into three groups, set apart by dividers: **Attention** holds Feed, Collaboration and Marks; **Workspace** holds Work, Library and Context; **Utilities** holds Calendar, Automations, Throughput and Usage. Choose **Show view names** to see the group names; with icons only, hover a divider for its name. Groups you have renamed, reordered or added stay as you left them, and **Reset** in Tool settings returns to these groups.
 
 Choose **Show view names** at the bottom of the strip to label each icon; the
 strip widens and remembers it. **Hide view names** returns to icons.

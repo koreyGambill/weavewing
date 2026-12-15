@@ -51,22 +51,22 @@ function normalizeGroupMark(mark: string): string {
   return [...mark.replace(/\s+/g, "").toUpperCase()].slice(0, TOOL_GROUP_MARK_LENGTH).join("");
 }
 
-const utilities: ReadonlyArray<ViewId> = ["calendar", "automations", "throughput", "usage"];
-const workspaceFirst: ReadonlyArray<ViewId> = ["inbox", "questions", "work-map"];
-const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = [
-  [
-    ...workspaceFirst,
-    ...DEFAULT_TOOL_ORDER.filter((id) => !workspaceFirst.includes(id) && !utilities.includes(id)),
-  ],
-  utilities,
-].map((tools, index) => ({ id: `g${index + 1}`, label: "", mark: "", tools }));
+const DEFAULT_GROUP_TOOLS: ReadonlyArray<Pick<ToolGroup, "label" | "tools">> = [
+  { label: "Attention", tools: ["inbox", "questions", "checklist"] },
+  { label: "Workspace", tools: ["work-map", "links", "details"] },
+  { label: "Utilities", tools: ["calendar", "automations", "throughput", "usage"] },
+];
+const DEFAULT_TOOL_GROUPS: ReadonlyArray<ToolGroup> = DEFAULT_GROUP_TOOLS.map(
+  ({ label, tools }, index) => ({ id: `g${index + 1}`, label, mark: "", tools }),
+);
 
-// Compare before retired tools move, so a custom order never looks like the old default.
-function isPreviousDefault(groups: ReadonlyArray<StoredToolGroup>) {
-  if (groups.length !== 3) return false;
-  if (groups.some((group, i) => group.id !== `g${i + 1}` || group.label || group.mark))
-    return false;
-  const previous = [
+const unnamedFirst = ["inbox", "questions", "work-map", "checklist"];
+const utilityTools = ["calendar", "automations", "throughput", "usage"];
+
+/** Unnamed groups that earlier builds started with, exactly as they stored them. */
+const UNTOUCHED_DEFAULTS: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = [
+  // Feed, thread views and the rest, before Workmap, Decisions and Artifacts merged.
+  [
     ["inbox"],
     ["checklist", "initiative", "decisions", "artifacts", "links", "details"],
     [
@@ -79,11 +79,27 @@ function isPreviousDefault(groups: ReadonlyArray<StoredToolGroup>) {
       "bitwing",
       "usage",
     ],
-  ];
-  return previous.every((tools, i) => {
-    const stored = groups[i]!.tools;
-    return tools.length === stored.length && tools.every((id, index) => stored[index] === id);
-  });
+  ],
+  // One unnamed group above the utilities, before Artifacts joined Library.
+  [[...unnamedFirst, "initiative", "artifacts", "links", "details", "bitwing"], utilityTools],
+  // The same, before Initiative and Bitwing became Work tabs.
+  [[...unnamedFirst, "initiative", "links", "details", "bitwing"], utilityTools],
+  // The same, after.
+  [[...unnamedFirst, "links", "details"], utilityTools],
+];
+
+// Compare before retired tools move, so a custom order never looks like an old default.
+function isUntouchedDefault(groups: ReadonlyArray<StoredToolGroup>) {
+  if (groups.some((group, i) => group.id !== `g${i + 1}` || group.label || group.mark))
+    return false;
+  return UNTOUCHED_DEFAULTS.some(
+    (layout) =>
+      layout.length === groups.length &&
+      layout.every((tools, i) => {
+        const stored = groups[i]!.tools;
+        return tools.length === stored.length && tools.every((id, at) => stored[at] === id);
+      }),
+  );
 }
 
 /** The rail's tools in order, across groups. */
@@ -143,8 +159,8 @@ function storedString(value: unknown): string {
 }
 
 /**
- * The stored groups; else a stored flat order, from before groups, as one unnamed group; else
- * the groups a new install starts with.
+ * The stored groups, unless they are a default an earlier build started with; else a stored flat
+ * order, from before groups, as one unnamed group; else the groups a new install starts with.
  */
 export function restoreToolGroups(groups: unknown, order: unknown): ReadonlyArray<ToolGroup> {
   if (Array.isArray(groups)) {
@@ -161,7 +177,7 @@ export function restoreToolGroups(groups: unknown, order: unknown): ReadonlyArra
       ];
     });
     if (stored.length > 0)
-      return isPreviousDefault(stored) ? DEFAULT_TOOL_GROUPS : settleToolGroups(stored);
+      return isUntouchedDefault(stored) ? DEFAULT_TOOL_GROUPS : settleToolGroups(stored);
   }
   if (Array.isArray(order)) {
     const flat = [{ id: "g1", label: "", mark: "", tools: order }];
