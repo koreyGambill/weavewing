@@ -87,6 +87,21 @@ describe("sidebar pointer lifecycle", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it("lets a key press activate a control after a drag released outside the page", () => {
+    using _environment = setup();
+    gesture();
+    document.dispatchEvent(pointer("pointermove", { clientX: 90 }));
+    // A release outside the page sends no click for the drag's suppression to swallow.
+    document.dispatchEvent(pointer("pointerup", { buttons: 0, clientX: 90 }));
+    const onClick = vi.fn();
+    document.body.addEventListener("click", onClick);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    document.body.removeEventListener("click", onClick);
+
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
   // regression: #17373 a zero-button release outside a drop target must cancel, not reorder
   it("cancels a missed sidebar release without committing a reorder", () => {
     using _environment = setup();

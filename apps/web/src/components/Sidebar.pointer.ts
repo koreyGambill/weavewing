@@ -49,6 +49,7 @@ export class SidebarPointerSensor {
   private clearClickSuppression = () => {
     this.document.removeEventListener("click", this.suppressClick, { capture: true });
     this.document.removeEventListener("pointerdown", this.clearClickSuppression, { capture: true });
+    this.document.removeEventListener("keydown", this.clearClickSuppression, { capture: true });
   };
   private suppressClick = (event: Event) => {
     event.stopPropagation();
@@ -126,11 +127,12 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("dragstart", this.preventDefault);
     this.document.removeEventListener("contextmenu", this.preventDefault);
     this.document.removeEventListener("selectionchange", this.clearSelection);
-    // Suppress the eventual click after cancellation; a fresh pointerdown clears suppression after
-    // out-of-document release.
+    // Suppress the eventual click after cancellation. A release outside the document sends no
+    // click, so a fresh pointerdown or key press clears suppression before it can swallow a new one.
     if (!aborted || cancelled) {
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("pointerdown", this.clearClickSuppression, { capture: true });
+      this.document.addEventListener("keydown", this.clearClickSuppression, { capture: true });
     }
     try {
       // Release the preview before dnd-kit clears transforms; end/cancel events may be omitted before first
