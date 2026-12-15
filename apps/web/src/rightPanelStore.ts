@@ -777,8 +777,7 @@ const replaceSurface = (
     {
       ...current,
       surfaces: current.surfaces.map((entry) => (entry.id === surfaceId ? surface : entry)),
-      activeSurfaceId:
-        current.activeSurfaceId === surfaceId ? surface.id : current.activeSurfaceId,
+      activeSurfaceId: current.activeSurfaceId === surfaceId ? surface.id : current.activeSurfaceId,
       ...(current.tileLayout
         ? { tileLayout: renameTileTab(current.tileLayout, surfaceId, surface.id) }
         : {}),
@@ -1350,7 +1349,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       choosePullRequest: (ref, surfaceId, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            if (current.surfaces.find((entry) => entry.id === surfaceId)?.kind !== "pull-request-picker")
+            if (
+              current.surfaces.find((entry) => entry.id === surfaceId)?.kind !==
+              "pull-request-picker"
+            )
               return current;
             const surface = pullRequestSurface(target);
             return replaceSurface(current, surfaceId, {

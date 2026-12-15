@@ -37,7 +37,7 @@ import {
 const OPEN_PULL_REQUEST_LIMIT = 100;
 const PICKER_ROW_CLASS = cn(
   PULL_REQUEST_ROW_CLASS,
-  "px-2 outline-none hover:bg-accent/60 focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-ring",
+  "px-2 outline-none hover:bg-accent/60 focus-visible:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
 );
 
 interface PickerRow {
