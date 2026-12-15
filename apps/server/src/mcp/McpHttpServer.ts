@@ -1291,7 +1291,7 @@ const withLegacyToolAliases = Effect.fn("McpHttpServer.withLegacyToolAliases")(f
  * hidden from their lists and refused as not found when called, whichever toolkit registers it.
  * Which feeds they may post to is checked where the post resolves its channel.
  */
-export const feedPostersOnlyPost = McpServer.visibility(
+const feedPostersOnlyPost = McpServer.visibility(
   // Untraced: it runs once per registration on every list request.
   Effect.fnUntraced(function* ({ target }: McpServer.MiddlewareOptions) {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);

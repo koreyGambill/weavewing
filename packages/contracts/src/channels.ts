@@ -21,7 +21,7 @@ export const channelSlugFor = (name: string) =>
     .slice(0, 64)
     .replace(/^-|-$/g, "");
 
-export const MAX_FEED_POST_CHANNELS = 20;
+const MAX_FEED_POST_CHANNELS = 20;
 
 /**
  * The feeds a Post-to-feeds grant may post to, as channel slugs. Alerts is never one: an outside
