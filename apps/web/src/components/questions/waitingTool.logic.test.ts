@@ -249,7 +249,10 @@ describe("snoozed threads", () => {
   });
 
   it("leaves a snoozed thread's rows out of the badge, its tone and its breakdown", () => {
-    const { awake, snoozed } = splitSnoozedThreads(waitingToolLists([awakeThread, sleeping], [ENV]), BEFORE);
+    const { awake, snoozed } = splitSnoozedThreads(
+      waitingToolLists([awakeThread, sleeping], [ENV]),
+      BEFORE,
+    );
     expect(waitingBadge(awake)).toEqual({
       count: 3,
       blocking: true,
@@ -281,7 +284,10 @@ describe("snoozed threads", () => {
   });
 
   it("treats a thread with no snooze time as awake", () => {
-    const lists = waitingToolLists([thread("cleared", 1, { snoozedUntil: null, waiting: [item("question", "Q1")] })], [ENV]);
+    const lists = waitingToolLists(
+      [thread("cleared", 1, { snoozedUntil: null, waiting: [item("question", "Q1")] })],
+      [ENV],
+    );
     expect(splitSnoozedThreads(lists, BEFORE).awake).toBe(lists);
   });
 });

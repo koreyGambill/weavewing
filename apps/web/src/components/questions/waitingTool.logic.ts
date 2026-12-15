@@ -293,7 +293,7 @@ export function waitingFilterThreads(
 }
 
 /** How many decisions and record proposals the listed threads hold, each counted once. */
-export function waitingDecisionTotals(lists: Pick<WaitingToolLists, "decisions">) {
+function waitingDecisionTotals(lists: Pick<WaitingToolLists, "decisions">) {
   let decisions = 0;
   let proposals = 0;
   for (const thread of lists.decisions) {

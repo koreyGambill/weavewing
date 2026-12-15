@@ -767,7 +767,9 @@ it("leaves snoozed threads out of every thread's lists and counts until Show sno
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
   await screen.getByRole("button", { name: "Show threads: All threads" }).click();
   await page.getByRole("menuitemcheckbox", { name: "Show snoozed threads" }).click();
-  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: /^Q3 Back off/ }))
+    .not.toBeInTheDocument();
 });
 
 it("offers snoozed threads' questions from an empty list when every waiting thread is snoozed", async () => {
@@ -793,10 +795,7 @@ it("keeps a snoozed thread's rows when the filter names that thread", async () =
 it("returns a snoozed thread's rows to every thread's list when its snooze ends", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
-  using _timers = fakeTimers({
-    toFake: ["Date", "setTimeout", "clearTimeout"],
-    now: new Date("2026-12-09T12:00:00.000Z"),
-  });
+  using _timers = fakeTimers({ now: new Date("2026-12-09T12:00:00.000Z") });
   snoozes.set({ [elsewhere.threadId]: "2026-12-09T12:05:00.000Z" });
   await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
   await expect
