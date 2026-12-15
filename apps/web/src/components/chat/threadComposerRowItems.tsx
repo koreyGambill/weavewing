@@ -6,10 +6,13 @@ import type {
   ThreadId,
   VcsStatusResult,
 } from "@weave/contracts";
-import { BotIcon } from "lucide-react";
+import { BotIcon, FlagIcon, HourglassIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useToolSidebarStore } from "../../toolSidebarStore";
+import { useThreadGoals } from "../initiative/GoalsStrip";
+import { useSelectedThreadRef } from "../threadToolsHost";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -17,6 +20,7 @@ import { ComposerControl } from "./ComposerControl";
 import { useComposerToolsRowItem } from "./ComposerToolsControl";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import {
+  COMPOSER_ROW_PRIORITY,
   type ComposerRowAgentsSummary,
   type ComposerRowItem,
   summarizeComposerRowAgents,
@@ -24,6 +28,7 @@ import {
 import { sideAreaDetailsRowItem } from "../sideAreaDetailsRowItem";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { useComposerRowChipItems } from "./threadComposerRowChips";
+import { useComposerLocalArea } from "./composerLocalAreaState";
 
 const AGENT_DOT_CLASS: Record<ComposerRowAgentsSummary["tone"], string> = {
   working: "bg-success",
@@ -84,7 +89,79 @@ function ComposerRowAgents(props: {
 }
 
 /**
- * The thread's own row items: Agents, Tools, the pull request and automation chips, then the
+ * Opens or closes Collaboration beside this thread: everything it holds for the user, including
+ * what is snoozed, discussed, owed or done, which the buttons above the composer leave out.
+ */
+function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const selected = useSelectedThreadRef();
+  const pressed = useToolSidebarStore((state) => {
+    const shown = state.locked ?? selected;
+    return (
+      state.open &&
+      state.view === "questions" &&
+      shown?.environmentId === threadRef.environmentId &&
+      shown.threadId === threadRef.threadId
+    );
+  });
+  const label = pressed ? "Close Collaboration" : "Open Collaboration";
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="flex" />}>
+        <ComposerControl
+          size="xs"
+          aria-label={label}
+          aria-pressed={pressed}
+          aria-controls="side-area"
+          onClick={() =>
+            useToolSidebarStore
+              .getState()
+              .dispatch({ type: "toggleView", view: "questions", thread: threadRef })
+          }
+        >
+          <HourglassIcon />
+          <span className="@max-md/composer-surface:hidden">Collaboration</span>
+        </ComposerControl>
+      </TooltipTrigger>
+      <TooltipPopup>Questions, answers, tasks and decisions, with their history</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** Opens or closes the thread's goals in the area above the composer. */
+function GoalsToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const goals = useThreadGoals(threadRef);
+  const { open, toggle } = useComposerLocalArea(
+    threadRef,
+    goals?.kind === "lead" ? goals.focusedGoal : undefined,
+  );
+  return (
+    <ComposerControl
+      size="xs"
+      aria-expanded={open?.kind === "goals"}
+      onClick={(event) => toggle("goals", event.currentTarget)}
+    >
+      <FlagIcon />
+      Goals
+    </ComposerControl>
+  );
+}
+
+function GoalsMenuRow({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const goals = useThreadGoals(threadRef);
+  const { open, toggle } = useComposerLocalArea(
+    threadRef,
+    goals?.kind === "lead" ? goals.focusedGoal : undefined,
+  );
+  return (
+    <MenuItem onClick={() => toggle("goals", null)}>
+      <FlagIcon />
+      {open?.kind === "goals" ? "Close goals" : "Goals"}
+    </MenuItem>
+  );
+}
+
+/**
+ * The thread's own row items: Agents, Collaboration, Goals, Tools, the pull request and automation chips, then the
  * Context toggle. Every value comes from data the thread view already holds and the app-level
  * scheduled-task list.
  */
@@ -108,6 +185,7 @@ export function useThreadComposerRowItems(input: {
     gitStatus: input.gitStatus,
   });
   const { threadRef } = input;
+  const hasGoals = useThreadGoals(threadRef) !== null;
   if (threadRef === null) return chips;
   const agents = summarizeComposerRowAgents(input.agents);
   return [
@@ -136,6 +214,18 @@ export function useThreadComposerRowItems(input: {
           <AgentsList environmentId={threadRef.environmentId} threadId={threadRef.threadId} />
         ),
       },
+    },
+    {
+      id: "collaboration",
+      priority: null,
+      renderRowItem: () => <CollaborationToggle threadRef={threadRef} />,
+    },
+    {
+      id: "goals",
+      priority: COMPOSER_ROW_PRIORITY.goals,
+      hidden: !hasGoals,
+      renderRowItem: () => <GoalsToggle threadRef={threadRef} />,
+      renderMenuRow: () => <GoalsMenuRow threadRef={threadRef} />,
     },
     tools,
     ...chips,

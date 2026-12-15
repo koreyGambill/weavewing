@@ -250,7 +250,7 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
   expect(todos.started).toEqual([]);
   expect(artifacts.started).toEqual([]);
 
-  await userEvent.click(screen.getByRole("tab", { name: "Checklist", exact: true }));
+  await userEvent.click(screen.getByRole("tab", { name: "Marks", exact: true }));
   await vi.waitFor(() => expect(todos.started).toEqual([thread.id]));
   expect(todos.open.size).toBe(1);
   await userEvent.click(relatedTab);

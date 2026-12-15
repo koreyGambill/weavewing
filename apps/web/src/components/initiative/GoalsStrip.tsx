@@ -47,11 +47,11 @@ export type ThreadGoals =
       readonly focusedGoal: string | undefined;
     });
 
-export function useThreadGoals(ref: ScopedThreadRef): ThreadGoals | null {
+export function useThreadGoals(ref: ScopedThreadRef | null): ThreadGoals | null {
   const focusedGoal = useSearch({ strict: false, select: (search) => search.focusGoal });
-  const { data } = useGroupProjection(ref.environmentId);
+  const { data } = useGroupProjection(ref?.environmentId ?? null);
   const thread = useThreadShell(data ? ref : null);
-  const view = data && thread ? threadGoals(data, ref, thread) : null;
+  const view = data && thread && ref ? threadGoals(data, ref, thread) : null;
   if (!data || !view) return null;
   if (view.kind === "helping") return view;
   return {
