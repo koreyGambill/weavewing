@@ -574,7 +574,7 @@ function QuestionCard(props: {
     <Button
       label="Dismiss"
       accessibilityLabel={`Dismiss ${question.id}`}
-      accessibilityHint="Closes it without answering; the agent is told with your next message"
+      accessibilityHint="Closes it without answering. The agent will see that you dismissed it when you next send a message."
       disabled={!usable}
       onPress={() => void changeState("withdrawn")}
     />
