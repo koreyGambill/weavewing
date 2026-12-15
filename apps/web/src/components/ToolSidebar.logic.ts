@@ -476,7 +476,7 @@ export type LibraryTab = (typeof LIBRARY_TABS)[number];
 export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:links";
 
 /** Context's tabs in their order, named for the sections they replaced so reveals still land. */
-export const CONTEXT_TABS = ["details:thread", "details:brief", "details:inspect"] as const;
+const CONTEXT_TABS = ["details:thread", "details:brief", "details:inspect"] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
 export const DEFAULT_CONTEXT_TAB: ContextTab = "details:thread";

@@ -90,7 +90,7 @@ it("opens on Thread and mounts the other tabs only once they are shown", async (
   expect(mounts.usage).toBe(0);
 });
 
-it("keeps an unsaved brief and each tab's mount through switching tabs", async () => {
+it("releases the hidden details slot without losing an unsaved brief", async () => {
   setup();
   await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
   await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
@@ -105,8 +105,8 @@ it("keeps an unsaved brief and each tab's mount through switching tabs", async (
   await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
   await expect.element(field).toHaveValue("Unsaved handoff notes.");
   expect(field.element()).toBe(editor);
-  expect(screen.getByText("Details of context-tabs").element()).not.toBeVisible();
-  expect(mounts).toEqual({ thread: 1, usage: 1 });
+  expect(screen.getByText("Details of context-tabs").query()).toBeNull();
+  expect(mounts).toEqual({ thread: 2, usage: 1 });
   expect(useToolSidebarStore.getState().contextTab).toBe("details:brief");
 });
 

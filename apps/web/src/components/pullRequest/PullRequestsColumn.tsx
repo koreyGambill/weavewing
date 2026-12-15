@@ -4,7 +4,6 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 /** The pull request list as Work's tab shows it in the side panel or a tile: one toolbar row. */
 export function PullRequestsColumn({
@@ -26,7 +25,6 @@ export function PullRequestsColumn({
   listBody: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
-  const contentArea = workspaceAreaProps("pull-requests", 1, "Pull requests");
   const searchRef = useRef<HTMLDivElement | null>(null);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window keydown listener focuses the list's search input on Cmd/Ctrl+F inside the list
   useEffect(() => {
@@ -46,7 +44,6 @@ export function PullRequestsColumn({
 
   return (
     <div
-      {...contentArea}
       inert={maximizedAway}
       className={cn(
         "@container/pr-list flex min-h-0 min-w-0 flex-col overflow-x-hidden",

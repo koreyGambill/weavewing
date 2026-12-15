@@ -20,8 +20,8 @@ const PANEL_CLASS =
 
 /**
  * One thread's Context: the thread's details, its brief, and its context usage. The side panel
- * remembers its tab and follows reveals; a tile keeps its own. A tab mounts when first shown and
- * stays mounted, hidden, so an unsaved brief survives switching away and back.
+ * remembers its tab and follows reveals; a tile keeps its own. The editor keeps its unsaved brief, but only
+ * a visible Thread tab can host the conversation's details.
  */
 export function ContextView({
   threadRef,
@@ -83,7 +83,7 @@ export function ContextView({
           </Tabs.Tab>
         </Tabs.List>
       </div>
-      <ContextPanel value="details:thread" shown={shows("details:thread")}>
+      <ContextPanel value="details:thread" shown={tab === "details:thread"}>
         <ThreadDetailsSlot
           threadRef={threadRef}
           part="context"
