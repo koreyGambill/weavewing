@@ -12,30 +12,86 @@ import {
 } from "@weave/shared/themePalettes";
 import { STANDARD_THEME_PREVIEW_COLORS, type ThemePreviewColors } from "@weave/shared/themePreview";
 import { APP_BASE_NAME } from "./mobileBranding";
+import {
+  isMobileEnvironmentThemeId,
+  mobileEnvironmentThemeColors,
+} from "./mobileEnvironmentThemes";
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
 export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
-export type MobileThemeId = SharedMobileThemeId | "material-you";
+export type MobileBuiltInThemeId = SharedMobileThemeId | "material-you";
+/** A built-in theme, or the id of a theme the theme source environment publishes. */
+export type MobileThemeId = MobileBuiltInThemeId | (string & {});
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
-  readonly id: MobileThemeId;
+  readonly id: MobileBuiltInThemeId;
   readonly label: string;
 }> = [
   { id: DEFAULT_MOBILE_THEME_ID, label: APP_BASE_NAME },
   { id: "material-you", label: "Material You" },
-  ...BUILT_IN_THEMES.map((theme) => ({ id: theme.id as MobileThemeId, label: theme.label })),
+  ...BUILT_IN_THEMES.map((theme) => ({
+    id: theme.id as MobileBuiltInThemeId,
+    label: theme.label,
+  })),
 ];
 
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
+export function isMobileBuiltInThemeId(value: string): value is MobileBuiltInThemeId {
+  return (MOBILE_THEME_IDS as readonly string[]).includes(value);
+}
+
+/** True for an id a stored selection may hold, published or not. */
+export function isMobileThemeId(value: unknown): value is MobileThemeId {
+  return (
+    typeof value === "string" &&
+    (isMobileBuiltInThemeId(value) || isMobileEnvironmentThemeId(value))
+  );
+}
+
 function normalizeMobileThemeId(value: unknown): MobileThemeId {
-  return typeof value === "string" && (MOBILE_THEME_IDS as readonly string[]).includes(value)
-    ? (value as MobileThemeId)
-    : DEFAULT_MOBILE_THEME_ID;
+  return isMobileThemeId(value) ? value : DEFAULT_MOBILE_THEME_ID;
+}
+
+/**
+ * What a selection paints in one appearance: a built-in, or a published palette. A published
+ * theme the environment no longer offers, or that has no palette for this appearance, paints
+ * the standard theme.
+ */
+type ResolvedMobileTheme =
+  | { readonly kind: "built-in"; readonly id: MobileBuiltInThemeId }
+  | { readonly kind: "environment"; readonly id: string; readonly colors: ThemeColors };
+
+function resolveMobileTheme(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+): ResolvedMobileTheme {
+  if (isMobileBuiltInThemeId(themeId)) return { kind: "built-in", id: themeId };
+  const colors = mobileEnvironmentThemeColors(themeId, appearance);
+  return colors
+    ? { kind: "environment", id: themeId, colors }
+    : { kind: "built-in", id: DEFAULT_MOBILE_THEME_ID };
+}
+
+/** The id a selection paints: itself, or the standard theme once its published palette is gone. */
+export function paintedMobileThemeId(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+): MobileThemeId {
+  return resolveMobileTheme(themeId, appearance).id;
+}
+
+/** The built-in id a selection paints, or null for a published palette. */
+export function builtInMobileThemeId(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+): MobileBuiltInThemeId | null {
+  const resolved = resolveMobileTheme(themeId, appearance);
+  return resolved.kind === "built-in" ? resolved.id : null;
 }
 
 export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
@@ -447,22 +503,27 @@ export function createMobileThemeVariables(
 }
 
 export function getMobileThemeColors(
-  themeId: SharedMobileThemeId,
+  themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID) {
+  const resolved = resolveMobileTheme(themeId, appearance);
+  if (resolved.kind === "environment") return resolved.colors;
+  if (resolved.id === DEFAULT_MOBILE_THEME_ID || resolved.id === "material-you") {
     return appearance === "dark" ? WEAVE_DARK_THEME_COLORS : WEAVE_LIGHT_THEME_COLORS;
   }
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
+  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === resolved.id) ?? T3_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
 }
 
 export function getMobileThemeVariables(
-  themeId: SharedMobileThemeId,
+  selectedThemeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
-  const colors = getMobileThemeColors(themeId, appearance);
+  const resolved = resolveMobileTheme(selectedThemeId, appearance);
+  // Material You paints over the standard palette; published palettes take the generic branches.
+  const themeId = resolved.id === "material-you" ? DEFAULT_MOBILE_THEME_ID : resolved.id;
+  const colors = getMobileThemeColors(selectedThemeId, appearance);
   const groupedCard =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
@@ -504,10 +565,13 @@ export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
+  const resolved = resolveMobileTheme(themeId, appearance);
+  if (
+    resolved.kind === "built-in" &&
+    (resolved.id === DEFAULT_MOBILE_THEME_ID || resolved.id === "material-you")
+  )
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
-  const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+  const colors = getMobileThemeColors(themeId, appearance);
   return {
     canvas: themeColorToNativeColor(colors.canvas),
     accent: themeColorToNativeColor(colors.accent),

@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import {
   EnvironmentId,
+  EnvironmentTheme,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
@@ -20,7 +21,8 @@ import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior, ProviderFollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
-import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import type { AppliedEnvironmentDefaults } from "../lib/mobileEnvironmentThemes";
+import { isMobileThemeId, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -98,6 +100,20 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const EnvironmentThemeCache = Schema.Struct({
+  environmentId: Schema.String,
+  themes: Schema.Array(EnvironmentTheme),
+});
+export type EnvironmentThemeCache = typeof EnvironmentThemeCache.Type;
+const isEnvironmentThemeCache = Schema.is(EnvironmentThemeCache);
+const AppliedEnvironmentDefaultsRecord = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    theme: Schema.optionalKey(Schema.String),
+    appearance: Schema.optionalKey(Schema.String),
+  }),
+);
+const isAppliedEnvironmentDefaultsRecord = Schema.is(AppliedEnvironmentDefaultsRecord);
 
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
@@ -110,6 +126,10 @@ export interface Preferences {
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
   readonly themeMode?: MobileThemeMode;
+  /** The themes the theme source environment last published, painted while it reconnects. */
+  readonly environmentThemeCache?: EnvironmentThemeCache;
+  /** Per environment, the default theme and appearance generations this device applied. */
+  readonly environmentDefaultsApplied?: Readonly<Record<string, AppliedEnvironmentDefaults>>;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
   readonly terminalFontSize?: number | null;
@@ -208,6 +228,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
     themeMode?: MobileThemeMode;
+    environmentThemeCache?: EnvironmentThemeCache;
+    environmentDefaultsApplied?: Readonly<Record<string, AppliedEnvironmentDefaults>>;
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
     terminalFontSize?: number | null;
@@ -269,30 +291,21 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
-  if (
-    typeof parsed.themeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.themeId)
-  ) {
-    preferences.themeId = parsed.themeId as MobileThemeId;
-  }
-  if (
-    typeof parsed.lightThemeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.lightThemeId)
-  ) {
-    preferences.lightThemeId = parsed.lightThemeId as MobileThemeId;
-  }
-  if (
-    typeof parsed.darkThemeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.darkThemeId)
-  ) {
-    preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
-  }
+  if (isMobileThemeId(parsed.themeId)) preferences.themeId = parsed.themeId;
+  if (isMobileThemeId(parsed.lightThemeId)) preferences.lightThemeId = parsed.lightThemeId;
+  if (isMobileThemeId(parsed.darkThemeId)) preferences.darkThemeId = parsed.darkThemeId;
   if (
     parsed.themeMode === "system" ||
     parsed.themeMode === "light" ||
     parsed.themeMode === "dark"
   ) {
     preferences.themeMode = parsed.themeMode;
+  }
+  if (isEnvironmentThemeCache(parsed.environmentThemeCache)) {
+    preferences.environmentThemeCache = parsed.environmentThemeCache;
+  }
+  if (isAppliedEnvironmentDefaultsRecord(parsed.environmentDefaultsApplied)) {
+    preferences.environmentDefaultsApplied = parsed.environmentDefaultsApplied;
   }
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;

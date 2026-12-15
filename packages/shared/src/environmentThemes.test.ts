@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { defaultThemeGeneration, defaultThemeToApply, themeSetsOwnMode } from "./useDefaultTheme";
+import {
+  defaultThemeGeneration,
+  defaultThemeToApply,
+  themeSetsOwnMode,
+} from "./environmentThemes.ts";
 
 const BASE = {
   environmentId: "env-1",

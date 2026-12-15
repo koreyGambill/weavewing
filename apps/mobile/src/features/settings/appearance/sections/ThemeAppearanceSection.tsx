@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
+import { getThemeColorsForAppearance, type ThemeDefinition } from "@weave/shared/themePalettes";
 import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@weave/shared/themePreview";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
@@ -113,7 +114,11 @@ const PreviewOrb = memo(function PreviewOrb(props: {
   );
 });
 
+const BOTH_APPEARANCES: ReadonlyArray<MobileThemeAppearance> = ["light", "dark"];
+
 function ThemeCard(props: {
+  /** The appearances the theme paints; a single-appearance theme shows one preview. */
+  readonly appearances?: ReadonlyArray<MobileThemeAppearance>;
   readonly disabled: boolean;
   readonly darkSelected: boolean;
   readonly label: string;
@@ -124,6 +129,7 @@ function ThemeCard(props: {
 }) {
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
     <Pressable
+      key={appearance}
       accessibilityHint={`Sets the ${appearance} appearance only`}
       accessibilityLabel={`${props.label} ${appearance} theme`}
       accessibilityRole="button"
@@ -165,8 +171,9 @@ function ThemeCard(props: {
         onPress={props.onSelectBoth}
       />
       <View className="flex-row items-center justify-center gap-2 py-1" pointerEvents="box-none">
-        {choice("light", props.lightSelected)}
-        {choice("dark", props.darkSelected)}
+        {(props.appearances ?? BOTH_APPEARANCES).map((appearance) =>
+          choice(appearance, appearance === "light" ? props.lightSelected : props.darkSelected),
+        )}
       </View>
       <Text
         className="min-w-0 flex-1 px-1 text-lg font-weave-medium"
@@ -284,8 +291,15 @@ function SectionLabel({ children }: { readonly children: string }) {
   return <Text className="px-2 text-sm font-weave-medium text-foreground-muted">{children}</Text>;
 }
 
+function themeAppearances(theme: ThemeDefinition): ReadonlyArray<MobileThemeAppearance> {
+  return BOTH_APPEARANCES.filter(
+    (appearance) => getThemeColorsForAppearance(theme, appearance) !== null,
+  );
+}
+
 export function ThemeAppearanceSection() {
   const {
+    environmentThemes,
     isReady,
     setThemeIdForAppearance,
     setThemeIdForBothAppearances,
@@ -331,6 +345,34 @@ export function ThemeAppearanceSection() {
               themeId={theme.id}
             />
           ))}
+          {environmentThemes.map((theme) => {
+            const appearances = themeAppearances(theme);
+            const [only] = appearances.length === 1 ? appearances : [];
+            // Like web, a single-appearance theme also switches the color scheme to it.
+            const selectOnly = (appearance: MobileThemeAppearance) => {
+              setThemeIdForAppearance(appearance, theme.id);
+              setThemeMode(appearance);
+            };
+            return (
+              <ThemeCard
+                appearances={appearances}
+                disabled={!isReady}
+                key={`environment:${theme.id}`}
+                label={theme.label}
+                darkSelected={theme.id === themeIds.dark}
+                lightSelected={theme.id === themeIds.light}
+                onSelect={(appearance) =>
+                  only === undefined
+                    ? setThemeIdForAppearance(appearance, theme.id)
+                    : selectOnly(appearance)
+                }
+                onSelectBoth={() =>
+                  only === undefined ? setThemeIdForBothAppearances(theme.id) : selectOnly(only)
+                }
+                themeId={theme.id}
+              />
+            );
+          })}
         </View>
       </View>
     </View>

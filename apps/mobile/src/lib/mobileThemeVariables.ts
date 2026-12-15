@@ -1,5 +1,6 @@
 import defaultThemeVariables from "../../generated-uniwind-default-theme-variables.json";
 import {
+  builtInMobileThemeId,
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
@@ -55,7 +56,9 @@ function platformThemeVariables(
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  const builtInThemeId = builtInMobileThemeId(themeId, appearance);
+  const usesDefaultPalette =
+    builtInThemeId === DEFAULT_MOBILE_THEME_ID || builtInThemeId === "material-you";
   const variables = usesDefaultPalette
     ? defaults[appearance]
     : getMobileThemeVariables(themeId, appearance);

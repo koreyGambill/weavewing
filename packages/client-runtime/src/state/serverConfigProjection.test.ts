@@ -44,6 +44,7 @@ describe("applyServerConfigProjection settingsUpdated", () => {
       config: { settings } as unknown as ServerConfig,
       latestEvent: {} as ServerConfigStreamEvent,
       source: "live" as const,
+      environmentThemesCurrent: false,
     });
     const next = applyServerConfigProjection(current, {
       type: "settingsUpdated",
@@ -71,6 +72,7 @@ describe("applyServerConfigProjection settingsUpdated", () => {
       config: { settings } as unknown as ServerConfig,
       latestEvent: {} as ServerConfigStreamEvent,
       source: "live" as const,
+      environmentThemesCurrent: false,
     });
     const next = applyServerConfigProjection(current, {
       type: "settingsUpdated",
@@ -89,6 +91,7 @@ describe("applyServerConfigProjection settingsUpdated", () => {
         } as unknown as ServerConfig,
         latestEvent: {} as ServerConfigStreamEvent,
         source: "live" as const,
+        environmentThemesCurrent: false,
       });
     const update = (scratchWorkspaceRoot?: string | null) =>
       ({
@@ -121,6 +124,7 @@ describe("applyServerConfigProjection provider catalogs", () => {
       config: { providers } as unknown as ServerConfig,
       latestEvent: {} as ServerConfigStreamEvent,
       source: "cache" as const,
+      environmentThemesCurrent: false,
     });
   const apply = (current: ReturnType<typeof projection>, event: unknown) =>
     Option.getOrThrow(applyServerConfigProjection(current, event as ServerConfigStreamEvent)).config

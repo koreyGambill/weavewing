@@ -416,7 +416,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               buffered.revision,
               buffered.revision === revision + 1
                 ? [buffered.event]
-                : serverConfigReplayEvents(buffered.replay),
+                : // A lagging subscriber holds state, so it gets the palette before the
+                  // snapshot; otherwise a missed default would sit beside its stale palette.
+                  [
+                    ...(buffered.replay.themesEvent === undefined
+                      ? []
+                      : [buffered.replay.themesEvent]),
+                    ...serverConfigReplayEvents(buffered.replay),
+                  ],
             ],
           ),
         );

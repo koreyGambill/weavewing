@@ -232,7 +232,7 @@ describe("mobile themes", () => {
     expect(
       resolveMobileThemeIds({ themeId: "grove", lightThemeId: "iris", darkThemeId: "ocean" }),
     ).toEqual({ light: "iris", dark: "ocean" });
-    expect(resolveMobileThemeIds({ themeId: "grove", lightThemeId: "missing" })).toEqual({
+    expect(resolveMobileThemeIds({ themeId: "grove", lightThemeId: "Not a theme" })).toEqual({
       light: DEFAULT_MOBILE_THEME_ID,
       dark: "grove",
     });

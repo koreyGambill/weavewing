@@ -403,14 +403,19 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
   saveServerConfig: Persistence.EnvironmentCacheStore["Service"]["saveServerConfig"],
   machineCatalogs?: Stream.Stream<ReadonlyArray<FetchedMachineCatalog>>,
 ) {
-  const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-  const client = {
-    [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-  } as unknown as WsRpcProtocolClient;
+  const connect = Effect.fn("test.connectConfigSession")(function* () {
+    const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    const client = {
+      [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
+    } as unknown as WsRpcProtocolClient;
+    return { events, session: session(client) };
+  });
+  let connection = yield* connect();
+  const sessionRef = yield* SubscriptionRef.make(Option.some(connection.session));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-    session: yield* SubscriptionRef.make(Option.some(session(client))),
+    session: sessionRef,
     prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
     connect: Effect.void,
     disconnect: Effect.void,
@@ -438,7 +443,7 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
   );
   const send = Effect.fn("test.sendConfigEvent")(function* (event: ServerConfigStreamEvent) {
-    yield* Queue.offer(events, event);
+    yield* Queue.offer(connection.events, event);
     return yield* SubscriptionRef.changes(state).pipe(
       Stream.filter(Option.isSome),
       Stream.map((value) => value.value),
@@ -447,10 +452,49 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
       Effect.map(Option.getOrThrow),
     );
   });
-  return { send, state };
+  /** Replaces the session, as a reconnect does; later events arrive on the new connection. */
+  const reconnect = Effect.fn("test.reconnectConfigSession")(function* () {
+    connection = yield* connect();
+    yield* SubscriptionRef.set(sessionRef, Option.some(connection.session));
+  });
+  return { reconnect, send, state };
 });
 
 describe("server state projection", () => {
+  it.effect("keeps themes current across same-connection snapshots until a reconnect", () =>
+    Effect.gen(function* () {
+      const h = yield* makeConfigPersistenceHarness(() => Effect.void);
+      const themes = [{ id: "nightfall", name: "Nightfall", appearance: "dark" as const }];
+      const themesUpdated: ServerConfigStreamEvent = {
+        version: 1,
+        type: "environmentThemesUpdated",
+        payload: { themes },
+      };
+      const withDefault: ServerConfigStreamEvent = {
+        version: 1,
+        type: "settingsUpdated",
+        payload: {
+          settings: { ...CONFIG.settings, defaultTheme: "nightfall", defaultThemeSetAt: "t1" },
+        },
+      } as ServerConfigStreamEvent;
+
+      expect((yield* h.send(snapshotEvent(CONFIG))).environmentThemesCurrent).toBe(false);
+      expect((yield* h.send(themesUpdated)).environmentThemesCurrent).toBe(true);
+      // Editor or endpoint discovery re-sends the config on the same connection.
+      const discovered = yield* h.send(snapshotEvent({ ...CONFIG, availableEditors: [] }));
+      expect(discovered.environmentThemesCurrent).toBe(true);
+      const updated = yield* h.send(withDefault);
+      expect(updated.environmentThemesCurrent).toBe(true);
+      expect(updated.config.settings.defaultTheme).toBe("nightfall");
+
+      yield* h.reconnect();
+      const reconnected = yield* h.send(snapshotEvent(CONFIG));
+      expect(reconnected.config.environmentThemes).toEqual(themes);
+      expect(reconnected.environmentThemesCurrent).toBe(false);
+      expect((yield* h.send(themesUpdated)).environmentThemesCurrent).toBe(true);
+    }),
+  );
+
   it.effect("skips cache writes for provider rechecks while publishing live status", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
@@ -1235,6 +1279,7 @@ describe("server state projection", () => {
           config: cached,
           latestEvent: snapshotEvent(cached),
           source: "cache",
+          environmentThemesCurrent: false,
         },
         initial,
       ),
@@ -1245,6 +1290,7 @@ describe("server state projection", () => {
           config: staleLive,
           latestEvent: snapshotEvent(staleLive),
           source: "live",
+          environmentThemesCurrent: false,
         },
         initial,
       ),
@@ -1255,6 +1301,7 @@ describe("server state projection", () => {
           config: live,
           latestEvent: snapshotEvent(live),
           source: "live",
+          environmentThemesCurrent: false,
         },
         initial,
       ),
