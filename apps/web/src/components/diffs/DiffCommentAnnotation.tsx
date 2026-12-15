@@ -3,6 +3,7 @@ import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
@@ -97,14 +98,21 @@ export function DiffCommentAnnotation({
         </div>
         {onDelete ? (
           <span className="-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              aria-label="Remove from message"
-              onClick={onDelete}
-            >
-              <Trash2 className="size-3" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label="Remove from message"
+                    onClick={onDelete}
+                  />
+                }
+              >
+                <Trash2 className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">Remove from message</TooltipPopup>
+            </Tooltip>
           </span>
         ) : null}
       </div>
