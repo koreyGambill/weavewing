@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../test/render";
@@ -22,13 +22,21 @@ vi.mock("../state/entities", async (original) => ({
 }));
 vi.mock("../state/server", async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const actual = await original<typeof import("../state/server")>();
+  const config = Atom.make({});
+  const noConfig = Atom.make(null);
   return {
-    ...(await original<typeof import("../state/server")>()),
+    ...actual,
     environmentServerConfigsAtom: Atom.make(new Map([["local", {}]])),
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (id: string | null) => (id === "local" ? config : noConfig),
+    },
   };
 });
 
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -39,7 +47,11 @@ import {
 } from "../rightPanelStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useOpenChangeRequestLink } from "./openPullRequestLink";
+import { FeedLinkDialog } from "../components/channels/FeedLinkDialog";
+import { linkOpensInWorkspace, WorkspaceLinkMenuItem } from "../components/ThreadToolViews";
+import { Menu, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { WorkPullRequestLink } from "../views/WorkMapView";
+import { useOpenChangeRequestLink, useOpenPrLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -259,4 +271,142 @@ it("opens an available commit's Diff in the second tile, keeping the focused cha
   await screen.getByRole("link", { name: "Commit" }).click();
   await vi.waitFor(() => expect(tileGroups()[1]?.activeTabId).toBe("diff"));
   expect(tileGroups()[0]?.activeTabId).toBe(CONVERSATION_TAB_ID);
+});
+
+const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/1";
+
+function OpenPrAnchor({ url }: { url: string }) {
+  const open = useOpenPrLink(threadRef);
+  return (
+    <a href={url} target="_blank" rel="noreferrer" onClick={(event) => open(event, url)}>
+      Pull request
+    </a>
+  );
+}
+
+/** Clicks `element`, returning whether the app prevented the click's default. */
+async function clickPrevented(element: Element, init: MouseEventInit = {}) {
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+  await act(() => element.dispatchEvent(event));
+  return event.defaultPrevented;
+}
+
+it.each(["shiftKey", "altKey", "metaKey", "ctrlKey"])(
+  "keeps %s clicks on an in-app pull request link native",
+  async (modifier) => {
+    setup();
+    focusChat(true);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <OpenPrAnchor url={pullRequestUrl} />
+      </AppAtomRegistryProvider>,
+    );
+    const link = screen.getByRole("link", { name: "Pull request" }).element();
+    expect(await clickPrevented(link, { [modifier]: true })).toBe(false);
+    expect(state.openLink).not.toHaveBeenCalled();
+    expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
+  },
+);
+
+it("opens a row menu's pull request in the second tile, keeping the focused chat", async () => {
+  setup();
+  focusChat(false);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <Menu>
+        <MenuTrigger>Actions</MenuTrigger>
+        <MenuPopup>
+          <WorkspaceLinkMenuItem href={pullRequestUrl} threadRef={threadRef}>
+            Open pull request
+          </WorkspaceLinkMenuItem>
+        </MenuPopup>
+      </Menu>
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Actions" }).click();
+  await page.getByRole("menuitem", { name: "Open pull request" }).click();
+  expect(tileGroups()[0]?.activeTabId).toBe(CONVERSATION_TAB_ID);
+  expect(tileGroups()[1]?.activeTabId).toBe(pullRequestId);
+  expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["a GitHub pull request", pullRequestUrl, true],
+  ["a GitHub Enterprise pull request", "https://git.example.test/org/repo/pull/3", true],
+  ["a GitLab merge request", "https://gitlab.com/group/sub/repo/-/merge_requests/5", true],
+  ["a Bitbucket pull request", "https://bitbucket.org/team/repo/pull-requests/7", true],
+  ["a commit", `https://github.com/Effect-TS/effect/commit/${"b".repeat(40)}`, true],
+  ["an issue", "https://github.com/Effect-TS/effect/issues/1", false],
+  ["a web page", "https://example.test/docs", false],
+] as const)("gives %s a place in the workspace: %s", (_name, url, expected) => {
+  expect(linkOpensInWorkspace(url)).toBe(expected);
+});
+
+it("opens a Work pull request link beside the open thread", async () => {
+  setup();
+  focusChat(false);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <WorkPullRequestLink url={pullRequestUrl} thread={threadRef} className="">
+        #1
+      </WorkPullRequestLink>
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "#1" }).click();
+  expect(tileGroups()[1]?.activeTabId).toBe(pullRequestId);
+  expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it("leaves a Work pull request link a web link with no thread open", async () => {
+  setup();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <WorkPullRequestLink url={pullRequestUrl} thread={null} className="">
+        #1
+      </WorkPullRequestLink>
+    </AppAtomRegistryProvider>,
+  );
+  expect(await clickPrevented(screen.getByRole("link", { name: "#1" }).element())).toBe(false);
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+});
+
+describe("a confirmed Feed pull request link", () => {
+  it("opens beside the thread only after Open in workspace", async () => {
+    setup();
+    focusChat(false);
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <FeedLinkDialog
+          destination={parseFeedDestination(pullRequestUrl)!}
+          close={() => {}}
+          thread={threadRef}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(page.getByRole("button", { name: "Open in browser" })).toBeVisible();
+    expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
+    // Without the app's styles the dialog's backdrop covers it, so this clicks the element itself.
+    const openInWorkspace = page.getByRole("button", { name: "Open in workspace" });
+    await act(() => (openInWorkspace.element() as HTMLElement).click());
+    expect(tileGroups()[1]?.activeTabId).toBe(pullRequestId);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with no open thread", pullRequestUrl, null],
+    ["with a warned address", "https://user@github.com/Effect-TS/effect/pull/1", threadRef],
+    ["that is not a pull request", "https://example.test/report", threadRef],
+  ] as const)("stays external-only %s", async (_name, url, thread) => {
+    setup();
+    focusChat(false);
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <FeedLinkDialog destination={parseFeedDestination(url)!} close={() => {}} thread={thread} />
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: "Open in workspace" }).query()).toBeNull();
+    expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
+  });
 });

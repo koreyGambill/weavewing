@@ -12,9 +12,10 @@ import { scopeThreadShell } from "@weave/client-runtime/state/models";
 import { type ScopedThreadRef, type EnvironmentId } from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { BoxesIcon, ExternalLinkIcon, GitBranchIcon, PinIcon, RefreshCwIcon } from "lucide-react";
-import { useContext } from "react";
+import { type ReactNode, useContext } from "react";
 
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
+import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { useLiveRefresh } from "../hooks/useLiveRefresh";
@@ -139,9 +140,9 @@ export function WorkActivitySummary({ thread }: { readonly thread: ScopedThreadR
         {piece.pullRequests
           .filter((pr) => /^https?:\/\//iu.test(pr.url))
           .map((pr) => (
-            <a key={pr.url} className="underline" href={pr.url} target="_blank" rel="noreferrer">
+            <WorkPullRequestLink key={pr.url} url={pr.url} thread={thread} className="underline">
               {pr.number === undefined ? (pr.title ?? pr.url) : `#${pr.number}`}
-            </a>
+            </WorkPullRequestLink>
           ))}
       </div>
     </div>
@@ -167,14 +168,45 @@ function stateBadgeVariant(
   }
 }
 
+/**
+ * A pull request link that opens beside the open thread, as the thread's own links do. With no
+ * thread open it stays a web link.
+ */
+export function WorkPullRequestLink({
+  url,
+  thread,
+  className,
+  children,
+}: {
+  readonly url: string;
+  readonly thread: ScopedThreadRef | null;
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  const openPrLink = useOpenPrLink(thread ?? undefined);
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className={className}
+      onClick={thread ? (event) => openPrLink(event, url) : undefined}
+    >
+      {children}
+    </a>
+  );
+}
+
 function PieceCard({
   piece,
   now,
   multiEnv,
+  thread,
 }: {
   readonly piece: WorkMapMergedPiece;
   readonly now: number;
   readonly multiEnv: boolean;
+  readonly thread: ScopedThreadRef | null;
 }) {
   const locationParts = [
     multiEnv ? piece.environmentLabel : null,
@@ -321,11 +353,10 @@ function PieceCard({
           {piece.pullRequests
             .filter((pr) => /^https?:\/\//iu.test(pr.url))
             .map((pr) => (
-              <a
+              <WorkPullRequestLink
                 key={pr.url}
-                href={pr.url}
-                target="_blank"
-                rel="noreferrer"
+                url={pr.url}
+                thread={thread}
                 className="inline-flex items-center gap-1 rounded-sm border border-border px-1.5 py-0.5 text-2xs text-foreground hover:bg-accent"
               >
                 <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />
@@ -335,7 +366,7 @@ function PieceCard({
                     : (pr.title ?? pr.url)}
                 </span>
                 <ExternalLinkIcon className="size-2.5 shrink-0 text-muted-foreground" />
-              </a>
+              </WorkPullRequestLink>
             ))}
         </div>
       ) : null}
@@ -359,7 +390,14 @@ function PieceCard({
   );
 }
 
-export function WorkMapView({ width }: { readonly width: number }) {
+/** The work map; `thread` is the open thread, beside which its pull request links open. */
+export function WorkMapView({
+  width,
+  thread = null,
+}: {
+  readonly width: number;
+  readonly thread?: ScopedThreadRef | null;
+}) {
   const registry = useContext(RegistryContext);
   const deferred = useContext(DeferEnvironmentQueries);
   const { environments } = useEnvironments();
@@ -447,7 +485,13 @@ export function WorkMapView({ width }: { readonly width: number }) {
             <h3 className="font-semibold">Blocked</h3>
             <ul className={gridClass}>
               {map.blocked.map((piece) => (
-                <PieceCard key={piece.key} piece={piece} now={now} multiEnv={multiEnv} />
+                <PieceCard
+                  key={piece.key}
+                  piece={piece}
+                  now={now}
+                  multiEnv={multiEnv}
+                  thread={thread}
+                />
               ))}
             </ul>
           </section>
@@ -471,7 +515,13 @@ export function WorkMapView({ width }: { readonly width: number }) {
                     </h4>
                     <ul className={gridClass}>
                       {initial.map((piece) => (
-                        <PieceCard key={piece.key} piece={piece} now={now} multiEnv={multiEnv} />
+                        <PieceCard
+                          key={piece.key}
+                          piece={piece}
+                          now={now}
+                          multiEnv={multiEnv}
+                          thread={thread}
+                        />
                       ))}
                     </ul>
                     {overflow.length > 0 ? (
@@ -487,6 +537,7 @@ export function WorkMapView({ width }: { readonly width: number }) {
                               piece={piece}
                               now={now}
                               multiEnv={multiEnv}
+                              thread={thread}
                             />
                           ))}
                         </ul>
