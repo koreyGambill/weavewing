@@ -1,7 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type {
   EnvironmentId,
-  LinkTileDestination,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
@@ -19,6 +18,7 @@ import {
   rightPanelHostRef,
   selectThreadRightPanelState,
   selectThreadTileLayout,
+  type ThreadTilePlacement,
   useRightPanelStore,
 } from "../rightPanelStore";
 
@@ -109,7 +109,7 @@ export function focusThreadDraft(ref: ScopedThreadRef, reveal?: "center") {
 }
 
 /** The tab in `host`'s tiles already showing `target`, as a related thread or its side chat. */
-function workspaceTabOf(host: ScopedThreadRef, target: ScopedThreadRef): string | null {
+export function workspaceTabOf(host: ScopedThreadRef, target: ScopedThreadRef): string | null {
   const targetKey = scopedThreadKey(target);
   if (scopedThreadKey(host) === targetKey) return CONVERSATION_TAB_ID;
   const panels = useRightPanelStore.getState();
@@ -179,7 +179,7 @@ export function placeThreadInWorkspace(
   if (scopedThreadKey(workspace) === scopedThreadKey(target) || shell?.deletedAt != null)
     return false;
   if (workspaceTabOf(workspace, target) === null)
-    openThreadTile(host, workspace, target, shell, hint, undefined);
+    openThreadTile(host, workspace, target, shell, hint, "dropped");
   const tabId = workspaceTabOf(workspace, target);
   if (tabId === null) return false;
   place(tabId);
@@ -199,7 +199,7 @@ function openThreadTile(
   target: ScopedThreadRef,
   shell: Pick<OrchestrationV2ThreadShell, "lineage" | "title"> | null,
   hint: WorkspaceThreadHint,
-  destination: LinkTileDestination | undefined,
+  destination: ThreadTilePlacement,
 ) {
   if (revealWorkspaceThread(workspace, target)) return;
   const panels = useRightPanelStore.getState();

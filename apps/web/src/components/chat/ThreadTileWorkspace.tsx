@@ -60,6 +60,7 @@ import type {
   ThreadId,
 } from "@weave/contracts";
 import {
+  rightPanelHostRef,
   useRightPanelStore,
   selectThreadTileLayout,
   type RightPanelSurface,
@@ -201,7 +202,7 @@ import {
   type ThreadTileDrag,
   useThreadTileDrop,
 } from "./threadContextDrag";
-import { placeThreadInWorkspace } from "../../lib/sideChatPane";
+import { placeThreadInWorkspace, workspaceTabOf } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
 
 const TAB_DRAG_TYPE = "application/x-weavewing-tab";
@@ -209,7 +210,7 @@ const GROUP_DRAG_TYPE = "application/x-weavewing-group";
 type DropZone = "tabs" | "center" | "left" | "right" | "top" | "bottom";
 type TileDrop = { groupId: string; zone: DropZone };
 type TileDrag = { kind: "tab" | "group"; id: string };
-/** A dragged thread has no tab until it drops, so its splits are probed as an empty tile. */
+/** A dragged thread not yet open has no tab until it drops, so it is probed as an empty tile. */
 const THREAD_DROP_DRAG: TileDrag = { kind: "tab", id: "thread-drop" };
 type TileSplitAxis = "horizontal" | "vertical";
 /** Dropping a tab or tile on another tile's edge splits that tile. */
@@ -1880,12 +1881,16 @@ export function ThreadTileWorkspace(props: {
       return { groupId: hovered.id, zone: "tabs" };
     const zone = tileDropZone(localX, localY, (edge) => {
       if (drag === null) return false;
+      const current = currentLayout();
       const action = edgeDropAction(drag, hovered.id, edge, probeIds);
-      // A dragged view is not a tab yet, so its split is probed as the empty tile it will fill.
-      return tooNarrow(
-        currentLayout(),
-        localDrag === null && action.type === "split" ? { ...action, type: "new-group" } : action,
-      );
+      // A dragged view or thread with no tab yet is probed as the empty tile it will fill.
+      const probe =
+        action.type === "split" &&
+        !getTileGroups(current).some((group) => group.tabs.includes(drag.id))
+          ? { ...action, type: "new-group" as const }
+          : action;
+      // Splitting a tile's only tab beside itself changes nothing.
+      return reduceTileAction(current, probe) === current || tooNarrow(current, probe);
     });
     return zone ? { groupId: hovered.id, zone } : null;
   };
@@ -1918,13 +1923,19 @@ export function ThreadTileWorkspace(props: {
     const own = scopedThreadKey(props.threadRef);
     return drag.threads.filter((thread) => scopedThreadKey(thread) !== own);
   };
+  /** The lead dropped thread places the rest, so it is probed as its open tab when it has one. */
+  const threadDropDrag = (drag: ThreadTileDrag): TileDrag => {
+    const lead = droppableThreads(drag)[0];
+    const tabId = lead ? workspaceTabOf(rightPanelHostRef(props.threadRef), lead) : null;
+    return tabId === null ? THREAD_DROP_DRAG : { kind: "tab", id: tabId };
+  };
   useThreadTileDrop(rootRef, {
     onOver: (drag) => {
       const next = drag && !props.terminalsOnly && droppableThreads(drag).length > 0 ? drag : null;
       setThreadDrag(next);
       const target =
         next && localDrag === null && !viewDrag
-          ? locateDrop({ clientX: next.x, clientY: next.y }, undefined, THREAD_DROP_DRAG)
+          ? locateDrop({ clientX: next.x, clientY: next.y }, undefined, threadDropDrag(next))
           : null;
       setDropTarget((current) =>
         current?.groupId === target?.groupId && current?.zone === target?.zone ? current : target,
@@ -1934,7 +1945,11 @@ export function ThreadTileWorkspace(props: {
       setThreadDrag(null);
       setDropTarget(null);
       if (props.terminalsOnly || localDrag !== null || viewDrag) return;
-      const target = locateDrop({ clientX: drag.x, clientY: drag.y }, undefined, THREAD_DROP_DRAG);
+      const target = locateDrop(
+        { clientX: drag.x, clientY: drag.y },
+        undefined,
+        threadDropDrag(drag),
+      );
       if (!target) return;
       const tabElement =
         document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>("[data-tab-id]") ?? null;

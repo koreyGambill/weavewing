@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, MessagesSquareIcon } from "lucide-react";
 
+import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -50,7 +51,7 @@ export function RelatedThreadBanner(props: {
               onClick={() =>
                 void navigate({
                   to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(props.threadRef),
+                  params: buildThreadRouteParams(resolveThreadOpenRoute(props.threadRef, shell)),
                 })
               }
             />

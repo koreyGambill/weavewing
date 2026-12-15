@@ -208,7 +208,7 @@ interface RightPanelStoreState {
   openSideChat: (
     ref: ScopedThreadRef,
     threadId: ThreadId,
-    destination?: LinkTileDestination,
+    destination?: ThreadTilePlacement,
   ) => void;
   /** Opens a view as a tab in `ref`'s tiles, showing `thread`; `destination` places a new tab. */
   /** Shows `tab` in the Work or Library tile `id`, which takes the tab's id unless its tile is open. */
@@ -225,7 +225,7 @@ interface RightPanelStoreState {
     target: ScopedThreadRef,
     relation: "fork" | "subagent" | "thread",
     title: string,
-    destination?: LinkTileDestination,
+    destination?: ThreadTilePlacement,
   ) => void;
   openDevice: (
     ref: ScopedThreadRef,
@@ -443,6 +443,12 @@ const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
   return rest;
 };
 
+/**
+ * Where an opened thread tab goes: as links open, or `dropped`, which adds the tab without
+ * filling a New tab chooser or taking focus because the drop then moves it into place.
+ */
+export type ThreadTilePlacement = LinkTileDestination | "dropped";
+
 const upsertSurface = (
   current: ThreadRightPanelState,
   surface: RightPanelSurface,
@@ -623,36 +629,51 @@ const userAction = (
   guestKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView = false,
+  fillChooser = true,
 ): Partial<RightPanelStoreState> => {
   const host = panelHosts.get(guestKey);
   const threadKey = host === undefined ? guestKey : scopedThreadKey(rightPanelHostRef(host));
-  return userActionOnThread(state, threadKey, updater, closesView);
+  return userActionOnThread(state, threadKey, updater, closesView, fillChooser);
 };
+
+/** A user opening a thread tab; a dropped one never fills a New tab chooser. */
+const threadOpenAction = (
+  state: RightPanelStoreState,
+  guestKey: string,
+  placement: ThreadTilePlacement | undefined,
+  updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+) => userAction(state, guestKey, updater, false, placement !== "dropped");
 
 const userActionOnThread = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
+  fillChooser = true,
 ): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, (current) => {
-    const next = updater(current);
-    if (next === current) return current;
-    const removedDevices = current.surfaces.filter(
-      (surface) =>
-        surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
-    );
-    if (removedDevices.length === 0) return next;
-    return {
-      ...next,
-      dismissedDeviceSurfaceIds: [
-        ...new Set([
-          ...(next.dismissedDeviceSurfaceIds ?? []),
-          ...removedDevices.map((surface) => surface.id),
-        ]),
-      ],
-    };
-  }),
+  ...updateThread(
+    state,
+    threadKey,
+    (current) => {
+      const next = updater(current);
+      if (next === current) return current;
+      const removedDevices = current.surfaces.filter(
+        (surface) =>
+          surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
+      );
+      if (removedDevices.length === 0) return next;
+      return {
+        ...next,
+        dismissedDeviceSurfaceIds: [
+          ...new Set([
+            ...(next.dismissedDeviceSurfaceIds ?? []),
+            ...removedDevices.map((surface) => surface.id),
+          ]),
+        ],
+      };
+    },
+    fillChooser,
+  ),
   userActionRevisionByThreadKey: {
     ...state.userActionRevisionByThreadKey,
     [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
@@ -1119,7 +1140,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openSideChat: (ref, threadId, destination) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          threadOpenAction(state, scopedThreadKey(ref), destination, (current) => {
             // One tab per thread: a side chat already open as a related thread stays there.
             const related = `related-thread:${scopedThreadKey(scopeThreadRef(rightPanelHostRef(ref).environmentId, threadId))}`;
             if (current.surfaces.some((surface) => surface.id === related))
@@ -1129,6 +1150,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               kind: "side-chat",
               threadId,
             };
+            if (destination === "dropped") return upsertSurface(current, surface, false);
             const next = upsertSurface(current, surface, true, !destination);
             return placeLinkedSurface(current, next, surface.id, destination);
           }),
@@ -1163,7 +1185,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openRelatedThread: (host, threadRef, relation, title, destination) =>
         set((state) =>
-          userAction(state, scopedThreadKey(host), (current) => {
+          threadOpenAction(state, scopedThreadKey(host), destination, (current) => {
             const sideChat = `side-chat:${threadRef.threadId}`;
             if (
               threadRef.environmentId === rightPanelHostRef(host).environmentId &&
@@ -1172,18 +1194,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return activated(current, sideChat);
             const id = `related-thread:${scopedThreadKey(threadRef)}` as const;
             const existing = current.surfaces.some((surface) => surface.id === id);
-            const next = upsertSurface(
-              current,
-              {
-                id,
-                kind: "related-thread",
-                threadRef,
-                relation,
-                title,
-              },
-              true,
-              !destination,
-            );
+            const surface: RightPanelSurface = {
+              id,
+              kind: "related-thread",
+              threadRef,
+              relation,
+              title,
+            };
+            if (destination === "dropped") return upsertSurface(current, surface, false);
+            const next = upsertSurface(current, surface, true, !destination);
             if (destination) return placeLinkedSurface(current, next, id, destination);
             if (existing) return next;
             const layout = syncTileLayout(
