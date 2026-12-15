@@ -466,6 +466,29 @@ it("shows a snoozed alert in All the moment its snooze ends, not at the next min
   vi.useRealTimers();
 });
 
+it("shows a folded report's count and last time in its post line", () => {
+  const lastSeenAt = "2026-12-01T03:30:00Z";
+  server.set(undefined, {
+    posts: [{ ...post, repeat: { occurrences: 4, lastSeenAt } }],
+    nextCursor: null,
+  });
+  const registry = AtomRegistry.make();
+  const timeline = renderToStaticMarkup(
+    <RegistryContext.Provider value={registry}>
+      <FeedTimeline
+        channel={channel}
+        environmentId={EnvironmentId.make("test-environment")}
+        canManage={false}
+        onThread={() => {}}
+      />
+    </RegistryContext.Provider>,
+  );
+  registry.dispose();
+  expect(timeline).toContain(
+    `Posted 4 times, last ${new Date(lastSeenAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`,
+  );
+});
+
 it("says older pages may hold snoozed alerts when the loaded ones have none", async () => {
   server.set(undefined, { posts: [alertPost], nextCursor: alertPost.id });
   const registry = AtomRegistry.make();

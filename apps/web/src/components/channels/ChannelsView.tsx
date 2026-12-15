@@ -939,6 +939,7 @@ const PostMessage = memo(function PostMessage({
   const toggleFlag = () => void action({ type: post.flagged ? "unflag" : "flag" });
   const flagLabel = post.flagged ? "Unflag post" : "Flag post";
   const repeatCount = post.alert?.repeatCount ?? 0;
+  const repeat = post.repeat;
   return (
     <article
       className={`group/post grid min-w-0 grid-cols-[26px_minmax(0,1fr)] items-start gap-2 border-b border-l-2 px-2 py-2 wrap-anywhere hover:bg-muted/30 ${needsAck ? "border-l-warning" : "border-l-transparent"}`}
@@ -1116,7 +1117,7 @@ const PostMessage = memo(function PostMessage({
           ) : null}
           {post.title}
         </div>
-        {post.flagged || needsAck || repeatCount > 0 ? (
+        {post.flagged || needsAck || repeatCount > 0 || repeat ? (
           <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
             {post.flagged || needsAck ? (
               <span>
@@ -1126,6 +1127,12 @@ const PostMessage = memo(function PostMessage({
               </span>
             ) : null}
             {repeatCount > 0 ? <span>{repeatCount + 1} occurrences</span> : null}
+            {repeat ? (
+              <span>
+                Posted {repeat.occurrences} times · last{" "}
+                <SideToolTime value={repeat.lastSeenAt} utc={utc} />
+              </span>
+            ) : null}
           </div>
         ) : null}
         {inlineAlertActions ? (

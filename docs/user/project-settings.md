@@ -214,7 +214,17 @@ task runs in a new thread or its own thread, never a triggering thread. The **Ro
 prompt that sends the news to the thread leading the work, or starts one; a small model is
 enough to run it. A new channel trigger, and the template, start with a 60-second **Cooldown**,
 so a burst of posts becomes one run. Agents' scheduling tool and mobile don't offer this trigger; saving from
-mobile keeps the channel.
+mobile keeps the channel and its repeat setting.
+
+A feed folds a report that repeats: when the same sender posts to the same channel with the same
+link, title, body, link label and outcome as its latest post for that link, within a day of that
+post, the post shows **Posted N times** and when it was last posted instead of appearing again.
+It keeps its place, flag, acknowledgment and read state. A change to any of those fields posts
+anew, so a check that fails and then passes again shows each change, even with other links posted
+in between. Posts without a link, Alerts and event posts never fold this way. A folded repeat
+doesn't run a channel trigger unless you switch on **Also run on repeated reports**; then each
+repeat runs it under the same **Cooldown**, coalescing and hourly limit as a new post, and the
+listed post says how many times it was posted.
 
 On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
 then pick what starts it under **Runs when**. A turn-ended task there also has **Every**,

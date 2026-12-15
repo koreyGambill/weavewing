@@ -326,8 +326,11 @@ export function eventScheduleFromDraft(
       : event.threadIds.length > 0 && event.includeDescendants
         ? { includeDescendants: true }
         : {};
-  // Mobile can't pick a channel, so an edit keeps the stored one.
-  const channel = saved.channelId === undefined ? {} : { channelId: saved.channelId };
+  // Mobile can't pick a channel or its repeat setting, so an edit keeps the stored ones.
+  const channel = {
+    ...(saved.channelId === undefined ? {} : { channelId: saved.channelId }),
+    ...(saved.wakeOnRepeats === undefined ? {} : { wakeOnRepeats: saved.wakeOnRepeats }),
+  };
   return {
     type: "event",
     event: saved.event,

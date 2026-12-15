@@ -196,6 +196,8 @@ export interface DraftState {
   readonly eventContextPercent: string;
   /** Skip a run when the thread called this tool since the rule last fired; blank turns it off. */
   readonly eventUnlessToolUsed: string;
+  /** Also run a channel post trigger when a sender repeats a report the feed folded. */
+  readonly eventWakeOnRepeats: boolean;
   /** Set when the automation reviews threads instead of running a turn. */
   readonly review: ReviewDraft | null;
   readonly maxRunsPerHour: string;
@@ -225,6 +227,7 @@ export const EVENT_DRAFT_DEFAULTS = {
   eventEveryTurns: "",
   eventContextPercent: "",
   eventUnlessToolUsed: "",
+  eventWakeOnRepeats: false,
 } as const;
 
 /** A new channel trigger waits a minute after a post, so a burst of posts becomes one run. */
@@ -450,6 +453,8 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
         event: "channel_post",
         channelId: draft.eventChannelId as ChannelId,
         ...timing,
+        // Always sent, so switching it off is saved; the server stores only true.
+        wakeOnRepeats: draft.eventWakeOnRepeats,
       };
     const threadIds = draft.eventThreadIds.map((id) => id as ThreadId);
     const projectIds =
@@ -574,6 +579,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
           eventContextPercent:
             schedule.contextPercent === undefined ? "" : String(schedule.contextPercent),
           eventUnlessToolUsed: schedule.unlessToolUsed ?? "",
+          eventWakeOnRepeats: schedule.wakeOnRepeats === true,
         }
       : EVENT_DRAFT_DEFAULTS),
     review: task.agent?.type === "review" ? reviewDraftFromAgent(task.agent) : null,
