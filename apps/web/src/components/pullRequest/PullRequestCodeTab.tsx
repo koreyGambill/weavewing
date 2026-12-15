@@ -33,13 +33,11 @@ import { SOURCE_CONTROL_MEDIA_ASSET } from "@weave/contracts";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  Columns2Icon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
   InfoIcon,
   MessageSquareOffIcon,
   PilcrowIcon,
-  Rows3Icon,
   Settings2Icon,
   TextWrapIcon,
   TriangleAlertIcon,
@@ -125,7 +123,8 @@ import {
   DropdownMenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Toggle } from "../ui/toggle-group";
+import { DiffLayoutToggle } from "../diffs/DiffLayoutToggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getReviewPositionAnchor,
@@ -1569,25 +1568,7 @@ function PullRequestCodeTab({
               {ignoreWhitespace ? "Show whitespace changes" : "Hide whitespace changes"}
             </TooltipPopup>
           </Tooltip>
-          <ToggleGroup
-            aria-label="Diff layout"
-            className="shrink-0"
-            variant="segmented"
-            value={[diffLayout]}
-            onValueChange={(value) => {
-              const next = value[0];
-              if (next === "stacked" || next === "split") {
-                updateClientSettings({ diffLayout: next });
-              }
-            }}
-          >
-            <Toggle aria-label="Stacked diff view" value="stacked">
-              <Rows3Icon className="size-3.5" />
-            </Toggle>
-            <Toggle aria-label="Split diff view" value="split">
-              <Columns2Icon className="size-3.5" />
-            </Toggle>
-          </ToggleGroup>
+          <DiffLayoutToggle />
           <Tooltip>
             <TooltipTrigger
               render={
