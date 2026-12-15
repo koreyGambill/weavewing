@@ -25,7 +25,6 @@ import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusTerminal } from "../../lib/terminalFocus";
 import { subscribePreviewAction } from "../preview/previewActionBus";
-import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import type { useDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
@@ -38,7 +37,6 @@ interface RightPanelActionsInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activePreviewState: ThreadPreviewState;
   readonly deviceState: ReturnType<typeof useDeviceState>["state"];
-  readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
@@ -64,7 +62,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     activeProject,
     activePreviewState,
     deviceState,
-    pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
     embedded,
@@ -250,9 +247,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const copyRightPanelFilePathStable = useStableCallback(copyRightPanelFilePath);
   const addPullRequestSurface = () => {
-    if (!supportsPullRequests || activeThreadRef === null || pullRequestPanelTarget === null)
-      return;
-    useRightPanelStore.getState().addPullRequest(activeThreadRef, pullRequestPanelTarget);
+    if (!supportsPullRequests || !isServerThread || activeThreadRef === null) return;
+    useRightPanelStore.getState().add(activeThreadRef, "pull-request-picker");
   };
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
   const onOpenTurnDiff = (runId: RunId, filePath?: string) => {

@@ -49,6 +49,7 @@ const RIGHT_PANEL_KINDS = [
   "device",
   "terminal",
   "pull-request",
+  "pull-request-picker",
   "pull-requests",
   "side-chat",
   "notes",
@@ -120,6 +121,11 @@ export type RightPanelSurface =
       /** A clicked link waiting for the panel to show where it points; cleared once shown. */
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
+    }
+  /** Chooses the pull request its tab shows, then gives way to it. */
+  | {
+      id: "pull-request-picker" | `pull-request-picker:${string}`;
+      kind: "pull-request-picker";
     }
   | { id: "pull-requests" | `pull-requests:${string}`; kind: "pull-requests" }
   | { id: "notes" | `notes:${string}`; kind: "notes" }
@@ -264,7 +270,14 @@ interface RightPanelStoreState {
     attachment: ChatFileAttachment,
     destination?: LinkTileDestination,
   ) => void;
-  addPullRequest: (ref: ScopedThreadRef, target: Parameters<typeof pullRequestSurface>[0]) => void;
+  /** Shows `target` in the picker tab `surfaceId`; choosing never links it to the thread. */
+  choosePullRequest: (
+    ref: ScopedThreadRef,
+    surfaceId: string,
+    target: Parameters<typeof pullRequestSurface>[0],
+  ) => void;
+  /** Turns the pull request tab `surfaceId` back into a picker. */
+  pickAnotherPullRequest: (ref: ScopedThreadRef, surfaceId: string) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
     target: {
@@ -349,6 +362,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "pull-request-picker":
+      return { id: "pull-request-picker", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "device":
@@ -750,6 +765,27 @@ const activated = (
         ),
       }
     : current;
+
+/** Puts `surface` in the tab `surfaceId` occupies, so it opens where that tab was. */
+const replaceSurface = (
+  current: ThreadRightPanelState,
+  surfaceId: string,
+  surface: RightPanelSurface,
+): ThreadRightPanelState => {
+  if (!current.surfaces.some((entry) => entry.id === surfaceId)) return current;
+  return activated(
+    {
+      ...current,
+      surfaces: current.surfaces.map((entry) => (entry.id === surfaceId ? surface : entry)),
+      activeSurfaceId:
+        current.activeSurfaceId === surfaceId ? surface.id : current.activeSurfaceId,
+      ...(current.tileLayout
+        ? { tileLayout: renameTileTab(current.tileLayout, surfaceId, surface.id) }
+        : {}),
+    },
+    surface.id,
+  );
+};
 
 const closeAction = (
   state: RightPanelStoreState,
@@ -1311,12 +1347,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           });
         }),
-      addPullRequest: (ref, target) =>
+      choosePullRequest: (ref, surfaceId, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
+            if (current.surfaces.find((entry) => entry.id === surfaceId)?.kind !== "pull-request-picker")
+              return current;
             const surface = pullRequestSurface(target);
-            return upsertSurface(current, { ...surface, id: `${surface.id}:view:${randomUUID()}` });
+            return replaceSurface(current, surfaceId, {
+              ...surface,
+              id: `${surface.id}:view:${randomUUID()}`,
+            });
           }),
+        ),
+      pickAnotherPullRequest: (ref, surfaceId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            current.surfaces.find((entry) => entry.id === surfaceId)?.kind === "pull-request"
+              ? replaceSurface(current, surfaceId, instanceSurface("pull-request-picker"))
+              : current,
+          ),
         ),
       openPullRequest: (ref, target, destination) =>
         set((state) =>

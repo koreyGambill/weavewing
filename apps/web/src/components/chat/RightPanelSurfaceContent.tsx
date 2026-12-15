@@ -46,6 +46,11 @@ const PullRequestDetailPanel = lazy(() =>
     default: module.PullRequestDetailPanel,
   })),
 );
+const PullRequestPickerPanel = lazy(() =>
+  import("../pullRequest/PullRequestPickerPanel").then((module) => ({
+    default: module.PullRequestPickerPanel,
+  })),
+);
 const ThreadPullRequestsPanel = lazy(() =>
   import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
     default: module.ThreadPullRequestsPanel,
@@ -64,7 +69,6 @@ interface RightPanelPullRequestProps {
   readonly pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly linkedPullRequest: ThreadLinkedPullRequest | null;
   readonly branchPullRequest: ThreadLinkedPullRequest | null | undefined;
-  readonly onBack: (() => void) | undefined;
 }
 
 interface RightPanelFileProps {
@@ -219,11 +223,19 @@ export function RightPanelSurfaceContent(props: {
               surface,
             )}
             composerDraftTarget={props.composerDraftTarget}
-            onBack={pullRequest.onBack}
+            onBack={() =>
+              useRightPanelStore.getState().pickAnotherPullRequest(threadRef, surface.id)
+            }
           />
         </Suspense>
       );
     }
+    case "pull-request-picker":
+      return (
+        <Suspense fallback={<PullRequestListGhost />}>
+          <PullRequestPickerPanel threadRef={threadRef} surfaceId={surface.id} />
+        </Suspense>
+      );
     case "pull-requests":
       return (
         <Suspense fallback={<PullRequestListGhost />}>

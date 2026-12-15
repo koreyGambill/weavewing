@@ -242,7 +242,6 @@ import {
   selectThreadPreviewMiniPlayer,
   usePreviewMiniPlayerStore,
 } from "../previewMiniPlayerStore";
-import { threadPullRequestPanelTarget } from "./pullRequest/pullRequestDetail.logic";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
@@ -2566,14 +2565,6 @@ export default function ChatView(props: ChatViewProps) {
     if (activeThreadReferenceCopyTarget === null) return;
     void copyThreadReference(activeThreadReferenceCopyTarget);
   };
-  const pullRequestPanelTarget = activeThread
-    ? threadPullRequestPanelTarget({
-        projectId: activeThread.projectId,
-        pullRequests: visiblePullRequests,
-        linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
-      })
-    : null;
   const {
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
@@ -2595,7 +2586,6 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activePreviewState,
     deviceState,
-    pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
     embedded,
@@ -2659,7 +2649,7 @@ export default function ChatView(props: ChatViewProps) {
     contextCarry: pendingContextCarry,
     refreshArmed: sideChatRefreshArmed,
   };
-  const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
+  const pullRequestSurfaceAvailable = supportsPullRequests && isServerThread;
   const {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
@@ -3691,10 +3681,6 @@ export default function ChatView(props: ChatViewProps) {
           pullRequests: visiblePullRequests,
           linkedPullRequest: linkedThreadPullRequest,
           branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
-          onBack:
-            pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
-              ? addPullRequestsSurfaceStable
-              : undefined,
         }}
         files={{
           projectId: activeProject?.id,

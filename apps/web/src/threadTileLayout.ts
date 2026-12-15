@@ -14,6 +14,7 @@ const SURFACE_AREAS: Record<string, TileLayoutArea> = {
   device: "device",
   "side-chat": "side-chat",
   "pull-request": "pull-request",
+  "pull-request-picker": "pull-request",
   browser: "browser",
   terminal: "terminal",
   files: "files",

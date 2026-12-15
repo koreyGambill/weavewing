@@ -147,6 +147,34 @@ describe("rightPanelStore", () => {
     },
   );
 
+  it("a pull request chosen in a picker takes the picker's tab, and can give it back", () => {
+    const store = useRightPanelStore.getState();
+    const groups = () =>
+      getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA));
+    store.open(refA, "notes");
+    store.add(refA, "pull-request-picker");
+    const picker = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)!;
+    expect(picker.kind).toBe("pull-request-picker");
+    const tile = groups().find((group) => group.tabs.includes(picker.id))!;
+    const index = tile.tabs.indexOf(picker.id);
+
+    store.choosePullRequest(refA, picker.id, {
+      projectId: "project-1",
+      repository: "owner/repo",
+      number: 7,
+    });
+    const chosen = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)!;
+    expect(chosen).toMatchObject({ kind: "pull-request", repository: "owner/repo", number: 7 });
+    const sameTile = groups().find((group) => group.id === tile.id)!;
+    expect(sameTile.tabs[index]).toBe(chosen.id);
+    expect(sameTile.activeTabId).toBe(chosen.id);
+
+    store.pickAnotherPullRequest(refA, chosen.id);
+    const again = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)!;
+    expect(again.kind).toBe("pull-request-picker");
+    expect(groups().find((group) => group.id === tile.id)!.tabs[index]).toBe(again.id);
+  });
+
   it("opens a surface beside the chat when every tab shares the chat's tile", () => {
     const store = useRightPanelStore.getState();
     const groups = () =>
@@ -483,8 +511,11 @@ describe("rightPanelStore", () => {
       ),
     ).not.toHaveProperty("target");
     const target = { projectId: "project", repository: "owner/repo", number: 1 };
-    store.addPullRequest(refA, target);
-    store.addPullRequest(refA, target);
+    for (const _ of [0, 1]) {
+      store.add(refA, "pull-request-picker");
+      const picker = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA);
+      store.choosePullRequest(refA, picker!.id, target);
+    }
     await reloadRightPanelStore();
     const surfaces = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,

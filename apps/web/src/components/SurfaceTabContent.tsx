@@ -136,6 +136,8 @@ export function surfaceTitle(
       return terminalLabelsById.get(surface.resourceId) ?? getTerminalLabel(surface.resourceId);
     case "pull-request":
       return `#${surface.number}`;
+    case "pull-request-picker":
+      return "Pull request";
     case "pull-requests":
       return "Linked pull requests";
     case "device":
@@ -220,6 +222,8 @@ export function SurfaceIcon({
           seed={pullRequestStatusSeed}
         />
       );
+    case "pull-request-picker":
+      return <PullRequestGlyph.pullRequest className="size-3 shrink-0" />;
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "side-chat":

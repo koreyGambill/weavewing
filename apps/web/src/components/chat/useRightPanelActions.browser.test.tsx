@@ -63,7 +63,6 @@ it("reveals the browser tile from the preview action bus", async () => {
         hubBasePath: "/api/device-hub",
         revision: 0,
       },
-      pullRequestPanelTarget: null,
       threadPanelPresentation: "inline",
       isServerThread: true,
       embedded: false,
