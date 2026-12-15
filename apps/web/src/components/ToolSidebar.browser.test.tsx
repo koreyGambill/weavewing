@@ -2375,7 +2375,7 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
   await action("Acknowledge");
   await expect.element(screen.getByText("Needs acknowledgment")).not.toBeInTheDocument();
-  await action("Unacknowledge");
+  await action("Mark unread");
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
   await action("Flag");
   await expect.element(screen.getByText("Flagged · Needs acknowledgment")).toBeVisible();

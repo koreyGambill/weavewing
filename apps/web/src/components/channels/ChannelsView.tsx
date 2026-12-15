@@ -1080,7 +1080,11 @@ const PostMessage = memo(function PostMessage({
                         void action({ type: post.acknowledgedAt ? "unacknowledge" : "acknowledge" })
                       }
                     >
-                      {post.acknowledgedAt ? "Unacknowledge" : "Acknowledge"}
+                      {post.acknowledgedAt
+                        ? post.alert
+                          ? "Mark unread"
+                          : "Unacknowledge"
+                        : "Acknowledge"}
                     </MenuItem>
                     <MenuItem onClick={toggleFlag}>{post.flagged ? "Unflag" : "Flag"}</MenuItem>
                     {post.alert ? (

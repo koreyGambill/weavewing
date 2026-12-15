@@ -224,7 +224,9 @@ it; it then counts as read. Snooze one to have it come back later, or dismiss it
 it's handled. **Open inbox** in the command palette, a
 notification's **Open inbox** button and a desktop notification open it in the side
 panel at every window width. Critical notifications also send a desktop notification
-and play a sound. Warnings do when Weavewing is in the background, following your
+and play a sound. While an urgent alert waits for acknowledgment, a headline at the top of
+the window says how many there are. Dismissing the headline leaves the red dot lit until
+you acknowledge each alert; **Mark unread** on an alert brings the headline back. Warnings do when Weavewing is in the background, following your
 settings under **Settings → General → Notifications**.
 
 On narrow screens, tap **Waiting on you** in the thread list to open a sheet
