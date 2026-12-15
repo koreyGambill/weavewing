@@ -498,6 +498,25 @@ function placeLinkedSurface(
     return after;
   }
 
+  // Opening activates the new tab in the focused tile before it moves, so each tile it leaves
+  // goes back to the tab it showed instead of falling back to its first one.
+  const keepShownTabs = (placed: ThreadTileLayout): ThreadTileLayout => {
+    const restored = getTileGroups(before.tileLayout ?? placed).reduce((next, shown) => {
+      const group = getTileGroups(next).find((entry) => entry.id === shown.id);
+      return group &&
+        !group.tabs.includes(surfaceId) &&
+        group.activeTabId !== shown.activeTabId &&
+        group.tabs.includes(shown.activeTabId)
+        ? reduceTileAction(next, {
+            type: "activate",
+            groupId: group.id,
+            tabId: shown.activeTabId,
+          })
+        : next;
+    }, placed);
+    return { ...restored, focusedGroupId: placed.focusedGroupId };
+  };
+
   const groups = getTileGroups(layout);
   const target =
     destination === "focused"
@@ -510,12 +529,14 @@ function placeLinkedSurface(
       ? after
       : {
           ...after,
-          tileLayout: reduceTileAction(layout, {
-            type: "move",
-            tabId: surfaceId,
-            targetGroupId: target.id,
-            preserveChooser,
-          }),
+          tileLayout: keepShownTabs(
+            reduceTileAction(layout, {
+              type: "move",
+              tabId: surfaceId,
+              targetGroupId: target.id,
+              preserveChooser,
+            }),
+          ),
         };
   }
 
@@ -532,7 +553,7 @@ function placeLinkedSurface(
   });
   return {
     ...after,
-    tileLayout: reduceTileAction(split, { type: "resize", splitId, ratio: 0.62 }),
+    tileLayout: keepShownTabs(reduceTileAction(split, { type: "resize", splitId, ratio: 0.62 })),
   };
 }
 

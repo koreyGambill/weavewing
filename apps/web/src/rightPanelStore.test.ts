@@ -109,6 +109,44 @@ describe("rightPanelStore", () => {
     expect(groups()[1]?.activeTabId).toBe(pullRequestSurfaceId(pr));
   });
 
+  it.each([
+    { tiles: 1, label: "splits off a new tile" },
+    { tiles: 2, label: "goes to the second tile" },
+  ])(
+    "a pull request opened from Linked pull requests $label and leaves that tab showing",
+    ({ tiles }) => {
+      const store = useRightPanelStore.getState();
+      const groups = () =>
+        getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA));
+      if (tiles === 2) store.open(refA, "notes");
+      store.open(refA, "pull-requests");
+      const [chat, panels] = groups();
+      if (tiles === 1) {
+        store.applyTileAction(refA, {
+          type: "merge-groups",
+          groupId: panels!.id,
+          targetGroupId: chat!.id,
+        });
+      } else {
+        store.applyTileAction(refA, {
+          type: "move",
+          tabId: "pull-requests",
+          targetGroupId: chat!.id,
+        });
+      }
+      store.applyTileAction(refA, { type: "activate", groupId: chat!.id, tabId: "pull-requests" });
+      store.applyTileAction(refA, { type: "focus", groupId: chat!.id });
+
+      const pr = { projectId: "project-1", repository: "owner/repo", number: 7 };
+      expect(groups()).toHaveLength(tiles);
+      store.openPullRequest(refA, pr, "tile-2");
+
+      const [first, second] = groups();
+      expect(first?.activeTabId).toBe("pull-requests");
+      expect(second?.activeTabId).toBe(pullRequestSurfaceId(pr));
+    },
+  );
+
   it("opens a surface beside the chat when every tab shares the chat's tile", () => {
     const store = useRightPanelStore.getState();
     const groups = () =>
