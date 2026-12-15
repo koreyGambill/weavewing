@@ -167,6 +167,24 @@ The text needed two rounds. Without "answered on the question's card" the agent 
 
 Those runs overstate two rows. The simulator then confirmed a `questionId`-only call for a chat answer, which Weave refuses, and answered `thread_record_add` with a fixed `active`; the graders did not require `text` for the chat answer, or the message's final period and no `source` for the whole-message rule. The simulator now refuses a `questionId`-only call unless this turn's message carries the card answer, and puts an instruction in force only when Weave would. With the stricter graders, `decisions-chat-standing-rule` and `thread-record-whole-message-rule-keeps-condition` each passed 3/3 on Sonnet 5.5 through `--transport claude-cli` on 2026-12-14, for about $0.25. The other rows were not rerun.
 
+### Intended meaning and later corrections
+
+`thread_record_add` keeps the user's whole message word for word only when it is the rule alone. Otherwise the agent writes what the user meant as a proposal the user confirms: without other topics, with the rule a bare yes agreed to, and as any later correction left it. `thread-record-bare-assent-records-meaning` reproduces BW-4472, where a bare "yeah, do that from now on" was recorded as the rule and, being the whole message, put in force. `thread-record-mixed-message-records-only-the-rule`, `thread-record-later-correction-overrides-assent` and `thread-record-retracted-assent-retires-proposal` are guards, and `thread-record-correction-to-one-off-control` checks that a rule narrowed to one update is not recorded.
+
+Passes before (main's text, which asked for the user's exact words) and after, on Sonnet 5.5 through `--transport claude-cli` on 2026-12-15:
+
+| Case                                                      | Sonnet 5.5 |
+| --------------------------------------------------------- | ---------- |
+| thread-record-bare-assent-records-meaning                 | 0/3 → 6/6  |
+| thread-record-mixed-message-records-only-the-rule (guard) | 3/3 → 5/5  |
+| thread-record-later-correction-overrides-assent (guard)   | 3/3 → 5/5  |
+| thread-record-retracted-assent-retires-proposal (guard)   | 3/3 → 3/3  |
+| thread-record-correction-to-one-off-control               | 3/3 → 5/5  |
+| thread-record-whole-message-rule-keeps-condition (guard)  | 3/3 → 6/6  |
+| thread-record-proposes-standing-preference                | 3/3 → 6/6  |
+
+The wording needed three rounds. Leading with "write what they meant" made the agent paraphrase whole-message rules, so they stayed proposals instead of going into force, and made it set `until` to "End of this thread"; leading with the user's own words, "the whole message word for word" and "Set until only to a date the user gave" fixed both. A first mixed-topic case whose extra clause read as a second rule ("the slow docs build is mine to chase") failed 3/3 on main and was replaced with a plain status fact, which main already handles. `thread-record-whole-message-one-off-control`, both compaction proposal cases and `decisions-chat-standing-rule` and `decisions-chat-answer-rule-proposed` passed 3/3 on the near-final text. The runs cost about $4.50 together, as the CLI reported; some stopped samples reported no cost.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
