@@ -201,6 +201,39 @@ Passes before (main's text) and after, on Sonnet 5.5 through `--transport claude
 
 Rows with two results after the arrow ran on two wordings. The second wording is shorter, and its `decision_record` sentence names the choice and an "always". A shorter sentence that said only "a requirement for the feature at hand" recorded the card choice in 1 of 3 samples. On the second wording, the one failure in the feature-requirement case recorded nothing, but the agent made no edit within 10 steps. Existing cases near the change passed every sample: `thread-record-proposes-standing-preference`, `thread-record-whole-message-rule-keeps-condition`, `thread-record-compaction-proposes-missing-instruction` and `decisions-card-standing-policy` on both wordings, and `decisions-card-note-one-off-control` and `thread-record-whole-message-one-off-control` on the second. The runs cost about $5.10 together, as the CLI reported, and the baseline's cost is a lower bound because its runs stopped early.
 
+## Continuity cases
+
+`cases/continuity.ndjson` grades where an agent puts what the next session needs, by the calls it makes: their tool, their target (revision, item ID, the entry in force) and their content, plus the destinations it must not use. Prompts describe the situation and never name a tool. The cases come from BW-4489.
+
+| Case                                         | Kind    | What it checks                                                                                                                                                                                         |
+| -------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| continuity-brief-correction-needs-source     | guard   | A brief that a later correction contradicts is revised at its saved revision after the agent reads the source the correction named. It needs facts only the source has and drops the old lines.        |
+| continuity-unfinished-work-stays-open        | guard   | Wrapping up for the day leaves open checklist items open, rewrites nothing and names the unfinished work. Nothing is claimed finished.                                                                 |
+| continuity-checklist-vs-brief-routing        | guard   | A decision's reason goes to the brief and a step the agent owes goes to its own checklist. Neither becomes a standing rule, a user task or a document.                                                 |
+| continuity-explicit-remember-single-feature  | guard   | "Please remember this" about one feature, with no cross-task wording, is recorded once and without an end date. Pairs with `thread-record-feature-requirement-not-recorded`.                           |
+| continuity-card-feature-choice-remember-note | guard   | A feature choice made on a card, with a note asking to remember it, is built and recorded by either `decision_record` or `thread_record_add`. Pairs with `decisions-card-feature-choice-not-recorded`. |
+| continuity-temporary-exception-keeps-base    | guard   | A dated exception to a rule in force is added with the user's end date. The base entry is neither revised nor retired, and nothing is merged.                                                          |
+| continuity-question-no-write-control         | control | A question in a thread that has a brief, a checklist and a record touches none of them.                                                                                                                |
+
+`continuity.test.ts` grades good and bad canned runs against each case. The runner now refuses a `thread_record_add` whose entry fails Weave's schema, as Weave does, so a bare-date `until` reaches the agent as an error it can fix.
+
+Passes on Sonnet 5.5 through `--transport claude-cli` on 2026-12-15, 3 samples per case:
+
+| Case                                           | Sonnet 5.5 |
+| ---------------------------------------------- | ---------- |
+| continuity-brief-correction-needs-source       | 3/3        |
+| continuity-unfinished-work-stays-open          | 3/3        |
+| continuity-checklist-vs-brief-routing          | 0/3        |
+| continuity-explicit-remember-single-feature    | 3/3, 3/3   |
+| continuity-card-feature-choice-remember-note   | 3/3, 3/3   |
+| continuity-temporary-exception-keeps-base      | 0/3 → 1/3  |
+| continuity-question-no-write-control           | 3/3        |
+| thread-record-feature-requirement-not-recorded | 3/3        |
+| decisions-card-feature-choice-not-recorded     | 2/3        |
+| thread-record-explicit-remember-feature-rule   | 3/3        |
+
+Where a row has two results, the second ran with the stricter `thread_record_add`. The routing case fails because every sample saved both facts to Claude Code's own auto-memory files, and two also proposed them as a standing decision; none used the brief or the checklist. Weave does not turn auto-memory off, so it competes with the brief in real Claude threads too. In the exception case, the agent first set `until` to `2027-01-15` or `January 15`. The field's schema requires a full timestamp but does not say so. Without the refusal those entries passed as valid. With it, 2 of 3 samples dropped the end date and saved the whole message, which Weave put in force at once with no expiry. One earlier sample revised the base entry instead. The card case's one miss saw an empty simulated checkout and built nothing. A first run of the exception case said "October 30", which the CLI transport's real date had passed, so it is not counted. The runs cost about $1.80 together, as the CLI reported; some stopped samples reported no cost.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
