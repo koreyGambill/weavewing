@@ -169,7 +169,7 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
     alpha,
     bravo,
     fixture.otherModel
-      ? { ...charlie, modelSelection: { ...charlie.modelSelection, model: "gpt-5.4-mini" } }
+      ? { ...charlie, modelSelection: { ...charlie.modelSelection!, model: "gpt-5.4-mini" } }
       : charlie,
   ].map((thread, index) =>
     fixture.tags?.[index] === undefined
@@ -245,7 +245,9 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
   await page.viewport(1440, 900);
   // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
   stack.use(vi.spyOn(performance, "now").mockReturnValue(1e12));
-  stack.defer(() => document.dispatchEvent(pointer("pointerup", -100, 100)));
+  stack.defer(() => {
+    document.dispatchEvent(pointer("pointerup", -100, 100));
+  });
   const byTitle = (title: string | undefined) => threads.find((thread) => thread.title === title)!;
   return { threads, byTitle, groupCommands };
 }
@@ -325,8 +327,8 @@ it("reorders a label's second copy of a thread inside that label under Fixed ord
   const web = "label:web";
   const before = sectionOrder(threads, web);
   expect(before).toHaveLength(3);
-  const [first, second, third] = before.map(
-    (title) => threads.find((thread) => thread.title === title)!,
+  const [first, second, third] = before.map((title) =>
+    threads.find((thread) => thread.title === title)!,
   ) as [FakeThread, FakeThread, FakeThread];
   // The first thread also shows under api, so its row here is the second copy.
   expect(rowIn(first, "label:api")).not.toBeNull();
