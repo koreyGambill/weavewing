@@ -8,6 +8,7 @@ import type {
 } from "@weave/contracts";
 
 import { collapseWaitingGroups, waitingRowKey } from "@weave/client-runtime/design-groups";
+import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 
 export const WAITING_TABS = ["questions", "answers", "tasks", "decisions"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];
@@ -27,6 +28,11 @@ export interface WaitingToolSource {
   readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
   readonly pendingDecisionCount?: number | undefined;
   readonly recordDraftCount?: number | undefined;
+  /**
+   * When the thread's own snooze ends, unless the thread has raised its hand since; null while it
+   * is not snoozed. Whether that time has passed is left to the reader's clock.
+   */
+  readonly snoozedUntil?: string | null | undefined;
 }
 
 export interface WaitingToolRow {
@@ -52,6 +58,8 @@ export interface WaitingToolRow {
   readonly blocksThread: boolean;
   /** A set-aside question only: how it comes back. Absent, it waits for you to reopen it. */
   readonly snooze?: ThreadQuestionSnoozeWake;
+  /** Its thread's snooze, as {@link WaitingToolSource.snoozedUntil}; null while not snoozed. */
+  readonly snoozedUntil: string | null;
 }
 
 /** A thread whose decisions or thread record proposals await the user, from its shell's counts. */
@@ -64,6 +72,8 @@ export interface WaitingDecisionThread {
   readonly decisions: number;
   /** Thread record proposals awaiting review. */
   readonly proposals: number;
+  /** Its thread's snooze, as {@link WaitingToolSource.snoozedUntil}; null while not snoozed. */
+  readonly snoozedUntil: string | null;
 }
 
 /** The rows of the question, answer and task tabs; Decisions lists threads instead. */
@@ -132,6 +142,7 @@ export function waitingToolLists(
         projectId: thread.projectId,
         decisions: pendingDecisions,
         proposals,
+        snoozedUntil: thread.snoozedUntil ?? null,
       });
     if (!enabledEnvironmentIds.includes(thread.environmentId)) continue;
     const row = (
@@ -162,6 +173,7 @@ export function waitingToolLists(
       ...(item.members === undefined ? {} : { groupChoices: designGroupChoices(item.members) }),
       blocksThread,
       ...(setAside && item.snooze !== undefined ? { snooze: item.snooze } : {}),
+      snoozedUntil: thread.snoozedUntil ?? null,
     });
     const waiting = thread.waiting ?? [];
     for (const item of collapseWaitingGroups(
@@ -210,6 +222,57 @@ export function filterWaitingLists(
     tasks: only(lists.tasks),
     decisions: only(lists.decisions),
   };
+}
+
+const NO_ROWS: WaitingToolLists = {
+  questions: [],
+  deferred: [],
+  answers: [],
+  tasks: [],
+  decisions: [],
+};
+
+/**
+ * The rows of threads that are awake at `now`, and apart the rows of threads still snoozed then.
+ * With nothing snoozed, `awake` is `lists` itself.
+ */
+export function splitSnoozedThreads(
+  lists: WaitingToolLists,
+  now: string,
+): { readonly awake: WaitingToolLists; readonly snoozed: WaitingToolLists } {
+  const snoozed = (row: { readonly snoozedUntil: string | null }) =>
+    row.snoozedUntil !== null &&
+    effectiveSnoozed(
+      { snoozedUntil: row.snoozedUntil, hasPendingApprovals: false, hasPendingUserInput: false },
+      { now },
+    );
+  const all = [
+    ...lists.questions,
+    ...lists.deferred,
+    ...lists.answers,
+    ...lists.tasks,
+    ...lists.decisions,
+  ];
+  if (!all.some(snoozed)) return { awake: lists, snoozed: NO_ROWS };
+  const part = (keep: boolean) => {
+    const only = <Row extends { readonly snoozedUntil: string | null }>(rows: ReadonlyArray<Row>) =>
+      rows.filter((row) => snoozed(row) !== keep);
+    return {
+      questions: only(lists.questions),
+      deferred: only(lists.deferred),
+      answers: only(lists.answers),
+      tasks: only(lists.tasks),
+      decisions: only(lists.decisions),
+    };
+  };
+  return { awake: part(true), snoozed: part(false) };
+}
+
+/** What one tab counts: its rows, set-aside questions left out, or its decisions and proposals. */
+export function waitingTabCount(lists: WaitingToolLists, tab: WaitingTab): number {
+  if (tab !== "decisions") return lists[tab].length;
+  const totals = waitingDecisionTotals(lists);
+  return totals.decisions + totals.proposals;
 }
 
 /** The threads the filter offers: each thread with a row, in list order. */
@@ -278,6 +341,7 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.threadTitle === b.threadTitle &&
   a.projectId === b.projectId &&
   a.blocksThread === b.blocksThread &&
+  a.snoozedUntil === b.snoozedUntil &&
   JSON.stringify(a.snooze) === JSON.stringify(b.snooze);
 
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
@@ -295,7 +359,8 @@ const sameDecisionThreads = (
       row.threadTitle === other.threadTitle &&
       row.projectId === other.projectId &&
       row.decisions === other.decisions &&
-      row.proposals === other.proposals
+      row.proposals === other.proposals &&
+      row.snoozedUntil === other.snoozedUntil
     );
   });
 

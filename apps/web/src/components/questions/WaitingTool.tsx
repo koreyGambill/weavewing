@@ -53,7 +53,16 @@ import { ThreadTitle } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
@@ -69,11 +78,16 @@ import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { QUESTION_PANEL_KEY_SHORTCUTS, questionPanelKeyAction } from "./questionKeys.logic";
-import { chooseWaitingScope, useWaitingToolStore, waitingToolListsAtom } from "./waitingToolState";
+import {
+  chooseWaitingScope,
+  useSnoozedThreadsSplit,
+  useWaitingToolStore,
+  waitingToolListsAtom,
+} from "./waitingToolState";
 import {
   filterWaitingLists,
   WAITING_TABS,
-  waitingDecisionTotals,
+  waitingTabCount,
   waitingFilterThreads,
   type WaitingDecisionThread,
   type WaitingRowTab,
@@ -115,6 +129,9 @@ function selectWaitingTab(tab: WaitingTab) {
   useWaitingToolStore.setState({ tab, openKey: null, openChoice: null, focusThreadKey: null });
 }
 
+const setShowSnoozed = (showSnoozed: boolean) =>
+  useWaitingToolStore.setState({ showSnoozed, openKey: null, openChoice: null });
+
 const toggleRow = (key: string) =>
   useWaitingToolStore.setState((state) => ({
     openKey: state.openKey === key ? null : key,
@@ -155,6 +172,8 @@ export function WaitingTool({
   // Until every environment's settings load, waiting cards may be on, so every tab stays.
   const questionsOff = useAtomValue(waitingCardsKnownOffAtom);
   const lists = useAtomValue(waitingToolListsAtom);
+  const { awake, snoozed } = useSnoozedThreadsSplit(lists);
+  const showSnoozed = useWaitingToolStore((state) => state.showSnoozed);
   const storedTab = useWaitingToolStore((state) => state.tab);
   const shownTabs: ReadonlyArray<WaitingTab> = questionsOff ? ["decisions"] : WAITING_TABS;
   const tab = shownTabs.includes(storedTab) ? storedTab : "decisions";
@@ -174,7 +193,10 @@ export function WaitingTool({
   const showsThisThread = threadKey !== null && threadKey === currentKey;
   const storedOpenKey = useWaitingToolStore((state) => state.openKey);
   const focusThreadKey = useWaitingToolStore((state) => state.focusThreadKey);
-  const shown = filterWaitingLists(lists, threadKey);
+  // Every-thread lists leave snoozed threads out unless asked; one named thread shows all it holds.
+  const everyThread = showSnoozed ? lists : awake;
+  const shown = threadKey === null ? everyThread : filterWaitingLists(lists, threadKey);
+  const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = tab === "decisions" ? [] : shown[tab];
   // A row the list no longer shows, after a thread switch say, is not open.
   const listed = tab === "questions" ? [...rows, ...shown.deferred] : rows;
@@ -184,7 +206,7 @@ export function WaitingTool({
       : tab !== "questions" || focusThreadKey === null
         ? null
         : (shown.questions.find((row) => row.threadKey === focusThreadKey)?.key ?? null);
-  const threads = waitingFilterThreads(lists);
+  const threads = waitingFilterThreads(everyThread);
   const onScreenKey = useRouteThreadKey();
   const footerThread = scopedRef ?? threadRef;
   const scopedTitle = useThreadShell(scopedRef)?.title ?? null;
@@ -225,14 +247,10 @@ export function WaitingTool({
     if (detailKeysRef.current?.(event.key)) event.preventDefault();
   };
 
-  const decisionTotals = waitingDecisionTotals(shown);
   const tabs = shownTabs.map((value) => ({
     value,
     label: TAB_LABELS[value],
-    count:
-      value === "decisions"
-        ? decisionTotals.decisions + decisionTotals.proposals
-        : shown[value].length,
+    count: waitingTabCount(shown, value),
   }));
   const chosenTitle = showsThisThread ? "This thread" : (scopedTitle ?? "Chosen thread");
   // A chosen thread that is not on screen: the footer's actions land in its composer, so they open it.
@@ -240,7 +258,8 @@ export function WaitingTool({
   const elsewhereTitle =
     footerKey === null || footerKey === onScreenKey
       ? null
-      : (threads.find((entry) => entry.key === footerKey)?.title ?? "its thread");
+      : (waitingFilterThreads(lists).find((entry) => entry.key === footerKey)?.title ??
+        "its thread");
 
   return (
     <div
@@ -323,6 +342,10 @@ export function WaitingTool({
                       </MenuRadioItem>
                     ))}
                 </MenuRadioGroup>
+                <MenuSeparator />
+                <MenuCheckboxItem checked={showSnoozed} onCheckedChange={setShowSnoozed}>
+                  Show snoozed threads
+                </MenuCheckboxItem>
               </MenuPopup>
             </Menu>
           }
@@ -351,12 +374,15 @@ export function WaitingTool({
                 currentKey={currentKey}
                 places={places}
                 questionsOff={questionsOff}
+                hiddenSnoozed={hiddenSnoozed}
               />
             )
           ) : rows.length === 0 ? (
             <SideToolEmpty>
               <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
-              {threadKey === null ? (
+              {hiddenSnoozed > 0 ? (
+                <ShowSnoozedButton count={hiddenSnoozed} />
+              ) : threadKey === null ? (
                 EMPTY[tab].hint
               ) : (
                 <Button
@@ -412,19 +438,22 @@ function DecisionThreads({
   currentKey,
   places,
   questionsOff,
+  hiddenSnoozed,
 }: {
   readonly rows: ReadonlyArray<WaitingDecisionThread>;
   readonly currentKey: string | null;
   readonly places: (row: Pick<WaitingToolRow, "thread" | "projectId">) => string;
   /** No environment has waiting cards on, so this tab is all Waiting shows. */
   readonly questionsOff: boolean;
+  /** Decisions and proposals of snoozed threads left out of `rows`. */
+  readonly hiddenSnoozed: number;
 }) {
   return (
     <>
       {rows.length === 0 ? (
         <SideToolEmpty>
           <span className="block font-medium text-foreground">{EMPTY.decisions.title}</span>
-          {EMPTY.decisions.hint}
+          {hiddenSnoozed > 0 ? <ShowSnoozedButton count={hiddenSnoozed} /> : EMPTY.decisions.hint}
           {currentKey === null ? null : (
             <Button
               size="xs"
@@ -484,6 +513,15 @@ function DecisionThreads({
         </p>
       ) : null}
     </>
+  );
+}
+
+/** Brings back the rows of snoozed threads an every-thread list left out. */
+function ShowSnoozedButton({ count }: { readonly count: number }) {
+  return (
+    <Button size="xs" variant="link" className="block" onClick={() => setShowSnoozed(true)}>
+      Show {count} in snoozed threads
+    </Button>
   );
 }
 

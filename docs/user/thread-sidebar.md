@@ -117,7 +117,9 @@ The thread's views open in the side panel on the right:
   every thread, so you can answer from one list. Its **Decisions** tab lists the
   threads with decisions or standing instructions to confirm; choose one, or a
   thread in the filter, to review, edit or withdraw what is in force there, see
-  its history and its thread record.
+  its history and its thread record. A snoozed thread's items leave the badge
+  and the every-thread lists until it wakes; turn on **Show snoozed threads** in
+  the filter to list them, or pick the thread there to see all it holds.
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
@@ -812,3 +814,5 @@ with the label **until you wake it** and choose **Wake thread** to bring it back
 Snoozed threads can keep working in the background. An approval, a new question,
 a failed run, or a message or answer you send can bring a thread back early.
 You can snooze an existing question and answer it when the thread wakes.
+While a thread sleeps, its questions, tasks and decisions stay out of the
+Collaboration badge.

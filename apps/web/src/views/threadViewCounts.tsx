@@ -5,7 +5,10 @@ import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
 import { useSideAreaThreadRef } from "../components/threadToolsHost";
 import { ViewCount, type ViewCountProps } from "./ViewCount";
-import { waitingToolListsAtom } from "../components/questions/waitingToolState";
+import {
+  useSnoozedThreadsSplit,
+  waitingToolListsAtom,
+} from "../components/questions/waitingToolState";
 import { waitingBadge } from "../components/questions/waitingTool.logic";
 
 /** The agent's open checklist items and your open follow-up flags. */
@@ -22,11 +25,14 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
 }
 
 /**
- * Questions, tasks, decisions to confirm and record proposals to review in every thread; answers
- * to read are left out, since they hold up no agent. Amber while a question stops a thread.
+ * Questions, tasks, decisions to confirm and record proposals to review in every thread not
+ * snoozed, whether or not the tool shows snoozed threads; answers to read are left out, since
+ * they hold up no agent. Amber while a question stops a thread.
  */
 export function WaitingCount({ mark }: ViewCountProps) {
-  const { count, blocking } = waitingBadge(useAtomValue(waitingToolListsAtom));
+  const { count, blocking } = waitingBadge(
+    useSnoozedThreadsSplit(useAtomValue(waitingToolListsAtom)).awake,
+  );
   return count === 0 ? null : (
     <ViewCount mark={mark} warning={blocking}>
       {count}
@@ -36,7 +42,7 @@ export function WaitingCount({ mark }: ViewCountProps) {
 
 /** What the Collaboration badge counts, by kind, for the rail's tooltip and description. */
 export function WaitingCountHint() {
-  const { label } = waitingBadge(useAtomValue(waitingToolListsAtom));
+  const { label } = waitingBadge(useSnoozedThreadsSplit(useAtomValue(waitingToolListsAtom)).awake);
   return label ? <span className="block text-muted-foreground">{label}</span> : null;
 }
 
