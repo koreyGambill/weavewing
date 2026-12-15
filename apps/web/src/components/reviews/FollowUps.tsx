@@ -119,7 +119,7 @@ export function useMessageBookmarksSupported(environmentId: EnvironmentId | null
 }
 
 /** Whether the server keeps a reminder on each bookmark, which snoozes a Mark until it is due. */
-export function useMessageBookmarkRemindersSupported(environmentId: EnvironmentId | null) {
+function useMessageBookmarkRemindersSupported(environmentId: EnvironmentId | null) {
   const configs = useServerConfigs();
   return (
     environmentId !== null &&
@@ -719,17 +719,16 @@ function MarkSnoozeItems({
         {presets.map((preset) => (
           <MenuItem
             key={preset.id}
-            onClick={() =>
-              remind(
-                pickSnoozePreset(
-                  presets,
-                  preset.id,
-                  timestampFormat,
-                  environmentId,
-                  "Could not snooze mark",
-                )?.snoozedUntil,
-              )
-            }
+            onClick={() => {
+              const choice = pickSnoozePreset(
+                presets,
+                preset.id,
+                timestampFormat,
+                environmentId,
+                "Could not snooze mark",
+              );
+              if (choice) remind(choice.snoozedUntil);
+            }}
           >
             {preset.label}
             <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>

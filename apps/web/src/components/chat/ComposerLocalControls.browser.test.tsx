@@ -363,12 +363,18 @@ it("counts answers ready on Answers alone and lists them apart from questions", 
 });
 
 it("points what each area leaves out to that kind's own view", async () => {
-  // Three questions and two tasks wait, but only Q1 and T1 are listed.
+  // The design group lists two of four waiting questions. Its snoozed choice does not count.
   const capped: FakeThread = {
     ...current,
     shell: {
       ...current.shell,
-      waitingCounts: { question: 3, task: 2, live: 5, liveQuestions: 3 },
+      waiting: [
+        { ...item("question", "Q1"), group: "G1" },
+        { ...item("question", "Q2"), group: "G1" },
+        { ...item("question", "Q3"), group: "G1", state: "deferred" },
+        item("task", "T1"),
+      ],
+      waitingCounts: { question: 4, task: 2, live: 7, liveQuestions: 5 },
     },
   };
   using _environment = installFakeEnvironment([capped, busy]);
@@ -781,6 +787,15 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
   const tool = page.getByRole("region", { name: "Marks", exact: true }).first();
   await expect.element(tool.getByText("Mark later")).toBeVisible();
   await expect.element(tool.getByText(/^Snoozed until/).first()).toBeVisible();
+  await tool.getByRole("button", { name: "Actions for Mark later" }).click();
+  const before = updates.length;
+  {
+    using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.setSystemTime(Date.now() + 3 * 86400000);
+    await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Unsnooze" })).not.toBeInTheDocument();
+    expect(updates).toHaveLength(before);
+  }
   await tool.getByRole("button", { name: "Actions for Mark later" }).click();
   await page.getByRole("menuitem", { name: "Unsnooze" }).click();
   expect(updates.at(-1)).toEqual({

@@ -224,7 +224,7 @@ function LocalArea({
             headings={false}
             groups={tasks}
             workspace={waiting.workspace}
-            unlisted={Math.max(0, countOf(waiting, "task") - listedCount(tasks))}
+            unlisted={unlistedCount(waiting, "task", tasks)}
             hasQuestions={false}
             seeMoreIn="checklist"
           />
@@ -353,7 +353,7 @@ function QuestionsArea({
         headings={false}
         groups={questions}
         workspace={workspace}
-        unlisted={Math.max(0, countOf(waiting, "question") - listedCount(questions))}
+        unlisted={unlistedCount(waiting, "question", questions)}
         hasQuestions={summary?.hasQuestions ?? false}
         seeMoreIn="questions"
       />
@@ -395,5 +395,17 @@ function DiscussingNote({
 const countOf = ({ summary }: ThreadWaiting, kind: "question" | "task") =>
   summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
 
-const listedCount = (groups: ReturnType<typeof actionableWaitingGroups>) =>
-  groups.reduce((total, group) => total + group.items.length, 0);
+function unlistedCount(
+  waiting: ThreadWaiting,
+  kind: "question" | "task",
+  groups: ReturnType<typeof actionableWaitingGroups>,
+) {
+  const listed = groups.reduce((total, group) => {
+    for (const item of group.items) {
+      total +=
+        item.members?.filter((choice) => choice.state === "open" && !choice.sent).length ?? 1;
+    }
+    return total;
+  }, 0);
+  return Math.max(0, countOf(waiting, kind) - listed);
+}

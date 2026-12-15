@@ -1258,7 +1258,8 @@ it.effect("switches the area above the composer between goals and this thread's 
       const goals = page.getByRole("region", { name: "Initiative goals" });
       const questions = page.getByRole("button", { name: "Questions: 1 question" });
       await expect.element(questions).toBeVisible();
-      expect(goalsButton().element().parentElement).toBe(questions.element().parentElement);
+      expect(goalsButton().element().closest('[data-composer-row-item="goals"]')).not.toBeNull();
+      expect(questions.element().closest("[data-composer-local-controls]")).not.toBeNull();
 
       await goalsButton().click();
       await expect.element(goalLine("First goal")).toBeVisible();

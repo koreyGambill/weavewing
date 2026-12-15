@@ -136,8 +136,8 @@ export function dropThreadContext(
   return true;
 }
 
-export const THREAD_TILE_DRAG_EVENT = "weave-thread-tile-drag";
-export const THREAD_TILE_DROP_EVENT = "weave-thread-tile-drop";
+const THREAD_TILE_DRAG_EVENT = "weave-thread-tile-drag";
+const THREAD_TILE_DROP_EVENT = "weave-thread-tile-drop";
 const TILE_DROP_TARGET_ATTRIBUTE = "data-thread-tile-drop";
 
 /** Threads dragged over a tile workspace, at a viewport point. */
