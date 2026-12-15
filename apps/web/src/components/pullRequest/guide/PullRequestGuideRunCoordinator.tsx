@@ -23,9 +23,7 @@ function isGuideShown(runKey: string): boolean {
 }
 
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
-export function startGuideRunNotifications(
-  registry: AtomRegistry.AtomRegistry,
-): () => void {
+export function startGuideRunNotifications(registry: AtomRegistry.AtomRegistry): () => void {
   const running = new Map<string, () => void>();
   const sync = (watches: Readonly<Record<string, GuideRunWatch>>) => {
     for (const [key, stop] of running) {

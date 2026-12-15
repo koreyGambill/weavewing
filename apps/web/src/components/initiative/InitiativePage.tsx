@@ -359,11 +359,7 @@ function InitiativeContent({
                     });
                 }}
               >
-                <SelectTrigger
-                  size="xs"
-                  variant="ghost"
-                  aria-label="Initiative status"
-                >
+                <SelectTrigger size="xs" variant="ghost" aria-label="Initiative status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -376,10 +372,7 @@ function InitiativeContent({
               </Select>
             </div>
           ))}
-        <ul
-          aria-label="Projects"
-          className="flex min-w-0 items-center gap-1 overflow-hidden"
-        >
+        <ul aria-label="Projects" className="flex min-w-0 items-center gap-1 overflow-hidden">
           {chips.map((project) => (
             <li key={`${project.environmentId}:${project.id}`} className="min-w-0 max-w-40">
               <Tooltip>
@@ -491,10 +484,7 @@ function InitiativeContent({
                 />
               </Block>
             )}
-            <section
-              aria-label="Initiative history"
-              className="order-8 px-4 py-3"
-            >
+            <section aria-label="Initiative history" className="order-8 px-4 py-3">
               <Button
                 size="xs"
                 variant="ghost-muted"

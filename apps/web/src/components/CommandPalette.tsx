@@ -18,7 +18,7 @@ import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmar
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
-import { VIEW_DEFINITIONS, useUnavailableViews, viewDefinition } from "../views/viewRegistry";
+import { viewDefinition } from "../views/viewRegistry";
 import { channelsAtom } from "../state/channels";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
@@ -81,7 +81,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
 } from "@weave/contracts";
-import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BellIcon,
@@ -232,7 +232,6 @@ import { openThreadDecisions, openWaitingTile } from "./questions/openThreadQues
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
-  PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   useRightPanelStore,
@@ -332,7 +331,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { pickableProjectGroups } from "@weave/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
@@ -545,7 +543,6 @@ function OpenCommandPaletteDialog(props: {
   readonly onCreateGroup: (target: GroupCreationTarget) => void;
 }) {
   const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -687,7 +684,6 @@ function OpenCommandPaletteDialog(props: {
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : null;
   const queuedTrackTarget = useQueuedRunEditTarget(trackThreadRef);
-  const unavailableViews = useUnavailableViews(trackThreadRef);
   const trackDraftTarget =
     paletteRouteTarget?.kind === "draft"
       ? paletteRouteTarget.draftId

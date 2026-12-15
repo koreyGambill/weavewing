@@ -767,25 +767,28 @@ it("keeps a global view in the side panel, with tile and maximize controls but n
   await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
 });
 
-it.each([1280, 390])("opens a legacy view link's tool in the side panel at %i px", async (width) => {
-  const { stack, screen, router } = await mountApp(
-    [threadWithHistory("legacy-view", 1)],
-    width,
-    "/view/calendar",
-  );
-  await using _app = stack;
-  // The start page hands over to the default place, and the tool stays open beside it.
-  await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
-  expect(screen.getByRole("heading", { name: "Calendar", level: 1 }).query()).toBeNull();
-  const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect
-    .element(
-      width === 1280
-        ? panel.getByRole("heading", { name: "Calendar", level: 2 })
-        : panel.getByRole("button", { name: /^View: Calendar/ }),
-    )
-    .toBeVisible();
-});
+it.each([1280, 390])(
+  "opens a legacy view link's tool in the side panel at %i px",
+  async (width) => {
+    const { stack, screen, router } = await mountApp(
+      [threadWithHistory("legacy-view", 1)],
+      width,
+      "/view/calendar",
+    );
+    await using _app = stack;
+    // The start page hands over to the default place, and the tool stays open beside it.
+    await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
+    expect(screen.getByRole("heading", { name: "Calendar", level: 1 }).query()).toBeNull();
+    const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await expect
+      .element(
+        width === 1280
+          ? panel.getByRole("heading", { name: "Calendar", level: 2 })
+          : panel.getByRole("button", { name: /^View: Calendar/ }),
+      )
+      .toBeVisible();
+  },
+);
 
 it("opens legacy Work, Pull requests and initiative links in the side panel", async () => {
   const thread = threadWithHistory("legacy-work", 1);

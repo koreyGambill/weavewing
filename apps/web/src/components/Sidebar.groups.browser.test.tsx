@@ -592,8 +592,10 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
   await using stack = new AsyncDisposableStack();
-  const { grouped, imported, mutations, otherHeader, router, scopes, secondGroupId } =
-    await mountGroupsFixture(stack, { leadInitiative: true });
+  const { grouped, imported, mutations, otherHeader, router, scopes } = await mountGroupsFixture(
+    stack,
+    { leadInitiative: true },
+  );
   const rowChip = page.getByRole("button", { name: "Show only initiative Also here" });
   await expect.element(rowChip).toBeVisible();
   await expect.element(otherHeader).not.toBeInTheDocument();

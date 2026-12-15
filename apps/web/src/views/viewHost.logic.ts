@@ -5,7 +5,10 @@ export function viewHosts(definition: Pick<ViewDefinition, "hosts">): ReadonlyAr
   return definition.hosts ?? ["panel", "tile"];
 }
 
-export function viewSupportsHost(definition: Pick<ViewDefinition, "hosts">, host: ViewHost): boolean {
+export function viewSupportsHost(
+  definition: Pick<ViewDefinition, "hosts">,
+  host: ViewHost,
+): boolean {
   return viewHosts(definition).includes(host);
 }
 

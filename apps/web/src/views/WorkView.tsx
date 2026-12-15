@@ -10,14 +10,6 @@ import {
   ThreadEnvironments,
   ThreadWorkspaceSummary,
 } from "../components/ThreadToolViews";
-import { Button } from "../components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "../components/ui/empty";
 import {
   DEFAULT_WORK_TAB,
   WORK_TABS,
@@ -56,7 +48,7 @@ const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?:
  * server requires to list them. Beside a thread, Environments and Activity always open for the
  * thread's own workspace and related threads, and each part checks its own access.
  */
-export function useWorkTabAccess(
+function useWorkTabAccess(
   thread: ScopedThreadRef | null,
   besideThread: boolean,
 ): Record<WorkTab, boolean> {
@@ -99,10 +91,7 @@ function WorkTabs({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div className="@container/work-tabs shrink-0 px-2.5 py-2">
-        <Tabs.List
-          aria-label="Work tabs"
-          className={cn(VIEW_TAB_LIST_CLASS, "w-full *:flex-auto")}
-        >
+        <Tabs.List aria-label="Work tabs" className={cn(VIEW_TAB_LIST_CLASS, "w-full *:flex-auto")}>
           {WORK_TABS.map((id) => (
             <Tabs.Tab
               key={id}
@@ -235,13 +224,7 @@ function WorkEnvironments({
   );
 }
 
-function WorkActivity({
-  thread,
-  host,
-}: {
-  thread: ScopedThreadRef | null;
-  host: ViewHost;
-}) {
+function WorkActivity({ thread, host }: { thread: ScopedThreadRef | null; host: ViewHost }) {
   const canReadMap = useAtomValue(workMapSnapshot.permissionAtom(thread?.environmentId ?? null));
   if (thread)
     return (
@@ -251,7 +234,5 @@ function WorkActivity({
         <ThreadTimelineView threadRef={thread} />
       </section>
     );
-  return (
-    <p className="p-3 text-sm text-muted-foreground">Open a thread to see its activity.</p>
-  );
+  return <p className="p-3 text-sm text-muted-foreground">Open a thread to see its activity.</p>;
 }

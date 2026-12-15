@@ -17,10 +17,7 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import {
-  planNextReopen,
-  reopenClosedView,
-} from "../reopenClosedView";
+import { planNextReopen, reopenClosedView } from "../reopenClosedView";
 import {
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,

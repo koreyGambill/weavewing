@@ -16,7 +16,6 @@ import {
   type SideAreaAction,
   type SideAreaContext,
   type SideAreaState,
-  type ViewId,
   type ViewSectionId,
 } from "./components/ToolSidebar.logic";
 

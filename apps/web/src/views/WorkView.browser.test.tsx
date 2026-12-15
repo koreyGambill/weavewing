@@ -71,9 +71,7 @@ it("shows the pull request list's loading state while the Pull requests tab load
 it("keeps the thread on screen when a legacy Activity link opens Work beside it", async () => {
   const { stack, router } = await mountWork("work-map:pull-requests");
   await using _app = stack;
-  await act(() =>
-    router.navigate({ href: "/view/work-map?tab=work-map%3Aactivity" }),
-  );
+  await act(() => router.navigate({ href: "/view/work-map?tab=work-map%3Aactivity" }));
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`),
   );

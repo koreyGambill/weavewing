@@ -173,11 +173,7 @@ import {
   DockedToolClearanceContext,
   type DockedToolClearanceTargets,
 } from "./dockedToolClearance";
-import {
-  WorkspaceContentVisible,
-  WorkspaceTitlebarControlsHost,
-  WorkspaceTitlebarHost,
-} from "./WorkspaceTitlebar";
+import { WorkspaceContentVisible, WorkspaceTitlebarHost } from "./WorkspaceTitlebar";
 
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
@@ -285,7 +281,6 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isWide = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const [titlebarHost, setTitlebarHost] = useState<HTMLElement | null>(null);
-  const [titlebarControlsHost, setTitlebarControlsHost] = useState<HTMLElement | null>(null);
   const [clearanceTargets] = useState(createDockedToolClearanceTargets);
   const floating = useToolSidebarStore((state) => state.floating) && isWide;
   const shortcut = shortcutLabelForCommand(keybindings, "toolSidebar.toggle");
@@ -450,11 +445,9 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
       >
         <WorkspaceContentVisible value={!coversContent}>
           <WorkspaceTitlebarHost value={titlebarHost}>
-            <WorkspaceTitlebarControlsHost value={titlebarControlsHost}>
-              <DockedToolClearanceContext value={clearanceTargets}>
-                {children}
-              </DockedToolClearanceContext>
-            </WorkspaceTitlebarControlsHost>
+            <DockedToolClearanceContext value={clearanceTargets}>
+              {children}
+            </DockedToolClearanceContext>
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
       </div>
@@ -466,7 +459,6 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           mobileSidebarSheetMounted && "hidden",
         )}
       >
-        <div ref={setTitlebarControlsHost} className="flex" />
         <Tooltip>
           <TooltipTrigger
             render={

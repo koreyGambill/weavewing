@@ -422,7 +422,7 @@ it("shows Work's lock controls on Environments, Activity or under a lock, and pr
 });
 
 it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing an open one", async () => {
-  const { stack, screen, router } = await mountApp(THREADS, () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
     useRightPanelStore
       .getState()
       .openView(refOf(here), "work-map", null, "tile-2", "work-map:pull-requests");
@@ -518,7 +518,7 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
 });
 
 it("keeps Library's Links and Artifacts as separate tiles, opening the side panel's tab", async () => {
-  const { stack, screen, router } = await mountApp(THREADS, () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
     useRightPanelStore.getState().openView(refOf(here), "links", null, "tile-2", "links:links");
   });
   await using _app = stack;
