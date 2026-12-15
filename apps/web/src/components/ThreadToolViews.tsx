@@ -36,6 +36,7 @@ import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { formatElapsedDurationLabel } from "../timestampFormat";
 import {
   selectArtifacts,
@@ -528,7 +529,11 @@ export function useThreadLinkRows(
         kind: "pull-request",
         service: "Pull request",
         label: name,
-        link: <ExternalToolLink href={pr.url}>{name}</ExternalToolLink>,
+        link: (
+          <PullRequestToolLink href={pr.url} threadRef={threadRef}>
+            {name}
+          </PullRequestToolLink>
+        ),
         title: snapshot?.title,
         added: pr.linkedAt,
         state: <PullRequestLinkState state={state} />,
@@ -554,7 +559,11 @@ export function useThreadLinkRows(
       kind: "pull-request",
       service: "Pull request",
       label: pr.name,
-      link: <ExternalToolLink href={pr.url}>{pr.name}</ExternalToolLink>,
+      link: (
+        <PullRequestToolLink href={pr.url} threadRef={threadRef}>
+          {pr.name}
+        </PullRequestToolLink>
+      ),
       title: pr.title,
       state: (
         <>
@@ -632,6 +641,10 @@ export function useThreadLinkRows(
           >
             <MiddleTruncate value={label} />
           </button>
+        ) : pr ? (
+          <PullRequestToolLink href={mark.url} threadRef={threadRef}>
+            {label}
+          </PullRequestToolLink>
         ) : (
           <ExternalToolLink href={mark.url}>{label}</ExternalToolLink>
         ),
@@ -1122,6 +1135,31 @@ export function LinkTableRow({
 export function ExternalToolLink({ href, children }: { href: string; children: string }) {
   return (
     <a href={href} target="_blank" rel="noreferrer" className={linkClass} aria-label={children}>
+      <MiddleTruncate value={children} />
+    </a>
+  );
+}
+
+/** A pull request link that opens in the workspace the way other links do; modified clicks stay native. */
+export function PullRequestToolLink({
+  href,
+  threadRef,
+  children,
+}: {
+  href: string;
+  threadRef: ScopedThreadRef;
+  children: string;
+}) {
+  const openPrLink = useOpenPrLink(threadRef);
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={linkClass}
+      aria-label={children}
+      onClick={(event) => openPrLink(event, href)}
+    >
       <MiddleTruncate value={children} />
     </a>
   );

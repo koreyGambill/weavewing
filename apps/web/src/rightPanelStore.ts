@@ -276,6 +276,8 @@ interface RightPanelStoreState {
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
     },
+    /** Places a newly opened pull request the way links open; an open one stays in its tile. */
+    destination?: LinkTileDestination,
   ) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
@@ -1257,22 +1259,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, { ...surface, id: `${surface.id}:view:${randomUUID()}` });
           }),
         ),
-      openPullRequest: (ref, target) =>
+      openPullRequest: (ref, target, destination) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const surface = pullRequestSurface(target);
-            const next = upsertSurface(current, surface);
+            const opened = upsertSurface(current, surface, true, !destination);
             const { url, revealUrl } = target;
-            if (!url && !revealUrl) return next;
-            return {
-              ...next,
-              surfaces: next.surfaces.map((entry) => {
-                if (entry.id !== surface.id || entry.kind !== "pull-request") return entry;
-                // A later link replaces one not yet shown.
-                const { revealUrl: _previous, ...rest } = entry;
-                return { ...rest, ...surface, ...(revealUrl ? { revealUrl } : {}) };
-              }),
-            };
+            const next =
+              !url && !revealUrl
+                ? opened
+                : {
+                    ...opened,
+                    surfaces: opened.surfaces.map((entry) => {
+                      if (entry.id !== surface.id || entry.kind !== "pull-request") return entry;
+                      // A later link replaces one not yet shown.
+                      const { revealUrl: _previous, ...rest } = entry;
+                      return { ...rest, ...surface, ...(revealUrl ? { revealUrl } : {}) };
+                    }),
+                  };
+            return placeLinkedSurface(current, next, surface.id, destination);
           }),
         ),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
