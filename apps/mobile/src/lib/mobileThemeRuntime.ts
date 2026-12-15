@@ -1,5 +1,9 @@
 import { resolveTextScaleVariables } from "./appearancePreferences";
-import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@weave/shared/themePalettes";
+import {
+  BUILT_IN_THEME_IDS,
+  type BuiltInThemeId,
+  type ThemeDefinition,
+} from "@weave/shared/themePalettes";
 import {
   builtInMobileThemeId,
   DEFAULT_MOBILE_THEME_ID,
@@ -42,8 +46,9 @@ const UNIWIND_THEME_NAMES: ReadonlyArray<"light" | "dark" | MobileUniwindThemeNa
 export function getMobileUniwindThemeName(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): MobileUniwindThemeName {
-  const builtInThemeId = builtInMobileThemeId(themeId, appearance);
+  const builtInThemeId = builtInMobileThemeId(themeId, appearance, environmentThemes);
   // Published palettes have no generated theme; their scoped variables carry every color.
   return builtInThemeId === null ||
     builtInThemeId === DEFAULT_MOBILE_THEME_ID ||

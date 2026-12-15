@@ -1,4 +1,5 @@
 import { cutLineNoteStart } from "@weave/shared/diffCutLines";
+import type { ThemeDefinition } from "@weave/shared/themePalettes";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
@@ -201,8 +202,9 @@ export function createNativeReviewDiffTheme(
   scheme: TerminalAppearanceScheme,
   themeId: MobileThemeId,
   appTheme: MobileThemeVariables,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): NativeReviewDiffTheme {
-  const terminalTheme = getMobileTerminalTheme(themeId, scheme);
+  const terminalTheme = getMobileTerminalTheme(themeId, scheme, environmentThemes);
   const [, terminalRed] = terminalTheme.palette;
   // Swift and Android disagree on alpha-byte order; flatten to shared opaque #RRGGBB.
   const screen = opaqueNativeHexColor(

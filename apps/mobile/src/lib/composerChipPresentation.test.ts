@@ -67,7 +67,7 @@ function chipSurfaces(theme: MobileThemeVariables) {
 const BUILT_IN_THEMES = MOBILE_THEME_IDS.filter((id) => id !== "material-you").flatMap((id) =>
   (["light", "dark"] as const).map((appearance) => ({
     name: `${id} ${appearance}`,
-    theme: getMobileThemeVariables(id, appearance),
+    theme: getMobileThemeVariables(id, appearance, []),
   })),
 );
 
@@ -89,7 +89,7 @@ describe("contextChipAccent", () => {
 
   it("reads on both a saturated Material You bubble and the light canvas beside it", () => {
     const theme = {
-      ...getMobileThemeVariables("weave", "light"),
+      ...getMobileThemeVariables("weave", "light", []),
       "--color-user-bubble": "#6750a4",
       "--color-user-bubble-foreground": "#ffffff",
     };
@@ -105,7 +105,7 @@ describe("contextChipAccent", () => {
   });
 
   it("keeps an accent that already reads everywhere", () => {
-    const theme = getMobileThemeVariables("weave", "dark");
+    const theme = getMobileThemeVariables("weave", "dark", []);
     expect(contextChipAccent("#009f6e", theme, theme["--color-md-body"])).toBe("#009f6e");
   });
 });

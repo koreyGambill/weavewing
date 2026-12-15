@@ -90,8 +90,8 @@ export function ComposerContextSheet(props: {
   });
   const reviewColors = useReviewCommentColors();
   const insets = useSafeAreaInsets();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const terminalTheme = getMobileTerminalTheme(themeId, themeAppearance);
+  const { environmentThemes, themeId, themeAppearance } = useAppearancePreferences();
+  const terminalTheme = getMobileTerminalTheme(themeId, themeAppearance, environmentThemes);
   const contentContainerStyle = {
     paddingHorizontal: 20,
     paddingTop: 12,

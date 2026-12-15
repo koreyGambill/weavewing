@@ -9,6 +9,7 @@ import {
   type MobileThemeId as SharedMobileThemeId,
   type ThemeAppearance,
   type ThemeColors,
+  type ThemeDefinition,
 } from "@weave/shared/themePalettes";
 import { STANDARD_THEME_PREVIEW_COLORS, type ThemePreviewColors } from "@weave/shared/themePreview";
 import { APP_BASE_NAME } from "./mobileBranding";
@@ -69,9 +70,10 @@ type ResolvedMobileTheme =
 function resolveMobileTheme(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): ResolvedMobileTheme {
   if (isMobileBuiltInThemeId(themeId)) return { kind: "built-in", id: themeId };
-  const colors = mobileEnvironmentThemeColors(themeId, appearance);
+  const colors = mobileEnvironmentThemeColors(environmentThemes, themeId, appearance);
   return colors
     ? { kind: "environment", id: themeId, colors }
     : { kind: "built-in", id: DEFAULT_MOBILE_THEME_ID };
@@ -81,16 +83,18 @@ function resolveMobileTheme(
 export function paintedMobileThemeId(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): MobileThemeId {
-  return resolveMobileTheme(themeId, appearance).id;
+  return resolveMobileTheme(themeId, appearance, environmentThemes).id;
 }
 
 /** The built-in id a selection paints, or null for a published palette. */
 export function builtInMobileThemeId(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): MobileBuiltInThemeId | null {
-  const resolved = resolveMobileTheme(themeId, appearance);
+  const resolved = resolveMobileTheme(themeId, appearance, environmentThemes);
   return resolved.kind === "built-in" ? resolved.id : null;
 }
 
@@ -505,8 +509,9 @@ export function createMobileThemeVariables(
 export function getMobileThemeColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): ThemeColors {
-  const resolved = resolveMobileTheme(themeId, appearance);
+  const resolved = resolveMobileTheme(themeId, appearance, environmentThemes);
   if (resolved.kind === "environment") return resolved.colors;
   if (resolved.id === DEFAULT_MOBILE_THEME_ID || resolved.id === "material-you") {
     return appearance === "dark" ? WEAVE_DARK_THEME_COLORS : WEAVE_LIGHT_THEME_COLORS;
@@ -518,12 +523,13 @@ export function getMobileThemeColors(
 export function getMobileThemeVariables(
   selectedThemeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
-  const resolved = resolveMobileTheme(selectedThemeId, appearance);
+  const resolved = resolveMobileTheme(selectedThemeId, appearance, environmentThemes);
   // Material You paints over the standard palette; published palettes take the generic branches.
   const themeId = resolved.id === "material-you" ? DEFAULT_MOBILE_THEME_ID : resolved.id;
-  const colors = getMobileThemeColors(selectedThemeId, appearance);
+  const colors = getMobileThemeColors(selectedThemeId, appearance, environmentThemes);
   const groupedCard =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
@@ -564,14 +570,15 @@ export function getMobileThemeVariables(
 export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): ThemePreviewColors {
-  const resolved = resolveMobileTheme(themeId, appearance);
+  const resolved = resolveMobileTheme(themeId, appearance, environmentThemes);
   if (
     resolved.kind === "built-in" &&
     (resolved.id === DEFAULT_MOBILE_THEME_ID || resolved.id === "material-you")
   )
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const colors = getMobileThemeColors(themeId, appearance);
+  const colors = getMobileThemeColors(themeId, appearance, environmentThemes);
   return {
     canvas: themeColorToNativeColor(colors.canvas),
     accent: themeColorToNativeColor(colors.accent),

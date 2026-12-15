@@ -167,7 +167,7 @@ const adaptiveVariablesFor = (appearance: MobileThemeAppearance) =>
   );
 
 const variablesFor = (themeId: BuiltInThemeId, appearance: MobileThemeAppearance) => ({
-  ...getMobileThemeVariables(themeId, appearance),
+  ...getMobileThemeVariables(themeId, appearance, []),
   ...adaptiveVariablesFor(appearance),
 });
 
@@ -182,7 +182,7 @@ export const renderUniwindThemesCSS = () => {
   const variants = [
     ...APPEARANCES.map((appearance) =>
       renderVariant(appearance, {
-        ...getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance),
+        ...getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance, []),
         ...adaptiveVariablesFor(appearance),
       }),
     ),
@@ -208,7 +208,7 @@ export const renderDefaultThemeVariablesJSON = () =>
     Object.fromEntries(
       APPEARANCES.map((appearance) => [
         appearance,
-        getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance),
+        getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance, []),
       ]),
     ),
     null,

@@ -1,4 +1,5 @@
 import { HTML_RENDER_DEFAULT_FONTS, htmlRenderTheme } from "@weave/shared/htmlRender";
+import type { ThemeDefinition } from "@weave/shared/themePalettes";
 
 import {
   DEFAULT_MOBILE_THEME_ID,
@@ -12,6 +13,7 @@ import {
 /** WebViews cannot load bundled app fonts; use system stacks. */
 export function mobileHtmlRenderTheme(input: {
   readonly themeId: MobileThemeId;
+  readonly environmentThemes: ReadonlyArray<ThemeDefinition>;
   readonly appearance: MobileThemeAppearance;
   readonly variables: MobileThemeVariables;
   readonly systemColors: boolean;
@@ -21,6 +23,7 @@ export function mobileHtmlRenderTheme(input: {
   const palette = getMobileThemeColors(
     input.themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : input.themeId,
     input.appearance,
+    input.environmentThemes,
   );
   const colors = nativeColors(
     input.systemColors

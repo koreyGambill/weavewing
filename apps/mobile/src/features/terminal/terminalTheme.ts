@@ -1,3 +1,4 @@
+import type { ThemeDefinition } from "@weave/shared/themePalettes";
 import {
   getMobileThemeColors,
   getMobileThemeVariables,
@@ -97,11 +98,12 @@ function getPierreTerminalTheme(scheme: TerminalAppearanceScheme): TerminalTheme
 export function getMobileTerminalTheme(
   themeId: MobileThemeId,
   scheme: TerminalAppearanceScheme,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): TerminalTheme {
   const base = getPierreTerminalTheme(scheme);
   const paletteId = themeId === "material-you" ? "weave" : themeId;
-  const palette = getMobileThemeColors(paletteId, scheme);
-  const colors = getMobileThemeVariables(paletteId, scheme);
+  const palette = getMobileThemeColors(paletteId, scheme, environmentThemes);
+  const colors = getMobileThemeVariables(paletteId, scheme, environmentThemes);
   const background = themeColorToNativeColor(palette.terminalBackground);
   return {
     ...base,

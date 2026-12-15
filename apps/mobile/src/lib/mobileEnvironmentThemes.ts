@@ -15,8 +15,6 @@ import {
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
-import { appAtomRegistry } from "../state/atom-registry";
-
 const MOBILE_OWN_THEME_IDS: ReadonlySet<string> = new Set([...MOBILE_THEME_IDS, "material-you"]);
 const isEnvironmentThemeId = Schema.is(EnvironmentThemeId);
 
@@ -39,25 +37,21 @@ export function mobileEnvironmentThemeDefinitions(
 
 /**
  * Palettes the theme source environment publishes, or its last published set while it connects.
- * The environment theme sync is the only writer; theme lookups read it outside React.
+ * The environment theme sync is the only writer. Theme helpers take the list as an argument
+ * rather than reading this atom, so memoized callers recompute when it changes.
  */
 export const mobileEnvironmentThemesAtom = Atom.make<ReadonlyArray<ThemeDefinition>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:environment-themes"),
 );
 
-function findMobileEnvironmentTheme(themeId: string): ThemeDefinition | null {
-  return (
-    appAtomRegistry.get(mobileEnvironmentThemesAtom).find((theme) => theme.id === themeId) ?? null
-  );
-}
-
 /** The published palette for one appearance, or null when the theme has none for it. */
 export function mobileEnvironmentThemeColors(
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
   themeId: string,
   appearance: ThemeAppearance,
 ): ThemeColors | null {
-  const theme = findMobileEnvironmentTheme(themeId);
+  const theme = environmentThemes.find((candidate) => candidate.id === themeId);
   return theme ? getThemeColorsForAppearance(theme, appearance) : null;
 }
 
