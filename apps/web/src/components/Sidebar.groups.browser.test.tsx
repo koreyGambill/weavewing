@@ -411,6 +411,60 @@ it("moves grouped threads between groups and onto Pinned", async () => {
   expect(imported).toHaveBeenCalledTimes(1);
 });
 
+it("hides the open thread in a closed group and marks the group's header instead", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { grouped, loose, keyOf, otherHeader, router } = await mountGroupsFixture(stack, {
+    initiativesOff: true,
+  });
+  const rows = () =>
+    document.querySelectorAll(`li[data-thread-item="${CSS.escape(keyOf(grouped))}"]`);
+  const header = page
+    .getByTestId("sidebar-thread-group")
+    .filter({ hasText: "Demo" })
+    .getByRole("button", { name: /^Demo(?! group actions)/ });
+  await expect.element(header).toBeVisible();
+  await expect.element(otherHeader).toBeVisible();
+  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  await expect.element(header).toHaveAttribute("aria-current", "true");
+  await expect.element(header).toHaveAccessibleName(/holds the open thread/);
+  // The copy in Also here stays; Demo's copy goes with the rest of the group.
+  expect(rows()).toHaveLength(1);
+  await expect.element(otherHeader).not.toHaveAttribute("aria-current");
+
+  _clock.mockReturnValue(2e12);
+  await otherHeader.click();
+  await expect.element(otherHeader).toHaveAttribute("aria-current", "true");
+  expect(rows()).toHaveLength(0);
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`);
+
+  // Next or previous thread steps out of the closed groups from where the open thread sits.
+  const looseRow = document.querySelector(`li[data-thread-item="${CSS.escape(keyOf(loose))}"]`)!;
+  const looseFirst =
+    looseRow.compareDocumentPosition(header.element()) & Node.DOCUMENT_POSITION_FOLLOWING;
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{${looseFirst ? "ArrowUp" : "ArrowDown"}}{/${mod}}`);
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
+  );
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  await expect.element(otherHeader).not.toHaveAttribute("aria-current");
+  await act(() => router.history.back());
+  await expect.element(header).toHaveAttribute("aria-current", "true");
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+
+  _clock.mockReturnValue(3e12);
+  await header.click();
+  await expect.element(header).toHaveAttribute("aria-expanded", "true");
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  await vi.waitFor(() => expect(rows()).toHaveLength(1));
+});
+
 async function createAirfieldInitiative() {
   await act(() => openCommandPalette());
   const palette = page.getByTestId("command-palette");

@@ -2172,7 +2172,8 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
-function activeThreadBorder(color: "green" | "yellow" | undefined) {
+/** The open thread's outline; a closed group header that hides the thread wears it too. */
+export function activeThreadBorder(color: "green" | "yellow" | undefined) {
   if (color === undefined) return;
   return cn(
     "ring-1 ring-inset",

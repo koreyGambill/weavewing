@@ -18,6 +18,7 @@ import {
   sidebarThreadGroupsForOrder,
   renameSidebarThreadGroup,
   setSidebarUngroupedHeader,
+  sidebarGroupHoldsThread,
   resolveSidebarFolderDrop,
   resolveSidebarGroupDrop,
   resolveSidebarGroupHit,
@@ -716,5 +717,35 @@ describe("isUnnamedSidebarThreadGroup", () => {
     ["Demo", false],
   ])("%j is unnamed: %s", (name, unnamed) => {
     expect(isUnnamedSidebarThreadGroup(name)).toBe(unnamed);
+  });
+});
+
+describe("sidebarGroupHoldsThread", () => {
+  const parents = new Map<string, string | null>([
+    ["initiative", null],
+    ["goal", "initiative"],
+    ["task", "goal"],
+    ["other", null],
+  ]);
+  const parentOf = (id: string) => parents.get(id);
+
+  it("holds a thread listed in the group or in any group nested under it", () => {
+    expect(sidebarGroupHoldsThread("goal", ["goal"], parentOf)).toBe(true);
+    expect(sidebarGroupHoldsThread("initiative", ["task"], parentOf)).toBe(true);
+    expect(sidebarGroupHoldsThread("goal", ["task"], parentOf)).toBe(true);
+  });
+
+  it("does not hold a thread listed only in a sibling, a parent or nowhere", () => {
+    expect(sidebarGroupHoldsThread("other", ["task"], parentOf)).toBe(false);
+    expect(sidebarGroupHoldsThread("task", ["initiative"], parentOf)).toBe(false);
+    expect(sidebarGroupHoldsThread("goal", [], parentOf)).toBe(false);
+  });
+
+  it("stops on a parent cycle", () => {
+    const cycle = new Map([
+      ["a", "b"],
+      ["b", "a"],
+    ]);
+    expect(sidebarGroupHoldsThread("c", ["a"], (id) => cycle.get(id))).toBe(false);
   });
 });

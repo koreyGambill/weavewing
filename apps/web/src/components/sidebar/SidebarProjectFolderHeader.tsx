@@ -10,6 +10,7 @@ import { isProjectFolderDrag } from "./sidebarFolderDrag";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { activeThreadBorder } from "./SidebarThreadRow";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const FOLDER_DOT_CLASS_NAME = {
@@ -39,6 +40,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  /** Set while the closed folder hides the open thread, so the header carries its selection. */
+  openThreadOutline?: "green" | "yellow" | undefined;
+  revealOpenThread?: ((row: HTMLElement) => (() => void) | undefined) | undefined;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (group: SidebarProjectSnapshot, position: { x: number; y: number }) => void;
@@ -54,6 +58,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   } | null;
 }) {
   const { group, collapsed, hiddenThreads, reorder, selected, dropSide } = props;
+  const holdsOpenThread = props.openThreadOutline !== undefined;
   const sideOf = (event: DragEvent<HTMLElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     return event.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
@@ -105,8 +110,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       ) : null}
       <button
         type="button"
+        ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
+        aria-current={holdsOpenThread || undefined}
+        data-workspace-focus-default={holdsOpenThread ? "" : undefined}
         draggable={reorder !== null}
         {...(reorder === null
           ? {}
@@ -129,7 +137,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         data-selected={selected || undefined}
         className={cn(
           "flex h-8 w-full cursor-pointer items-center @max-[15rem]/thread-list:h-7 gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          selected && "bg-sidebar-row-selected",
+          holdsOpenThread
+            ? "bg-sidebar-row-active hover:bg-sidebar-row-active"
+            : selected && "bg-sidebar-row-selected",
+          activeThreadBorder(props.openThreadOutline),
         )}
       >
         <ChevronDownIcon
@@ -143,6 +154,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <span className="min-w-0 flex-1 truncate text-base font-semibold text-sidebar-foreground/90">
           {group.displayName}
         </span>
+        {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
         {dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
             <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>

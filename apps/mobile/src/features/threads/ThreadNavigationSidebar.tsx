@@ -508,6 +508,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             labelAccent={item.groupKey.startsWith("label:")}
             count={item.count}
             expanded={item.expanded}
+            holdsSelectedThread={item.holdsSelectedThread}
             pane="sidebar"
             onToggle={() => grouping.toggleSection(item.groupKey)}
             actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}

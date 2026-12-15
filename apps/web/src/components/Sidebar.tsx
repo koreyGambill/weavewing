@@ -347,6 +347,7 @@ import {
   sidebarThreadGroupsForOrder,
   renameSidebarThreadGroup,
   setSidebarUngroupedHeader,
+  sidebarGroupHoldsThread,
   resolveSidebarFolderDrop,
   resolveSidebarGroupDrop,
   resolveSidebarGroupHit,
@@ -735,13 +736,9 @@ function useSidebarThreads(input: {
             return {
               group: folder.group,
               collapsed,
-              // A closed folder still shows the open thread, and hints at the rest.
-              threads: collapsed
-                ? routeThreadOnly(folder.threads, routeRowThreadKey)
-                : folder.threads,
-              hiddenThreads: collapsed
-                ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-                : EMPTY_THREADS,
+              // A closed folder hides every row, the open thread's too; its header stands in.
+              threads: collapsed ? EMPTY_THREADS : folder.threads,
+              hiddenThreads: collapsed ? folder.threads : EMPTY_THREADS,
             };
           },
         );
@@ -782,11 +779,9 @@ function useSidebarThreads(input: {
               name,
               collapsed,
               count: all.length,
-              // A closed group still shows the open thread, and hints at the rest.
-              threads: collapsed ? routeThreadOnly(all, routeRowThreadKey) : all,
-              hiddenThreads: collapsed
-                ? all.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-                : EMPTY_THREADS,
+              // A closed group hides every row, the open thread's too; its header stands in.
+              threads: collapsed ? EMPTY_THREADS : all,
+              hiddenThreads: collapsed ? all : EMPTY_THREADS,
             };
           };
           const sections = threadGroupArrangement.groups.map(({ group, families }) => ({
@@ -819,10 +814,8 @@ function useSidebarThreads(input: {
         label,
         collapsed,
         count: items.length,
-        threads: collapsed ? routeThreadOnly(items, routeRowThreadKey) : items,
-        hiddenThreads: collapsed
-          ? items.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-          : EMPTY_THREADS,
+        threads: collapsed ? EMPTY_THREADS : items,
+        hiddenThreads: collapsed ? items : EMPTY_THREADS,
       };
     }) ?? null;
   const familyKeys = (threads: readonly EnvironmentThreadShell[]) =>
@@ -860,20 +853,33 @@ function useSidebarThreads(input: {
           ungroupedAt: 0,
           freshAtEnd: true,
         };
+  const activeSections: ReadonlyArray<{
+    readonly collapsed: boolean;
+    readonly threads: readonly EnvironmentThreadShell[];
+    readonly hiddenThreads: readonly EnvironmentThreadShell[];
+  }> | null = threadGroupSections ?? derivedSections ?? projectFolders;
   const displayedActiveThreads =
-    threadGroupSections !== null
-      ? threadGroupSections.flatMap((section) => section.threads)
-      : derivedSections !== null
-        ? derivedSections.flatMap((section) => section.threads)
-        : projectFolders === null
-          ? activeThreads
-          : projectFolders.flatMap((folder) => folder.threads);
+    activeSections === null ? activeThreads : activeSections.flatMap((section) => section.threads);
   const orderedThreads = [
     ...pinnedThreads,
     ...displayedActiveThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
+  // Next and previous thread step out of a closed group from where its open thread sits.
+  const traversalThreads =
+    activeSections === null
+      ? orderedThreads
+      : [
+          ...pinnedThreads,
+          ...activeSections.flatMap((section) =>
+            section.collapsed
+              ? routeThreadOnly(section.hiddenThreads, routeRowThreadKey)
+              : section.threads,
+          ),
+          ...visibleSnoozedThreads,
+          ...renderedSettledThreads,
+        ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
@@ -927,6 +933,7 @@ function useSidebarThreads(input: {
       ),
     ),
     orderedThreadKeys: [...new Set(orderedThreads.map(threadShellKey))],
+    traversalThreadKeys: [...new Set(traversalThreads.map(threadShellKey))],
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
@@ -1610,6 +1617,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setPersistedProjectScopeKeys([]);
   }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey, routeKeyInPlace);
+  const holdsOpenThread = (threads: readonly EnvironmentThreadShell[]) =>
+    routeRowThreadKey !== null &&
+    threads.some((thread) => threadShellKey(thread) === routeRowThreadKey);
+  // A closed group that hides the open thread wears its selection and takes its reveal.
+  const openThreadHeaderProps = (holds: boolean) =>
+    !holds || routeRowThreadKey === null
+      ? {}
+      : {
+          openThreadOutline: activeOutlineColor ?? "green",
+          revealOpenThread: (row: HTMLElement) => revealActiveRow(row, routeRowThreadKey),
+        };
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const scratchMachineLabelFor = (
     thread: Pick<SidebarThreadSummary, "environmentId" | "projectId">,
@@ -1898,6 +1916,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleSnoozedThreads,
     familyDepthByKey,
     orderedThreadKeys,
+    traversalThreadKeys,
     threadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
@@ -4242,7 +4261,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (traversalDirection !== null) {
         navigateToThreadKey(
           resolveAdjacentThreadId({
-            threadIds: orderedThreadKeys,
+            threadIds: traversalThreadKeys,
             currentThreadId: routeRowThreadKey,
             direction: traversalDirection,
           }),
@@ -4262,6 +4281,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     routeThreadRef,
     threadByKey,
+    traversalThreadKeys,
   ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
@@ -5262,6 +5282,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         if (threadGroupSections !== null && item.marker === "active-placeholder") {
                           const collapsedGroups = new Set<string>();
+                          const openThreadGroupKeys = threadGroupSections
+                            .filter(
+                              (group) =>
+                                holdsOpenThread(group.threads) ||
+                                holdsOpenThread(group.hiddenThreads),
+                            )
+                            .map((group) => group.groupId ?? "ungrouped");
                           for (const group of threadGroupSections) {
                             const groupKey = group.groupId ?? "ungrouped";
                             const record = visibleGroupRecordsById.get(groupKey);
@@ -5295,6 +5322,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     renamingGroupId === (group.groupId ?? UNGROUPED_RENAME_ID)
                                   }
                                   hiddenThreads={group.hiddenThreads}
+                                  {...openThreadHeaderProps(
+                                    group.collapsed &&
+                                      sidebarGroupHoldsThread(
+                                        groupKey,
+                                        openThreadGroupKeys,
+                                        (id) => visibleGroupRecordsById.get(id)?.parentId,
+                                      ),
+                                  )}
                                   onToggle={toggleThreadGroup}
                                   onContextMenu={handleThreadGroupContextMenu}
                                   onCommitRename={commitThreadGroupRename}
@@ -5346,6 +5381,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 collapsed={section.collapsed}
                                 renaming={false}
                                 hiddenThreads={section.hiddenThreads}
+                                {...openThreadHeaderProps(holdsOpenThread(section.hiddenThreads))}
                                 onToggle={toggleGroupBySection}
                               />,
                             );
@@ -5380,6 +5416,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 group={folder.group}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
+                                {...openThreadHeaderProps(holdsOpenThread(folder.hiddenThreads))}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onContextMenu={handleProjectFolderContextMenu}
@@ -5397,6 +5434,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                             const folderGroups = serverGroups.visibleRecords;
                             const groupedKeys = new Set<string>();
+                            const openThreadGroupIds =
+                              routeRowThreadKey !== null && projectThreads.has(routeRowThreadKey)
+                                ? threadGroups.groups
+                                    .filter((entry) => entry.threadKeys.includes(routeRowThreadKey))
+                                    .map((entry) => entry.id)
+                                : [];
                             const renderGroup = (group: Group, ancestorCollapsed: boolean) => {
                               const localGroup = threadGroups.groups.find(
                                 (entry) => entry.id === group.id,
@@ -5433,6 +5476,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   collapsed={collapsed}
                                   renaming={renamingGroupId === group.id}
                                   hiddenThreads={collapsed ? members : EMPTY_THREADS}
+                                  {...openThreadHeaderProps(
+                                    collapsed &&
+                                      sidebarGroupHoldsThread(
+                                        group.id,
+                                        openThreadGroupIds,
+                                        (id) => visibleGroupRecordsById.get(id)?.parentId,
+                                      ),
+                                  )}
                                   onToggle={toggleThreadGroup}
                                   onContextMenu={handleThreadGroupContextMenu}
                                   onCommitRename={commitThreadGroupRename}

@@ -780,3 +780,27 @@ export function resolveSidebarShelfHit(input: {
   }
   return null;
 }
+
+/**
+ * Whether a group's closed header stands in for the open thread: the thread sits in the group
+ * itself or in a group nested anywhere under it. `holdingGroupIds` are the groups listing the
+ * thread; each walks up through `parentOf`.
+ */
+export function sidebarGroupHoldsThread(
+  groupId: string,
+  holdingGroupIds: Iterable<string>,
+  parentOf: (groupId: string) => string | null | undefined,
+): boolean {
+  for (const start of holdingGroupIds) {
+    const seen = new Set<string>();
+    for (
+      let id: string | null | undefined = start;
+      id != null && !seen.has(id);
+      id = parentOf(id)
+    ) {
+      if (id === groupId) return true;
+      seen.add(id);
+    }
+  }
+  return false;
+}
