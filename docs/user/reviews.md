@@ -106,9 +106,9 @@ list.
   for turns or until a time returns to the count by itself, also after a
   restart; the agent reopens one snoozed until it needs it only when its work
   cannot go on without the answer.
-- The agent learns that you snoozed or reopened questions with your next
-  message. Questions dismissed before cards lost **Dismiss** still show as
-  **Dismissed**, with **Reopen**.
+- **Dismiss** closes a question without answering or starting a turn. Use
+  **Undo** in chat or **Reopen** on the card to bring it back. The agent learns
+  which questions you dismissed, snoozed or reopened when you next send a message.
 - When the agent records an answer it read from one of your messages, the card
   says so, so you can reopen it if the agent misread you.
 
