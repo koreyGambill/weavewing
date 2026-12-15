@@ -8,7 +8,6 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { ENVIRONMENT_ACCENT_DOT_SOURCES } from "../../lib/environmentAccentDots.generated";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 
 export interface HomeListFilterMenuEnvironment {
@@ -68,12 +67,7 @@ export function buildHomeListFilterMenuItems(props: {
             id: `environment:${environment.environmentId}`,
             title: environment.label,
             ...(accent
-              ? {
-                  icon: "circle.fill",
-                  iconColor: accent[props.appearance ?? "light"],
-                  iconSource:
-                    ENVIRONMENT_ACCENT_DOT_SOURCES[accent.name][props.appearance ?? "light"],
-                }
+              ? { icon: "circle.fill", iconColor: accent[props.appearance ?? "light"] }
               : {}),
             selected: props.selectedEnvironmentId === environment.environmentId,
             onPress: () => props.onEnvironmentChange(environment.environmentId),

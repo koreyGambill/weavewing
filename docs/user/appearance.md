@@ -35,10 +35,11 @@ lists. On web and desktop, open **Settings → Environments** and use the color 
 row. On mobile, open **Settings → Environments**, choose the environment, and set **Color**.
 
 The color shows as a thin bar on the edge of that environment's rows in the thread sidebar and
-the mobile thread list, a dot beside the thread title, and a dot on the environment in the thread
-filter. Other lists, such as archived threads and drafts, don't show it. Choose **None** to remove
-it. Colors are saved on each device and are not synced, so your phone and computer can use
-different ones. Environments without a color look as they did before.
+the mobile thread list, and a dot beside the thread title. The thread filter also shows a dot on
+the environment on web, desktop, and Android, but not in the iOS filter menu. Other lists, such
+as archived threads and drafts, don't show it. Choose **None** to remove it. Colors are saved on
+each device and are not synced, so your phone and computer can use different ones. Environments
+without a color look as they did before.
 
 ## Tiled workspace
 

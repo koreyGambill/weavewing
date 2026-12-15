@@ -25,9 +25,6 @@ function toNativeHeaderMenuItems(items: ReadonlyArray<AppBarMenuItem>): NativeHe
           type: "action" as const,
           label: item.title,
           description: item.subtitle,
-          icon: item.iconSource
-            ? { type: "image" as const, source: item.iconSource, tinted: false }
-            : undefined,
           onPress: item.onPress,
           state: item.selected ? ("on" as const) : undefined,
         },
