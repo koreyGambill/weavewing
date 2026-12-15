@@ -98,10 +98,13 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
       >
         {props.tokens && props.tokens.length > 0
           ? (() => {
-              let offset = 0;
-              return props.tokens.map((token) => {
-                const start = offset;
-                offset += token.content.length;
+              const starts: number[] = [];
+              props.tokens.reduce((offset, token) => {
+                starts.push(offset);
+                return offset + token.content.length;
+              }, 0);
+              return props.tokens.map((token, index) => {
+                const start = starts[index];
 
                 const fontWeight =
                   token.fontStyle !== null && (token.fontStyle & 2) === 2
