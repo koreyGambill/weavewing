@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 import {
+  chooseThemeSourceEnvironment,
   startEnvironmentThemeSync,
   themeSourceStateOf,
   type ThemeSourceState,
@@ -98,8 +99,8 @@ function harness(options: { readonly preferences: Preferences; readonly failedWr
     writes,
     preferences,
     rolledBack: () => Promise.all(rollbacks),
-    show(next: ServerConfigProjection) {
-      registry.set(sourceAtom, themeSourceStateOf(ENVIRONMENT_ID, next));
+    show(next: ServerConfigProjection, environmentId = ENVIRONMENT_ID) {
+      registry.set(sourceAtom, themeSourceStateOf(environmentId, next));
     },
     stop,
   };
@@ -195,5 +196,46 @@ describe("environment theme sync", () => {
     sync.show(projection({ defaultTheme: "nightfall", current: false }));
     sync.show(projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }));
     expect(sync.writes).toHaveLength(2);
+  });
+});
+
+describe("theme source environment", () => {
+  const DEAD = "env-dead" as EnvironmentId;
+  const LIVE = "env-live" as EnvironmentId;
+  const remote = (enabled = true) => ({ target: { _tag: "RemoteConnectionTarget" }, enabled });
+
+  it("follows the first connected environment past a disconnected one", () => {
+    const entries = [
+      [DEAD, remote()],
+      [LIVE, remote()],
+    ] as const;
+    const source = chooseThemeSourceEnvironment(entries, (id) => id === LIVE);
+    expect(source).toBe(LIVE);
+
+    // The chosen environment's published theme and default reach the device.
+    const sync = harness({ preferences: { themeMode: "system" } });
+    stops.push(sync.stop);
+    sync.show(
+      projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }),
+      source!,
+    );
+    expect(sync.registry.get(mobileEnvironmentThemesAtom).map((theme) => theme.id)).toEqual([
+      "nightfall",
+    ]);
+    expect(sync.preferences()).toMatchObject({ darkThemeId: "nightfall", themeMode: "dark" });
+  });
+
+  it("prefers the primary connection, and falls back to the first enabled one offline", () => {
+    const entries = [
+      [DEAD, remote(false)],
+      [LIVE, remote()],
+      [
+        "env-primary" as EnvironmentId,
+        { target: { _tag: "PrimaryConnectionTarget" }, enabled: true },
+      ],
+    ] as const;
+    expect(chooseThemeSourceEnvironment(entries, (id) => id === LIVE)).toBe("env-primary");
+    expect(chooseThemeSourceEnvironment(entries.slice(0, 2), () => false)).toBe(LIVE);
+    expect(chooseThemeSourceEnvironment(entries.slice(0, 1), () => true)).toBe(null);
   });
 });

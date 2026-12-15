@@ -16,6 +16,31 @@ import {
   resolveMobileThemeIds,
 } from "./mobileTheme";
 
+/**
+ * The environment whose themes and default theme this device follows: the primary connection,
+ * else the first enabled environment that is connected, else the first enabled one, so cached
+ * themes still paint offline. Moves as environments connect and disconnect.
+ */
+export function chooseThemeSourceEnvironment(
+  entries: Iterable<
+    readonly [
+      EnvironmentId,
+      { readonly target: { readonly _tag: string }; readonly enabled: boolean },
+    ]
+  >,
+  isConnected: (environmentId: EnvironmentId) => boolean,
+): EnvironmentId | null {
+  let firstConnected: EnvironmentId | null = null;
+  let firstEnabled: EnvironmentId | null = null;
+  for (const [environmentId, entry] of entries) {
+    if (entry.target._tag === "PrimaryConnectionTarget") return environmentId;
+    if (!entry.enabled) continue;
+    firstEnabled ??= environmentId;
+    if (firstConnected === null && isConnected(environmentId)) firstConnected = environmentId;
+  }
+  return firstConnected ?? firstEnabled;
+}
+
 /** What the theme source environment says about its themes, as far as this device knows. */
 export interface ThemeSourceState {
   readonly environmentId: EnvironmentId | null;

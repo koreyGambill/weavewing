@@ -4,6 +4,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import {
+  chooseThemeSourceEnvironment,
   sameThemeSourceState,
   startEnvironmentThemeSync,
   themeSourceStateOf,
@@ -11,19 +12,19 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "./preferences";
 import { serverEnvironment } from "./server";
+import { workspaceConnections } from "./workspace";
 
-/**
- * The environment whose published themes and default theme this device follows: the primary
- * connection, else the first enabled environment. Everything theme-related reads this one atom.
- */
+/** The theme source environment; everything theme-related reads this one atom. */
 export const themeSourceEnvironmentIdAtom = Atom.make((get): EnvironmentId | null => {
-  const { entries } = get(environmentCatalog.catalogValueAtom);
-  let firstEnabled: EnvironmentId | null = null;
-  for (const [environmentId, entry] of entries) {
-    if (entry.target._tag === "PrimaryConnectionTarget") return environmentId;
-    if (firstEnabled === null && entry.enabled) firstEnabled = environmentId;
-  }
-  return firstEnabled;
+  const connected = new Set(
+    get(workspaceConnections.environmentsAtom)
+      .filter((environment) => environment.connectionState === "connected")
+      .map((environment) => environment.environmentId),
+  );
+  return chooseThemeSourceEnvironment(
+    get(environmentCatalog.catalogValueAtom).entries,
+    (environmentId) => connected.has(environmentId),
+  );
 }).pipe(Atom.withLabel("mobile:theme-source-environment-id"));
 
 const themeSourceStateAtom = Atom.make((get) => {
