@@ -762,7 +762,7 @@ describe("RpcSessionFactory", () => {
               Effect.as(event),
             );
           }),
-          Stream.take(4),
+          Stream.take(5),
           Stream.runCollect,
           Effect.forkChild,
         );
@@ -799,7 +799,13 @@ describe("RpcSessionFactory", () => {
       const settingsEvents = Array.from({ length: 65 }, (): ServerConfigStreamEventType => ({
         version: 1,
         type: "settingsUpdated",
-        payload: { settings: DEFAULT_SERVER_SETTINGS },
+        payload: {
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            defaultTheme: "nightfall",
+            defaultThemeSetAt: "2026-04-10T00:05:00.000Z",
+          },
+        },
       }));
       const sourceEvents: ServerConfigStreamEventType[] = [
         SOURCE_EVENT,
@@ -832,17 +838,19 @@ describe("RpcSessionFactory", () => {
       const recovered = Array.from(yield* Fiber.join(slowSubscriber));
       expect(recovered.map((event) => event.type)).toEqual([
         "snapshot",
+        "environmentThemesUpdated",
         "snapshot",
         "environmentThemesUpdated",
         "usageLimitSourcesUpdated",
       ]);
-      expect(recovered[1]).toMatchObject({
+      expect(recovered[2]).toMatchObject({
         config: {
           providers: [{ ...PROVIDER, checkedAt: "2026-04-10T00:05:00.000Z", message: "Checked" }],
         },
       });
-      expect(recovered[2]).toMatchObject({ payload: { themes: [] } });
-      expect(recovered[3]).toMatchObject({ payload: { sources: [] } });
+      expect(recovered[1]).toMatchObject({ payload: { themes: [] } });
+      expect(recovered[3]).toMatchObject({ payload: { themes: [] } });
+      expect(recovered[4]).toMatchObject({ payload: { sources: [] } });
 
       let projection = applyServerConfigProjection(Option.none(), {
         version: 1,
@@ -853,6 +861,11 @@ describe("RpcSessionFactory", () => {
       projection = applyServerConfigProjection(projection, SOURCE_EVENT);
       for (const event of recovered.slice(1)) {
         projection = applyServerConfigProjection(projection, event);
+        // The missed default must never sit beside the palette it replaced.
+        const replayed = Option.getOrThrow(projection);
+        if (replayed.config.settings.defaultTheme === "nightfall") {
+          expect(replayed.config.environmentThemes).toEqual([]);
+        }
       }
       expect(Option.getOrThrow(projection).config.environmentThemes).toEqual([]);
       expect(Option.getOrThrow(projection).config.usageLimitSources).toBeUndefined();
