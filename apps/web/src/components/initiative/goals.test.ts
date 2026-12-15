@@ -25,6 +25,16 @@ import {
   type GoalThread,
 } from "./goals";
 import type { GoalRequest } from "./goalRequests";
+import {
+  assignmentSections,
+  assignmentState,
+  goalAssignments,
+  goalAttention,
+  goalRuntime,
+  goalRuntimeLabel,
+  goalRuntimeSentence,
+  prioritizeGoalRows,
+} from "./goalRuntime";
 
 const open = { status: null };
 const environmentId = EnvironmentId.make("env-1");
@@ -41,7 +51,7 @@ const asked: GoalRequest = {
   since: null,
 };
 
-function withRuntime(status: "running" | "completed" | "failed"): GoalThread {
+function withRuntime(status: NonNullable<GoalThread["runtime"]>["status"]): GoalThread {
   return {
     ...idle,
     runtime: {
@@ -78,40 +88,186 @@ function shellOf(
   };
 }
 
-type Link = { relation: "member" | "watches"; shell: GoalThread | undefined };
-
-function statusOf(
-  goal: { status: Group["status"] },
-  links: readonly Link[],
-  requests: readonly GoalRequest[] = [],
-) {
-  return goalStatus(goal, links, requests);
+function statusOf(goal: { status: Group["status"] }, requests: readonly GoalRequest[] = []) {
+  return goalStatus(goal, requests);
 }
 
-describe("goal status", () => {
-  it("counts working helpers and settles when they finish", () => {
-    const links = [{ relation: "member" as const, shell: withRuntime("running") }];
-    expect(statusOf(open, links)).toEqual({ kind: "working", count: 1 });
-    expect(statusOf(open, [{ ...links[0]!, shell: withRuntime("completed") }]).kind).toBe(
-      "all finished",
-    );
-    expect(statusOf(open, [{ ...links[0]!, shell: withRuntime("failed") }]).kind).toBe("failed");
-  });
+type Link = { relation: "member" | "watches"; live: GoalThread | undefined };
+const member = (live: GoalThread | undefined): Link => ({ relation: "member", live });
+const runtimeOf = (links: readonly Link[]) => goalRuntime(goalAssignments(links));
 
+describe("goal status", () => {
   it("reads on you from tagged questions, even over a recorded active, and honors closure", () => {
-    expect(statusOf(open, [], [asked])).toEqual({ kind: "on you", count: 1 });
-    expect(statusOf({ status: "active" }, [], [asked])).toEqual({ kind: "on you", count: 1 });
-    expect(statusOf({ status: "done" }, [], [asked]).kind).toBe("done");
-    expect(statusOf({ status: "dropped" }, [], [asked]).kind).toBe("dropped");
-    expect(statusOf({ status: "active" }, []).kind).toBe("active");
+    expect(statusOf(open, [asked])).toEqual({ kind: "on you", count: 1 });
+    expect(statusOf({ status: "active" }, [asked])).toEqual({ kind: "on you", count: 1 });
+    expect(statusOf({ status: "done" }, [asked]).kind).toBe("done");
+    expect(statusOf({ status: "dropped" }, [asked]).kind).toBe("dropped");
   });
 
   it("reads marked, not on you, for a needs-you mark with no tagged question", () => {
-    expect(statusOf({ status: "needs_you" }, []).kind).toBe("marked");
-    expect(statusOf({ status: "needs_you" }, [{ relation: "member", shell: idle }]).kind).toBe(
-      "marked",
+    expect(statusOf({ status: "needs_you" }).kind).toBe("marked");
+    expect(statusOf({ status: "needs_you" }, [asked]).kind).toBe("on you");
+  });
+
+  it("leaves a recorded active goal open, never running, whatever its helpers do", () => {
+    expect(statusOf({ status: "active" })).toEqual({ kind: "open", count: 0 });
+    expect(runtimeOf([])).toMatchObject({ helpers: 0, running: 0 });
+  });
+});
+
+describe("goal runtime", () => {
+  it("counts only truly running helpers as running, apart from queued, starting and waiting", () => {
+    const runtime = runtimeOf([
+      member(withRuntime("running")),
+      member(withRuntime("queued")),
+      member(withRuntime("starting")),
+      member(withRuntime("waiting")),
+      { relation: "watches", live: withRuntime("running") },
+    ]);
+    expect(runtime).toMatchObject({ running: 1, queued: 1, starting: 1, waiting: 1, helpers: 4 });
+    expect(goalRuntimeLabel(runtime)).toBe("1 running · 1 starting · 1 queued · 1 waiting");
+  });
+
+  it("reads a run blocked on another thread as waiting, not running", () => {
+    const blocked = { ...withRuntime("running"), blockedOnThreadWait: true };
+    expect(assignmentState(blocked)).toBe("waiting");
+    expect(runtimeOf([member(blocked)]).running).toBe(0);
+  });
+
+  it("reads a running turn stopped on an approval or input as needing the user, not running", () => {
+    const running = withRuntime("running");
+    const approval = { ...running, hasPendingApprovals: true };
+    const input = { ...running, hasPendingUserInput: true };
+    const subagent = { ...running, pendingSubagentRequest: "approval" as const };
+    expect(assignmentState(subagent)).toBe("running");
+    const blocked = { ...subagent, blockedOnThreadWait: true };
+    expect([approval, input, blocked].map(assignmentState)).toEqual([
+      "needs approval",
+      "needs input",
+      "needs approval",
+    ]);
+    const runtime = runtimeOf([member(approval), member(input), member(running)]);
+    expect(runtime.running).toBe(1);
+    expect(goalRuntimeLabel(runtime)).toBe("1 needs approval · 1 needs input · 1 running");
+    expect(goalAttention(open, false, runtimeOf([member(approval)]))).toBe(0);
+  });
+
+  it("keeps a helper awaiting delegated work under Now, including a child approval", () => {
+    const parked = {
+      ...withRuntime("idle"),
+      pendingBackgroundTasks: [{ taskId: "child", kind: "subagent" as const }],
+    };
+    expect(assignmentState(parked)).toBe("waiting");
+    expect(assignmentState({ ...parked, pendingSubagentRequest: "approval" })).toBe(
+      "needs approval",
     );
-    expect(statusOf({ status: "needs_you" }, [], [asked]).kind).toBe("on you");
+    expect(assignmentState({ ...parked, pendingBackgroundTasks: [] })).toBe("idle");
+  });
+
+  it("reports a failed helper as its last run outcome and never as a goal status", () => {
+    const failed = [member(withRuntime("failed"))];
+    expect(runtimeOf(failed)).toMatchObject({ running: 0, lastOutcome: { state: "failed" } });
+    expect(goalRuntimeSentence(runtimeOf(failed))).toBe("No helper running · last run failed");
+    expect(statusOf(open).kind).toBe("open");
+  });
+
+  it("names a completed run as completed, not as success", () => {
+    expect(goalRuntimeSentence(runtimeOf([member(withRuntime("completed"))]))).toBe(
+      "No helper running · last run completed",
+    );
+  });
+
+  it("reads unknown, never finished, when a helper's live data is missing", () => {
+    const runtime = runtimeOf([member(withRuntime("completed")), member(undefined)]);
+    expect(runtime).toMatchObject({ unknown: 1, running: 0 });
+    expect(goalRuntimeSentence(runtime)).toBe("Helpers: 1 unknown, none known to be running");
+    expect(runtimeOf([member(withRuntime("running")), member(undefined)]).running).toBe(1);
+  });
+
+  it("lists live assignments first, then past ones newest first, then unknown ones", () => {
+    const at = (hour: number) => `2026-12-09T0${hour}:00:00.000Z`;
+    const ended = (hour: number): GoalThread => ({
+      ...idle,
+      latestRun: {
+        runId: `run-${hour}` as never,
+        status: "completed",
+        requestedAt: at(hour),
+        startedAt: at(hour),
+        completedAt: at(hour),
+        assistantMessageId: null,
+      },
+    });
+    const order = goalAssignments([
+      { name: "older", live: ended(1) },
+      { name: "gone", live: undefined },
+      { name: "newer", live: ended(3) },
+      { name: "now", live: withRuntime("queued") },
+    ]).map((link) => [link.name, link.state]);
+    expect(order).toEqual([
+      ["now", "queued"],
+      ["newer", "completed"],
+      ["older", "completed"],
+      ["gone", "unknown"],
+    ]);
+  });
+
+  it("keeps threads of unknown state apart from finished runs", () => {
+    const sections = assignmentSections(
+      goalAssignments([
+        { name: "done", live: withRuntime("completed") },
+        { name: "gone", live: undefined },
+        { name: "now", live: withRuntime("running") },
+      ]),
+    );
+    const names = (list: ReadonlyArray<{ name: string }>) => list.map(({ name }) => name);
+    expect([names(sections.live), names(sections.unknown), names(sections.past)]).toEqual([
+      ["now"],
+      ["gone"],
+      ["done"],
+    ]);
+  });
+});
+
+describe("goal priority", () => {
+  const row = (
+    id: string,
+    parentId: string | null,
+    order: number,
+    attention: number,
+    latestAt: string | null,
+  ) => ({ goal: { id, parentId, order }, attention, latest: latestAt ? { at: latestAt } : null });
+
+  it("puts needs-you, then running, then idle, then halted, then finished goals first", () => {
+    const rows = [
+      row("finished", null, 0, 5, null),
+      row("blocked", null, 1, 4, null),
+      row("idle", null, 2, 3, null),
+      row("running", null, 3, 1, null),
+      row("asks", null, 4, 0, null),
+    ];
+    expect(prioritizeGoalRows(rows).map((r) => r.goal.id)).toEqual([
+      "asks",
+      "running",
+      "idle",
+      "blocked",
+      "finished",
+    ]);
+  });
+
+  it("keeps subgoals under their parent and lifts a parent by its most pressing subgoal", () => {
+    const rows = [
+      row("a", null, 0, 3, "2026-12-09T01:00:00.000Z"),
+      row("b", null, 1, 3, "2026-12-09T02:00:00.000Z"),
+      row("b1", "b", 0, 3, null),
+      row("c", null, 2, 3, null),
+      row("c1", "c", 0, 0, null),
+    ];
+    expect(prioritizeGoalRows(rows).map((r) => r.goal.id)).toEqual(["c", "c1", "b", "b1", "a"]);
+  });
+
+  it("keeps recorded order between equally pressing goals with no activity", () => {
+    const rows = [row("second", null, 1, 3, null), row("first", null, 0, 3, null)];
+    expect(prioritizeGoalRows(rows).map((r) => r.goal.id)).toEqual(["first", "second"]);
   });
 });
 
@@ -130,44 +286,6 @@ it("counts goals by recorded status, most pressing first, with no status counted
     ["dropped", 1],
     ["later", 1],
   ]);
-});
-
-it("leaves a goal with no linked threads as not started", () => {
-  expect(statusOf(open, []).kind).toBe("not started");
-});
-
-describe("goal status with missing thread data", () => {
-  const member = (shell: GoalThread | undefined) => ({ relation: "member" as const, shell });
-
-  it("reads unknown, never all finished, when a helper's data is missing", () => {
-    expect(statusOf(open, [member(undefined)]).kind).toBe("unknown");
-    expect(statusOf(open, [member(withRuntime("completed")), member(undefined)]).kind).toBe(
-      "unknown",
-    );
-    expect(
-      statusOf(open, [member(withRuntime("completed")), { relation: "watches", shell: undefined }])
-        .kind,
-    ).toBe("unknown");
-  });
-
-  it("still reports what the loaded threads prove when others are missing", () => {
-    expect(statusOf(open, [member(withRuntime("running")), member(undefined)])).toEqual({
-      kind: "working",
-      count: 1,
-    });
-    expect(statusOf(open, [member(withRuntime("failed")), member(undefined)]).kind).toBe("failed");
-    expect(statusOf({ status: "done" }, [member(undefined)]).kind).toBe("done");
-  });
-
-  it("reads all finished only when every linked thread is loaded and settled", () => {
-    expect(
-      statusOf(open, [
-        member(withRuntime("completed")),
-        member(idle),
-        { relation: "watches", shell: idle },
-      ]).kind,
-    ).toBe("all finished");
-  });
 });
 
 describe("initiative goals", () => {
@@ -212,19 +330,64 @@ describe("initiative goals", () => {
   const finished = shellOf(helperId, withRuntime("completed"));
   const scopeOf = (live: ReadonlySet<EnvironmentId>) => ({ live, questionsOn: [environmentId] });
   const scope = scopeOf(new Set([environmentId]));
-  const initiativeStatusOf = (threads: (typeof finished)[], live: ReadonlySet<EnvironmentId>) =>
-    initiativeGoals(projection, environmentId, initiative, threads, scopeOf(live))[0]?.status.kind;
+  const helperStateOf = (threads: (typeof finished)[], live: ReadonlySet<EnvironmentId>) =>
+    initiativeGoals(projection, environmentId, initiative, threads, scopeOf(live))[0]
+      ?.assignments[0]?.state;
 
-  it("reads unknown while the helper's shell has not arrived", () => {
-    expect(initiativeStatusOf([], new Set([environmentId]))).toBe("unknown");
+  it("reads the helper unknown while its shell has not arrived", () => {
+    expect(helperStateOf([], new Set([environmentId]))).toBe("unknown");
   });
 
-  it("reads unknown for a cached helper on an environment that is not live", () => {
-    expect(initiativeStatusOf([finished], new Set())).toBe("unknown");
+  it("reads a cached helper on an environment that is not live as unknown", () => {
+    expect(helperStateOf([finished], new Set())).toBe("unknown");
   });
 
-  it("reads all finished once the live environment lists the settled helper", () => {
-    expect(initiativeStatusOf([finished], new Set([environmentId]))).toBe("all finished");
+  it("reads the helper's last run once the live environment lists it, leaving the goal open", () => {
+    expect(helperStateOf([finished], new Set([environmentId]))).toBe("completed");
+    const [row] = initiativeGoals(projection, environmentId, initiative, [finished], scope);
+    expect(row?.status.kind).toBe("open");
+  });
+
+  it("dates a goal by its newest helper run or status change, never by its creation", () => {
+    const later = "2026-12-10T00:00:00.000Z";
+    const latestOf = (threads: (typeof finished)[], statusChangedAt: string | null = null) =>
+      initiativeGoals(
+        {
+          ...projection,
+          groups: [initiative, { ...projection.groups[1]!, statusChangedAt }],
+        },
+        environmentId,
+        initiative,
+        threads,
+        scope,
+      )[0]?.latest;
+    expect(latestOf([])).toBeNull();
+    const ended = shellOf(helperId, {
+      ...withRuntime("completed"),
+      latestRun: {
+        runId: "run-1" as never,
+        status: "completed",
+        requestedAt: at,
+        startedAt: at,
+        completedAt: at,
+        assistantMessageId: null,
+      },
+    });
+    expect(latestOf([ended])).toEqual({ at, kind: "past run" });
+    expect(latestOf([ended], later)).toEqual({ at: later, kind: "status" });
+    const started = shellOf(helperId, {
+      ...withRuntime("running"),
+      runtime: { ...withRuntime("running").runtime!, activityStartedAt: later },
+    });
+    expect(latestOf([started], at)).toEqual({ at: later, kind: "live run" });
+  });
+
+  it("never marks the goal failed when its helper's run failed", () => {
+    const failed = shellOf(helperId, withRuntime("failed"));
+    const [row] = initiativeGoals(projection, environmentId, initiative, [failed], scope);
+    expect(row?.status.kind).toBe("open");
+    expect(row?.runtime.lastOutcome?.state).toBe("failed");
+    expect(row?.attention).toBe(3);
   });
 
   it("attributes questions by their tags, never by which thread asked them", () => {
@@ -276,6 +439,51 @@ describe("initiative goals", () => {
     );
     expect(goalStripCounts(unread)).toMatchObject({ onYou: 0, marked: 1, incomplete: true });
     expect(goalStripCounts(unread).recorded).toEqual([]);
+  });
+
+  it("counts each running helper thread once, leaving out watchers and finished goals", () => {
+    const secondId = "00000000-0000-4000-8000-000000000004";
+    const doneId = "00000000-0000-4000-8000-000000000005";
+    const watcherId = ThreadId.make("watcher");
+    const link = projection.memberships[0]!;
+    const linkTo = (
+      id: number,
+      groupId: string,
+      threadId: ThreadId,
+      relation: "member" | "watches",
+    ) => ({
+      ...link,
+      id: GroupMembershipId.make(`00000000-0000-4000-8000-00000000001${id}`),
+      groupId: GroupId.make(groupId),
+      thread: { environmentId, threadId },
+      relation,
+    });
+    const rows = initiativeGoals(
+      {
+        ...projection,
+        groups: [
+          ...projection.groups,
+          group(secondId, "goal", initiativeId),
+          { ...group(doneId, "goal", initiativeId), status: "done" },
+        ],
+        memberships: [
+          link,
+          linkTo(1, secondId, helperId, "member"),
+          linkTo(2, secondId, watcherId, "watches"),
+          linkTo(3, doneId, ThreadId.make("late"), "member"),
+        ],
+      },
+      environmentId,
+      initiative,
+      [
+        shellOf(helperId, withRuntime("running")),
+        shellOf(watcherId, withRuntime("running")),
+        shellOf(ThreadId.make("late"), withRuntime("running")),
+      ],
+      scope,
+    );
+    expect(rows.map((row) => row.runtime.running)).toEqual([1, 1, 1]);
+    expect(goalStripCounts(rows).running).toBe(1);
   });
 
   it("leaves tags on closed or unknown groups out of goals and counts", () => {

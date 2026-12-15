@@ -2,15 +2,11 @@ import {
   goalStatusNeedsReason,
   type EnvironmentId,
   type Group,
-  type GroupMembership,
   type GroupProjection,
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentThreadShell,
-} from "@weave/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
   distinctRequests,
   goalRequestIndex,
@@ -21,41 +17,25 @@ import {
   type GoalRequestScope,
   type GoalRequestThread,
 } from "./goalRequests";
+import { goalAssignments, goalAttention, goalRuntime, type AssignmentThread } from "./goalRuntime";
 
-export type GoalThread = Pick<EnvironmentThreadShell, "runtime" | "updatedAt">;
+export type GoalThread = AssignmentThread;
 
 export function sameThread(a: ScopedThreadRef | null | undefined, b: ScopedThreadRef) {
   return a?.environmentId === b.environmentId && a.threadId === b.threadId;
 }
 
 /**
- * A goal's status: tagged questions outrank a recorded `active`, and `needs_you` with none reads
- * "marked". Links only say whether helpers work, failed or finished, never what waits on the user.
- * A link with no current `shell` never counts as finished, so the goal reads "unknown" instead.
+ * What a goal asks of the user, from its recorded status and tagged questions only: tagged
+ * questions read "on you", and `needs_you` with none reads "marked". Helper threads never set it;
+ * `goalRuntime` reports them apart, so a failed helper cannot mark a goal failed and a recorded
+ * `active` never reads as running.
  */
-export function goalStatus(
-  goal: Pick<Group, "status">,
-  links: ReadonlyArray<{ relation: GroupMembership["relation"]; shell: GoalThread | undefined }>,
-  requests: readonly GoalRequest[],
-) {
+export function goalStatus(goal: Pick<Group, "status">, requests: readonly GoalRequest[]) {
   if (goal.status === "done" || goal.status === "dropped") return { kind: goal.status, count: 0 };
   if (requests.length) return { kind: "on you" as const, count: requests.length };
   if (goal.status === "needs_you") return { kind: "marked" as const, count: 0 };
-  if (goal.status === "active") return { kind: "active" as const, count: 0 };
-  const helpers = links.filter((link) => link.relation === "member").map((link) => link.shell);
-  const working = helpers.filter((thread) => threadRuntimeIsActive(thread?.runtime)).length;
-  if (working) return { kind: "working" as const, count: working };
-  if (helpers.some((thread) => thread?.runtime?.status === "failed"))
-    return { kind: "failed" as const, count: 0 };
-  if (links.some((link) => link.shell === undefined)) return { kind: "unknown" as const, count: 0 };
-  if (!helpers.length) return { kind: "not started" as const, count: 0 };
-  return { kind: "all finished" as const, count: 0 };
-}
-
-/** When a goal's notes were last updated or confirmed, or its creation before either. */
-export function goalTouchedAt(goal: Pick<Group, "confirmed" | "notesEditedAt" | "createdAt">) {
-  const times = [goal.confirmed?.at, goal.notesEditedAt].filter((time) => time != null);
-  return times.toSorted((a, b) => Date.parse(b) - Date.parse(a))[0] ?? goal.createdAt;
+  return { kind: "open" as const, count: 0 };
 }
 
 // Read as a string so statuses newer than this client's contract still render.
@@ -281,23 +261,34 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
     const links = projection.memberships
       .filter((link) => link.groupId === goal.id)
       .toSorted((a, b) => a.order - b.order)
-      .map((link) => ({ link, relation: link.relation, shell: lookup(link.thread) }));
-    const currentLinks = links.map(({ link, relation }) => ({
-      thread: link.thread,
-      relation,
-      shell: current(link.thread),
-    }));
+      .map((link) => ({
+        link,
+        relation: link.relation,
+        shell: lookup(link.thread),
+        live: current(link.thread),
+      }));
     // A tag on a finished goal is stale. An open goal under a finished parent goal still asks.
     const requests =
       initiativeClosed || goalFinished(goal.status)
         ? []
         : groupRequests(index, environmentId, goal.id);
     const unavailable = goalUnavailableLinks(
-      currentLinks.map(({ thread, shell }) => ({ thread, loaded: shell !== undefined })),
+      links.map(({ link, live }) => ({ thread: link.thread, loaded: live !== undefined })),
       scope,
       index,
     );
-    const status = goalStatus(goal, currentLinks, requests);
+    const status = goalStatus(goal, requests);
+    const assignments = goalAssignments(links);
+    const runtime = goalRuntime(assignments);
+    // Creating a goal is not activity, so a goal with no run and no status change has no time.
+    const statusAt = goal.statusChangedAt;
+    const latest: { at: string; kind: "live run" | "past run" | "status" } | null =
+      runtime.latestAt !== null &&
+      (statusAt === null || Date.parse(runtime.latestAt) >= Date.parse(statusAt))
+        ? { at: runtime.latestAt, kind: runtime.latestLive ? "live run" : "past run" }
+        : statusAt !== null
+          ? { at: statusAt, kind: "status" }
+          : null;
     const subgoals = tree
       .filter((entry) =>
         groupAncestors(projection.groups, entry.goal).some((parent) => parent.id === goal.id),
@@ -308,8 +299,12 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       depth,
       subgoals,
       links,
+      assignments,
       activityAt,
       status,
+      runtime,
+      attention: goalAttention(goal, status.kind === "on you" || status.kind === "marked", runtime),
+      latest,
       requests,
       unavailable,
       unreadable,
@@ -372,12 +367,19 @@ export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThr
 
 /**
  * The goals strip's summary of open goals. `onYou` counts distinct tagged questions; `incomplete`
- * says a linked thread or the environment could not be read, so `onYou` may be short. Goals marked needs you with nothing tagged count apart as
- * `marked`, and the other recorded statuses count as before.
+ * says a linked thread or the environment could not be read, so `onYou` may be short. Goals
+ * marked needs you with nothing tagged count apart as `marked`. `running` counts distinct helper
+ * threads running now, so one thread helping two goals counts once.
  */
 export function goalStripCounts(
   rows: ReadonlyArray<
-    Pick<InitiativeGoalRow, "goal" | "status" | "requests" | "unavailable" | "unreadable">
+    Pick<InitiativeGoalRow, "goal" | "status" | "requests" | "unavailable" | "unreadable"> & {
+      assignments: ReadonlyArray<
+        Pick<InitiativeGoalRow["assignments"][number], "relation" | "state"> & {
+          link: { thread: ScopedThreadRef };
+        }
+      >;
+    }
   >,
 ) {
   const open = rows.filter((row) => !goalFinished(row.goal.status));
@@ -385,6 +387,13 @@ export function goalStripCounts(
     onYou: distinctRequests(open.map((row) => row.requests)).length,
     incomplete: open.some((row) => row.unavailable.length > 0 || row.unreadable !== null),
     marked: open.filter((row) => row.status.kind === "marked").length,
+    running: new Set(
+      open.flatMap((row) =>
+        row.assignments
+          .filter(({ relation, state }) => relation === "member" && state === "running")
+          .map(({ link }) => scopedThreadKey(link.thread)),
+      ),
+    ).size,
     recorded: goalStatusCounts(
       open.filter((row) => row.goal.status !== "needs_you").map((row) => row.goal),
     ),

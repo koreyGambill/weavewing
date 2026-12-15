@@ -1219,6 +1219,8 @@ it("keeps the focused tile and its editors when the window becomes narrow", asyn
   ).toBeLessThanOrEqual(390);
   await userEvent.hover(screen.getByRole("toolbar", { name: /^Move tile:/ }).first());
   await userEvent.click(screen.getByRole("button", { name: "Tile actions", exact: true }));
+  const actions = page.getByRole("menu");
+  await expect.element(actions).toBeVisible();
   await expect
     .element(screen.getByRole("menuitem", { name: /Maximize tile/ }))
     .not.toBeInTheDocument();
@@ -1226,6 +1228,7 @@ it("keeps the focused tile and its editors when the window becomes narrow", asyn
     .element(screen.getByRole("menuitem", { name: /Float tile/ }))
     .not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
+  await expect.element(actions).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Switch tile", exact: true }));
   await userEvent.click(screen.getByRole("menuitem", { name: "1: Main chat", exact: true }));
   await expect

@@ -16,15 +16,18 @@ const state = vi.hoisted(() => ({
   archivedThreads: [] as unknown[],
   archivedReadEnvironmentIds: [] as unknown[],
   canReadOrchestration: true,
+  titleReads: 0,
   environment: null as unknown,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((atom: unknown) =>
-    atom === null
+  useEnvironmentQuery: ((atom: unknown) => {
+    if (atom !== null) state.titleReads += 1;
+    return atom === null
       ? { data: null, isSuccess: false, isPending: false }
-      : { data: state.threadTitles, isSuccess: true, isPending: false }) as never,
+      : { data: state.threadTitles, isSuccess: true, isPending: false };
+  }) as never,
 }));
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -670,7 +673,8 @@ it("opens Activity rows of a thread shown in another thread's tiles in that host
 it("reads archived threads only where the connection may read orchestration", async () => {
   setup();
   state.canReadOrchestration = false;
-  await using screen = await render(
+  state.titleReads = 0;
+  await using _screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
       threadId={threadId}
@@ -678,7 +682,7 @@ it("reads archived threads only where the connection may read orchestration", as
       showSideChats
     />,
   );
-  await expect.element(screen.getByText("Source")).toBeInTheDocument();
+  expect(state.titleReads).toBe(0);
   expect(state.archivedReadEnvironmentIds).toEqual([]);
 });
 

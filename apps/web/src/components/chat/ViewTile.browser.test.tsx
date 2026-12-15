@@ -8,6 +8,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { ThreadDetailsSlot } from "../ThreadToolViews";
+import { ThreadDetailsConversations, ThreadDetailsDestination } from "./ThreadDetailsDestination";
+import { ThreadDetailsSection } from "./ThreadDetailsSection";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
 import "~/index.css";
@@ -602,6 +605,31 @@ it("names a side chat tab of a thread outside the host's side chats by that thre
   await using _app = stack;
   await expect
     .element(screen.getByRole("tab", { name: elsewhere.title, exact: true }))
+    .toBeVisible();
+});
+
+it("points to related threads rendered as a list in another tile", async () => {
+  const threadRef = refOf(here);
+  await using tile = await render(
+    <div data-context-thread-details="lineage">
+      <ThreadDetailsSection headingId="test-lineage" title="Lineage">
+        <ul>
+          <li>Parent thread</li>
+        </ul>
+      </ThreadDetailsSection>
+    </div>,
+  );
+  await using panel = await render(
+    <ThreadDetailsConversations value={[threadRef]}>
+      <ThreadDetailsDestination
+        value={[{ threadRef, host: "tile", part: "lineage", element: tile.container }]}
+      >
+        <ThreadDetailsSlot threadRef={threadRef} part="lineage" host="panel" />
+      </ThreadDetailsDestination>
+    </ThreadDetailsConversations>,
+  );
+  await expect
+    .element(panel.getByRole("button", { name: /related threads are in the tile/ }))
     .toBeVisible();
 });
 

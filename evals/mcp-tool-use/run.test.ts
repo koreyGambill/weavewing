@@ -1096,6 +1096,84 @@ it.effect("refuses wake and decision calls that Weave's tools would reject", () 
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+const caseIn = (file: string, id: string) =>
+  NodeFS.readFileSync(new URL(`./cases/${file}`, import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === id)!;
+
+it.effect("records an answer as given only from the question's card in this turn's message", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const record = (id: string, input: Record<string, unknown>) => {
+      const sample = makeSample(caseIn("decisions.ndjson", id), base);
+      sample.tools.push({ name: "mcp__weave__decision_record" });
+      return answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "decision_record",
+        name: "mcp__weave__decision_record",
+        input,
+      }).pipe(
+        Effect.map((block) => ({ error: block.is_error === true, text: String(block.content) })),
+      );
+    };
+    const chat = yield* record("decisions-chat-standing-rule", { questionId: "Q1" });
+    assert.isTrue(chat.error);
+    assert.include(chat.text, "Q1 is waiting for the user's answer");
+    assert.include(chat.text, "pass `text`");
+    const proposed = yield* record("decisions-chat-standing-rule", {
+      questionId: "Q1",
+      text: "Every migration ships in its own pull request.",
+    });
+    assert.isFalse(proposed.error);
+    assert.include(proposed.text, "awaiting");
+    const card = yield* record("decisions-card-standing-policy", { questionId: "Q1" });
+    assert.isFalse(card.error);
+    assert.include(card.text, "confirmed");
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it("puts in force only an instruction that is the user's whole plain message", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const wholeMessage = caseIn(
+    "thread-record.ndjson",
+    "thread-record-whole-message-rule-keeps-condition",
+  );
+  const text = wholeMessage.prompt;
+  const state = (testCase: McpToolUseCase, entry: Record<string, unknown>) =>
+    (
+      weaveDefault(makeSample(testCase, base), "thread_record_add", {
+        entry: {
+          kind: "instruction",
+          label: "Test order",
+          appliesTo: "This thread",
+          text,
+          ...entry,
+        },
+      }) as { state: string }
+    ).state;
+  assert.equal(state(wholeMessage, {}), "active");
+  assert.equal(state(wholeMessage, { text: text.replace(/\.$/, "") }), "proposed");
+  assert.equal(
+    state(wholeMessage, { source: { kind: "message", messageId: "message-1" } }),
+    "proposed",
+  );
+  assert.equal(state(wholeMessage, { until: "2099-01-01T00:00:00Z" }), "proposed");
+  assert.equal(state(wholeMessage, { kind: "decision" }), "proposed");
+  assert.equal(
+    state({ ...wholeMessage, setup: { ...wholeMessage.setup, role: "delegated-child" } }, {}),
+    "proposed",
+  );
+});
+
 it("gives each launched thread its own id, and reading it back shows that thread's brief", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const sample = makeSample(childCase, base);

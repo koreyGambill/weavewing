@@ -30,6 +30,7 @@ import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import {
   DECISION_STATE_LABEL,
+  currentDecision,
   decisionExpiryLabel,
   decisionNarrowWarning,
   decisionScopeKey,
@@ -42,6 +43,7 @@ import {
   decisionsWithdraw,
 } from "./decisionState";
 import { useDockedToolClearanceRef } from "../dockedToolClearance";
+import { EditDecisionForm } from "./DecisionEditors";
 import { ExpiryPicker } from "./ExpiryPicker";
 import {
   DecisionScopeSelect,
@@ -65,7 +67,11 @@ export function DecisionTimelineRow({
   const query = useEnvironmentQuery(
     canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
-  const decision = query.data?.decisions.find((entry) => entry.id === decisionId);
+  const recorded = query.data?.decisions.find((entry) => entry.id === decisionId);
+  // An edit's replacement has no card of its own, so this card follows replacements to the
+  // decision that now stands for the one it recorded.
+  const decision =
+    recorded && query.data ? currentDecision(recorded, query.data.decisions) : undefined;
   const dockedToolClearanceRef = useDockedToolClearanceRef();
   return (
     <div ref={dockedToolClearanceRef} className="docked-tool-clearance">
@@ -83,7 +89,10 @@ export function DecisionTimelineRow({
             />
           ) : (
             <SettledDecisionLine
+              key={decision.id}
+              elementId={decisionElementId(decisionId)}
               decision={decision}
+              recordedAs={decision.id === decisionId ? undefined : decisionId}
               threadRef={threadRef}
               onChanged={query.refresh}
             />
@@ -383,29 +392,53 @@ function WithdrawDecisionButton({
 }
 
 function SettledDecisionLine({
+  elementId,
   decision,
+  recordedAs,
   threadRef,
   onChanged,
 }: {
+  readonly elementId: string;
   readonly decision: Decision;
+  /** The decision this card recorded, when `decision` has since replaced it. */
+  readonly recordedAs: string | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
+  const canCorrect = useAtomValue(decisionsCorrect.permissionAtom(threadRef.environmentId));
   const [expanded, setExpanded] = useState(false);
-  const withdrawButton = (
-    <WithdrawDecisionButton decision={decision} threadRef={threadRef} onChanged={onChanged} />
+  const [editing, setEditing] = useState(false);
+  const actions = (
+    <>
+      {decision.state === "confirmed" && canCorrect && !editing ? (
+        <HelpButton
+          help="Reword it; your wording replaces it at the same scope and end date."
+          variant="ghost-muted"
+          aria-label={`Edit ${decision.id}`}
+          onClick={() => {
+            setExpanded(true);
+            setEditing(true);
+          }}
+        >
+          Edit
+        </HelpButton>
+      ) : null}
+      <WithdrawDecisionButton decision={decision} threadRef={threadRef} onChanged={onChanged} />
+    </>
   );
   const label = `${decision.id}: ${DECISION_STATE_LABEL[decision.state]} decision`;
-  const outcome =
+  const outcome = [
     decision.state === "confirmed"
       ? `${decisionScopeLabel(decision.scope)} · ${decisionExpiryLabel(decision.expiry)}`
       : decision.state === "replaced" && decision.replacedBy !== undefined
         ? `Replaced by ${decision.replacedBy}`
-        : DECISION_STATE_LABEL[decision.state];
+        : DECISION_STATE_LABEL[decision.state],
+    ...(recordedAs === undefined ? [] : [`Current version of ${recordedAs}`]),
+  ].join(" · ");
   if (!expanded) {
     return (
       <ThreadCardClosedLine
-        id={decisionElementId(decision.id)}
+        id={elementId}
         label={label}
         refLabel={decision.id}
         idFacts={decisionIdFacts(decision)}
@@ -418,17 +451,20 @@ function SettledDecisionLine({
           ) : undefined
         }
       >
-        {withdrawButton}
+        {actions}
       </ThreadCardClosedLine>
     );
   }
   return (
     <ThreadCard
-      id={decisionElementId(decision.id)}
+      id={elementId}
       label={label}
       waiting={false}
       heading={<DecisionHeading decision={decision} waiting={false} />}
-      onCollapse={() => setExpanded(false)}
+      onCollapse={() => {
+        setExpanded(false);
+        setEditing(false);
+      }}
       controls={
         <Badge variant={decision.state === "confirmed" ? "success-outline" : "outline"} size="sm">
           {DECISION_STATE_LABEL[decision.state]}
@@ -454,8 +490,27 @@ function SettledDecisionLine({
         <dd>
           <DecisionSource decision={decision} threadRef={threadRef} />
         </dd>
+        {recordedAs === undefined ? null : (
+          <>
+            <dt>Recorded as</dt>
+            <dd>{recordedAs}</dd>
+          </>
+        )}
       </DecisionFields>
-      {withdrawButton}
+      {editing && decision.state === "confirmed" ? (
+        <EditDecisionForm
+          decision={decision}
+          threadRef={threadRef}
+          onChanged={() => {
+            setEditing(false);
+            onChanged();
+          }}
+          onStale={onChanged}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5">{actions}</div>
+      )}
     </ThreadCard>
   );
 }

@@ -1,14 +1,7 @@
 import { cn, randomUUID } from "../../lib/utils";
-import { ThreadOpenLink } from "../ThreadOpenLink";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import {
-  GroupId,
-  type EnvironmentId,
-  type Group,
-  type GroupTrackerLink,
-  type ScopedThreadRef,
-} from "@weave/contracts";
+import { GroupId, type EnvironmentId, type Group, type GroupTrackerLink } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { goalContextRecord } from "@weave/shared/composerContextReferences";
@@ -27,36 +20,24 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
-import { ThreadSymbol } from "../ThreadTitle";
 import {
   goalCheckedAt,
   goalReason,
   goalStale,
   goalStatusLabel,
-  goalTouchedAt,
   subgoalFinishOffer,
   subgoalProgress,
   subgoalSummary,
-  type goalStatus,
   type InitiativeGoalRow,
   type ReasonStatus,
 } from "./goals";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
+import { assignmentIsLive, goalRuntimeLabel, goalRuntimeSentence } from "./goalRuntime";
+import { GoalAssignments, ThreadLink } from "./GoalAssignments";
+import { Spinner } from "../ui/spinner";
 import { useGoalMutation } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
-
-export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
-  return (
-    <ThreadOpenLink
-      className="inline-flex min-w-0 max-w-full items-center gap-1 break-words align-bottom hover:underline"
-      thread={thread}
-    >
-      <ThreadSymbol thread={thread} />
-      <span className="min-w-0">{title}</span>
-    </ThreadOpenLink>
-  );
-}
 
 export function TrackerLink({ link }: { link: GroupTrackerLink }) {
   return link.url && /^https?:\/\//i.test(link.url) ? (
@@ -163,38 +144,78 @@ export function GoalEditor({
   );
 }
 
-const GOAL_DOT: Partial<Record<ReturnType<typeof goalStatus>["kind"], string>> = {
-  "on you": "bg-warning",
-  // Hollow: marked, but nothing linked waits.
-  marked: "border border-warning",
-  failed: "bg-error",
-  working: "bg-info",
-  active: "bg-info",
-  "all finished": "bg-success",
-  unknown: "bg-muted-foreground/40",
-};
+type Row = InitiativeGoalRow;
 
 /**
- * Thread activity in the dot's colour; a paused or blocked goal draws it hollow. A tagged question
- * stays solid, since it waits on the user whatever the goal's own status.
+ * The line's marker: a spinner only while a helper of an open goal runs now; otherwise the dot says
+ * what the goal asks of the user or its recorded status, never a helper's last outcome. Recorded
+ * `active` stays neutral, since it does not mean anything is running.
  */
-function activityDot(status: ReturnType<typeof goalStatus>, halted: boolean) {
-  const fill = GOAL_DOT[status.kind] ?? "bg-muted-foreground/60";
-  return halted && status.kind !== "on you" ? fill.replace("bg-", "border border-") : fill;
+function GoalMarker({ row }: { row: Row }) {
+  const { status, runtime, goal } = row;
+  if (status.kind === "open" && runtime.running > 0)
+    return (
+      <span className="inline-flex shrink-0 text-info">
+        <Spinner size="xs" aria-label="Helper running" />
+      </span>
+    );
+  const recorded: string | null = goal.status;
+  const fill =
+    status.kind === "on you"
+      ? "bg-warning"
+      : status.kind === "marked"
+        ? "border border-warning"
+        : recorded === "done"
+          ? "bg-success"
+          : recorded === "dropped"
+            ? "bg-muted-foreground/40"
+            : recorded === "paused" || recorded === "blocked"
+              ? "border border-muted-foreground"
+              : "bg-muted-foreground/60";
+  return <span className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
+}
+
+/** What the goal asks of the user and its recorded status, in words, without helper activity. */
+function goalStatusSentence(row: Row) {
+  const { status, goal } = row;
+  switch (status.kind) {
+    case "on you":
+      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
+    case "marked":
+      return "marked needs you, no question tagged";
+    case "done":
+    case "dropped":
+      return status.kind;
+    default:
+      return `recorded ${goalStatusLabel(goal.status) ?? "open"}`;
+  }
 }
 
 /**
- * What the threads are doing, named apart from a recorded pause or block. Tagged questions can
- * come from any thread, so they keep their own label.
+ * Short helper state for the one-line row, naming the thread when only one is live; null when
+ * nothing is live or unknown.
  */
-function activityLabel(status: ReturnType<typeof goalStatus>, halted: boolean) {
-  const label = derivedStatusLabel(status);
-  return halted && status.kind !== "on you" ? `Threads: ${label}` : label;
+function runtimeChip({ runtime, assignments }: Pick<Row, "runtime" | "assignments">) {
+  const live = assignments.filter(
+    (assignment) => assignment.relation === "member" && assignmentIsLive(assignment.state),
+  );
+  if (live.length === 1 && live[0]!.shell) return `${live[0]!.shell.title} ${live[0]!.state}`;
+  return goalRuntimeLabel(runtime) ?? (runtime.unknown > 0 ? "helper unknown" : null);
 }
 
-const STATUS_BADGE: Record<string, "warning" | "info" | "success"> = {
+const LATEST_LABEL = {
+  "live run": "Latest helper activity",
+  "past run": "Latest helper run",
+  status: "Status changed",
+} as const;
+
+function waitsOnYouRuntime(runtime: Row["runtime"]) {
+  return runtime["needs approval"] > 0 || runtime["needs input"] > 0;
+}
+
+// Recorded active stays neutral; info marks only helpers running now.
+const STATUS_BADGE: Record<string, "warning" | "success"> = {
   needs_you: "warning",
-  active: "info",
   done: "success",
 };
 
@@ -210,19 +231,6 @@ export function GoalStatusBadge({
       {children}
     </Badge>
   );
-}
-
-function derivedStatusLabel(status: ReturnType<typeof goalStatus>) {
-  switch (status.kind) {
-    case "working":
-      return `Waiting on ${status.count} ${status.count === 1 ? "agent" : "agents"}`;
-    case "on you":
-      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
-    case "marked":
-      return "marked needs you, no question tagged";
-    default:
-      return status.kind;
-  }
 }
 
 /** Deeper subgoals keep this indent so names stay readable in a narrow strip. */
@@ -313,8 +321,7 @@ export function GoalRow({
   initiative,
   environmentId,
   threads,
-  previousOrder,
-  nextOrder,
+  move,
   line,
   context = false,
 }: {
@@ -322,8 +329,8 @@ export function GoalRow({
   initiative: Group;
   environmentId: EnvironmentId;
   threads: readonly EnvironmentThreadShell[];
-  previousOrder: number | undefined;
-  nextOrder: number | undefined;
+  /** Recorded orders of the neighbours, offered only where rows show in recorded order. */
+  move?: { previousOrder: number | undefined; nextOrder: number | undefined };
   /** Renders one line that opens the goal's details in place. */
   line?: { expanded: boolean; onToggle: () => void };
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
@@ -467,10 +474,13 @@ export function GoalRow({
                   Drop
                 </MenuItem>
               )}
-              {[
-                { label: "Move up", order: previousOrder },
-                { label: "Move down", order: nextOrder },
-              ].map(({ label, order }) => (
+              {(move
+                ? [
+                    { label: "Move up", order: move.previousOrder },
+                    { label: "Move down", order: move.nextOrder },
+                  ]
+                : []
+              ).map(({ label, order }) => (
                 <MenuItem
                   key={label}
                   disabled={mutation.pending || order === undefined}
@@ -493,7 +503,6 @@ export function GoalRow({
       </MenuPopup>
     </Menu>
   );
-  const notes = goal.notes && <p className="whitespace-pre-wrap break-words">{goal.notes}</p>;
   const reason = (
     <GoalStatusReason
       goal={goal}
@@ -519,111 +528,93 @@ export function GoalRow({
       }
     />
   );
+  const confirmation = (updatedAt || confirmed || stale) && (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <p
+              className={
+                stale ? "text-xs text-warning-foreground" : "text-xs text-muted-foreground"
+              }
+            />
+          }
+        >
+          {stale && <ClockIcon aria-label="Stale goal" className="mr-1 inline size-3" />}
+          {updatedAt && (
+            <>
+              Updated <RelativeTime timestamp={updatedAt} />
+              {confirmed && " · "}
+            </>
+          )}
+          {confirmed ? (
+            <>
+              {updatedAt ? "confirmed" : "Confirmed"} <RelativeTime timestamp={confirmed.at} /> by{" "}
+              {confirmedBy ? (
+                <ThreadLink
+                  thread={{
+                    environmentId: confirmedBy.environmentId,
+                    threadId: confirmedBy.threadId,
+                  }}
+                  title={confirmer?.title ?? "an agent thread"}
+                />
+              ) : (
+                "you"
+              )}
+            </>
+          ) : (
+            !updatedAt && (
+              <>
+                Never confirmed · added <RelativeTime timestamp={goal.createdAt} />
+              </>
+            )
+          )}
+        </TooltipTrigger>
+        <TooltipPopup>{`${new Date(goalCheckedAt(goal)).toLocaleString()}${stale ? " · Not confirmed for 24 hours while the initiative had activity." : ""}`}</TooltipPopup>
+      </Tooltip>
+      {stale && mutation.allowed && (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={mutation.pending}
+          onClick={() => void mutation.change({ type: "group.confirm", groupId })}
+        >
+          Confirm
+        </Button>
+      )}
+    </div>
+  );
+  const leadNote = (
+    <section aria-label="Lead note" className="min-w-0 space-y-0.5">
+      <p className="text-2xs font-medium text-muted-foreground">Lead note</p>
+      <div className="text-xs text-muted-foreground">
+        {goal.notes ? (
+          <p className="whitespace-pre-wrap break-words">{goal.notes}</p>
+        ) : (
+          <p>No lead note yet.</p>
+        )}
+      </div>
+      {confirmation}
+      <TrackerLinks links={goal.trackerLinks} />
+    </section>
+  );
+  const assignments = (
+    <GoalAssignments
+      assignments={row.assignments}
+      threads={threads}
+      onUnlink={
+        mutation.allowed
+          ? {
+              pending: mutation.pending,
+              unlink: (threadId) =>
+                void mutation.change({ type: "membership.remove", groupId, threadId }),
+            }
+          : null
+      }
+    />
+  );
   const details = (
     <>
-      {(updatedAt || confirmed || stale) && (
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <p
-                  className={
-                    stale ? "text-xs text-warning-foreground" : "text-xs text-muted-foreground"
-                  }
-                />
-              }
-            >
-              {stale && <ClockIcon aria-label="Stale goal" className="mr-1 inline size-3" />}
-              {updatedAt && (
-                <>
-                  Updated <RelativeTime timestamp={updatedAt} />
-                  {confirmed && " · "}
-                </>
-              )}
-              {confirmed ? (
-                <>
-                  {updatedAt ? "confirmed" : "Confirmed"} <RelativeTime timestamp={confirmed.at} />{" "}
-                  by{" "}
-                  {confirmedBy ? (
-                    <ThreadLink
-                      thread={{
-                        environmentId: confirmedBy.environmentId,
-                        threadId: confirmedBy.threadId,
-                      }}
-                      title={confirmer?.title ?? "an agent thread"}
-                    />
-                  ) : (
-                    "you"
-                  )}
-                </>
-              ) : (
-                !updatedAt && (
-                  <>
-                    Never confirmed · added <RelativeTime timestamp={goal.createdAt} />
-                  </>
-                )
-              )}
-            </TooltipTrigger>
-            <TooltipPopup>{`${new Date(goalCheckedAt(goal)).toLocaleString()}${stale ? " · Not confirmed for 24 hours while the initiative had activity." : ""}`}</TooltipPopup>
-          </Tooltip>
-          {stale && mutation.allowed && (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={mutation.pending}
-              onClick={() => void mutation.change({ type: "group.confirm", groupId })}
-            >
-              Confirm
-            </Button>
-          )}
-        </div>
-      )}
-      <TrackerLinks links={goal.trackerLinks} />
-      {links.length > 0 && (
-        <ul className="flex flex-wrap gap-1">
-          {links.map(({ link, shell }) => (
-            <li
-              key={link.id}
-              className="inline-flex max-w-full items-center gap-1 rounded-md border border-border px-2 text-xs"
-            >
-              <ThreadLink
-                thread={link.thread}
-                title={`${link.relation === "watches" ? "Watching · " : ""}${shell?.title ?? "Thread"}`}
-              />
-              {shell && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className="text-muted-foreground">
-                        {shell.runtime?.status ?? "idle"} ·{" "}
-                        <RelativeTime timestamp={shell.updatedAt} />
-                      </span>
-                    }
-                  />
-                  <TooltipPopup>{new Date(shell.updatedAt).toLocaleString()}</TooltipPopup>
-                </Tooltip>
-              )}
-              {mutation.allowed && (
-                <Button
-                  size="micro"
-                  variant="ghost-muted"
-                  disabled={mutation.pending}
-                  aria-label={`Unlink ${shell?.title ?? "thread"}`}
-                  onClick={() =>
-                    void mutation.change({
-                      type: "membership.remove",
-                      groupId,
-                      threadId: link.thread.threadId,
-                    })
-                  }
-                >
-                  ×
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
       {mutation.error && <p role="alert">{mutation.error}</p>}
       {editing && (
         <GoalEditor
@@ -665,7 +656,7 @@ export function GoalRow({
     </>
   );
   if (line) {
-    const touchedAt = goalTouchedAt(goal);
+    const chip = runtimeChip(row);
     return (
       <li className="relative list-none text-sm" style={goalIndent(row.depth)}>
         <GoalGuides depth={row.depth} />
@@ -683,18 +674,11 @@ export function GoalRow({
         >
           <Tooltip>
             <TooltipTrigger
-              render={
-                <span
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    activityDot(status, halted !== null),
-                  )}
-                />
-              }
-            />
-            <TooltipPopup>
-              {halted ? activityLabel(status, true) : `Status: ${derivedStatusLabel(status)}`}
-            </TooltipPopup>
+              render={<span className="flex size-3 shrink-0 items-center justify-center" />}
+            >
+              <GoalMarker row={row} />
+            </TooltipTrigger>
+            <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
           </Tooltip>
           <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span
@@ -725,27 +709,45 @@ export function GoalRow({
             ) : (
               <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
             ))}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span
-                  className={cn(
-                    "flex min-w-12 shrink-0 items-center justify-end gap-0.5 text-2xs tabular-nums",
-                    stale ? "text-warning-foreground" : "text-muted-foreground",
-                  )}
-                />
-              }
+          {chip && (
+            <span
+              className={cn(
+                "max-w-[30%] shrink-0 truncate text-2xs",
+                row.runtime.running > 0
+                  ? "text-info-foreground"
+                  : waitsOnYouRuntime(row.runtime)
+                    ? "text-warning-foreground"
+                    : "text-muted-foreground",
+              )}
             >
-              {stale && <ClockIcon aria-label="Stale goal" className="size-3 shrink-0" />}
-              <RelativeTime timestamp={touchedAt} />
-            </TooltipTrigger>
-            <TooltipPopup>{`Notes updated or confirmed ${new Date(touchedAt).toLocaleString()}`}</TooltipPopup>
-          </Tooltip>
+              {chip}
+            </span>
+          )}
+          {stale && (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="inline-flex shrink-0 text-warning-foreground" />}
+              >
+                <ClockIcon aria-label="Stale goal" className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the initiative had activity.`}</TooltipPopup>
+            </Tooltip>
+          )}
+          <span className="flex min-w-12 shrink-0 justify-end text-2xs tabular-nums text-muted-foreground">
+            {row.latest && (
+              <Tooltip>
+                <TooltipTrigger render={<span />}>
+                  <RelativeTime timestamp={row.latest.at} />
+                </TooltipTrigger>
+                <TooltipPopup>{`${LATEST_LABEL[row.latest.kind]} ${new Date(row.latest.at).toLocaleString()}`}</TooltipPopup>
+              </Tooltip>
+            )}
+          </span>
           <Button
             size="icon-xs"
             variant="ghost-muted"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : derivedStatusLabel(status)}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon
@@ -759,14 +761,13 @@ export function GoalRow({
         </div>
         {line.expanded && (
           <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
-            {reason}
-            {requestList}
             <div className="flex items-start gap-2">
-              <div className="min-w-0 flex-1 text-xs text-muted-foreground">
-                {notes || <p>No notes yet.</p>}
-              </div>
+              <div className="min-w-0 flex-1">{leadNote}</div>
               {menu}
             </div>
+            {reason}
+            {requestList}
+            {assignments}
             {details}
           </div>
         )}
@@ -783,20 +784,25 @@ export function GoalRow({
         <h3 className="break-words font-medium">{goal.name}</h3>
         <div className="flex items-center gap-2">
           <SubgoalProgress subgoals={row.subgoals} />
-          {halted && <GoalStatusBadge status={halted.status}>{halted.status}</GoalStatusBadge>}
-          <span
-            className={
-              status.kind === "on you" ? "text-warning-foreground" : "text-muted-foreground"
-            }
-          >
-            {activityLabel(status, halted !== null)}
+          {statusLabel && recordedStatus !== "needs_you" && (
+            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+          )}
+          {status.kind === "on you" && (
+            <span className="text-warning-foreground">{goalStatusSentence(row)}</span>
+          )}
+          <span className="inline-flex items-center gap-1 text-muted-foreground">
+            {status.kind === "open" && row.runtime.running > 0 && (
+              <Spinner size="xs" aria-label="Helper running" />
+            )}
+            {goalRuntimeSentence(row.runtime)}
           </span>
           {menu}
         </div>
       </div>
+      {leadNote}
       {reason}
       {requestList}
-      {notes}
+      {assignments}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
       {details}
     </article>

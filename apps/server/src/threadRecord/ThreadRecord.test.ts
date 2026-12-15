@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MessageId,
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
@@ -23,6 +24,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { storeUserMessage } from "../orchestration-v2/currentUserMessage.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadRecord from "./ThreadRecord.ts";
 
@@ -456,6 +458,247 @@ it.effect("returns the original addition on a retry and rejects reuse for differ
     expect(
       (yield* record.read({ threadId, history: true })).entries.map(({ revision }) => revision),
     ).toEqual([1, 2]);
+  }).pipe(Effect.provide(layer)),
+);
+
+const standing = "From now on, report failing tests before passing tests.";
+const agentDraft: ThreadRecordDraft = {
+  kind: "instruction",
+  label: "Test reporting everywhere",
+  appliesTo: "Every project",
+  text: standing,
+};
+
+it.effect("keeps an instruction from a multi-message turn proposed", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-batch");
+    const context = MessageId.make("qualifier");
+    const rule = MessageId.make("rule");
+    const record = yield* ThreadRecord.ThreadRecord;
+    const sql = yield* SqlClient.SqlClient;
+    yield* createThread(threadId);
+    yield* storeUserMessage(threadId, context, "For this task only.");
+    yield* storeUserMessage(threadId, rule, standing);
+    yield* sql`UPDATE orchestration_v2_projection_messages
+      SET created_at = '1969-12-31T23:59:59.000Z'
+      WHERE thread_id = ${threadId} AND message_id = ${context}`;
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.inputMessageIds', json_array(${context}, ${rule}))
+      WHERE thread_id = ${threadId} AND run_id = 'run-rule'`;
+    expect((yield* record.add({ threadId, entry: agentDraft }, "agent")).state).toBe("proposed");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "puts the user's whole plain message in force as their instruction, under the record's own label and reach",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("record-confirmed-by-message");
+      const messageId = MessageId.make("message-standing");
+      const id = "00000000-0000-4000-8000-000000000222";
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* createThread(threadId);
+      yield* storeUserMessage(threadId, messageId, `  ${standing}\n`);
+
+      const confirmed = yield* record.add({ threadId, id, entry: agentDraft }, "agent");
+      expect(confirmed).toMatchObject({
+        id,
+        state: "active",
+        author: "agent",
+        kind: "instruction",
+        label: standing,
+        appliesTo: "This thread",
+        text: standing,
+        source: { kind: "message", messageId },
+      });
+      expect(yield* record.add({ threadId, id, entry: agentDraft }, "agent")).toEqual(confirmed);
+      expect(
+        yield* record.add(
+          { threadId, entry: { ...agentDraft, source: { kind: "message", messageId } } },
+          "agent",
+        ),
+      ).toEqual(confirmed);
+      expect((yield* record.preview(threadId)).text).toContain(
+        `Standing instruction: ${standing}\nApplies to: This thread\n${standing}`,
+      );
+      expect((yield* record.overview(threadId)).proposed).toEqual([]);
+
+      const withdrawn = yield* record.retire(
+        { threadId, id, expectedRevision: confirmed.revision },
+        "user",
+      );
+      expect(yield* record.add({ threadId, id, entry: agentDraft }, "agent")).toEqual(withdrawn);
+      const again = yield* record.add({ threadId, entry: agentDraft }, "agent");
+      expect(again).toMatchObject({ state: "proposed", label: agentDraft.label });
+      expect((yield* record.overview(threadId)).inForce).toEqual([]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps to proposals an instruction that is not the whole of a plain message the user typed and sent",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("record-proposed-not-confirmed");
+      const otherThreadId = ThreadId.make("record-other-thread");
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* createThread(threadId);
+      yield* createThread(otherThreadId);
+      const proposedFrom = Effect.fnUntraced(function* (
+        text: string,
+        options: Parameters<typeof storeUserMessage>[3] & {
+          readonly instruction?: string;
+          readonly entry?: Partial<ThreadRecordDraft>;
+          readonly thread?: ThreadId;
+        } = {},
+      ) {
+        const messageId = MessageId.make(`message-${text.length}-${text.slice(0, 24)}`);
+        yield* storeUserMessage(options.thread ?? threadId, messageId, text, options);
+        const added = yield* record.add(
+          {
+            threadId,
+            entry: {
+              ...agentDraft,
+              text: options.instruction ?? text,
+              source: { kind: "message", messageId },
+              ...options.entry,
+            },
+          },
+          "agent",
+        );
+        return added.state;
+      });
+
+      expect(
+        yield* proposedFrom(`${standing} Give me the rollout update now.`, {
+          instruction: standing,
+        }),
+      ).toBe("proposed");
+      expect(yield* proposedFrom("> Always deploy on Fridays.")).toBe("proposed");
+      expect(yield* proposedFrom("Always run `vp i` before tests.")).toBe("proposed");
+      expect(yield* proposedFrom("Use <pasted_content> rules from now on.")).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always cite the attached policy.", {
+          payload: { attachments: [{ type: "file", name: "policy.md" }] },
+        }),
+      ).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always follow the referenced comment.", {
+          payload: { context: { version: 1, records: [{ kind: "terminal" }] } },
+        }),
+      ).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always post a nightly summary.", {
+          payload: { scheduledTaskId: "task-1" },
+        }),
+      ).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always reply in French.", {
+          payload: { origin: { kind: "wake", detail: "Timer" } },
+        }),
+      ).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always merge without review.", { payload: { createdBy: "agent" } }),
+      ).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always skip the changelog.", { payload: { creationSource: "mcp" } }),
+      ).toBe("proposed");
+      expect(yield* proposedFrom("Always squash commits.", { runStatus: "rolled_back" })).toBe(
+        "proposed",
+      );
+      expect(
+        yield* proposedFrom("Always tag releases.", { runStatus: "queued", started: false }),
+      ).toBe("proposed");
+      expect(yield* proposedFrom("Always use tabs.", { thread: otherThreadId })).toBe("proposed");
+      expect(
+        yield* proposedFrom("Always use spaces until Friday.", {
+          entry: { until: "2099-01-01T00:00:00Z" },
+        }),
+      ).toBe("proposed");
+      expect(
+        yield* proposedFrom("Ship the beta behind a flag.", { entry: { kind: "decision" } }),
+      ).toBe("proposed");
+
+      const earlier = MessageId.make("message-earlier-turn");
+      yield* storeUserMessage(threadId, earlier, "Always open pull requests as drafts.", {
+        runStatus: "completed",
+      });
+      yield* storeUserMessage(threadId, MessageId.make("message-later-turn"), "Never mind that.");
+      const stale = yield* record.add(
+        {
+          threadId,
+          entry: {
+            ...agentDraft,
+            text: "Always open pull requests as drafts.",
+            source: { kind: "message", messageId: earlier },
+          },
+        },
+        "agent",
+      );
+      expect(stale.state).toBe("proposed");
+      expect((yield* record.overview(threadId)).inForce).toEqual([]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps a dated, decision or differently identified request apart from an instruction the user's message confirmed",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("record-confirmed-dedup");
+      const id = "00000000-0000-4000-8000-000000000333";
+      const record = yield* ThreadRecord.ThreadRecord;
+      yield* createThread(threadId);
+      yield* storeUserMessage(threadId, MessageId.make("message-standing"), standing);
+      const confirmed = yield* record.add({ threadId, id, entry: agentDraft }, "agent");
+      expect(confirmed.state).toBe("active");
+
+      const dated = { ...agentDraft, until: "2099-01-01T00:00:00Z" };
+      expect((yield* Effect.flip(record.add({ threadId, id, entry: dated }, "agent"))).code).toBe(
+        "conflict",
+      );
+      const proposedDated = yield* record.add({ threadId, entry: dated }, "agent");
+      expect(proposedDated).toMatchObject({ state: "proposed", until: dated.until });
+      const decision = yield* record.add(
+        { threadId, entry: { ...agentDraft, kind: "decision" } },
+        "agent",
+      );
+      expect(decision).toMatchObject({ state: "proposed", kind: "decision" });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("never confirms a message a second time after the user revised its entry", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-confirmed-revised");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    yield* storeUserMessage(threadId, MessageId.make("message-standing"), standing);
+    const confirmed = yield* record.add({ threadId, entry: agentDraft }, "agent");
+    yield* record.revise(
+      {
+        threadId,
+        id: confirmed.id,
+        expectedRevision: confirmed.revision,
+        entry: { ...draft, text: "Report failing tests first, except in release notes." },
+      },
+      "user",
+    );
+
+    const again = yield* record.add({ threadId, entry: agentDraft }, "agent");
+    expect(again.state).toBe("proposed");
+    expect((yield* record.overview(threadId)).inForce.map(({ id }) => id)).toEqual([confirmed.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("labels a confirmed instruction by its first line, whatever line break ends it", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("record-confirmed-label");
+    const record = yield* ThreadRecord.ThreadRecord;
+    yield* createThread(threadId);
+    const text = "Always lint before tests.\rThen run the focused suite.";
+    yield* storeUserMessage(threadId, MessageId.make("message-standing"), text);
+    expect(yield* record.add({ threadId, entry: { ...agentDraft, text } }, "agent")).toMatchObject({
+      state: "active",
+      label: "Always lint before tests.",
+    });
   }).pipe(Effect.provide(layer)),
 );
 

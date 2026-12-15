@@ -289,6 +289,11 @@ export class ThreadWorkspace extends Context.Service<
       { readonly questions: ReadonlyArray<ThreadQuestion>; readonly more: number },
       ThreadWorkspaceError
     >;
+    /** One of the thread's questions as it stands, answers delivered so far included. */
+    readonly questionGet: (input: {
+      readonly threadId: ThreadId;
+      readonly id: string;
+    }) => Effect.Effect<ThreadQuestion | undefined, ThreadWorkspaceError>;
     /**
      * Marks the waiting questions and open user tasks a user's message took into chat through
      * their cards' Discuss, so they show as discussing until the user changes them again.
@@ -2158,6 +2163,11 @@ const make = Effect.gen(function* () {
         questions: listed.slice(-THREAD_QUESTION_LIST_LIMIT),
         more: Math.max(0, listed.length - THREAD_QUESTION_LIST_LIMIT),
       };
+    }, lock.withPermit),
+    questionGet: Effect.fn("ThreadWorkspace.questionGet")(function* ({ threadId, id }) {
+      // A full scan, so an answer whose turn was accepted reads answered before the follower runs.
+      const { questions } = yield* read(threadId, "drafts");
+      return questions.find((question) => question.id === id);
     }, lock.withPermit),
     questionUpdate: Effect.fn("ThreadWorkspace.questionUpdate")(function* (input, by) {
       if (input.state === undefined) return yield* retarget(input);

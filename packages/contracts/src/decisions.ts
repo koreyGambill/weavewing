@@ -154,15 +154,24 @@ export const DecisionConfirmInput = Schema.Struct({ id: DecisionId, ...DecisionC
 export type DecisionConfirmInput = typeof DecisionConfirmInput.Type;
 
 /**
- * The user's own wording, which takes effect at once because the user wrote it. It replaces the
- * condition too: one left out clears the agent's.
+ * The user's own wording, in force at once; a condition left out clears the agent's. Without
+ * `confirmed` it settles an awaiting decision. With it, the source thread and `updatedAt` the user
+ * opened, it replaces that decision in force at the same scope and end date, refused if it changed
+ * since. A server without `confirmed` refuses, because the decision is not awaiting.
  */
 export const DecisionCorrectInput = Schema.Struct({
   id: DecisionId,
   text: DecisionText,
   condition: Schema.optionalKey(DecisionCondition),
   ...DecisionChoice,
-});
+  confirmed: Schema.optionalKey(Schema.Struct({ threadId: ThreadId, updatedAt: IsoDateTime })),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      input.confirmed === undefined || (input.scope === undefined && input.expiry === undefined),
+    { expected: "an edit of a decision in force that keeps its scope and end date" },
+  ),
+);
 export type DecisionCorrectInput = typeof DecisionCorrectInput.Type;
 
 export const DecisionDiscardInput = Schema.Struct({ id: DecisionId });
@@ -265,7 +274,7 @@ export class DecisionError extends Schema.TaggedError<DecisionError>()("Decision
       case "not_found":
         return "The thread or decision is unavailable.";
       case "state":
-        return "The decision changed. Only a decision awaiting confirmation can be confirmed, corrected or discarded, only a confirmed one can be withdrawn, and a new decision can replace only one in force for its thread.";
+        return "The decision changed. Only a decision awaiting confirmation can be confirmed or discarded, only one awaiting confirmation or unchanged since you opened it can be edited, only a confirmed one can be withdrawn, and a new decision can replace only one in force for its thread.";
       case "restore":
         switch (this.restore) {
           case "expired":

@@ -549,7 +549,7 @@ function IndexedLinksList({
         ) : null}
         {searchesIndex && first.error ? (
           <div role="alert" className="flex items-center gap-2 px-2 py-1.5 text-xs">
-            <span className="min-w-0 flex-1">Could not search links: {first.error}</span>
+            <span className="min-w-0 flex-1">{first.error}</span>
             <Button size="xs" variant="outline" onClick={restart}>
               Retry
             </Button>
@@ -667,14 +667,14 @@ function LinkPage({
       input: { ...context.input, cursor },
     }),
   );
-  if (!page.data) {
+  if (page.error !== null || !page.data) {
     if (!page.error) return <StatusRow>Loading more links…</StatusRow>;
     const expired = isInvalidCursor(page.failure);
     return (
       <tr className="hover:bg-transparent">
         <td colSpan={5} className="text-muted-foreground">
           <span role="alert" className="flex items-center gap-2">
-            <span className="min-w-0 flex-1">Could not load more links: {page.error}</span>
+            <span className="min-w-0 flex-1">Could not load more links.</span>
             <Button
               size="xs"
               variant="outline"
@@ -999,7 +999,7 @@ function LinkSourcesPage({
   restart: () => void;
   onMore: ((cursor: string) => void) | null;
 }) {
-  if (!page.data) {
+  if (page.error !== null || !page.data) {
     if (!page.error)
       return (
         <li className="text-muted-foreground" role="status">
@@ -1009,7 +1009,7 @@ function LinkSourcesPage({
     const expired = isInvalidCursor(page.failure) && input.cursor !== undefined;
     return (
       <li role="alert" className="flex items-center gap-2">
-        <span className="min-w-0 flex-1">Could not load sources: {page.error}</span>
+        <span className="min-w-0 flex-1">Could not load sources.</span>
         <Button size="micro" variant="outline" onClick={expired ? restart : () => page.refresh()}>
           {expired ? "Start again" : "Retry"}
         </Button>

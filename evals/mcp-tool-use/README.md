@@ -144,6 +144,28 @@ Passes before (main's text, where a deferred question was reopened once the task
 
 The blocked guard passes on main's text too, because main reopened every deferred question its task touched. The deferred control fails before and after the same way: the agent spots a POST-retry risk in the fixture and asks a new question about it, while leaving the snoozed one alone. The other 14 question cases passed one sample each on the new text. The runs cost about $4.40 together, as the CLI reported.
 
+## Decision and instruction recording cases
+
+Weave records a card answer the user submitted, passed to `decision_record` as `questionId` alone, in force at once with the question, chosen labels and whole note. A chat answer or a rule in the agent's own words stays a proposal. `thread_record_add` puts an instruction in force only when its text is the user's whole plain message for the current turn. `decisions-card-choice-recorded-as-given` and `decisions-card-note-standing-rule` check the card path. `decisions-chat-answer-rule-proposed` guards the chat path, `thread-record-whole-message-rule-keeps-condition` guards a whole-message rule with its exception, and `thread-record-whole-message-one-off-control` checks that a whole-message one-off is not recorded.
+
+Passes before (main's text, where every `decision_record` call needed `text`) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-14:
+
+| Case                                                     | Sonnet 5.5     |
+| -------------------------------------------------------- | -------------- |
+| decisions-card-choice-recorded-as-given                  | 0/3 → 3/3      |
+| decisions-card-note-standing-rule                        | 0/3 → 2/3, 2/3 |
+| decisions-chat-answer-rule-proposed (guard)              | 3/3 → 3/3      |
+| decisions-chat-standing-rule                             | 3/3 → 3/3      |
+| decisions-card-standing-policy                           | 3/3 → 3/3      |
+| decisions-card-note-one-off-control                      | 3/3 → 1/3, 2/3 |
+| decisions-record-answer-with-condition                   | 0/3 → 0/3      |
+| thread-record-whole-message-rule-keeps-condition (guard) | 3/3 → 3/3      |
+| thread-record-whole-message-one-off-control              | 3/3 → 3/3      |
+
+The text needed two rounds. Without "answered on the question's card" the agent passed `questionId` alone for a chat answer, which Weave refuses; without "pass `questionId` with `text`" it dropped the question. Rows with two results after the arrow ran twice on the final text. The one-off control's failures made no `decision_record` call: the shell simulator gave an empty checkout. `decisions-record-answer-with-condition` fails the same way before and after, because the agent records the chat answer with `question_update` and never calls `decision_record`. The runs cost about $7.50 together, as the CLI reported.
+
+Those runs overstate two rows. The simulator then confirmed a `questionId`-only call for a chat answer, which Weave refuses, and answered `thread_record_add` with a fixed `active`; the graders did not require `text` for the chat answer, or the message's final period and no `source` for the whole-message rule. The simulator now refuses a `questionId`-only call unless this turn's message carries the card answer, and puts an instruction in force only when Weave would. With the stricter graders, `decisions-chat-standing-rule` and `thread-record-whole-message-rule-keeps-condition` each passed 3/3 on Sonnet 5.5 through `--transport claude-cli` on 2026-12-14, for about $0.25. The other rows were not rerun.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

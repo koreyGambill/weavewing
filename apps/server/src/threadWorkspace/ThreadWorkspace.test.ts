@@ -1860,6 +1860,31 @@ it.effect("closes an answer only once a provider has accepted the turn carrying 
 );
 
 it.effect(
+  "reads a question answered once its turn is accepted, before any other read marks it sent",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [{ prompt: "Database?", options: [choice("pg", "Postgres")] }],
+      });
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: ["pg"], notes: "" } },
+      });
+      const revision = drafted.questions[0]!.answer!.draftRevision!;
+      h.messages.push(userMessage("m1", [answerRecord("Q1", revision, "Postgres")]));
+      h.threadRuns.push(threadRun("r1", "m1", "running"));
+      h.acceptTurn("r1");
+      expect(yield* h.service.questionGet({ threadId, id: "Q1" })).toMatchObject({
+        state: "answered",
+        answeredBy: "user",
+        sentInMessageId: "m1",
+      });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
   "ignores a queued message edited to carry a different answer under the same revision",
   () =>
     Effect.gen(function* () {

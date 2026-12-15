@@ -3,7 +3,9 @@ import {
   ProviderInstanceId,
   ProjectId,
   ProviderThreadId,
+  MessageId,
   ThreadId,
+  type ThreadQuestion,
   DecisionConfirmInput,
   DecisionCorrectInput,
   type Decision,
@@ -22,10 +24,12 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { listedDecision } from "../mcp/toolkits/decisions/tools.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { storeUserMessage } from "../orchestration-v2/currentUserMessage.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import RetireReplacedDecisions from "../persistence/Migrations/141_RetireReplacedDecisions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Decisions from "./Decisions.ts";
 import {
   DECISIONS_NONE_IN_FORCE,
@@ -46,6 +50,34 @@ const proposal = (threadId: ThreadId): DecisionCreateInput => ({
   condition: "only if it still runs on anything touching ui/",
   expiry: { kind: "replaced" },
   questionId: "Q3",
+});
+
+/** A question the user answered on its card and sent, as the thread's workspace holds it. */
+const submitted = (
+  answer: Partial<NonNullable<ThreadQuestion["answer"]>> = {},
+  question: Partial<ThreadQuestion> = {},
+): ThreadQuestion => ({
+  id: "Q2",
+  prompt: "Should database migrations always ship in their own pull request?",
+  options: [
+    { id: "always", label: "Always separate", description: "" },
+    { id: "case", label: "Decide case by case", description: "" },
+  ],
+  recommendedOptionIds: ["always"],
+  multiSelect: false,
+  state: "answered",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  closedAt: "2026-12-01T00:01:00.000Z",
+  answer: {
+    chosenOptionIds: ["always"],
+    notes: "",
+    submittedAt: "2026-12-01T00:01:00.000Z",
+    ...answer,
+  },
+  answeredBy: "user",
+  replacedBy: null,
+  sentInMessageId: MessageId.make("message-answer"),
+  ...question,
 });
 
 const createThread = Effect.fn("Decisions.test.createThread")(function* (
@@ -931,7 +963,7 @@ it.effect("moves a decision in force to a new scope by replacing it, keeping the
       source: { threadId: source },
       replaces: original.id,
     });
-    expect(widened.source).not.toHaveProperty("questionId");
+    expect(widened.source).toEqual(original.source);
     expect(widened.id).not.toBe(original.id);
     const { decisions: recordedNow } = yield* decisions.list({ threadId: source });
     expect(recordedNow.find(({ id }) => id === original.id)).toMatchObject({
@@ -1325,6 +1357,113 @@ it("leaves out a decision too large for the block, keeps the ones after it, and 
 });
 
 it.effect(
+  "records the user's submitted choice in force with their question, chosen labels and whole note, once",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const threadId = ThreadId.make("answer-recorded");
+      yield* createThread(threadId);
+      yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)");
+      const question = submitted({ notes: "  Only for services we own.\nNot for scripts.  " });
+
+      const recorded = yield* decisions.recordAnswer({ threadId, questionId: "Q2", question });
+      expect(recorded).toMatchObject({
+        id: "D-1",
+        state: "confirmed",
+        text: "Should database migrations always ship in their own pull request?\nChosen: Always separate",
+        condition: "Only for services we own.\nNot for scripts.",
+        scope: { kind: "thread" },
+        expiry: { kind: "replaced" },
+        source: { threadId, questionId: "Q2" },
+      });
+      expect(yield* decisions.recordAnswer({ threadId, questionId: "Q2", question })).toEqual(
+        recorded,
+      );
+      expect((yield* decisions.list({ threadId })).decisions).toEqual([recorded]);
+      expect(yield* decisions.awaitingCount(threadId)).toBe(0);
+      expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual(["D-1"]);
+      const delivery = yield* decisions.promptDelivery({
+        threadId,
+        providerThreadId: ProviderThreadId.make("answer-provider"),
+        nativeThreadId: "native",
+        canList: true,
+      });
+      expect(delivery.text).toContain(
+        "Should database migrations always ship in their own pull request? Chosen: Always separate",
+      );
+      expect(delivery.text).toContain(
+        'The user\'s condition: "Only for services we own. Not for scripts."',
+      );
+      expect(yield* decisions.withdraw({ id: recorded.id })).toMatchObject({ state: "withdrawn" });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps to proposals any answer the user did not choose, submit and send, and never brings a withdrawn one back",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const threadId = ThreadId.make("answer-refused");
+      yield* createThread(threadId);
+      yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)");
+      yield* storeUserMessage(threadId, MessageId.make("message-rewound"), "[Q2](context)", {
+        runStatus: "rolled_back",
+      });
+      yield* storeUserMessage(threadId, MessageId.make("message-queued"), "[Q2](context)", {
+        runStatus: "queued",
+        started: false,
+      });
+      const refusal = (question: ThreadQuestion | undefined) =>
+        Effect.flip(decisions.recordAnswer({ threadId, questionId: "Q2", question })).pipe(
+          Effect.map((error) => (error._tag === "DecisionAnswerRefusal" ? error.message : "")),
+        );
+      const { answeredBy: _answeredBy, ...reopened } = submitted();
+
+      expect(yield* refusal(undefined)).toBe("This thread has no question Q2.");
+      expect(
+        yield* refusal({ ...reopened, state: "open", answeredBy: null, closedAt: null }),
+      ).toContain("Q2 is waiting for the user's answer");
+      expect(yield* refusal(submitted({}, { answeredBy: "agent" }))).toContain(
+        "the one you recorded",
+      );
+      expect(yield* refusal(submitted({ submittedAt: null }))).toContain("never sent");
+      expect(yield* refusal(submitted({ chosenOptionIds: [], notes: "Always" }))).toContain(
+        "without choosing an option",
+      );
+      expect(yield* refusal(submitted({ notes: "x".repeat(1_001) }))).toContain(
+        "cannot be recorded whole",
+      );
+      for (const sentInMessageId of ["message-rewound", "message-queued", "message-missing"])
+        expect(
+          yield* refusal(submitted({}, { sentInMessageId: MessageId.make(sentInMessageId) })),
+        ).toContain("did not reach this thread's agent, or was rewound");
+      expect(yield* refusal(submitted({}, { state: "withdrawn" }))).toContain("pass `text`");
+      expect((yield* decisions.list({ threadId })).decisions).toEqual([]);
+
+      const awaiting = yield* decisions.create({ ...proposal(threadId), questionId: "Q2" });
+      const recorded = yield* decisions.recordAnswer({
+        threadId,
+        questionId: "Q2",
+        question: submitted(),
+      });
+      expect(recorded).toMatchObject({ id: "D-2", state: "confirmed" });
+      expect(
+        yield* refusal(submitted({ chosenOptionIds: ["case"], notes: "Only this quarter." })),
+      ).toBe(
+        'D-2 is in force from an earlier answer to Q2. To change it, pass `text` and `replaces: "D-2"` so the user confirms the change.',
+      );
+      yield* decisions.withdraw({ id: recorded.id });
+      expect(yield* refusal(submitted())).toBe(
+        "D-2 already recorded this answer to Q2 and is withdrawn; only the user can put a rule back in force.",
+      );
+      expect((yield* decisions.list({ threadId })).decisions).toEqual([
+        awaiting,
+        { ...recorded, state: "withdrawn", updatedAt: expect.any(String) },
+      ]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
   "records through MCP for the calling thread alone and lists only confirmed decisions",
   () =>
     Effect.gen(function* () {
@@ -1371,6 +1510,29 @@ it.effect(
       expect((yield* decisions.list({ threadId })).decisions[0]?.scope).toEqual({ kind: "thread" });
       expect((yield* call("decision_list", {})).structuredContent).toEqual({ decisions: [] });
       yield* decisions.confirm({ id: "D-1" });
+      yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)");
+      const refusal = (args: Record<string, unknown>) =>
+        call("decision_record", args).pipe(
+          Effect.map((result) => {
+            expect(result.isError).toBe(true);
+            return result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+          }),
+        );
+      expect(yield* refusal({})).toContain(
+        "Pass `questionId` to record the user's answer as they gave it",
+      );
+      expect(yield* refusal({ questionId: "Q2", condition: "never" })).toContain(
+        "takes only `questionId`",
+      );
+      expect(yield* refusal({ questionId: "Q2", replaces: "D-1" })).toContain(
+        "takes only `questionId`",
+      );
+      expect(yield* refusal({ questionId: "Q9" })).toContain("This thread has no question Q9.");
+      expect((yield* call("decision_record", { questionId: "Q2" })).structuredContent).toEqual({
+        id: "D-2",
+        state: "confirmed",
+      });
+      yield* decisions.withdraw({ id: "D-2" });
       expect((yield* call("decision_list", {})).structuredContent).toEqual({
         decisions: [
           {
@@ -1392,7 +1554,287 @@ it.effect(
               getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
             }),
           ),
+          Layer.provide(
+            Layer.mock(ThreadWorkspace)({
+              questionGet: ({ id }) => Effect.succeed(id === "Q2" ? submitted() : undefined),
+            }),
+          ),
         ),
       ),
     ),
 );
+
+it.effect("edits a decision in force by replacing it, keeping its scope, end date and source", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const source = ThreadId.make("decision-edit-source");
+    const sibling = ThreadId.make("decision-edit-sibling");
+    yield* createThread(source);
+    yield* createThread(sibling);
+    const project = (yield* decisions.list({ threadId: source })).scopes.find(
+      ({ scope }) => scope.kind === "project",
+    )!;
+    const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    const original = yield* decisions.confirm({
+      id: (yield* decisions.create({ ...proposal(source), expiry: { kind: "date", at } })).id,
+      scope: project.scope,
+    });
+
+    const edited = yield* decisions.correct({
+      id: original.id,
+      text: "The snapshot suite runs nightly.",
+      confirmed: { threadId: source, updatedAt: original.updatedAt },
+    });
+    expect(edited).toMatchObject({
+      state: "confirmed",
+      text: "The snapshot suite runs nightly.",
+      scope: project.scope,
+      expiry: original.expiry,
+      source: { threadId: source },
+      replaces: original.id,
+    });
+    expect(edited.condition).toBeUndefined();
+    expect(edited.source).toEqual(original.source);
+    expect(edited.id).not.toBe(original.id);
+    const { decisions: all } = yield* decisions.list({ threadId: source });
+    expect(all.find(({ id }) => id === original.id)).toMatchObject({
+      state: "replaced",
+      text: original.text,
+      condition: original.condition,
+      replacedBy: edited.id,
+    });
+    expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([edited.id]);
+    const history = yield* decisions.history({ threadId: source });
+    expect(history.decisions.map(({ id }) => id)).toEqual([edited.id, original.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses, without writing, an edit of a decision that changed or is out of force", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("decision-edit-refusals");
+    const other = ThreadId.make("decision-edit-other");
+    yield* createThread(threadId);
+    yield* createThread(other);
+    const rows = sql<{ number: number; payload_json: string }>`
+      SELECT number, payload_json FROM decisions ORDER BY number`;
+    const refused = (input: DecisionCorrectInput, code: string) =>
+      Effect.gen(function* () {
+        const before = yield* rows;
+        expect(yield* errorCode(decisions.correct(input))).toBe(code);
+        expect(yield* rows).toEqual(before);
+      });
+    const text = "Snapshots run nightly.";
+    const seen = (decision: Decision) => ({
+      threadId: decision.source.threadId,
+      updatedAt: decision.updatedAt,
+    });
+
+    const inForce = yield* decisions.confirm({
+      id: (yield* decisions.create(proposal(threadId))).id,
+    });
+    // A confirmation without the marker never rewrites a decision already in force.
+    yield* refused({ id: inForce.id, text }, "state");
+    yield* refused(
+      { id: inForce.id, text, confirmed: { ...seen(inForce), threadId: other } },
+      "state",
+    );
+
+    const awaiting = yield* decisions.create(proposal(threadId));
+    yield* refused({ id: awaiting.id, text, confirmed: seen(awaiting) }, "state");
+
+    yield* TestClock.adjust("1 second");
+    yield* decisions.withdraw({ id: inForce.id });
+    yield* refused({ id: inForce.id, text, confirmed: seen(inForce) }, "state");
+    yield* TestClock.adjust("1 second");
+    const restored = yield* decisions.restore({ id: inForce.id });
+    yield* refused({ id: inForce.id, text, confirmed: seen(inForce) }, "state");
+
+    const edited = yield* decisions.correct({ id: inForce.id, text, confirmed: seen(restored) });
+    yield* refused({ id: inForce.id, text: "Again.", confirmed: seen(restored) }, "state");
+
+    const at = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
+    const dated = yield* decisions.correct({
+      id: (yield* decisions.create({ ...proposal(threadId), replaces: edited.id })).id,
+      text,
+      expiry: { kind: "date", at },
+    });
+    yield* TestClock.adjust("2 minutes");
+    yield* refused({ id: dated.id, text: "Later.", confirmed: seen(dated) }, "state");
+    yield* refused({ id: "D-99", text, confirmed: seen(dated) }, "not_found");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("never brings back a recorded answer the user has since edited", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const threadId = ThreadId.make("answer-edited");
+    yield* createThread(threadId);
+    yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)");
+    const question = submitted();
+    const recorded = yield* decisions.recordAnswer({ threadId, questionId: "Q2", question });
+    const edited = yield* decisions.correct({
+      id: recorded.id,
+      text: "Migrations ship alone, except one-line index changes.",
+      confirmed: { threadId, updatedAt: recorded.updatedAt },
+    });
+
+    const again = yield* Effect.flip(
+      decisions.recordAnswer({ threadId, questionId: "Q2", question }),
+    );
+    expect(again).toMatchObject({ _tag: "DecisionAnswerRefusal" });
+    expect(again.message).toContain(`${recorded.id} already recorded this answer`);
+    expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([edited.id]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps a recorded answer's question through edits and scope changes, so a reopened question never adds a second rule",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const threadId = ThreadId.make("answer-replaced");
+      yield* createThread(threadId);
+      yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)");
+      const question = submitted();
+      const recorded = yield* decisions.recordAnswer({ threadId, questionId: "Q2", question });
+      const project = (yield* decisions.list({ threadId })).scopes.find(
+        ({ scope }) => scope.kind === "project",
+      )!;
+      const rescoped = yield* decisions.rescope({
+        id: recorded.id,
+        from: recorded.scope,
+        scope: project.scope,
+        widening: { threadCount: project.threadCount },
+      });
+      expect(rescoped.source).toEqual({ threadId, questionId: "Q2" });
+      expect(yield* decisions.recordAnswer({ threadId, questionId: "Q2", question })).toEqual(
+        rescoped,
+      );
+
+      const edited = yield* decisions.correct({
+        id: rescoped.id,
+        text: "Migrations ship alone, except one-line index changes.",
+        confirmed: { threadId, updatedAt: rescoped.updatedAt },
+      });
+      expect(edited.source).toEqual({ threadId, questionId: "Q2" });
+      yield* storeUserMessage(threadId, MessageId.make("message-reanswer"), "[Q2](context)");
+      const reanswered = submitted(
+        { chosenOptionIds: ["case"] },
+        { sentInMessageId: MessageId.make("message-reanswer") },
+      );
+      const refused = yield* Effect.flip(
+        decisions.recordAnswer({ threadId, questionId: "Q2", question: reanswered }),
+      );
+      expect(refused.message).toContain(`${edited.id} is in force from an earlier answer to Q2`);
+      expect((yield* decisions.inForce(threadId)).map(({ id }) => id)).toEqual([edited.id]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("follows a replacement stored without its question's source to the rule in force", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("answer-replaced-unsourced");
+    yield* createThread(threadId);
+    yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)");
+    const recorded = yield* decisions.recordAnswer({
+      threadId,
+      questionId: "Q2",
+      question: submitted(),
+    });
+    const edited = yield* decisions.correct({
+      id: recorded.id,
+      text: "Migrations ship alone.",
+      confirmed: { threadId, updatedAt: recorded.updatedAt },
+    });
+    yield* sql`
+      UPDATE decisions SET payload_json = json_remove(payload_json, '$.source.questionId')
+      WHERE number = 2
+    `;
+
+    yield* storeUserMessage(threadId, MessageId.make("message-reanswer"), "[Q2](context)");
+    const refused = yield* Effect.flip(
+      decisions.recordAnswer({
+        threadId,
+        questionId: "Q2",
+        question: submitted(
+          { chosenOptionIds: ["case"] },
+          { sentInMessageId: MessageId.make("message-reanswer") },
+        ),
+      }),
+    );
+    expect(refused.message).toContain(`${edited.id} is in force from an earlier answer to Q2`);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "records an answer only in the turn its message started, while a later retry returns the rule already recorded",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const threadId = ThreadId.make("answer-stale");
+      yield* createThread(threadId);
+      yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)", {
+        runStatus: "completed",
+      });
+      yield* storeUserMessage(threadId, MessageId.make("message-later"), "Keep it all on one PR.");
+
+      const stale = yield* Effect.flip(
+        decisions.recordAnswer({ threadId, questionId: "Q2", question: submitted() }),
+      );
+      expect(stale).toMatchObject({ _tag: "DecisionAnswerRefusal" });
+      expect(stale.message).toContain("pass `text`");
+      expect((yield* decisions.list({ threadId })).decisions).toEqual([]);
+
+      yield* storeUserMessage(threadId, MessageId.make("message-current"), "[Q2](context)");
+      const question = submitted({}, { sentInMessageId: MessageId.make("message-current") });
+      const recorded = yield* decisions.recordAnswer({ threadId, questionId: "Q2", question });
+      yield* storeUserMessage(threadId, MessageId.make("message-next"), "Thanks.");
+      expect(yield* decisions.recordAnswer({ threadId, questionId: "Q2", question })).toEqual(
+        recorded,
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("records an answer sent while queued and merged into the turn that started", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("answer-merged");
+    yield* createThread(threadId);
+    yield* storeUserMessage(threadId, MessageId.make("message-first"), "Look at the build.");
+    yield* TestClock.adjust("1 second");
+    yield* storeUserMessage(threadId, MessageId.make("message-answer"), "[Q2](context)", {
+      runStatus: "cancelled",
+      started: false,
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.inputMessageIds',
+        json('["message-first","message-answer"]'))
+      WHERE run_id = 'run-message-first'
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.mergedIntoRunId', 'run-message-first')
+      WHERE run_id = 'run-message-answer'
+    `;
+
+    expect(
+      yield* decisions.recordAnswer({ threadId, questionId: "Q2", question: submitted() }),
+    ).toMatchObject({ id: "D-1", state: "confirmed" });
+  }).pipe(Effect.provide(layer)),
+);
+
+it("refuses a scope or end date on an edit of a decision in force", () => {
+  const confirmed = { threadId: "decision-edit", updatedAt: "2026-12-09T00:00:00.000Z" };
+  expect(decodeCorrectInput({ id: "D-1", text: "Ship", confirmed })._tag).toBe("Success");
+  expect(
+    decodeCorrectInput({ id: "D-1", text: "Ship", confirmed, scope: { kind: "thread" } })._tag,
+  ).toBe("Failure");
+  expect(
+    decodeCorrectInput({ id: "D-1", text: "Ship", confirmed, expiry: { kind: "replaced" } })._tag,
+  ).toBe("Failure");
+});

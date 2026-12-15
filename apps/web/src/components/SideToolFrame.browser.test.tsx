@@ -1,7 +1,12 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { LinksError, WS_METHODS, type ThreadTimeline } from "@weave/contracts";
+import {
+  LinksError,
+  WS_METHODS,
+  type LinksSearchInput,
+  type ThreadTimeline,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,6 +17,8 @@ import "~/components/ChatView";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { orchestrationEnvironment } from "~/state/orchestration";
 import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
@@ -780,8 +787,11 @@ it("starts a link's sources from a fresh first page after its next page expires"
   );
   using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
   let snapshot = 1;
+  let failRefresh = false;
   const cursors: Array<string | undefined> = [];
   using _sources = answerRpc(WS_METHODS.linksOccurrences, (input: { cursor?: string }) => {
+    if (failRefresh && input.cursor === undefined)
+      return Effect.fail(new LinksError({ reason: "query" }));
     cursors.push(input.cursor);
     if (input.cursor !== undefined && input.cursor !== `sources-2@${snapshot}`)
       return Effect.fail(new LinksError({ reason: "invalid-cursor" }));
@@ -809,12 +819,56 @@ it("starts a link's sources from a fresh first page after its next page expires"
   await expect.element(panel.getByRole("link", { name: "First page 1" })).toBeVisible();
   snapshot = 2;
   await userEvent.click(panel.getByRole("button", { name: "More sources" }));
+  failRefresh = true;
   await userEvent.click(panel.getByRole("button", { name: "Start again" }));
+  const sources = panel.getByRole("list", { name: "Sources" });
+  const error = sources.getByRole("alert");
+  await expect.element(error.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect.element(panel.getByRole("button", { name: "More sources" })).not.toBeInTheDocument();
+  failRefresh = false;
+  await userEvent.click(error.getByRole("button", { name: "Retry" }));
   await expect.element(panel.getByRole("link", { name: "First page 2" })).toBeVisible();
   const afterRestart = cursors.length;
   await userEvent.click(panel.getByRole("button", { name: "More sources" }));
   await expect.element(panel.getByRole("link", { name: "Second page" })).toBeVisible();
   expect(new Set(cursors.slice(afterRestart))).toEqual(new Set(["sources-2@2"]));
+});
+
+it("offers Retry when refreshing a loaded second page of links fails", async () => {
+  const thread = threadWithHistory("indexed-later-refresh", 1);
+  let later: LinksSearchInput | undefined;
+  let fail = false;
+  using _search = answerRpc(WS_METHODS.linksSearch, (input: LinksSearchInput) => {
+    if (input.cursor) {
+      later = input;
+      if (fail) return Effect.fail(new LinksError({ reason: "query" }));
+    }
+    const key = input.cursor ? "second" : "first";
+    return Effect.succeed({
+      entries: [indexedEntry(thread.id, key, `https://example.test/${key}`)],
+      nextCursor: input.cursor ? null : "page-2",
+      indexing: false,
+    });
+  });
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const row = panel.getByRole("link", { name: "example.test/second" });
+  await expect.element(row).toBeVisible();
+  if (!later) throw new Error("Expected the second page request");
+  const query = orchestrationEnvironment.linksSearch({
+    environmentId: ENVIRONMENT_ID,
+    input: later,
+  });
+  fail = true;
+  await act(() => appAtomRegistry.refresh(query));
+  const retry = panel.getByRole("alert").getByRole("button", { name: "Retry" });
+  await expect.element(retry).toBeVisible();
+  fail = false;
+  await userEvent.click(retry);
+  await expect.element(retry).not.toBeInTheDocument();
+  await expect.element(row).toBeVisible();
 });
 
 it("keeps a failed link search from reading on with its old cursor or retrying by itself", async () => {

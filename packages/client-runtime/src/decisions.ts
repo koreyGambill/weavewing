@@ -9,6 +9,24 @@ import {
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
+/**
+ * The decision that now stands for `decision`: it follows `replacedBy` through `decisions` to the
+ * newest replacement listed there, so a card can keep offering the current wording after edits.
+ * A replacement missing from `decisions` ends the walk, and a repeated id stops a cycle.
+ */
+export function currentDecision(decision: Decision, decisions: ReadonlyArray<Decision>): Decision {
+  const seen = new Set([decision.id]);
+  let current = decision;
+  while (current.state === "replaced" && current.replacedBy !== undefined) {
+    const nextId = current.replacedBy;
+    const next = decisions.find(({ id }) => id === nextId);
+    if (next === undefined || seen.has(next.id)) return current;
+    seen.add(next.id);
+    current = next;
+  }
+  return current;
+}
+
 export const DECISION_STATE_LABEL: Record<DecisionState, string> = {
   awaiting: "Awaiting your confirmation",
   confirmed: "Confirmed",

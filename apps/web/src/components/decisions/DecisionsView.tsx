@@ -45,7 +45,7 @@ import { Button } from "../ui/button";
 import { MenuItem } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
+import { AddDecisionForm, EditDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
 import { useUserTurnAges } from "../../state/userTurnAges";
 import { turnAgeOf } from "../../state/userTurnAges.logic";
@@ -72,6 +72,7 @@ import {
   decisionsHistoryPage,
   decisionsList,
   decisionsOverview,
+  decisionsCorrect,
   decisionsRescope,
   decisionsRestore,
   decisionsWithdraw,
@@ -97,6 +98,12 @@ import {
 } from "./decisionsView.logic";
 
 const READ_ONLY_HELP = "This connection can’t change decisions.";
+
+/** A form open on a decision in force: its scope or its wording. */
+interface DecisionChange {
+  readonly id: string;
+  readonly form: "scope" | "edit";
+}
 
 /** A change made here, with the source thread a received row named when it was made. */
 interface ViewChange extends LocalDecisionChange {
@@ -125,6 +132,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const canRestore = useAtomValue(decisionsRestore.permissionAtom(environmentId));
   const canAuthor = useAtomValue(decisionsAuthor.permissionAtom(environmentId));
   const canRescope = useAtomValue(decisionsRescope.permissionAtom(environmentId));
+  const canEdit = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
   const canAddInstruction = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
   const withdraw = useAtomCommand(decisionsWithdraw);
   const restore = useAtomCommand(decisionsRestore);
@@ -142,7 +150,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   );
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
   const [adding, setAdding] = useState<"decision" | "instruction" | null>(null);
-  const [rescoping, setRescoping] = useState<string | null>(null);
+  const [changing, setChanging] = useState<DecisionChange | null>(null);
   const focusRequest = useDecisionFocusRequest(threadRef);
   const focusId =
     focusRequest !== null && awaiting.some(({ id }) => id === focusRequest.id)
@@ -246,7 +254,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
     const source = sources.find(({ threadId: id }) => id === decision.source.threadId);
     const result = await withdraw({ environmentId, input: { id: decision.id } });
     setBusy(null);
-    if (result._tag === "Success" && rescoping === decision.id) setRescoping(null);
+    if (result._tag === "Success" && changing?.id === decision.id) setChanging(null);
     failureToast(`Could not withdraw ${decision.id}`, result);
     if (result._tag === "Success")
       setChanges((current) => ({
@@ -501,12 +509,17 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               canWithdraw={canWithdraw}
               canRestore={canRestore}
               canRescope={canRescope}
-              rescoping={rescoping}
-              onRescope={setRescoping}
+              canEdit={canEdit}
+              changing={changing}
+              onChange={setChanging}
               onReachChanged={query.refresh}
               onRescoped={(from, to) => {
-                setRescoping(null);
+                setChanging(null);
                 settled(`${from.id} now applies to ${decisionScopeLabel(to.scope)}, as ${to.id}`);
+              }}
+              onEdited={(from, to) => {
+                setChanging(null);
+                settled(`${from.id} now reads as you wrote it, as ${to.id}`);
               }}
               onWithdraw={(decision) => void withdrawDecision(decision)}
               onUndo={(decision) => void undoWithdraw(decision)}
@@ -655,9 +668,11 @@ function InForce({
   canWithdraw,
   canRestore,
   canRescope,
-  rescoping,
-  onRescope,
+  canEdit,
+  changing,
+  onChange,
   onRescoped,
+  onEdited,
   onReachChanged,
   onWithdraw,
   onUndo,
@@ -681,9 +696,12 @@ function InForce({
   readonly canWithdraw: boolean;
   readonly canRestore: boolean;
   readonly canRescope: boolean;
-  readonly rescoping: string | null;
-  readonly onRescope: (id: string | null) => void;
+  readonly canEdit: boolean;
+  /** The decision in force whose scope or wording form is open. */
+  readonly changing: DecisionChange | null;
+  readonly onChange: (change: DecisionChange | null) => void;
   readonly onRescoped: (from: Decision, to: Decision) => void;
+  readonly onEdited: (from: Decision, to: Decision) => void;
   readonly onReachChanged: () => void;
   readonly onWithdraw: (decision: Decision) => void;
   readonly onUndo: (decision: Decision) => void;
@@ -706,6 +724,10 @@ function InForce({
       </div>
     );
   const summary = inForceSummary(applying, overview, threadRef.threadId);
+  const isChanging = (decision: Decision, form: DecisionChange["form"]) =>
+    changing?.id === decision.id && changing.form === form;
+  const toggle = (decision: Decision, form: DecisionChange["form"]) =>
+    onChange(isChanging(decision, form) ? null : { id: decision.id, form });
   return (
     <div className="text-xs">
       {leading}
@@ -753,23 +775,37 @@ function InForce({
                     threadRef={threadRef}
                     sources={sources}
                     trailing={
-                      <span className="flex shrink-0 items-center gap-1">
+                      <span className="flex flex-wrap items-center gap-1">
                         {decision.source.threadId === threadRef.threadId ? (
-                          <HelpButton
-                            help={
-                              canRescope
-                                ? "Choose another scope and see who it reaches before saving."
-                                : READ_ONLY_HELP
-                            }
-                            variant="ghost-muted"
-                            aria-pressed={rescoping === decision.id}
-                            disabled={!canRescope || busy !== null}
-                            onClick={() =>
-                              onRescope(rescoping === decision.id ? null : decision.id)
-                            }
-                          >
-                            Change scope
-                          </HelpButton>
+                          <>
+                            <HelpButton
+                              help={
+                                canRescope
+                                  ? "Choose another scope and see who it reaches before saving."
+                                  : READ_ONLY_HELP
+                              }
+                              variant="ghost-muted"
+                              aria-pressed={isChanging(decision, "scope")}
+                              disabled={!canRescope || busy !== null}
+                              onClick={() => toggle(decision, "scope")}
+                            >
+                              Change scope
+                            </HelpButton>
+                            <HelpButton
+                              help={
+                                canEdit
+                                  ? "Reword it; your wording replaces it at the same scope and end date."
+                                  : READ_ONLY_HELP
+                              }
+                              variant="ghost-muted"
+                              aria-label={`Edit ${decision.id}`}
+                              aria-pressed={isChanging(decision, "edit")}
+                              disabled={!canEdit || busy !== null}
+                              onClick={() => toggle(decision, "edit")}
+                            >
+                              Edit
+                            </HelpButton>
+                          </>
                         ) : null}
                         <HelpButton
                           help={canWithdraw ? withdrawHelp(group) : READ_ONLY_HELP}
@@ -782,14 +818,23 @@ function InForce({
                       </span>
                     }
                   />
-                  {rescoping === decision.id ? (
+                  {isChanging(decision, "scope") ? (
                     <RescopeDecisionForm
                       decision={decision}
                       scopes={overview.scopes}
                       threadRef={threadRef}
                       onChanged={(next) => onRescoped(decision, next)}
                       onReachChanged={onReachChanged}
-                      onCancel={() => onRescope(null)}
+                      onCancel={() => onChange(null)}
+                    />
+                  ) : null}
+                  {isChanging(decision, "edit") ? (
+                    <EditDecisionForm
+                      decision={decision}
+                      threadRef={threadRef}
+                      onChanged={(next) => onEdited(decision, next)}
+                      onStale={onReachChanged}
+                      onCancel={() => onChange(null)}
                     />
                   ) : null}
                 </li>
@@ -1267,6 +1312,11 @@ function HistoryRows({
               </Badge>
               <DecisionTime iso={decision.createdAt} verb="Recorded" />
             </div>
+            {decision.condition === undefined ? null : (
+              <blockquote className="mt-0.5 border-l-2 border-border pl-2 text-muted-foreground wrap-anywhere">
+                Your condition: “{withoutInvisibleCharacters(decision.condition)}”
+              </blockquote>
+            )}
             <p className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-muted-foreground">
               <span className="min-w-0 wrap-anywhere">Decision · {reachLabel(decision)} ·</span>
               <DecisionSource decision={decision} threadRef={threadRef} sources={page.sources} />

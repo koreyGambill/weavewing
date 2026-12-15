@@ -12,11 +12,13 @@ import { useState } from "react";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { openInitiativeInWorkmap } from "../../views/workmap/openInWorkmap";
 import { ComposerLocalArea } from "../chat/ComposerLocalArea";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { GoalEditor, GoalRow, GoalStatusBadge } from "./GoalRows";
 import { GoalHistory } from "./GoalHistory";
+import { prioritizeGoalRows } from "./goalRuntime";
 import {
   goalFinished,
   goalInitiative,
@@ -206,6 +208,11 @@ function LeadGoalsArea({
           {counts.marked > 0 && (
             <GoalStatusBadge status={null}>{counts.marked} marked</GoalStatusBadge>
           )}
+          {counts.running > 0 && (
+            <Badge size="sm" variant="info">
+              {counts.running} {counts.running === 1 ? "helper" : "helpers"} running
+            </Badge>
+          )}
           {counts.recorded.map(({ status, count, label }) => (
             <GoalStatusBadge key={status ?? ""} status={status}>
               {count} {label}
@@ -256,7 +263,10 @@ function InitiativeGoals({
     finished.some((row) => row.goal.id === focusedGoal),
   );
   const visible = visibleGoalRows(rows, showFinished);
+  // Current work sorts first here, so moving by recorded order lives on the initiative page.
   const shown = visible.map(({ row }) => row);
+  const contextRows = new Set(visible.filter(({ context }) => context).map(({ row }) => row));
+  const prioritized = prioritizeGoalRows(shown);
   const [history, setHistory] = useState(false);
   const [adding, setAdding] = useState(false);
   const canEdit = useCanEditGoals(environmentId);
@@ -309,11 +319,11 @@ function InitiativeGoals({
       ) : (
         <>
           <ul className="m-0 p-0">
-            {visible.map(({ row, context }) => (
+            {prioritized.map((row) => (
               <GoalRow
                 key={row.goal.id}
-                {...{ row, initiative, environmentId, threads, context }}
-                {...siblingOrders(shown, row)}
+                {...{ row, initiative, environmentId, threads }}
+                context={contextRows.has(row)}
                 line={{
                   expanded: expanded === row.goal.id,
                   onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
@@ -377,7 +387,7 @@ export function GoalList({
         <GoalRow
           key={row.goal.id}
           {...{ row, initiative, environmentId, threads }}
-          {...siblingOrders(allRows, row)}
+          move={siblingOrders(allRows, row)}
         />
       ))}
     </>

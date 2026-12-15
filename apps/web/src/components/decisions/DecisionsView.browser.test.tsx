@@ -801,6 +801,38 @@ it("shows each History row's scope and end date", async () => {
   await expect.element(historyRow("D-12, In force").getByText("Until replaced")).toBeVisible();
 });
 
+it("shows each History row's own condition, so an edit's old and new conditions both read", async () => {
+  setup(fullOverview());
+  const edited = decision({
+    id: "D-25",
+    text: "Keep the old retry path behind a flag.",
+    condition: "until the migration finishes",
+    replaces: "D-23",
+  });
+  server.history = new Map([
+    [
+      0,
+      {
+        decisions: [
+          edited,
+          { ...d23, condition: "only on staging", state: "replaced", replacedBy: "D-25" },
+        ],
+        sources: [],
+        next: null,
+      },
+    ],
+  ]);
+  await using _screen = await render(view());
+
+  await page.getByRole("tab", { name: /History/ }).click();
+  await expect
+    .element(historyRow("D-25, In force").getByRole("blockquote"))
+    .toHaveTextContent("Your condition: “until the migration finishes”");
+  await expect
+    .element(historyRow("D-23, Replaced").getByRole("blockquote"))
+    .toHaveTextContent("Your condition: “only on staging”");
+});
+
 it("confirms a decision awaiting you from In force, with its scope and end date", async () => {
   setup(fullOverview());
   server.list = {
@@ -1180,4 +1212,110 @@ it("labels a scope change in History on both the old and the new decision", asyn
       }),
     )
     .toBeVisible();
+});
+
+it("edits this thread's decision in force beside Withdraw, and Cancel sends nothing", async () => {
+  setup(fullOverview());
+  const edited = decision({ id: "D-27", text: "Keep the old retry path.", replaces: "D-23" });
+  server.results = { correct: edited };
+  using toasts = vi.spyOn(toastManager, "add").mockImplementation(() => "toast");
+  await using _screen = await render(view());
+
+  await expect
+    .element(inForceRow("D-12, in force").getByRole("button", { name: "Edit D-12" }))
+    .not.toBeInTheDocument();
+  const edit = inForceRow("D-23, in force").getByRole("button", { name: "Edit D-23" });
+  await edit.click();
+  const form = page.getByRole("region", { name: "Edit D-23" });
+  const wording = form.getByRole("textbox", { name: "Decision" });
+  await expect.element(wording).toHaveValue(d23.text);
+  await expect.element(form.getByRole("button", { name: "Save edit" })).toBeDisabled();
+  await userEvent.fill(wording, "Keep the old retry path.");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(form).not.toBeInTheDocument();
+  expect(server.sent).toEqual([]);
+
+  await edit.click();
+  await expect.element(wording).toHaveValue(d23.text);
+  await userEvent.fill(wording, "Keep the old retry path.");
+  await form.getByRole("textbox", { name: "Condition" }).fill("unless the flag is gone");
+  await form.getByRole("button", { name: "Save edit" }).click();
+
+  expect(server.sent).toEqual([
+    {
+      command: "correct",
+      input: {
+        id: "D-23",
+        text: "Keep the old retry path.",
+        condition: "unless the flag is gone",
+        confirmed: { threadId, updatedAt: d23.updatedAt },
+      },
+    },
+  ]);
+  await expect.element(form).not.toBeInTheDocument();
+  expect(toasts).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "success", title: "D-23 now reads as you wrote it, as D-27" }),
+  );
+});
+
+it("keeps the Edit form open and reads In force again when the decision changed since", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view());
+
+  await inForceRow("D-23, in force").getByRole("button", { name: "Edit D-23" }).click();
+  const form = page.getByRole("region", { name: "Edit D-23" });
+  await userEvent.fill(form.getByRole("textbox", { name: "Decision" }), "Drop the retry path.");
+  // A newer read of the decision does not move the edit onto what the user never saw.
+  deliver(fullOverview({ inForce: [d12, { ...d23, updatedAt: "2026-12-10T08:00:00.000Z" }] }));
+  server.failure = new DecisionError({ code: "state" });
+  const refreshes = server.refreshes;
+  await form.getByRole("button", { name: "Save edit" }).click();
+
+  await expect
+    .element(form.getByRole("alert"))
+    .toHaveTextContent(new DecisionError({ code: "state" }).message);
+  expect(server.sent).toEqual([
+    {
+      command: "correct",
+      input: {
+        id: "D-23",
+        text: "Drop the retry path.",
+        confirmed: { threadId, updatedAt: d23.updatedAt },
+      },
+    },
+  ]);
+  expect(server.refreshes).toBeGreaterThan(refreshes);
+  await expect
+    .element(form.getByRole("textbox", { name: "Decision" }))
+    .toHaveValue("Drop the retry path.");
+});
+
+it("keeps Edit and Withdraw whole inside a narrow panel", async () => {
+  setup(fullOverview());
+  await using _screen = await render(view("w-[280px]"));
+
+  const own = inForceRow("D-23, in force");
+  const bounds = own.element().getBoundingClientRect();
+  for (const name of ["Edit D-23", "Withdraw", "Change scope"]) {
+    const button = own.getByRole("button", { name, exact: true });
+    await expect.element(button).toBeVisible();
+    const box = button.element().getBoundingClientRect();
+    expect(box.left, name).toBeGreaterThanOrEqual(bounds.left);
+    expect(box.right, name).toBeLessThanOrEqual(bounds.right);
+  }
+  await own.getByRole("button", { name: "Edit D-23" }).click();
+  await expect
+    .element(
+      page.getByRole("region", { name: "Edit D-23" }).getByRole("button", { name: "Cancel" }),
+    )
+    .toBeVisible();
+});
+
+it("disables Edit on a read-only connection", async () => {
+  setup(fullOverview(), false);
+  await using _screen = await render(view());
+
+  await expect
+    .element(inForceRow("D-23, in force").getByRole("button", { name: "Edit D-23" }))
+    .toBeDisabled();
 });

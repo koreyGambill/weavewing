@@ -34,6 +34,10 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  currentUserMessage,
+  deliveredUserMessage,
+} from "../orchestration-v2/currentUserMessage.ts";
+import {
   chooseScope,
   readScopeThread,
   sameScope,
@@ -217,6 +221,47 @@ const sameRequest = (current: ThreadRecordDraft, entry: ThreadRecordDraft) => {
   const { source: _entry, ...entryFields } = draftFields(entry);
   return sameDraft(currentFields, entryFields);
 };
+
+/** Where an instruction the user's own message confirms applies, as the record names it. */
+const CONFIRMED_APPLIES_TO = "This thread";
+
+/** A confirmed instruction's label: its first line, cut at a word to fit. */
+const confirmedLabel = (text: string) => {
+  const line = text
+    .trim()
+    .split(/\r\n|\r|\n/, 1)[0]!
+    .trim();
+  if (line.length <= 120) return line;
+  const cut = line.slice(0, 119);
+  const space = cut.lastIndexOf(" ");
+  return `${(space >= 60 ? cut.slice(0, space) : cut).trimEnd()}…`;
+};
+
+/** A request the user's own message could confirm: an undated instruction not from a question. */
+export const confirmable = (entry: ThreadRecordDraft) =>
+  entry.kind === "instruction" && entry.until === undefined && entry.source?.kind !== "question";
+
+/**
+ * An instruction as stored when the user's own message confirms it. The server writes its label
+ * and where it applies, so nothing the agent wrote travels with the user's authority.
+ */
+const confirmedDraft = (entry: ThreadRecordDraft, source = entry.source): ThreadRecordDraft => ({
+  kind: "instruction",
+  label: confirmedLabel(entry.text),
+  text: entry.text.trim(),
+  appliesTo: CONFIRMED_APPLIES_TO,
+  ...(source === undefined ? {} : { source }),
+});
+
+/**
+ * Text that reads as the user's own instruction, with no quoted lines, code, markup or context
+ * references that could make it an example or pasted material.
+ */
+export const plainInstruction = (text: string) =>
+  !text.includes("`") &&
+  !/^\s*>/m.test(text) &&
+  !/<\/?[a-z][\w:-]*[\s/>]/i.test(text) &&
+  !/\b[\w-]+:\/\/v\d+\//.test(text);
 
 const validUntil = (until: string) => {
   const date = until.slice(0, 10);
@@ -437,6 +482,41 @@ const make = Effect.gen(function* () {
     );
     return [...own, ...received];
   });
+
+  /**
+   * The stored form of an instruction the user's own message confirms, or undefined to propose it:
+   * its text must be the whole plain message the user typed for this thread's current turn, since
+   * a later message may revoke an earlier one. A message already recorded once is never put back
+   * in force.
+   */
+  const confirmedByUser = Effect.fn("ThreadRecord.confirmedByUser")(
+    function* (threadId: ThreadId, entry: ThreadRecordDraft, activeCount: number) {
+      if (
+        !confirmable(entry) ||
+        !plainInstruction(entry.text) ||
+        activeCount >= THREAD_RECORD_MAX_ENTRIES
+      )
+        return undefined;
+      const messageId = yield* currentUserMessage(threadId, { soleInTurn: true });
+      if (messageId === null) return undefined;
+      if (entry.source?.kind === "message" && entry.source.messageId !== messageId)
+        return undefined;
+      const message = yield* deliveredUserMessage(threadId, messageId);
+      if (message === null || message.attached || message.text.trim() !== entry.text.trim())
+        return undefined;
+      const [earlier] = yield* sql`
+        SELECT 1 FROM thread_record_revisions
+        WHERE thread_id = ${threadId}
+          AND json_extract(payload_json, '$.source.messageId') = ${messageId}
+        LIMIT 1
+      `;
+      return earlier === undefined
+        ? confirmedDraft(entry, { kind: "message", messageId })
+        : undefined;
+    },
+    Effect.provideService(SqlClient.SqlClient, sql),
+    Effect.mapError(storage),
+  );
 
   const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -675,35 +755,54 @@ const make = Effect.gen(function* () {
       function* ({ threadId, id, entry }, author) {
         yield* requireThread(threadId);
         if (id !== undefined) {
-          const [existing] = yield* sql<{ payload_json: string }>`
-            SELECT payload_json FROM thread_record_revisions
-            WHERE thread_id = ${threadId} AND entry_id = ${id} ORDER BY sequence LIMIT 1
+          const revisions = yield* sql<{ payload_json: string; is_current: number }>`
+            SELECT payload_json, is_current FROM thread_record_revisions
+            WHERE thread_id = ${threadId} AND entry_id = ${id} ORDER BY sequence
           `.pipe(Effect.mapError(storage));
+          const [existing] = revisions;
           if (existing !== undefined) {
             const original = yield* decode(existing.payload_json).pipe(Effect.mapError(storage));
             if (
               original.inheritedFrom === undefined &&
               original.author === author &&
-              sameDraft(original, entry)
+              (sameDraft(draftFields(original), draftFields(entry)) ||
+                (original.state !== "proposed" &&
+                  confirmable(entry) &&
+                  sameRequest(original, confirmedDraft(entry))))
             ) {
-              // The same answer as the first call, but never a lapsed proposal as still waiting.
-              return stateAt(original, DateTime.toEpochMillis(yield* DateTime.now));
+              // The same answer as the first call, but never a lapsed proposal as still waiting,
+              // nor a withdrawn or discarded entry as still in force or waiting.
+              const latest = revisions.find((revision) => revision.is_current === 1) ?? existing;
+              const current = yield* decode(latest.payload_json).pipe(Effect.mapError(storage));
+              return stateAt(
+                current.state === "retired" ? current : original,
+                DateTime.toEpochMillis(yield* DateTime.now),
+              );
             }
             return yield* new ThreadRecordError({ code: "conflict" });
           }
         }
+        let confirmed: ThreadRecordDraft | undefined;
         if (author === "agent") {
           // One card per request: the same entry already waiting, or in force for this thread
           // from its own record or another thread's scope, is the agent's answer. Retired and
           // expired entries never count, so a user asking again gets a new card.
           const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-          const waiting = (yield* open(threadId, nowMs)).filter(
-            ({ state }) => state === "proposed",
-          );
-          const same = [...waiting, ...(yield* reaching(threadId, nowMs))].find((current) =>
-            sameRequest(current, entry),
+          const current = yield* open(threadId, nowMs);
+          const waiting = current.filter(({ state }) => state === "proposed");
+          const same = [...waiting, ...(yield* reaching(threadId, nowMs))].find(
+            (existing) =>
+              sameRequest(existing, entry) ||
+              (existing.state === "active" &&
+                confirmable(entry) &&
+                sameRequest(existing, confirmedDraft(entry))),
           );
           if (same !== undefined) return same;
+          confirmed = yield* confirmedByUser(
+            threadId,
+            entry,
+            current.filter(({ state }) => state === "active").length,
+          );
         }
         const [last] = yield* sql<{ position: number }>`
           SELECT position FROM thread_record_revisions WHERE thread_id = ${threadId} AND is_current = 1
@@ -712,14 +811,14 @@ const make = Effect.gen(function* () {
         const now = yield* DateTime.now;
         return yield* save(
           {
-            ...draftFields(entry),
+            ...(confirmed ?? draftFields(entry)),
             id: id ?? NodeCrypto.randomUUID(),
             threadId,
             revision: 1,
             position: (last?.position ?? 0) + 1,
             author,
             writtenAt: DateTime.formatIso(now),
-            state: author === "user" ? "active" : "proposed",
+            state: author === "user" || confirmed !== undefined ? "active" : "proposed",
           },
           DateTime.toEpochMillis(now),
         );

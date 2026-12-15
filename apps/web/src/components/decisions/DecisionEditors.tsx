@@ -30,7 +30,7 @@ import {
   DecisionWidenPrompt,
   useDecisionScopeChoice,
 } from "./DecisionScopeChoice";
-import { decisionsAuthor, decisionsRescope } from "./decisionState";
+import { decisionsAuthor, decisionsCorrect, decisionsRescope } from "./decisionState";
 import { ExpiryPicker } from "./ExpiryPicker";
 
 const threads = (count: number) => `${count} ${count === 1 ? "thread" : "threads"}`;
@@ -156,6 +156,100 @@ export function AddDecisionForm({
           </dd>
         </dl>
         <DecisionWidenPrompt choice={scopeChoice} />
+        <Refusal message={refusal} />
+      </CardReasonForm>
+    </section>
+  );
+}
+
+/**
+ * Rewords a decision in force. The server saves the wording as a new decision that replaces this
+ * one at the same scope and end date, and refuses if the decision changed since it was opened.
+ */
+export function EditDecisionForm({
+  decision,
+  threadRef,
+  onChanged,
+  onStale,
+  onCancel,
+}: {
+  readonly decision: Decision;
+  readonly threadRef: ScopedThreadRef;
+  readonly onChanged: (decision: Decision) => void;
+  /** The server refused the edit, so what is in force needs reading again. */
+  readonly onStale: () => void;
+  readonly onCancel: () => void;
+}) {
+  const { environmentId } = threadRef;
+  const canCorrect = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
+  const correct = useAtomCommand(decisionsCorrect);
+  const [text, setText] = useState(withoutInvisibleCharacters(decision.text));
+  const [conditionDraft, setConditionDraft] = useState(
+    withoutInvisibleCharacters(decision.condition ?? ""),
+  );
+  // The decision as the user opened it; the server refuses the edit if it changed since.
+  const [seen] = useState(() => ({
+    threadId: decision.source.threadId,
+    updatedAt: decision.updatedAt,
+  }));
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const conditionId = useId();
+  const wording = withoutInvisibleCharacters(text).trim();
+  const condition = withoutInvisibleCharacters(conditionDraft).trim();
+  const unchanged =
+    wording === withoutInvisibleCharacters(decision.text).trim() &&
+    condition === withoutInvisibleCharacters(decision.condition ?? "").trim();
+
+  async function save() {
+    if (busy || !canCorrect || wording === "" || unchanged) return;
+    setBusy(true);
+    const result = await correct({
+      environmentId,
+      input: {
+        id: decision.id,
+        text: wording,
+        ...(condition === "" ? {} : { condition }),
+        confirmed: seen,
+      },
+    });
+    setBusy(false);
+    if (result._tag === "Success") return onChanged(result.value);
+    setRefusal(formatEnvironmentQueryError(result.cause));
+    onStale();
+  }
+
+  return (
+    <section
+      aria-label={`Edit ${decision.id}`}
+      className="mt-1.5 ml-5.5 flex flex-col gap-1.5 rounded-md border bg-muted/30 p-2"
+    >
+      <CardReasonForm
+        label="Decision"
+        showLabel
+        value={text}
+        maxLength={1_000}
+        disabled={!canCorrect || busy || wording === "" || unchanged}
+        placeholder="What agents should do, in your words"
+        submitLabel="Save edit"
+        onChange={setText}
+        onCancel={onCancel}
+        onSave={() => void save()}
+      >
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={conditionId}>Condition</Label>
+          <Textarea
+            id={conditionId}
+            size="sm"
+            placeholder="If any"
+            value={conditionDraft}
+            maxLength={1_000}
+            onChange={(event) => setConditionDraft(event.target.value)}
+          />
+        </div>
+        <p className="text-muted-foreground wrap-anywhere">
+          {`Saved as a new decision that replaces ${decision.id}, with the same scope and end date. History keeps ${decision.id} as it reads now.`}
+        </p>
         <Refusal message={refusal} />
       </CardReasonForm>
     </section>

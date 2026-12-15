@@ -6,8 +6,10 @@ import {
   type DecisionCorrectInput,
   type DecisionCreateInput,
   type DecisionDiscardInput,
+  DecisionCondition,
   DecisionExpiry,
   DecisionId,
+  DecisionText,
   type DecisionList,
   type DecisionHistoryInput,
   type DecisionHistoryPage,
@@ -22,6 +24,7 @@ import {
   type ProjectId,
   type ProviderThreadId,
   type ThreadId,
+  type ThreadQuestion,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +35,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  currentUserMessage,
+  deliveredUserMessage,
+} from "../orchestration-v2/currentUserMessage.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
@@ -51,6 +58,12 @@ import {
   scopeTarget,
 } from "./scopeOptions.ts";
 
+/** Why an answer cannot be recorded as the user's confirmed decision; its message tells the agent. */
+export class DecisionAnswerRefusal extends Schema.TaggedError<DecisionAnswerRefusal>()(
+  "DecisionAnswerRefusal",
+  { message: Schema.String },
+) {}
+
 export class Decisions extends Context.Service<
   Decisions,
   {
@@ -62,6 +75,17 @@ export class Decisions extends Context.Service<
     readonly withdraw: (input: DecisionWithdrawInput) => Effect.Effect<Decision, DecisionError>;
     /** Undo a withdraw: the decision applies again with its scope and expiry unchanged. */
     readonly restore: (input: DecisionRestoreInput) => Effect.Effect<Decision, DecisionError>;
+    /**
+     * Record the user's submitted answer to one of the thread's own questions as a decision in
+     * force: the question, the labels of the options they chose and their whole note, as they
+     * read them. Recording the same answer again returns the decision it made.
+     */
+    readonly recordAnswer: (input: {
+      readonly threadId: ThreadId;
+      readonly questionId: string;
+      /** The question as the thread's workspace holds it now; undefined when it has none. */
+      readonly question: ThreadQuestion | undefined;
+    }) => Effect.Effect<Decision, DecisionError | DecisionAnswerRefusal>;
     /** The user's own decision, in force at once. */
     readonly author: (input: DecisionAuthorInput) => Effect.Effect<Decision, DecisionError>;
     /** Replace a decision in force with the same decision at another scope. */
@@ -142,6 +166,47 @@ const failure = (code: DecisionError["code"]) => new DecisionError({ code });
 const refuseRestore = (restore: NonNullable<DecisionError["restore"]>) =>
   new DecisionError({ code: "restore", restore });
 const HISTORY_PAGE_SIZE = 50;
+const isDecisionText = Schema.is(DecisionText);
+const isDecisionCondition = Schema.is(DecisionCondition);
+const refuseAnswer = (message: string) => new DecisionAnswerRefusal({ message });
+/** How an agent proposes a rule the answer alone cannot confirm. */
+export const proposeInstead =
+  "To record a rule from it, pass `text`, with the user's words in `condition`, so the user confirms it.";
+
+/** The wording of a decision recorded from a submitted answer, as the user saw and chose it. */
+const answerWording = (question: ThreadQuestion) => {
+  const labels = (question.answer?.chosenOptionIds ?? []).map(
+    (id) => question.options.find((option) => option.id === id)?.label,
+  );
+  if (labels.length === 0 || labels.some((label) => label === undefined)) return undefined;
+  const note = question.answer?.notes.trim() ?? "";
+  return {
+    text: `${question.prompt}\nChosen: ${labels.join("; ")}`,
+    ...(note === "" ? {} : { condition: note }),
+  };
+};
+
+/** Why an answer the user has not submitted on the question's card cannot be recorded as given. */
+export const waitingForAnswer = (questionId: string) =>
+  `${questionId} is waiting for the user's answer; a reopened question's earlier answer no longer stands.`;
+
+/** Why a question holds no answer the user submitted, or undefined when it does. */
+const unsubmitted = (question: ThreadQuestion) => {
+  switch (question.state) {
+    case "open":
+    case "deferred":
+      return waitingForAnswer(question.id);
+    case "withdrawn":
+    case "replaced":
+      return `${question.id} was ${question.state}, so it has no answer to record.`;
+    case "answered":
+      if (question.answeredBy !== "user")
+        return `${question.id}'s answer is the one you recorded, not one the user submitted.`;
+      if (question.answer?.submittedAt == null || question.sentInMessageId === undefined)
+        return `${question.id}'s answer was never sent.`;
+      return undefined;
+  }
+};
 
 const expiresAt = (expiry: DecisionExpiry) =>
   expiry.kind === "date" ? Date.parse(expiry.at) : null;
@@ -276,7 +341,7 @@ const make = Effect.gen(function* () {
     nowMs: DateTime.toEpochMillis(now),
     now: DateTime.formatIso(now),
   }));
-  const transaction = <A, R>(effect: Effect.Effect<A, DecisionError, R>) =>
+  const transaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: storage }));
 
   /** Settle an awaiting decision with the user's scope and expiry, and its own or new text. */
@@ -307,6 +372,42 @@ const make = Effect.gen(function* () {
       return settled;
     },
     (effect) => transaction(effect).pipe(announce),
+  );
+
+  /**
+   * Replace a decision in force with the user's new wording at the same scope and end date, so
+   * history keeps the wording it had. `seen` is the decision as the user opened it.
+   */
+  const edit = Effect.fn("Decisions.edit")(
+    function* (
+      id: DecisionId,
+      seen: NonNullable<DecisionCorrectInput["confirmed"]>,
+      wording: Pick<Decision, "text" | "condition">,
+    ) {
+      const { nowMs, now } = yield* clock;
+      const current = yield* load(id, nowMs);
+      if (
+        current.state !== "confirmed" ||
+        current.source.threadId !== seen.threadId ||
+        current.updatedAt !== seen.updatedAt
+      )
+        return yield* failure("state");
+      yield* requireThread(current.source.threadId);
+      const replacement = yield* insert(
+        {
+          ...wording,
+          scope: current.scope,
+          expiry: current.expiry,
+          source: current.source,
+          state: "confirmed",
+          replaces: current.id,
+        },
+        now,
+      );
+      yield* retireReplaced(replacement, nowMs, now);
+      return replacement;
+    },
+    (effect) => transaction(effect),
   );
 
   const inForce = Effect.fn("Decisions.inForce")(function* (threadId: ThreadId) {
@@ -390,9 +491,12 @@ const make = Effect.gen(function* () {
       (effect) => transaction(effect).pipe(announce),
     ),
     confirm: Effect.fn("Decisions.confirm")((input) => settle(input, "confirmed")),
-    correct: Effect.fn("Decisions.correct")(({ text, condition, ...choice }) =>
-      settle(choice, "confirmed", { text, ...(condition === undefined ? {} : { condition }) }),
-    ),
+    correct: Effect.fn("Decisions.correct")(({ text, condition, confirmed, ...choice }) => {
+      const wording = { text, ...(condition === undefined ? {} : { condition }) };
+      return confirmed === undefined
+        ? settle(choice, "confirmed", wording)
+        : edit(choice.id, confirmed, wording);
+    }),
     discard: Effect.fn("Decisions.discard")((input) => settle(input, "discarded")),
     withdraw: Effect.fn("Decisions.withdraw")(
       function* (input) {
@@ -427,6 +531,99 @@ const make = Effect.gen(function* () {
         return restored;
       },
       (effect) => transaction(effect),
+    ),
+    recordAnswer: Effect.fn("Decisions.recordAnswer")(
+      function* ({ threadId, questionId, question }) {
+        if (question === undefined)
+          return yield* refuseAnswer(`This thread has no question ${questionId}.`);
+        const reason = unsubmitted(question);
+        if (reason !== undefined) return yield* refuseAnswer(`${reason} ${proposeInstead}`);
+        const wording = answerWording(question);
+        if (wording === undefined)
+          return yield* refuseAnswer(
+            `The user answered ${question.id} without choosing an option. ${proposeInstead}`,
+          );
+        if (
+          !isDecisionText(wording.text) ||
+          (wording.condition !== undefined && !isDecisionCondition(wording.condition))
+        )
+          return yield* refuseAnswer(
+            `${question.id}'s question, choice or note is over 1,000 characters or holds invisible characters, so it cannot be recorded whole. ${proposeInstead}`,
+          );
+        const sent = yield* deliveredUserMessage(threadId, question.sentInMessageId!).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(storage),
+        );
+        if (sent === null)
+          return yield* refuseAnswer(
+            `The message carrying ${question.id}'s answer did not reach this thread's agent, or was rewound. ${proposeInstead}`,
+          );
+        const { nowMs, now } = yield* clock;
+        yield* requireThread(threadId);
+        const sourced = yield* decodeRows(
+          yield* sql<Row>`
+            SELECT number, payload_json FROM decisions
+            WHERE source_thread_id = ${threadId}
+              AND json_extract(payload_json, '$.source.questionId') = ${question.id}
+            ORDER BY number
+          `.pipe(Effect.mapError(storage)),
+          nowMs,
+        );
+        // Replacements stored without the question's source still carry its rule forward.
+        const earlier = [...sourced];
+        for (const decision of sourced) {
+          let rule = decision;
+          for (
+            let hop = 0;
+            rule.state === "replaced" && rule.replacedBy !== undefined && hop < 16;
+            hop++
+          ) {
+            const next = yield* load(rule.replacedBy, nowMs).pipe(
+              Effect.catchIf(
+                (error) => error.code === "not_found",
+                () => Effect.undefined,
+              ),
+            );
+            if (next === undefined) break;
+            rule = next;
+            if (!earlier.some(({ id }) => id === rule.id)) earlier.push(rule);
+          }
+        }
+        const same = earlier.filter(
+          (decision) => decision.text === wording.text && decision.condition === wording.condition,
+        );
+        const live = same.find(({ state }) => state === "confirmed" || state === "awaiting");
+        if (live !== undefined) return live;
+        if (same[0] !== undefined)
+          return yield* refuseAnswer(
+            `${same[0].id} already recorded this answer to ${question.id} and is ${same[0].state}; only the user can put a rule back in force.`,
+          );
+        const standing = earlier.find((decision) => decision.state === "confirmed");
+        if (standing !== undefined)
+          return yield* refuseAnswer(
+            `${standing.id} is in force from an earlier answer to ${question.id}. To change it, pass \`text\` and \`replaces: "${standing.id}"\` so the user confirms the change.`,
+          );
+        // Only the turn the answer started may record it; a later message may have changed it.
+        const current = yield* currentUserMessage(threadId).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(storage),
+        );
+        if (current !== question.sentInMessageId)
+          return yield* refuseAnswer(
+            `${question.id}'s answer came in an earlier turn, and a later message may have changed it. ${proposeInstead}`,
+          );
+        return yield* insert(
+          {
+            ...wording,
+            scope: { kind: "thread" },
+            expiry: { kind: "replaced" },
+            source: { threadId, questionId: question.id },
+            state: "confirmed",
+          },
+          now,
+        );
+      },
+      (effect) => transaction(effect).pipe(announce),
     ),
     author: Effect.fn("Decisions.author")(
       function* (input) {
@@ -472,7 +669,7 @@ const make = Effect.gen(function* () {
             ...(current.condition === undefined ? {} : { condition: current.condition }),
             scope,
             expiry: current.expiry,
-            source: { threadId: current.source.threadId },
+            source: current.source,
             state: "confirmed",
             replaces: current.id,
           },

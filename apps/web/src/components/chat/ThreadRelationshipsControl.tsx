@@ -649,7 +649,7 @@ export function ThreadRelationshipsPanel(props: {
     )
     .map(({ threadId }) => threadId);
   const threadTitles = useEnvironmentQuery(
-    unlistedThreadIds.length === 0
+    !canReadOrchestration || unlistedThreadIds.length === 0
       ? null
       : orchestrationEnvironment.threadTitles({
           environmentId: props.environmentId,

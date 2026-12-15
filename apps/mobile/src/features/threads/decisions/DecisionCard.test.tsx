@@ -24,7 +24,9 @@ const harness = vi.hoisted(() => {
     queried: [] as unknown[],
     data: null as unknown,
     calls: [] as Array<{ name: string; input: unknown }>,
+    failure: null as Error | null,
     confirmDialogs: [] as Array<{ message?: string; onConfirm: () => void }>,
+    alerts: [] as string[],
   };
 });
 
@@ -69,7 +71,7 @@ vi.mock("../../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../../components/ui/Dialog", () => ({
-  alert: vi.fn(),
+  alert: (title: string, message: string) => harness.alerts.push(`${title}: ${message}`),
   confirm: (request: { message?: string; onConfirm: () => void }) =>
     harness.confirmDialogs.push(request),
 }));
@@ -110,12 +112,17 @@ vi.mock("../../../state/thread-questions", () => ({
 vi.mock("../../../state/session", () => ({
   useEnvironmentScope: () => harness.allowed.has("read"),
 }));
-vi.mock("../../../state/use-atom-command", () => ({
-  useAtomCommand: (command: { name: string }) => async (value: { input: unknown }) => {
-    harness.calls.push({ name: command.name, input: value.input });
-    return { _tag: "Success", value: {} };
-  },
-}));
+vi.mock("../../../state/use-atom-command", async () => {
+  const { Cause } = await import("effect");
+  return {
+    useAtomCommand: (command: { name: string }) => async (value: { input: unknown }) => {
+      harness.calls.push({ name: command.name, input: value.input });
+      return harness.failure === null
+        ? { _tag: "Success", value: {} }
+        : { _tag: "Failure", cause: Cause.fail(harness.failure) };
+    },
+  };
+});
 
 import { DecisionCard } from "./DecisionCard";
 
@@ -181,6 +188,8 @@ beforeEach(() => {
   harness.queried = [];
   harness.calls = [];
   harness.confirmDialogs = [];
+  harness.alerts = [];
+  harness.failure = null;
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -253,6 +262,7 @@ it("offers each action only where the connection holds its permission", async ()
 
   harness.allowed = new Set(["read", "withdraw"]);
   await render();
+  expect(() => button("Edit D-3")).toThrow("Missing button");
   await press("Withdraw D-3");
   expect(harness.calls).toEqual([{ name: "withdraw", input: { id: "D-3" } }]);
 });
@@ -262,4 +272,115 @@ it("shows the raw tool row and reads no decisions while waiting cards are off", 
   await render();
   expect(container.textContent).toBe("decision_record tool row");
   expect(harness.queried.every((atom) => atom === null)).toBe(true);
+});
+
+it("edits a confirmed decision beside Withdraw, sending what the user saw, and Cancel writes nothing", async () => {
+  const confirmed: Decision = { ...awaiting, state: "confirmed" };
+  harness.data = list(confirmed);
+  await render();
+  await press("Edit D-3");
+  expect(button("Save edit").disabled).toBe(true);
+  await type("Your wording for D-3", "Use pnpm everywhere");
+  await press("Cancel");
+  expect(() => button("Save edit")).toThrow("Missing button");
+  expect(harness.calls).toEqual([]);
+
+  await press("Edit D-3");
+  await type("Your wording for D-3", "Use pnpm everywhere");
+  await type("Your condition for D-3", "");
+  // A newer read does not move the edit onto a decision the user never saw.
+  harness.data = list({ ...confirmed, updatedAt: "2026-12-10T08:00:00.000Z" });
+  await render();
+  await press("Save edit");
+  expect(harness.calls).toEqual([
+    {
+      name: "correct",
+      input: {
+        id: "D-3",
+        text: "Use pnpm everywhere",
+        confirmed: { threadId: threadRef.threadId, updatedAt: confirmed.updatedAt },
+      },
+    },
+  ]);
+  expect(() => button("Save edit")).toThrow("Missing button");
+});
+
+it("keeps the draft and says why when the server refuses an edit", async () => {
+  harness.data = list({ ...awaiting, state: "confirmed" });
+  await render();
+  await press("Edit D-3");
+  await type("Your wording for D-3", "Use pnpm everywhere");
+  harness.failure = new Error("The decision changed.");
+  await press("Save edit");
+  expect(harness.alerts).toEqual(["Could not edit decision: The decision changed."]);
+  expect(button("Save edit").disabled).toBe(false);
+  expect(
+    container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your wording for D-3"]')
+      ?.value,
+  ).toBe("Use pnpm everywhere");
+});
+
+it("follows edits to the current decision, which can be edited again and withdrawn", async () => {
+  const later = "2026-12-10T09:00:00.000Z";
+  harness.data = {
+    ...list({ ...awaiting, state: "replaced", replacedBy: "D-4" }),
+    decisions: [
+      { ...awaiting, state: "replaced", replacedBy: "D-4" },
+      {
+        ...awaiting,
+        id: "D-4",
+        text: "Use pnpm here",
+        state: "replaced",
+        replaces: "D-3",
+        replacedBy: "D-5",
+      },
+      {
+        ...awaiting,
+        id: "D-5",
+        text: "Use pnpm everywhere",
+        state: "confirmed",
+        replaces: "D-4",
+        updatedAt: later,
+      },
+    ],
+  };
+  await render();
+  expect(container.textContent).toContain("Use pnpm everywhere");
+  expect(container.textContent).toContain("Current version of D-3");
+  expect(() => button("Edit D-3")).toThrow("Missing button");
+
+  await press("Edit D-5");
+  await type("Your wording for D-5", "Use pnpm in every repo");
+  await press("Save edit");
+  await press("Withdraw D-5");
+  expect(harness.calls).toEqual([
+    {
+      name: "correct",
+      input: {
+        id: "D-5",
+        text: "Use pnpm in every repo",
+        condition: "only in this repo",
+        confirmed: { threadId: threadRef.threadId, updatedAt: later },
+      },
+    },
+    { name: "withdraw", input: { id: "D-5" } },
+  ]);
+});
+
+it("stops at a replacement that loops back or is not listed", async () => {
+  harness.data = {
+    ...list(awaiting),
+    decisions: [
+      { ...awaiting, state: "replaced", replacedBy: "D-4" },
+      { ...awaiting, id: "D-4", text: "Use pnpm here", state: "replaced", replacedBy: "D-3" },
+    ],
+  };
+  await render();
+  expect(container.textContent).toContain("Use pnpm here");
+  expect(container.textContent).toContain("Replaced by D-3 · Current version of D-3");
+
+  harness.data = list({ ...awaiting, state: "replaced", replacedBy: "D-9" });
+  await render();
+  expect(container.textContent).toContain("Replaced by D-9");
+  expect(container.textContent).not.toContain("Current version");
 });

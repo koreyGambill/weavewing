@@ -41,7 +41,7 @@ export const ThreadRecordToolkit = Toolkit.make(
   Tool.make("thread_record_add", {
     ...common,
     description:
-      "Propose a standing instruction or a decision for the user to confirm. Keep the user's exact words in text. Include its message or question reference when known.",
+      "Record a standing instruction or a decision the user gave. Keep the user's exact words in text, with every condition they set, and never add other parts of their message. Include its message or question reference when known. When text is the user's whole message in this turn, unchanged, Weave puts the instruction in force at once (`active`); anything else is a proposal the user confirms (`proposed`).",
     parameters: Schema.Struct({
       id: ThreadRecordAddInput.fields.id,
       entry: ThreadRecordAddInput.fields.entry,

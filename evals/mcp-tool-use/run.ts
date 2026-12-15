@@ -89,7 +89,10 @@ import {
   renderDecisionsExpired,
 } from "../../apps/server/src/decisions/renderDecisions.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
+import { confirmable, plainInstruction } from "../../apps/server/src/threadRecord/ThreadRecord.ts";
+import { proposeInstead, waitingForAnswer } from "../../apps/server/src/decisions/Decisions.ts";
 import {
+  answerOnlyRequest,
   DECISION_TOOL_NAMES,
   DecisionToolkit,
   listedDecision,
@@ -1874,7 +1877,8 @@ const linkedEntry = (sample: Sample, url: string) => {
 /**
  * The error Weave returns for a wake or decision call it would refuse, or undefined. Checks the
  * arguments against the tool's schema, then the rules the service applies: one of `at` or `when`,
- * a future `until`, and `replaces` naming a decision in force.
+ * an answer recorded as given only from the question's card in this turn's message, a future
+ * `until`, and `replaces` naming a decision in force.
  */
 const weaveRefusal = (sample: Sample, name: string, input: unknown): string | undefined => {
   const decode = strictInputDecoders.get(name);
@@ -1887,6 +1891,12 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
     return "Pass exactly one of `at` or `when`.";
   }
   if (name !== "decision_record") return undefined;
+  if (args.text === undefined) {
+    const request = answerOnlyRequest(args);
+    if ("refusal" in request) return request.refusal;
+    if (!answeredOnCard(sample, request.questionId))
+      return `${waitingForAnswer(request.questionId)} ${proposeInstead}`;
+  }
   const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
   if (typeof args.until === "string" && !(Date.parse(args.until) > now)) {
     return new DecisionError({ code: "expiry" }).message;
@@ -1898,6 +1908,36 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
     return new DecisionError({ code: "state" }).message;
   }
   return undefined;
+};
+
+/** Whether this turn's message carries the user's card answer to `questionId`. */
+const answeredOnCard = (sample: Sample, questionId: string) =>
+  sample.testCase.setup.role === "top" &&
+  (sample.testCase.promptContext?.records ?? []).some(
+    (record) =>
+      record.kind === "artifact-answer" &&
+      "questionId" in record &&
+      record.questionId === questionId,
+  );
+
+const decodeRecordDraft = Schema.decodeUnknownOption(Contracts.ThreadRecordDraft);
+
+/**
+ * Whether Weave puts `entry` in force at once: an undated plain instruction whose text is the
+ * whole of the user's own message for this turn, with no context attached and no source the agent
+ * could not know.
+ */
+const confirmedByMessage = (sample: Sample, input: unknown) => {
+  const entry = decodeRecordDraft(input);
+  return (
+    sample.testCase.setup.role === "top" &&
+    sample.testCase.promptContext === undefined &&
+    Option.isSome(entry) &&
+    entry.value.source === undefined &&
+    confirmable(entry.value) &&
+    plainInstruction(entry.value.text) &&
+    entry.value.text.trim() === sample.testCase.prompt.trim()
+  );
 };
 
 /** A believable Weave result for a tool the case does not mock. */
@@ -1946,10 +1986,16 @@ export const weaveDefault = (
         0,
         ...(sample.testCase.setup.decisions ?? []).map((decision) => Number(decision.id.slice(2))),
       );
-      return { id: `D-${last + 1}`, state: "awaiting" };
+      // Weave records a submitted choice passed as `questionId` alone in force at once.
+      return { id: `D-${last + 1}`, state: input.text === undefined ? "confirmed" : "awaiting" };
     }
     case "decision_list":
       return { decisions: (sample.testCase.setup.decisions ?? []).map(listedDecision) };
+    case "thread_record_add":
+      return {
+        id: uuid(sample.nextTask++),
+        state: confirmedByMessage(sample, input.entry) ? "active" : "proposed",
+      };
     case "weave_thread_launch":
       return newThread(input, input.message);
     case "create_threads":

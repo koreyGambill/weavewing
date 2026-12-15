@@ -3,6 +3,7 @@ import {
   DECISION_EXPIRY_CHOICES,
   DECISION_EXPIRY_LABEL,
   DECISION_STATE_LABEL,
+  currentDecision,
   decisionExpiryFromChoice,
   decisionExpiryLabel,
   decisionNarrowWarning,
@@ -75,8 +76,8 @@ export function DecisionCard(props: {
   if (!cardsOn) return props.renderToolRow();
   // Without the read scope the list never arrives, so show nothing rather than a lasting Loading.
   if (!canRead) return null;
-  const decision = query.data?.decisions.find((entry) => entry.id === decisionId);
-  if (decision === undefined || query.data === null) {
+  const recorded = query.data?.decisions.find((entry) => entry.id === decisionId);
+  if (recorded === undefined || query.data === null) {
     return (
       <Text accessibilityRole="text" className="mb-3 px-1 font-sans text-xs text-foreground-muted">
         {query.data !== null
@@ -85,6 +86,9 @@ export function DecisionCard(props: {
       </Text>
     );
   }
+  // An edit's replacement has no card of its own, so this card follows replacements to the
+  // decision that now stands for the one it recorded.
+  const decision = currentDecision(recorded, query.data.decisions);
   return decision.state === "awaiting" ? (
     <AwaitingDecisionCard
       key={decision.updatedAt}
@@ -95,7 +99,13 @@ export function DecisionCard(props: {
       onChanged={query.refresh}
     />
   ) : (
-    <SettledDecisionRow decision={decision} threadRef={threadRef} onChanged={query.refresh} />
+    <SettledDecisionRow
+      key={decision.id}
+      decision={decision}
+      recordedAs={decision.id === recorded.id ? undefined : recorded.id}
+      threadRef={threadRef}
+      onChanged={query.refresh}
+    />
   );
 }
 
@@ -424,21 +434,59 @@ export function AwaitingDecisionCard(props: {
 /** A settled decision in one quiet row; it expands to its full wording and condition. */
 function SettledDecisionRow(props: {
   readonly decision: Decision;
+  /** The decision this card recorded, when `decision` has since replaced it. */
+  readonly recordedAs: string | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
   const { decision } = props;
   const { environmentId } = props.threadRef;
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
+  const canCorrect = useAtomValue(decisionsCorrect.permissionAtom(environmentId));
   const withdraw = useAtomCommand(decisionsWithdraw, COMMAND_OPTIONS);
+  const correct = useAtomCommand(decisionsCorrect, COMMAND_OPTIONS);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const outcome =
+  // The wording being edited and the decision as the user opened it, which the server checks.
+  const [editing, setEditing] = useState<{
+    readonly text: string;
+    readonly condition: string;
+    readonly seen: {
+      readonly threadId: Decision["source"]["threadId"];
+      readonly updatedAt: string;
+    };
+  } | null>(null);
+  const wording = withoutInvisibleCharacters(editing?.text ?? "").trim();
+  const condition = withoutInvisibleCharacters(editing?.condition ?? "").trim();
+  const unchanged =
+    wording === withoutInvisibleCharacters(decision.text).trim() &&
+    condition === withoutInvisibleCharacters(decision.condition ?? "").trim();
+  const saveEdit = () => {
+    if (busy || editing === null || wording === "" || unchanged) return;
+    setBusy(true);
+    void correct({
+      environmentId,
+      input: {
+        id: decision.id,
+        text: wording,
+        ...(condition === "" ? {} : { condition }),
+        confirmed: editing.seen,
+      },
+    }).then((result) => {
+      setBusy(false);
+      // A refusal leaves the draft open; the refreshed list shows what changed.
+      if (settled("Could not edit decision", result)) setEditing(null);
+      props.onChanged();
+    });
+  };
+  const outcome = [
     decision.state === "confirmed"
       ? `${decisionScopeLabel(decision.scope)} · ${decisionExpiryLabel(decision.expiry)}`
       : decision.state === "replaced" && decision.replacedBy !== undefined
         ? `Replaced by ${decision.replacedBy}`
-        : DECISION_STATE_LABEL[decision.state];
+        : DECISION_STATE_LABEL[decision.state],
+    ...(props.recordedAs === undefined ? [] : [`Current version of ${props.recordedAs}`]),
+  ].join(" · ");
   return (
     <View className="mb-3 gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
       <View className="flex-row items-center gap-2">
@@ -469,6 +517,22 @@ function SettledDecisionRow(props: {
             {outcome}
           </Text>
         </Pressable>
+        {decision.state === "confirmed" && canCorrect && editing === null ? (
+          <Button
+            label="Edit"
+            size="compact"
+            accessibilityLabel={`Edit ${decision.id}`}
+            accessibilityHint="Reword it; your wording replaces it at the same scope and end date."
+            disabled={busy}
+            onPress={() =>
+              setEditing({
+                text: withoutInvisibleCharacters(decision.text),
+                condition: withoutInvisibleCharacters(decision.condition ?? ""),
+                seen: { threadId: decision.source.threadId, updatedAt: decision.updatedAt },
+              })
+            }
+          />
+        ) : null}
         {decision.state === "confirmed" && canWithdraw ? (
           <Button
             label="Withdraw"
@@ -487,6 +551,44 @@ function SettledDecisionRow(props: {
           />
         ) : null}
       </View>
+      {editing === null ? null : (
+        <View className="gap-1.5">
+          <Text className="font-sans text-xs text-foreground-muted">Decision</Text>
+          <TextInput
+            accessibilityLabel={`Your wording for ${decision.id}`}
+            placeholder="What agents should do, in your words"
+            value={editing.text}
+            maxLength={1_000}
+            multiline
+            editable={!busy}
+            className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
+            onChangeText={(text) => setEditing({ ...editing, text })}
+          />
+          <Text className="pt-1 font-sans text-xs text-foreground-muted">Condition</Text>
+          <TextInput
+            accessibilityLabel={`Your condition for ${decision.id}`}
+            placeholder="Condition, if any"
+            value={editing.condition}
+            maxLength={1_000}
+            multiline
+            editable={!busy}
+            className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
+            onChangeText={(text) => setEditing({ ...editing, condition: text })}
+          />
+          <Text className="font-sans text-xs text-foreground-muted">
+            {`Saved as a new decision that replaces ${decision.id}, with the same scope and end date.`}
+          </Text>
+          <View className="flex-row flex-wrap items-center gap-2">
+            <Button
+              label="Save edit"
+              tone="primary"
+              disabled={busy || wording === "" || unchanged}
+              onPress={saveEdit}
+            />
+            <Button label="Cancel" disabled={busy} onPress={() => setEditing(null)} />
+          </View>
+        </View>
+      )}
       {expanded ? (
         <View className="gap-1.5">
           <Text className="font-sans text-xs text-foreground-muted">

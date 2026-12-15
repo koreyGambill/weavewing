@@ -17,6 +17,7 @@ import { DecisionTimelineRow } from "./DecisionTimelineRow";
 const server = vi.hoisted(() => ({
   list: null as DecisionList | null,
   sent: [] as Array<{ readonly command: string; readonly input: unknown }>,
+  denied: new Set<string>(),
 }));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -39,13 +40,18 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 }));
 vi.mock(import("./decisionState"), async () => {
   const { Atom } = await import("effect/reactivity");
-  const command = (label: string) => ({ label, permissionAtom: () => Atom.make(true) });
+  const command = (label: string) => ({
+    label,
+    permissionAtom: () => Atom.make(!server.denied.has(label)),
+  });
   return {
     decisionsList: (() => null) as never,
     decisionsConfirm: command("confirm") as never,
     decisionsCorrect: command("correct") as never,
     decisionsDiscard: command("discard") as never,
     decisionsWithdraw: command("withdraw") as never,
+    decisionsAuthor: command("author") as never,
+    decisionsRescope: command("rescope") as never,
   };
 });
 
@@ -341,4 +347,104 @@ it("drops invisible characters from the user's own wording and condition before 
         },
       },
     ]);
+});
+
+it("edits a confirmed decision from its card, sending the version the user opened", async () => {
+  server.sent.length = 0;
+  server.denied.clear();
+  const confirmed = decision({
+    id: "D-11",
+    text: "Use pnpm.",
+    condition: "only in apps/",
+    state: "confirmed",
+  });
+  server.list = { decisions: [confirmed], scopes, replaced: [] };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-11" />,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "Edit D-11" }).click();
+  await screen.getByLabelText("Decision", { exact: true }).fill("Use pnpm everywhere.");
+  await screen.getByRole("button", { name: "Save edit" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "correct",
+        input: {
+          id: "D-11",
+          text: "Use pnpm everywhere.",
+          condition: "only in apps/",
+          confirmed: { threadId, updatedAt: confirmed.updatedAt },
+        },
+      },
+    ]);
+});
+
+it("offers Edit on a confirmed card only with the correct permission", async () => {
+  server.denied = new Set(["correct"]);
+  server.list = {
+    decisions: [decision({ id: "D-12", text: "Use pnpm.", state: "confirmed" })],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-12" />,
+    { router: false },
+  );
+  await expect.element(screen.getByRole("button", { name: "Withdraw" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Edit D-12" })).not.toBeInTheDocument();
+  server.denied.clear();
+});
+
+it("keeps the card on the current version after repeated edits, so it can be edited and withdrawn again", async () => {
+  server.sent.length = 0;
+  server.denied.clear();
+  const later = "2026-12-10T09:00:00.000Z";
+  server.list = {
+    decisions: [
+      decision({ id: "D-13", text: "Use npm.", state: "replaced", replacedBy: "D-14" }),
+      decision({
+        id: "D-14",
+        text: "Use pnpm.",
+        state: "replaced",
+        replaces: "D-13",
+        replacedBy: "D-15",
+      }),
+      decision({
+        id: "D-15",
+        text: "Use pnpm everywhere.",
+        state: "confirmed",
+        replaces: "D-14",
+        updatedAt: later,
+      }),
+    ],
+    scopes,
+    replaced: [],
+  };
+  await using screen = await render(
+    <DecisionTimelineRow threadRef={threadRef} decisionId="D-13" />,
+    { router: false },
+  );
+  await expect.element(screen.getByText("Use pnpm everywhere.")).toBeVisible();
+  await expect.element(screen.getByText(/Current version of D-13/)).toBeVisible();
+  await screen.getByRole("button", { name: "Edit D-15" }).click();
+  await screen.getByLabelText("Decision", { exact: true }).fill("Use pnpm in every repo.");
+  await screen.getByRole("button", { name: "Save edit" }).click();
+  await expect
+    .poll(() => server.sent)
+    .toEqual([
+      {
+        command: "correct",
+        input: {
+          id: "D-15",
+          text: "Use pnpm in every repo.",
+          confirmed: { threadId, updatedAt: later },
+        },
+      },
+    ]);
+  await screen.getByRole("button", { name: "Withdraw" }).click();
+  await expect
+    .poll(() => server.sent.at(-1))
+    .toEqual({ command: "withdraw", input: { id: "D-15" } });
 });

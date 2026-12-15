@@ -157,7 +157,7 @@ const DETAILS_PART_NAMES: Record<DetailsPart, string> = {
 // A part shows content when its slot holds a row other than a section, or a section whose rows
 // rendered; a section whose rows all rendered nothing collapses (see ThreadDetailsSection).
 const DETAILS_CONTENT =
-  "[data-context-thread-details] > :not(section), [data-context-thread-details] > section > div:last-child:not(:empty)";
+  "[data-context-thread-details] > :not(section), [data-context-thread-details] > section:not(:has(> div:last-child:empty))";
 
 /** Whether `element` shows a part of a details card, following it as the part's rows change. */
 function useShowsDetails(element: HTMLElement | null): boolean {

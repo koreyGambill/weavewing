@@ -2642,6 +2642,7 @@ it("returns focus to the location when the handoff dialog closes", async () => {
   // Entirely by keyboard: the handoff is the menu's last item.
   const openByKeyboard = async () => {
     await openLocationMenuByKeyboard(location);
+    await expect.element(page.getByRole("menuitem", { name: /Change folder/ })).toHaveFocus();
     await userEvent.keyboard("{End}");
     await expect
       .element(page.getByRole("menuitem", { name: /Hand off to a worktree/ }))

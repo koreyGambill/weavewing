@@ -1,7 +1,7 @@
-import { ProjectId, type DecisionScopeOption } from "@weave/contracts";
+import { ProjectId, ThreadId, type Decision, type DecisionScopeOption } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decisionExpiryFromChoice, decisionWidenWarning } from "./decisions.ts";
+import { currentDecision, decisionExpiryFromChoice, decisionWidenWarning } from "./decisions.ts";
 
 const thread: DecisionScopeOption = { scope: { kind: "thread" }, threadCount: 1 };
 const project: DecisionScopeOption = {
@@ -30,5 +30,37 @@ describe("decisionExpiryFromChoice", () => {
       kind: "date",
       at: "2026-12-16T12:00:00.000Z",
     });
+  });
+});
+
+describe("currentDecision", () => {
+  const decision = (id: string, fields: Partial<Decision> = {}): Decision => ({
+    id,
+    text: id,
+    scope: { kind: "thread" },
+    expiry: { kind: "replaced" },
+    source: { threadId: ThreadId.make("thread-1") },
+    state: "confirmed",
+    createdAt: "2026-12-09T12:00:00.000Z",
+    updatedAt: "2026-12-09T12:00:00.000Z",
+    ...fields,
+  });
+
+  it("follows every replacement to the decision in force", () => {
+    const first = decision("D-1", { state: "replaced", replacedBy: "D-2" });
+    const decisions = [
+      first,
+      decision("D-2", { state: "replaced", replacedBy: "D-3" }),
+      decision("D-3"),
+    ];
+    expect(currentDecision(first, decisions).id).toBe("D-3");
+    expect(currentDecision(decisions[2]!, decisions).id).toBe("D-3");
+  });
+
+  it("stops at a replacement it cannot list and at a cycle", () => {
+    const first = decision("D-1", { state: "replaced", replacedBy: "D-2" });
+    expect(currentDecision(first, [first]).id).toBe("D-1");
+    const looped = decision("D-2", { state: "replaced", replacedBy: "D-1" });
+    expect(currentDecision(first, [first, looped]).id).toBe("D-2");
   });
 });
