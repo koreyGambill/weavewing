@@ -36,8 +36,8 @@ export const referencedItemKey = (item: ReferencedItem): string => {
 };
 
 /**
- * Where a user message speaks about an item: `block` when it carries the item's answer or comment
- * block, `message` when it only cites the item or the item names it as the message it settled from.
+ * Where a user message speaks about an item: `block` when it carries the item's answer, comment or
+ * discussion block, `message` when it only cites the item or the item names it as the message it settled from.
  */
 export interface ItemReference {
   readonly messageId: MessageId;
@@ -78,8 +78,12 @@ export function waitingItemReferenceIndex(
           record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID)
       )
         add(`question:${record.questionId}`, { messageId: message.id, target: "block" });
+      // A discussed question renders its own block; a discussed task only marks the message.
       else if (record.kind === "waiting-item")
-        add(`${record.itemKind}:${record.key}`, { messageId: message.id, target: "message" });
+        add(`${record.itemKind}:${record.key}`, {
+          messageId: message.id,
+          target: record.itemKind === "question" ? "block" : "message",
+        });
     }
   }
   return index;

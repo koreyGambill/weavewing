@@ -2471,6 +2471,137 @@ describe("MessagesTimeline sent references", () => {
     await expect.element(screen.getByText(answer.note)).toBeVisible();
   });
 
+  it("shows a discussed question inline, in order between the answers around it", async () => {
+    setup({
+      questions: [
+        {
+          id: "Q10",
+          prompt: "Which region should host the cache? Latency matters most.",
+          details: "",
+          options: [
+            { id: "east", label: "us-east", description: "Closest to the runners" },
+            { id: "west", label: "us-west", description: "Cheaper storage" },
+          ],
+          recommendedOptionIds: [],
+          multiSelect: false,
+          state: "open",
+          createdAt: CREATED_AT,
+          closedAt: null,
+          answer: null,
+          answeredBy: null,
+          replacedBy: null,
+        },
+      ],
+    });
+    const answered = (questionId: string, choice: string) => ({
+      ...answer,
+      contextId: ComposerContextId.make(`answer_${questionId}`),
+      label: `${questionId}: Pick`,
+      questionId,
+      question: `What should ${questionId} settle?`,
+      choice,
+      note: "",
+    });
+    const discuss = {
+      version: 1 as const,
+      kind: "waiting-item" as const,
+      contextId: ComposerContextId.make("waiting-item_question-Q10"),
+      label: "Q10 · discuss · Which region should host the cache?",
+      itemKind: "question" as const,
+      key: "Q10",
+      ref: "Q10",
+      title: "Which region should host the cache?",
+      note: "Does us-east cost more than us-west?",
+    };
+    const task = {
+      version: 1 as const,
+      kind: "waiting-item" as const,
+      contextId: ComposerContextId.make("waiting-item_task-T1"),
+      label: "T1 · discuss · Rotate the webhook secret",
+      itemKind: "task" as const,
+      key: "task-1",
+      ref: "T1",
+      title: "Rotate the webhook secret",
+    };
+    const sent = [answered("Q9", "Shared cache"), discuss, answered("Q11", "Nightly"), task];
+    await using screen = await renderTimeline([
+      message(`About these ${sent.map(formatComposerContextReference).join(" ")}`, {
+        context: { version: 1, records: sent },
+      }),
+    ]);
+    const cards = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-question-reference]")].map(
+        (card) => card.dataset.questionReference,
+      );
+
+    // The discussion shows without a click, between the two answers, as a discussion.
+    await expect.element(screen.getByText(discuss.note)).toBeVisible();
+    expect(cards()).toEqual(["Q9", "Q10", "Q11"]);
+    const discussCard = document.getElementById(questionReferenceElementId("message-1", "Q10"))!;
+    expect(discussCard.textContent).toContain("Q10 · discussion");
+    expect(discussCard.textContent).toContain(discuss.title);
+    expect(discussCard.textContent).not.toContain("About Q10");
+    expect(discussCard.textContent).not.toContain("Answer");
+    expect(discussCard.textContent!.split(discuss.title)).toHaveLength(2);
+    expect(discussCard.textContent!.split(discuss.note)).toHaveLength(2);
+    // A discussed task still opens from its chip.
+    expect(screen.text()).not.toContain("About T1");
+    // Find counts the prompt and note once each, and not the About line the agent received.
+    expect(collectThreadFindRanges(screen.container, "us-west?")).toHaveLength(1);
+    expect(collectThreadFindRanges(screen.container, "should host the cache")).toHaveLength(1);
+    expect(collectThreadFindRanges(screen.container, "About Q10")).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    await expect.element(screen.getByText("Cheaper storage")).toBeVisible();
+    await expect.element(screen.getByText(/About T1 \(task\)/)).toBeVisible();
+    await expect
+      .element(screen.getByText("Which region should host the cache? Latency matters most."))
+      .toBeVisible();
+    expect(discussCard.textContent!.split(discuss.note)).toHaveLength(2);
+    // A discussion is not an answer, so no option reads as chosen.
+    const discussOptions = discussCard.querySelector('[role="radiogroup"]')!;
+    expect(discussOptions.querySelector('[aria-checked="true"]')).toBeNull();
+    await expect
+      .element(screen.getByRole("button", { name: "Hide the full question Q9" }))
+      .toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Show the full question Q10" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(screen.text()).not.toContain("Cheaper storage");
+    await expect.element(screen.getByText(discuss.note)).toBeVisible();
+    await expect.element(screen.getByText(discuss.title, { exact: true })).toBeVisible();
+  });
+
+  it("keeps a discussed question's sent prompt and note when the thread no longer has it", async () => {
+    setup();
+    const discuss = {
+      version: 1 as const,
+      kind: "waiting-item" as const,
+      contextId: ComposerContextId.make("waiting-item_question-Q12"),
+      label: "Q12 · discuss · Drop the old runners?",
+      itemKind: "question" as const,
+      key: "Q12",
+      ref: "Q12",
+      title: "Drop the old runners?",
+      note: "Only after the migration",
+    };
+    await using screen = await renderTimeline([
+      message(`About ${formatComposerContextReference(discuss)}`, {
+        context: { version: 1, records: [discuss] },
+      }),
+    ]);
+    await expect.element(screen.getByText(discuss.note)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show the full question Q12" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Hide the full question Q12" }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText(discuss.title, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(discuss.note)).toBeVisible();
+    expect(document.querySelector('[role="radiogroup"]')).toBeNull();
+  });
+
   it("selects find matches after CRLF line endings in the body and in a reference", async () => {
     setup();
     const crlfAnswer = { ...answer, note: "First line\r\ncrlfneedle in the note" };

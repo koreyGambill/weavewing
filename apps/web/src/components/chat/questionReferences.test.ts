@@ -4,6 +4,7 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   type ArtifactAnswerContextRecord,
+  type WaitingItemContextRecord,
 } from "@weave/contracts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
@@ -33,7 +34,7 @@ function record(
 
 function message(
   id: string,
-  records: ArtifactAnswerContextRecord[],
+  records: Array<ArtifactAnswerContextRecord | WaitingItemContextRecord>,
   options: { role?: string; referenced?: ArtifactAnswerContextRecord[] } = {},
 ) {
   return {
@@ -65,5 +66,24 @@ describe("threadQuestionReferences", () => {
       { messageId: "m1", mode: "discuss" },
       { messageId: "m5", mode: "answer" },
     ]);
+  });
+
+  it("lists a Discuss reference to the question, but not one to a task with the same key", () => {
+    const discuss = (itemKind: "question" | "task"): WaitingItemContextRecord => ({
+      version: 1,
+      kind: "waiting-item",
+      contextId: ComposerContextId.make(`waiting-item_${itemKind}-Q1`),
+      label: "Q1 · discuss",
+      itemKind,
+      key: "Q1",
+      ref: "Q1",
+      title: "Which option?",
+    });
+    expect(
+      threadQuestionReferences(
+        [message("m1", [discuss("task")]), message("m2", [discuss("question")])],
+        "Q1",
+      ),
+    ).toEqual([{ messageId: "m2", mode: "discuss" }]);
   });
 });

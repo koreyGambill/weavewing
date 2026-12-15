@@ -54,17 +54,33 @@ export function sentContextSections(
   return shownSections(composerContextPayloadFields(record));
 }
 
+/**
+ * A discussed question reads like an answer: its prompt then its note. The question's id and the
+ * fact that it was discussed are the block's header, so the sent "About" line is not repeated.
+ */
+function discussedQuestionSections(
+  record: Extract<KnownComposerContextRecord, { kind: "waiting-item" }>,
+  sections: readonly SentContextSection[],
+): readonly SentContextSection[] {
+  return sections.map((section) =>
+    section.label === null ? { ...section, text: record.title } : section,
+  );
+}
+
 function blockFor(record: KnownComposerContextRecord): SentContextBlock | null {
   const sections = sentContextSections(record);
   if (sections.length === 0) return null;
+  const discussedQuestion = record.kind === "waiting-item" && record.itemKind === "question";
   return {
     contextId: record.contextId,
     kind: record.kind,
     label: record.label,
-    // What the user said answering a question or a page is read without a click.
+    // What the user said answering or discussing a question, or a page, is read without a click.
     display:
-      record.kind === "artifact-answer" || record.kind === "page-answer" ? "open" : "expandable",
-    sections,
+      record.kind === "artifact-answer" || record.kind === "page-answer" || discussedQuestion
+        ? "open"
+        : "expandable",
+    sections: discussedQuestion ? discussedQuestionSections(record, sections) : sections,
     record,
   };
 }
@@ -117,10 +133,11 @@ export function sentContextSearchSegments(message: {
   );
 }
 
-/** Whether `record` answers or comments on one of the thread's agent questions. */
+/** Whether `record` answers, comments on or discusses one of the thread's agent questions. */
 export function threadQuestionReferenceMode(
   record: KnownComposerContextRecord,
 ): "answer" | "discuss" | null {
+  if (record.kind === "waiting-item") return record.itemKind === "question" ? "discuss" : null;
   if (record.kind !== "artifact-answer") return null;
   if (record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID) return "answer";
   if (record.artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID) return "discuss";
