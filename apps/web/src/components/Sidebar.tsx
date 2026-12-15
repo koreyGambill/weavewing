@@ -583,8 +583,8 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   // The user's own groups for active threads; null when folders own the active area.
   readonly threadGroups: SidebarThreadGroups | null;
-  // Set when folders keep a manual thread order: the shared fixed order they sort by.
-  readonly folderThreadOrder: readonly string[] | null;
+  // Set when folders or Group by sections keep a manual thread order: the shared fixed order they sort by.
+  readonly fixedThreadOrder: readonly string[] | null;
   readonly renamingGroupId: string | null;
   readonly groupByLabel: boolean;
   // Set when Group by is a thread property: sections active threads by it instead of groups.
@@ -611,7 +611,7 @@ function useSidebarThreads(input: {
     routeRowThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
-    folderThreadOrder,
+    fixedThreadOrder,
     automationFilter,
     remoteSubagentFilter,
     labelFilter,
@@ -710,23 +710,23 @@ function useSidebarThreads(input: {
     [],
   );
   const activeKeyFamilies = activeFamilies.map((family) => family.map(threadShellKey));
-  const folderedActiveThreads =
-    folderThreadOrder === null
-      ? activeThreads
+  const fixedActiveFamilies =
+    fixedThreadOrder === null
+      ? activeFamilies
       : (() => {
           const threadByActiveKey = new Map(
             activeThreads.map((thread) => [threadShellKey(thread), thread] as const),
           );
           return arrangeSidebarThreadGroups(
-            { ...EMPTY_SIDEBAR_THREAD_GROUPS, ungroupedOrder: folderThreadOrder },
+            { ...EMPTY_SIDEBAR_THREAD_GROUPS, ungroupedOrder: fixedThreadOrder },
             activeKeyFamilies,
             { hideEmptyGroups: false, threadOrder: "fixed" },
-          ).ungrouped.flatMap((family) => family.map((key) => threadByActiveKey.get(key)!));
+          ).ungrouped.map((family) => family.map((key) => threadByActiveKey.get(key)!));
         })();
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, folderedActiveThreads, keepEmpty).map(
+      : groupSidebarThreadsByProject(folderGroups, fixedActiveFamilies.flat(), keepEmpty).map(
           (folder) => {
             const collapsed = !resolveProjectExpanded(
               projectExpandedById,
@@ -807,10 +807,10 @@ function useSidebarThreads(input: {
           return sections;
         })();
   const derivedSectionItems = groupByLabel
-    ? sectionSidebarThreadLabels(activeFamilies.flat(), (thread) => thread.tags)
+    ? sectionSidebarThreadLabels(fixedActiveFamilies.flat(), (thread) => thread.tags)
     : derivedGrouping?.sectionOf === undefined
       ? null
-      : sectionSidebarFamilies(activeFamilies, derivedGrouping.sectionOf);
+      : sectionSidebarFamilies(fixedActiveFamilies, derivedGrouping.sectionOf);
   const derivedSections =
     derivedSectionItems?.map(({ key, label, items }) => {
       const collapsed = derivedGrouping?.collapsedKeys.has(key) ?? false;
@@ -825,27 +825,37 @@ function useSidebarThreads(input: {
           : EMPTY_THREADS,
       };
     }) ?? null;
-  const folderArrangement: SidebarThreadGroupArrangement | null =
-    projectFolders === null || folderThreadOrder === null
+  const familyKeys = (threads: readonly EnvironmentThreadShell[]) =>
+    groupSidebarThreadFamilies(threads).reduce<string[][]>((families, { thread, depth }) => {
+      const key = threadShellKey(thread);
+      if (depth === 0 || families.length === 0) families.push([key]);
+      else families.at(-1)!.push(key);
+      return families;
+    }, []);
+  const sectionContainer = (
+    id: string,
+    collapsed: boolean,
+    threads: readonly EnvironmentThreadShell[],
+  ) => ({
+    group: { id, name: "", collapsed, threadKeys: [] },
+    families: familyKeys(threads),
+  });
+  // Folders and Group by sections under fixed order: a thread reorders only within its own one.
+  const fixedSectionArrangement: SidebarThreadGroupArrangement | null =
+    fixedThreadOrder === null || (projectFolders === null && derivedSections === null)
       ? null
       : {
-          groups: projectFolders.map((folder) => ({
-            group: {
-              id: sidebarFolderRowId(folder.group.projectKey),
-              name: "",
-              collapsed: folder.collapsed,
-              threadKeys: [],
-            },
-            families: groupSidebarThreadFamilies(folder.threads).reduce<string[][]>(
-              (families, { thread, depth }) => {
-                const key = threadShellKey(thread);
-                if (depth === 0 || families.length === 0) families.push([key]);
-                else families.at(-1)!.push(key);
-                return families;
-              },
-              [],
+          groups:
+            projectFolders?.map((folder) =>
+              sectionContainer(
+                sidebarFolderRowId(folder.group.projectKey),
+                folder.collapsed,
+                folder.threads,
+              ),
+            ) ??
+            derivedSections!.map((section) =>
+              sectionContainer(section.key, section.collapsed, section.threads),
             ),
-          })),
           ungrouped: [],
           ungroupedAt: 0,
           freshAtEnd: true,
@@ -891,7 +901,7 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     projectFolders,
-    folderArrangement,
+    fixedSectionArrangement,
     threadGroupArrangement,
     threadGroupSections,
     threadGroupsView: threadGroups,
@@ -1878,7 +1888,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     projectFolders,
-    folderArrangement,
+    fixedSectionArrangement,
     threadGroupArrangement,
     threadGroupSections,
     threadGroupsView,
@@ -1924,8 +1934,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       group.memberProjectRefs.some((ref) =>
         groupProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
       ),
-    threadGroups: groupBy === "named" ? threadGroups : null,
-    folderThreadOrder: fixedProjectOrder ? threadGroups.ungroupedOrder : null,
+    threadGroups:
+      groupBy === "named"
+        ? threadGroups
+        : // Ungrouped under fixed order is Named's Ungrouped without the groups.
+          groupBy === "none" && threadOrder === "fixed"
+          ? { ...threadGroups, groups: [] }
+          : null,
+    fixedThreadOrder:
+      threadOrder === "fixed" && groupBy !== "named" && groupBy !== "none"
+        ? threadGroups.ungroupedOrder
+        : null,
     renamingGroupId,
     derivedGrouping:
       groupBy === "computer" || groupBy === "provider" || groupBy === "model" || groupBy === "label"
@@ -2076,7 +2095,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // Stable for drag sensor options, which must keep their identity, yet reads the latest layout.
   const readThreadGroupArrangement = useStableCallback(() => threadGroupArrangement);
-  const readFolderArrangement = useStableCallback(() => folderArrangement);
+  const readFolderArrangement = useStableCallback(() => fixedSectionArrangement);
   const readSectionByThreadKey = useStableCallback(() => sectionByThreadKey);
   const toggleThreadGroup = useStableCallback((groupId: string | null) =>
     setThreadGroups((current) => toggleSidebarThreadGroup(current, groupId)),
@@ -2113,7 +2132,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const source = groupRecordsById.get(membershipGroupId ?? "");
     const folders = readFolderArrangement();
     if (source === undefined && folders !== null)
-      return stepSidebarFolderThread(current, folders, threadKey, delta);
+      return stepSidebarFolderThread(current, folders, threadKey, delta, membershipGroupId);
     const arrangement = readThreadGroupArrangement() ?? projectGroupsForDrag();
     return arrangement === null
       ? null
@@ -2697,7 +2716,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const projectGroupsForDrag = useStableCallback(() => projectGroupArrangement);
   const isGroupDrag =
-    threadGroupSections !== null || folderArrangement !== null || projectGroupArrangement !== null;
+    threadGroupSections !== null ||
+    fixedSectionArrangement !== null ||
+    projectGroupArrangement !== null;
   const isContextDrag =
     projectFolders !== null ||
     derivedSections !== null ||
@@ -2840,11 +2861,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? null
         : groupHit || namedGroups !== null || folders === null
           ? resolveSidebarGroupDrop(arrangement, draggedKey, hit, draggedGroupIdRef.current)
-          : resolveSidebarFolderDrop(
-              folders,
-              draggedKey,
-              hit.kind === "thread" ? { kind: "thread", key: hit.key, after: hit.after } : hit,
-            );
+          : resolveSidebarFolderDrop(folders, draggedKey, hit, draggedGroupIdRef.current);
     const anchor =
       target === null
         ? undefined
@@ -3233,7 +3250,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const folder =
         drop === null
           ? undefined
-          : folderArrangement?.groups.find((entry) => entry.group.id === drop.target.groupId);
+          : fixedSectionArrangement?.groups.find((entry) => entry.group.id === drop.target.groupId);
       if (drop !== null && folder !== undefined) {
         const key = String(event.active.id);
         const heads = new Set(folder.families.map((family) => family[0]!));
@@ -3880,7 +3897,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canChangeFolder: true,
                 order:
                   sectionByThreadKeyRef.current.get(threadKey) !== "active" ||
-                  (threadGroupArrangement ?? folderArrangement ?? projectGroupArrangement) === null
+                  (threadGroupArrangement ?? fixedSectionArrangement ?? projectGroupArrangement) ===
+                    null
                     ? null
                     : {
                         canMoveUp:
@@ -5329,7 +5347,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   "active",
                                   undefined,
                                   sidebarThreadGroupRowId(section.key),
+                                  // A labelled thread shows in each of its labels; drops stay in the one dragged from.
+                                  fixedSectionArrangement === null ? undefined : section.key,
                                 ),
+                              );
+                            }
+                            if (fixedSectionArrangement !== null) {
+                              items.push(
+                                <SidebarThreadGroupEnd
+                                  key={`group-by-end:${section.key}`}
+                                  groupId={section.key}
+                                />,
                               );
                             }
                           }
@@ -5446,7 +5474,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ),
                               );
                             }
-                            if (folderArrangement !== null) {
+                            if (fixedSectionArrangement !== null) {
                               items.push(
                                 <SidebarThreadGroupEnd
                                   key={`project-folder-end:${folder.group.projectKey}`}

@@ -407,6 +407,41 @@ describe("project folder order", () => {
     expect(stepSidebarFolderThread(current, folders, "a3", 1)).toBe(null);
     expect(stepSidebarFolderThread(current, folders, "a3fork", -1)).toBe(null);
   });
+
+  it("keeps a thread shown in two sections, as labels show it, inside the one dragged from", () => {
+    const labels = {
+      ...folders,
+      groups: [folders.groups[0]!, { ...folders.groups[1]!, families: families("b1", "a2", "b2") }],
+    };
+    const inB = { kind: "thread", key: "b2", after: false, groupId: "B" } as const;
+    expect(resolveSidebarFolderDrop(labels, "a2", inB, "B")).toEqual({
+      groupId: "B",
+      beforeKey: "b2",
+    });
+    expect(resolveSidebarFolderDrop(labels, "a2", inB, "A")).toBe(null);
+    // A row outside every section, such as one in a named group, falls back to the first match.
+    expect(
+      resolveSidebarFolderDrop(labels, "a2", { kind: "header", groupId: "A" }, "named-group"),
+    ).toEqual({ groupId: "A", beforeKey: "a1" });
+    expect(stepSidebarFolderThread(current, labels, "a2", -1, "B")?.ungroupedOrder).toEqual([
+      "a1",
+      "a2",
+      "b1",
+      "b2",
+    ]);
+    expect(stepSidebarFolderThread(current, labels, "a2", -1, "A")?.ungroupedOrder).toEqual([
+      "a2",
+      "b1",
+      "a1",
+      "a3",
+    ]);
+    expect(stepSidebarFolderThread(current, labels, "a2", 1, "B")?.ungroupedOrder).toEqual([
+      "a1",
+      "b1",
+      "b2",
+      "a2",
+    ]);
+  });
 });
 
 describe("group edits", () => {
