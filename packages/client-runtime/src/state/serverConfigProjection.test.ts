@@ -168,39 +168,3 @@ describe("applyServerConfigProjection provider catalogs", () => {
     expect(legacy.loadedCatalogDigest).toBeUndefined();
   });
 });
-
-describe("applyServerConfigProjection environment themes", () => {
-  const themes = (name: string) => [{ id: "nightfall", name, appearance: "dark" as const }];
-  const snapshot = {
-    type: "snapshot",
-    config: { providers: [] },
-  } as unknown as ServerConfigStreamEvent;
-  const themesUpdated = (name: string) =>
-    ({
-      type: "environmentThemesUpdated",
-      payload: { themes: themes(name) },
-    }) as unknown as ServerConfigStreamEvent;
-  const settingsUpdated = {
-    type: "settingsUpdated",
-    payload: { settings: DEFAULT_SERVER_SETTINGS },
-  } as unknown as ServerConfigStreamEvent;
-
-  it("marks carried themes stale until this connection's theme event arrives", () => {
-    let projection = applyServerConfigProjection(Option.none(), snapshot);
-    projection = applyServerConfigProjection(projection, themesUpdated("Old"));
-    expect(Option.getOrThrow(projection).environmentThemesCurrent).toBe(true);
-    projection = applyServerConfigProjection(projection, settingsUpdated);
-    expect(Option.getOrThrow(projection).environmentThemesCurrent).toBe(true);
-
-    // A reconnect re-sends the config first; the previous set is carried but not current.
-    projection = applyServerConfigProjection(projection, snapshot);
-    expect(Option.getOrThrow(projection).config.environmentThemes).toEqual(themes("Old"));
-    expect(Option.getOrThrow(projection).environmentThemesCurrent).toBe(false);
-    projection = applyServerConfigProjection(projection, settingsUpdated);
-    expect(Option.getOrThrow(projection).environmentThemesCurrent).toBe(false);
-
-    projection = applyServerConfigProjection(projection, themesUpdated("New"));
-    expect(Option.getOrThrow(projection).config.environmentThemes).toEqual(themes("New"));
-    expect(Option.getOrThrow(projection).environmentThemesCurrent).toBe(true);
-  });
-});

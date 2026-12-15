@@ -1,4 +1,4 @@
-import { applyServerConfigProjection } from "@weave/client-runtime/state/serverConfigProjection";
+import type { ServerConfigProjection } from "@weave/client-runtime/state/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
@@ -6,7 +6,6 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@weave/contracts";
-import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
@@ -35,28 +34,36 @@ const DARK_NIGHTFALL: EnvironmentTheme = {
   accent: "#7aa2f7",
 };
 
-function config(defaultTheme: string): ServerConfig {
-  return {
-    environment: { capabilities: { environmentThemes: true } },
+/**
+ * The live config projection after some events: `themes` is what it holds (carried or this
+ * connection's) and `current` whether this connection's theme event has arrived.
+ */
+function projection(input: {
+  readonly defaultTheme?: string;
+  readonly themes?: ReadonlyArray<EnvironmentTheme>;
+  readonly current: boolean;
+  readonly publishes?: boolean;
+}): ServerConfigProjection {
+  const defaultTheme = input.defaultTheme ?? "";
+  const config = {
+    environment: { capabilities: { environmentThemes: input.publishes ?? true } },
     providers: [],
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       defaultTheme,
       defaultThemeSetAt: defaultTheme === "" ? "" : SET_AT,
     },
+    ...(input.themes === undefined ? {} : { environmentThemes: input.themes }),
   } as unknown as ServerConfig;
+  return {
+    config,
+    latestEvent: { version: 1, type: "snapshot", config } as ServerConfigStreamEvent,
+    source: "live",
+    environmentThemesCurrent: input.current,
+  };
 }
 
-const snapshot = (defaultTheme: string) =>
-  ({ version: 1, type: "snapshot", config: config(defaultTheme) }) as ServerConfigStreamEvent;
-const themesUpdated = (themes: ReadonlyArray<EnvironmentTheme>) =>
-  ({
-    version: 1,
-    type: "environmentThemesUpdated",
-    payload: { themes },
-  }) as ServerConfigStreamEvent;
-
-/** Drives the sync through real subscriptions, with config events applied the way a session does. */
+/** Drives the sync through real atom subscriptions as the source projection changes. */
 function harness(options: { readonly preferences: Preferences; readonly failedWrites?: number }) {
   const registry = AtomRegistry.make();
   const preferencesAtom = Atom.make<AsyncResult.AsyncResult<Preferences, never>>(
@@ -66,7 +73,6 @@ function harness(options: { readonly preferences: Preferences; readonly failedWr
   const writes: Array<Partial<Preferences>> = [];
   let failuresLeft = options.failedWrites ?? 0;
   const rollbacks: Array<Promise<void>> = [];
-  let projection = Option.none<Parameters<typeof themeSourceStateOf>[1] & object>();
   const preferences = () => AsyncResult.getOrThrow(registry.get(preferencesAtom));
 
   const stop = startEnvironmentThemeSync({
@@ -92,9 +98,8 @@ function harness(options: { readonly preferences: Preferences; readonly failedWr
     writes,
     preferences,
     rolledBack: () => Promise.all(rollbacks),
-    receive(event: ServerConfigStreamEvent) {
-      projection = applyServerConfigProjection(projection, event);
-      registry.set(sourceAtom, themeSourceStateOf(ENVIRONMENT_ID, Option.getOrNull(projection)));
+    show(next: ServerConfigProjection) {
+      registry.set(sourceAtom, themeSourceStateOf(ENVIRONMENT_ID, next));
     },
     stop,
   };
@@ -120,10 +125,10 @@ describe("environment theme sync", () => {
     );
 
     // The settings snapshot names the default before the replaced palette arrives.
-    sync.receive(snapshot("nightfall"));
+    sync.show(projection({ defaultTheme: "nightfall", current: false }));
     expect(sync.writes).toEqual([]);
 
-    sync.receive(themesUpdated([DARK_NIGHTFALL]));
+    sync.show(projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }));
     expect(sync.preferences()).toMatchObject({
       darkThemeId: "nightfall",
       themeMode: "dark",
@@ -136,30 +141,59 @@ describe("environment theme sync", () => {
   it("does not adopt against themes carried over from the previous connection", () => {
     const sync = harness({ preferences: { themeMode: "system" } });
     stops.push(sync.stop);
-    sync.receive(snapshot(""));
-    sync.receive(themesUpdated([LIGHT_NIGHTFALL]));
+    sync.show(projection({ themes: [LIGHT_NIGHTFALL], current: true }));
     const writesBeforeReconnect = sync.writes.length;
 
-    sync.receive(snapshot("nightfall"));
+    // A reconnect's snapshot carries the previous connection's themes, which are not current.
+    sync.show(projection({ defaultTheme: "nightfall", themes: [LIGHT_NIGHTFALL], current: false }));
     expect(sync.writes).toHaveLength(writesBeforeReconnect);
 
-    sync.receive(themesUpdated([DARK_NIGHTFALL]));
+    sync.show(projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }));
     expect(sync.preferences()).toMatchObject({ darkThemeId: "nightfall", themeMode: "dark" });
+  });
+
+  it("adopts a default set after a same-connection discovery snapshot", () => {
+    const sync = harness({ preferences: { themeMode: "system" } });
+    stops.push(sync.stop);
+    // Initial snapshot and theme event, then a discovery snapshot that keeps the themes current.
+    sync.show(projection({ themes: [DARK_NIGHTFALL], current: true }));
+    sync.show(projection({ themes: [DARK_NIGHTFALL], current: true }));
+
+    sync.show(projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }));
+    expect(sync.preferences()).toMatchObject({ darkThemeId: "nightfall", themeMode: "dark" });
+  });
+
+  it("neither paints nor adopts carried themes from a server that cannot publish them", () => {
+    const sync = harness({ preferences: { themeMode: "system" } });
+    stops.push(sync.stop);
+    sync.show(projection({ themes: [DARK_NIGHTFALL], current: true }));
+    expect(sync.registry.get(mobileEnvironmentThemesAtom)).toHaveLength(1);
+
+    sync.show(
+      projection({
+        defaultTheme: "nightfall",
+        themes: [DARK_NIGHTFALL],
+        current: false,
+        publishes: false,
+      }),
+    );
+    expect(sync.registry.get(mobileEnvironmentThemesAtom)).toEqual([]);
+    expect(sync.preferences().darkThemeId).toBeUndefined();
+    expect(sync.preferences().environmentThemeCache?.themes).toEqual([]);
   });
 
   it("retries a failed write on the next source change, not on its rollback", async () => {
     const sync = harness({ preferences: { themeMode: "system" }, failedWrites: 4 });
     stops.push(sync.stop);
-    sync.receive(snapshot("nightfall"));
-    sync.receive(themesUpdated([DARK_NIGHTFALL]));
+    sync.show(projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }));
     expect(sync.writes).toHaveLength(1);
 
     await sync.rolledBack();
     expect(sync.preferences().environmentDefaultsApplied).toBeUndefined();
     expect(sync.writes).toHaveLength(1);
 
-    sync.receive(snapshot("nightfall"));
-    sync.receive(themesUpdated([DARK_NIGHTFALL]));
+    sync.show(projection({ defaultTheme: "nightfall", current: false }));
+    sync.show(projection({ defaultTheme: "nightfall", themes: [DARK_NIGHTFALL], current: true }));
     expect(sync.writes).toHaveLength(2);
   });
 });

@@ -68,6 +68,7 @@ import { createCommandPermissions } from "./commandPermissions.ts";
 import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
 import {
   applyServerConfigProjection,
+  beginServerConfigConnection,
   reuseUnchanged,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
@@ -645,7 +646,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
-    const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
+    let connection: RpcSession | undefined;
+    const configInput = {
       ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.machinePressure === true ? { machinePressure: true } : {}),
@@ -653,9 +655,17 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
-    }).pipe(
-      Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, event);
+    };
+    const configUpdates = subscribeDynamicWithSession(WS_METHODS.subscribeServerConfig, () =>
+      Effect.succeed(configInput),
+    ).pipe(
+      Stream.map(([session, event]): Update => (current) => {
+        const sameConnection = session === connection;
+        connection = session;
+        const next = applyServerConfigProjection(
+          sameConnection ? current : beginServerConfigConnection(current),
+          event,
+        );
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>

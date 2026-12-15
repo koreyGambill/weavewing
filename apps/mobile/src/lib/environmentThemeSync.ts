@@ -30,7 +30,7 @@ export interface ThemeSourceState {
 
 /**
  * Reads the source environment's config projection. A server that cannot publish themes sends
- * no theme event, so its live settings are current with an empty set.
+ * no theme event, so its live settings are current with an empty set, never carried themes.
  */
 export function themeSourceStateOf(
   environmentId: EnvironmentId | null,
@@ -41,10 +41,11 @@ export function themeSourceStateOf(
   }
   const { config } = projection;
   const publishes = config.environment.capabilities.environmentThemes === true;
-  const displayed = config.environmentThemes ?? (publishes ? null : []);
+  const themes = publishes ? config.environmentThemes : [];
+  const displayed = themes ?? null;
   const current =
     projection.source === "live" && (projection.environmentThemesCurrent || !publishes)
-      ? { themes: config.environmentThemes ?? [], settings: config.settings }
+      ? { themes: themes ?? [], settings: config.settings }
       : null;
   return { environmentId, displayed, current };
 }
