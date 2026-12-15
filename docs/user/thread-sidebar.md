@@ -235,6 +235,9 @@ palette opens it too, or the Inbox's Waiting tab on wider windows. You can bind 
 shortcut under **Settings → Keybindings**. Arrow keys move through the list and Escape
 closes the panel or sheet. Turning off **Waiting-on-you cards** hides the
 narrow-screen row, the palette command and the threads in the Waiting tab.
+Snoozed threads stay out of the sheet and its count until they wake; while only
+snoozed threads hold something, the row shows no number. Choose **Show snoozed
+threads** at the bottom of the sheet to list them.
 
 ### Throughput
 

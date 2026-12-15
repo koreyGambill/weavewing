@@ -1,14 +1,13 @@
-import {
-  waitingAttentionTotals,
-  type WaitingAttentionTotals,
-} from "@weave/client-runtime/waiting-attention";
+import { threadRaisedHandWhileSnoozed } from "@weave/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 import {
   offlineEnvironmentLabels,
+  sameWaitingThreadRows,
   waitingMachineLabels,
   waitingThreadRows,
+  type WaitingThreadRow,
 } from "../features/threads/waiting/waitingStrip.logic";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
@@ -50,26 +49,22 @@ export const waitingMachineLabelsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("mobile:waiting-machine-labels"));
 
 /**
- * What waits on the user across every thread, from the quiet shells the client already streams.
- * It keeps its last value while the numbers hold, so shell changes that leave them alone do not
- * re-render the thread list's entry.
+ * The threads with something waiting on the user, from the quiet shells the client already
+ * streams, snoozed ones included for readers to split at their clock. It keeps its last value
+ * while no row changed, so shell changes that leave them alone do not re-render the thread
+ * list's entry.
  */
-export const waitingEverywhereTotalsAtom = Atom.make((get) => {
-  const next = waitingAttentionTotals(get(environmentThreadShells.quietThreadShellsAtom), {
-    waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom),
-    current: null,
-  });
-  const previous = get.self<WaitingAttentionTotals>();
-  return previous._tag === "Some" &&
-    previous.value.allThreads === next.allThreads &&
-    previous.value.threads === next.threads
+export const waitingThreadRowsAtom = Atom.make((get) => {
+  const next = waitingThreadRows(
+    get(environmentThreadShells.quietThreadShellsAtom).map((shell) =>
+      shell.snoozedUntil != null && threadRaisedHandWhileSnoozed(shell)
+        ? { ...shell, snoozedUntil: null }
+        : shell,
+    ),
+    { waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom) },
+  );
+  const previous = get.self<ReadonlyArray<WaitingThreadRow>>();
+  return previous._tag === "Some" && sameWaitingThreadRows(previous.value, next)
     ? previous.value
     : next;
-}).pipe(Atom.withLabel("mobile:waiting-everywhere-totals"));
-
-/** The threads with something waiting on the user, read only while their sheet is open. */
-export const waitingThreadRowsAtom = Atom.make((get) =>
-  waitingThreadRows(get(environmentThreadShells.quietThreadShellsAtom), {
-    waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom),
-  }),
-).pipe(Atom.withLabel("mobile:waiting-thread-rows"));
+}).pipe(Atom.withLabel("mobile:waiting-thread-rows"));

@@ -135,7 +135,10 @@ pick. To change or cancel a reminder, open **Marks** beside the chat or choose
 Below the composer, **Collaboration** stays beside **Agents**. Open it for snoozed
 questions, discussions, answers still owed, history and other threads waiting on
 you. **Goals** appears here when the thread has goals. On mobile, **Waiting on you**
-at the top of the thread list also gives you access to other threads.
+at the top of the thread list also gives you access to other threads. Snoozed
+threads leave both its count and the other-threads list until they wake; choose
+**Show snoozed threads** to list them, and the entry stays, without a number,
+while only snoozed threads hold something.
 
 Snoozed questions and items you are discussing leave the count. A task card has **Discuss**, which puts a reference to the task in your message
 box so you can talk it over.

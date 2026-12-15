@@ -16,6 +16,7 @@ import {
   collapseWaitingGroups,
   type WaitingDisplayItem,
 } from "@weave/client-runtime/design-groups";
+import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 
 const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
 
@@ -257,25 +258,41 @@ export function waitingAttentionPhrase(attention: ThreadWaitingAttention): strin
 }
 
 /**
- * The thread list's count of what waits on the user across every thread, or null while nothing
- * does. An offline machine's threads count from their last known numbers, which the label says.
+ * The thread list's count of what waits on the user across every awake thread, or null while
+ * nothing does in any thread. While only snoozed threads hold something, the entry stays, without
+ * a number, so they remain reachable. An offline machine's threads count from their last known
+ * numbers, which the label says.
  */
 export function waitingEverywhere(input: {
   readonly allThreads: number;
-  /** Threads with anything needing the user. */
+  /** Awake threads with anything needing the user. */
   readonly threads: number;
+  /** Snoozed threads with anything needing the user, which never count. */
+  readonly snoozedThreads: number;
   /** Enabled machines that are offline. */
   readonly offline: ReadonlyArray<string>;
-}): { readonly count: string; readonly label: string; readonly stale: string | null } | null {
-  if (input.allThreads === 0) return null;
-  const threads = Math.max(input.threads, 1);
+}): {
+  readonly count: string | null;
+  readonly label: string;
+  readonly stale: string | null;
+} | null {
   const stale =
     input.offline.length === 0
       ? null
       : `Last known counts from ${input.offline.join(", ")}, offline now`;
+  const staleNote = stale === null ? "" : `. ${stale}`;
+  if (input.allThreads === 0) {
+    if (input.snoozedThreads === 0) return null;
+    return {
+      count: null,
+      label: `${input.snoozedThreads} snoozed ${input.snoozedThreads === 1 ? "thread" : "threads"}, not counted${staleNote}`,
+      stale,
+    };
+  }
+  const threads = Math.max(input.threads, 1);
   return {
     count: `${input.allThreads}`,
-    label: `${input.allThreads} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${stale === null ? "" : `. ${stale}`}`,
+    label: `${input.allThreads} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${staleNote}`,
     stale,
   };
 }
@@ -285,14 +302,26 @@ export interface WaitingThreadRow {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly attention: ThreadWaitingAttention;
+  /**
+   * When the thread's own snooze ends, unless it has raised its hand since; null while it is not
+   * snoozed. Whether that time has passed is left to the reader's clock.
+   */
+  readonly snoozedUntil: string | null;
 }
 
 /**
  * The unarchived threads with something waiting on the user, the most recently changed first,
- * counted the way the shared totals count them.
+ * counted the way the shared totals count them. Snoozed threads stay in; readers split them out.
  */
 export function waitingThreadRows(
-  shells: Iterable<WaitingAttentionSource & { readonly title: string; readonly updatedAt: string }>,
+  shells: Iterable<
+    WaitingAttentionSource & {
+      readonly title: string;
+      readonly updatedAt: string;
+      /** As {@link WaitingThreadRow.snoozedUntil}. */
+      readonly snoozedUntil?: string | null | undefined;
+    }
+  >,
   options: { readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId> },
 ): ReadonlyArray<WaitingThreadRow> {
   const enabled = new Set(options.waitingCardsEnvironmentIds);
@@ -306,12 +335,54 @@ export function waitingThreadRows(
       ref: { environmentId: shell.environmentId, threadId: shell.id },
       title: shell.title,
       attention,
+      snoozedUntil: shell.snoozedUntil ?? null,
       updatedAtMs: Date.parse(shell.updatedAt),
     });
   }
   return rows
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
     .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
+}
+
+const ATTENTION_KEYS = ["questions", "tasks", "answers", "decisions", "proposals"] as const;
+
+export const sameWaitingThreadRows = (
+  a: ReadonlyArray<WaitingThreadRow>,
+  b: ReadonlyArray<WaitingThreadRow>,
+) =>
+  a.length === b.length &&
+  a.every((row, index) => {
+    const other = b[index]!;
+    return (
+      row.key === other.key &&
+      row.title === other.title &&
+      row.snoozedUntil === other.snoozedUntil &&
+      ATTENTION_KEYS.every((key) => row.attention[key] === other.attention[key])
+    );
+  });
+
+/**
+ * The rows of threads awake at `now`, and apart those still snoozed then. With nothing snoozed,
+ * `awake` is `rows` itself.
+ */
+export function splitSnoozedWaitingRows(
+  rows: ReadonlyArray<WaitingThreadRow>,
+  now: string,
+): {
+  readonly awake: ReadonlyArray<WaitingThreadRow>;
+  readonly snoozed: ReadonlyArray<WaitingThreadRow>;
+} {
+  const snoozed = (row: WaitingThreadRow) =>
+    row.snoozedUntil !== null &&
+    effectiveSnoozed(
+      { snoozedUntil: row.snoozedUntil, hasPendingApprovals: false, hasPendingUserInput: false },
+      { now },
+    );
+  if (!rows.some(snoozed)) return { awake: rows, snoozed: [] };
+  return {
+    awake: rows.filter((row) => !snoozed(row)),
+    snoozed: rows.filter(snoozed),
+  };
 }
 
 interface WaitingEnvironment {

@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   machineLabels,
+  sameWaitingThreads,
   selectWaitingThreads,
+  splitSnoozedWaitingThreads,
   waitingShortcutAction,
   type WaitingThreadSource,
 } from "./waitingThreads.logic";
@@ -161,6 +163,46 @@ describe("selectWaitingThreads", () => {
     expect(result.waiting[0]).toMatchObject({ decisions: 2, proposals: 0, counts: [] });
     // Waiting cards are off on the other machine, so its tasks stay out of the row.
     expect(result.waiting[1]).toMatchObject({ decisions: 0, proposals: 1, counts: [], items: [] });
+  });
+});
+
+describe("splitSnoozedWaitingThreads", () => {
+  const NOW = "2026-12-15T12:00:00.000Z";
+  const listed = selectWaitingThreads(
+    [
+      thread("awake", 4, counts({ task: 1 })),
+      thread("dozing", 3, counts({ question: 1, live: 1 }), {
+        snoozedUntil: "2026-12-15T13:00:00.000Z",
+      }),
+      thread("woken", 2, counts({ task: 2 }), { snoozedUntil: "2026-12-15T11:00:00.000Z" }),
+      thread("talking", 1, counts({ discussing: 1, live: 1 }), {
+        snoozedUntil: "2026-12-16T00:00:00.000Z",
+      }),
+    ],
+    [ENV],
+  );
+
+  it("sets apart threads snoozed at the clock, on either list, and keeps woken threads", () => {
+    const { awake, snoozed } = splitSnoozedWaitingThreads(listed, NOW);
+    expect(ids(awake.waiting)).toEqual(["awake", "woken"]);
+    expect(awake.onAgent).toEqual([]);
+    expect(ids(snoozed.waiting)).toEqual(["dozing"]);
+    expect(ids(snoozed.onAgent)).toEqual(["talking"]);
+  });
+
+  it("returns the threads themselves while none is snoozed at the clock", () => {
+    const { awake, snoozed } = splitSnoozedWaitingThreads(listed, "2026-12-16T01:00:00.000Z");
+    expect(awake).toBe(listed);
+    expect(snoozed).toEqual({ waiting: [], onAgent: [] });
+  });
+
+  it("treats a changed snooze as a change, so a new snooze re-renders the list", () => {
+    const resnoozed = selectWaitingThreads(
+      [thread("awake", 4, counts({ task: 1 }), { snoozedUntil: "2026-12-15T13:00:00.000Z" })],
+      [ENV],
+    );
+    const before = selectWaitingThreads([thread("awake", 4, counts({ task: 1 }))], [ENV]);
+    expect(sameWaitingThreads(before, resnoozed)).toBe(false);
   });
 });
 
