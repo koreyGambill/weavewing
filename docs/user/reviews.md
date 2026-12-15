@@ -136,6 +136,13 @@ in your message box, as an answer or a discussion as on its card, and **Done** f
 also says how many of your turns ago it was asked, answered or proposed, such as **This
 turn** or **2 turns ago**. For other threads, open **Collaboration** beside the chat.
 
+On mobile, the same buttons sit above the composer, in the same order and with the
+same counts. With more than three, or three on a narrow phone, each shows only its
+icon and count. Tap one to open a sheet with only that kind; **Waiting and history**
+in the thread's menu still lists everything, with answered questions and answers.
+Rows show the same turn ages. **Waiting on you** at the top of the thread list counts
+what waits in every thread and lists those threads; tap one to open it.
+
 Snoozed questions and items you are discussing leave the count. A Checklist
 task card has **Discuss**, which puts a reference to the task in your message
 box so you can talk it over.

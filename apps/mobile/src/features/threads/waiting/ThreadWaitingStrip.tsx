@@ -1,8 +1,7 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   threadQuestionTitle,
+  userTurnAgeLabel,
   type ScopedThreadRef,
   type TrackedAnswerWaitingRow,
   type TrackedAsk,
@@ -11,7 +10,7 @@ import {
   type WaitingItemSummary,
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -21,9 +20,10 @@ import { Sheet } from "../../../components/ui/Sheet";
 import { cn } from "../../../lib/cn";
 import { useThreadShell } from "../../../state/entities";
 import { useWaitingCardsEnabled } from "../../../state/thread-questions";
-import { offlineEnvironmentsAtom, waitingScopeTotalsAtom } from "../../../state/waiting-scopes";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
+import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
 import { AnswerArtifact } from "./AnswerArtifact";
+import { MobileGoalsContent, useMobileThreadGoals } from "./MobileGoalsContent";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
 import { WaitingDecisions } from "./WaitingDecisions";
 import {
@@ -32,16 +32,18 @@ import {
   waitingAnswerRows,
   withReturnedAsks,
 } from "./trackedAnswers.logic";
-import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
-import { WaitingThreadsList } from "./WaitingThreadsSheet";
+import { turnAgeOf } from "./turnAges.logic";
 import {
   WAITING_KIND_HEADING,
   groupWaitingRows,
+  localControlTabs,
+  trackedAnswerCountLabel,
   waitingRowNote,
-  waitingScopeStrip,
   waitingSummary,
   withQuestionRows,
-  type WaitingScopeLabel,
+  type LocalControlKind,
+  type LocalControlTab,
+  type WaitingSummary,
 } from "./waitingStrip.logic";
 
 export const WAITING_KIND_SYMBOL: Record<WaitingItemKind, AppSymbolName> = {
@@ -49,6 +51,26 @@ export const WAITING_KIND_SYMBOL: Record<WaitingItemKind, AppSymbolName> = {
   task: "list.number",
 };
 const ANSWER_SYMBOL: AppSymbolName = "text.bubble";
+
+const LOCAL_CONTROL_SYMBOL: Record<LocalControlKind, AppSymbolName> = {
+  questions: WAITING_KIND_SYMBOL.question,
+  answers: ANSWER_SYMBOL,
+  tasks: WAITING_KIND_SYMBOL.task,
+  decisions: "checkmark.circle",
+  goals: "flag.fill",
+};
+
+/** What a sheet shows: one kind from its control, or everything from the header's menu. */
+type WaitingSheetView = LocalControlKind | "all";
+
+const SHEET_TITLE: Record<WaitingSheetView, string> = {
+  all: "Waiting and history",
+  questions: "Questions",
+  answers: "Answers",
+  tasks: "Tasks",
+  decisions: "Decisions",
+  goals: "Goals",
+};
 
 interface WaitingSheetProps {
   readonly threadRef: ScopedThreadRef;
@@ -65,7 +87,12 @@ interface WaitingSheetProps {
    */
   readonly renderQuestionQueue?: (
     questionId: string,
-    controls: { readonly onDone: () => void; readonly onBack: () => void },
+    controls: {
+      readonly onDone: () => void;
+      readonly onBack: () => void;
+      /** Names the list Back returns to. */
+      readonly backLabel: string;
+    },
   ) => ReactNode;
   /** The thread's answered questions, listed first under History. */
   readonly questionHistory?: ReactNode;
@@ -74,11 +101,21 @@ interface WaitingSheetProps {
 }
 
 /**
- * The Waiting strip above the composer. This thread opens the sheet the thread screen owns, which
- * the header also opens; All threads opens every waiting thread. All threads includes this thread,
- * so This thread reads 0 while only others wait.
+ * One row of controls above the composer for what the current thread alone holds: its
+ * questions, tracked answers, tasks, decisions and goals, each opening a sheet with only that
+ * kind. `open` shows everything, with history, in the same sheet; the header's menu opens it.
+ * Other threads' waiting items are reached from the thread list.
  */
 export function ThreadWaitingStrip(
+  props: WaitingSheetProps & {
+    readonly open: boolean;
+    readonly onOpenChange: (open: boolean) => void;
+  },
+) {
+  return <LocalControls key={scopedThreadKey(props.threadRef)} {...props} />;
+}
+
+function LocalControls(
   props: WaitingSheetProps & {
     readonly open: boolean;
     readonly onOpenChange: (open: boolean) => void;
@@ -90,103 +127,94 @@ export function ThreadWaitingStrip(
   const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
   const counts = cardsOn ? shell?.waitingCounts : undefined;
   const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
-  const summary = waitingSummary(rows, counts);
-  const totals = useAtomValue(waitingScopeTotalsAtom(scopedThreadKey(props.threadRef)));
-  const offline = useAtomValue(offlineEnvironmentsAtom);
-  const [allOpen, setAllOpen] = useState(false);
-  const thisThread = threadWaitingAttention(shell ?? {}, cardsOn);
-  const strip = waitingScopeStrip({
-    thisThread,
-    allThreads: totals.allThreads,
-    threads: totals.threads,
-    offline,
-    summary,
+  const goals = useMobileThreadGoals(props.threadRef);
+  const recordDrafts = shell?.recordDraftCount ?? 0;
+  const pendingDecisions = shell?.pendingDecisionCount ?? 0;
+  const tabs = localControlTabs({
+    summary: waitingSummary(rows, counts),
+    groups: groupWaitingRows(rows),
+    answerRows: answerRows?.length ?? 0,
+    decisions: pendingDecisions,
+    proposals: recordDrafts,
+    goals: goals !== null,
   });
+  const [selected, setSelected] = useState<LocalControlKind | null>(null);
+  const { width } = useWindowDimensions();
+  // Labels give way to icon and count before the row would wrap on a narrow phone.
+  const compact = tabs.length > 3 || (tabs.length > 2 && width < 360);
+  const view: WaitingSheetView | null = props.open ? "all" : selected;
   return (
     <>
-      {strip === null ? null : (
+      {tabs.length === 0 ? null : (
         <View
+          accessibilityRole="toolbar"
+          accessibilityLabel="This thread's items"
           className={cn(
             "min-h-11 flex-row items-center gap-1 px-2",
             Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen",
           )}
         >
-          <ScopeButton
-            title="This thread"
-            scope={strip.thisThread}
-            active={thisThread.total > 0}
-            hint="Lists what waits in this thread, with its decisions and instructions"
-            onPress={() => props.onOpenChange(true)}
-          />
-          <ScopeButton
-            title="All threads"
-            scope={strip.allThreads}
-            stale={strip.stale !== null}
-            active={totals.allThreads > 0 || thisThread.total > 0}
-            hint="Lists every thread with something waiting on you"
-            onPress={() => setAllOpen(true)}
-          />
-          {strip.notes.length === 0 ? null : (
-            <Text
-              className="min-w-0 flex-1 text-right text-xs text-foreground-muted"
-              numberOfLines={1}
-            >
-              {strip.notes.join(" · ")}
-            </Text>
-          )}
+          {tabs.map((tab) => (
+            <LocalControlButton
+              key={tab.kind}
+              tab={tab}
+              compact={compact}
+              onPress={() => setSelected(tab.kind)}
+            />
+          ))}
         </View>
       )}
-      {props.open || allOpen ? (
+      {view === null ? null : (
         <WaitingSheet
           {...props}
-          startAll={allOpen}
+          view={view}
           rows={rows}
           counts={counts}
           answerRows={answerRows}
           cardsOn={cardsOn}
-          recordDrafts={shell?.recordDraftCount ?? 0}
-          pendingDecisions={shell?.pendingDecisionCount ?? 0}
+          recordDrafts={recordDrafts}
+          pendingDecisions={pendingDecisions}
+          goals={goals}
           onClose={() => {
-            setAllOpen(false);
-            props.onOpenChange(false);
+            setSelected(null);
+            if (props.open) props.onOpenChange(false);
           }}
         />
-      ) : null}
+      )}
     </>
   );
 }
 
-function ScopeButton(props: {
-  readonly title: string;
-  readonly scope: WaitingScopeLabel;
-  /** Something waits on the user in this scope, so its count takes the accent. */
-  readonly active: boolean;
-  /** Some counts are an offline machine's last known numbers. */
-  readonly stale?: boolean;
-  readonly hint: string;
+function LocalControlButton(props: {
+  readonly tab: LocalControlTab;
+  /** Icon and count only, so every control fits one row. */
+  readonly compact: boolean;
   readonly onPress: () => void;
 }) {
+  const { tab } = props;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.scope.label}
-      accessibilityHint={props.hint}
+      accessibilityLabel={tab.spoken === "" ? tab.label : `${tab.label}: ${tab.spoken}`}
+      accessibilityHint={`Shows this thread's ${tab.label.toLowerCase()}`}
       onPress={props.onPress}
-      className="min-h-11 shrink-0 flex-row items-center gap-1.5 rounded-xl px-2 active:bg-subtle"
+      className={cn(
+        "min-h-11 shrink-0 flex-row items-center justify-center gap-1.5 rounded-xl active:bg-subtle",
+        props.compact ? "min-w-11 px-2" : "px-2.5",
+      )}
     >
-      <Text className="font-weave-medium text-xs text-foreground" numberOfLines={1}>
-        {props.title}
-      </Text>
-      <Text
-        className={cn(
-          "font-weave-bold text-xs tabular-nums",
-          props.active ? "text-primary-text" : "text-foreground-muted",
-        )}
-      >
-        {props.scope.count}
-      </Text>
-      {props.stale ? (
-        <SymbolView name="wifi.slash" size={11} tintColorClassName="accent-foreground-muted" />
+      <SymbolView
+        name={LOCAL_CONTROL_SYMBOL[tab.kind]}
+        size={14}
+        tintColorClassName={tab.count > 0 ? "accent-primary-text" : "accent-foreground-muted"}
+      />
+      {props.compact ? null : (
+        <Text className="font-weave-medium text-xs text-foreground" numberOfLines={1}>
+          {tab.label}
+        </Text>
+      )}
+      {tab.count > 0 ? (
+        <Text className="font-weave-bold text-xs tabular-nums text-primary-text">{tab.count}</Text>
       ) : null}
     </Pressable>
   );
@@ -195,30 +223,43 @@ function ScopeButton(props: {
 /** Mounted only while open, so its answers read ends when it closes or the thread changes. */
 function WaitingSheet(
   props: WaitingSheetProps & {
-    readonly startAll: boolean;
+    readonly view: WaitingSheetView;
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
     readonly cardsOn: boolean;
     readonly recordDrafts: number;
     readonly pendingDecisions: number;
+    readonly goals: ReturnType<typeof useMobileThreadGoals>;
     readonly onClose: () => void;
   },
 ) {
   const insets = useSafeAreaInsets();
+  const { view } = props;
   const [expanded, setExpanded] = useState<string | null>(null);
   // The asks Got it and Reopen returned, shown until the query catches up.
   const [returned, setReturned] = useState<ReadonlyMap<string, TrackedAsk>>(new Map());
+  const readsAnswers = view === "all" || view === "answers";
   const answersRead = useTrackedAnswers(props.threadRef, (props.answerRows?.length ?? 0) > 0);
-  const asks = withReturnedAsks(
-    answersRead.data?.entries.map(({ ask }) => ask),
-    returned,
-  );
-  const answers = waitingAnswerRows(props.answerRows, asks);
+  const asks = readsAnswers
+    ? withReturnedAsks(
+        answersRead.data?.entries.map(({ ask }) => ask),
+        returned,
+      )
+    : undefined;
+  const answers = readsAnswers ? waitingAnswerRows(props.answerRows, asks) : [];
   const answered = closedAnswers(asks);
+  const summary = waitingSummary(
+    props.rows,
+    props.counts,
+    asks === undefined ? answers.length : null,
+  );
   const unlisted =
-    waitingSummary(props.rows, props.counts, asks === undefined ? answers.length : null)
-      ?.unlisted ?? 0;
+    view === "all"
+      ? (summary?.unlisted ?? 0)
+      : view === "questions" || view === "answers" || view === "tasks"
+        ? (summary?.unlistedBy[view] ?? 0)
+        : 0;
   const rememberReturned = (ask: TrackedAsk) =>
     setReturned((current) => new Map(current).set(ask.id, ask));
   // The artifact an answer's More opened, shown over the list, which stays mounted beneath it
@@ -239,21 +280,29 @@ function WaitingSheet(
     null,
   );
   const [queueFrom, setQueueFrom] = useState<string | null>(null);
-  const navigation = useDismissThenOpenThread(props.onClose);
-  const [showAll, setShowAll] = useState(props.startAll);
-  const groups = groupWaitingRows(props.rows);
+  const groups = groupWaitingRows(props.rows).filter(
+    (group) =>
+      view === "all" ||
+      (view === "questions" && group.kind === "question") ||
+      (view === "tasks" && group.kind === "task"),
+  );
+  const turnAges = useThreadUserTurnAges(props.threadRef, [
+    ...groups.flatMap((group) => group.items.map((item) => item.since)),
+    ...answers.map((row) => row.since),
+  ]);
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
+  const title = SHEET_TITLE[view];
 
-  // Keep one native sheet mounted when switching scopes. iOS can drop a second presentation
-  // while the first sheet is still closing.
-  if (showAll) {
+  if (view === "goals") {
     return (
-      <Sheet title="All threads" open={navigation.open} onClose={navigation.onSheetClose}>
-        <WaitingThreadsList
-          threadRef={props.threadRef}
-          onOpenThread={navigation.openThread}
-          onShowThisThread={() => setShowAll(false)}
-        />
+      <Sheet title={title} onClose={props.onClose}>
+        {props.goals === null ? (
+          <Text className="px-5 pt-3 font-sans text-sm text-foreground-secondary">
+            This thread has no goals.
+          </Text>
+        ) : (
+          <MobileGoalsContent goals={props.goals} onDismiss={props.onClose} />
+        )}
       </Sheet>
     );
   }
@@ -262,7 +311,11 @@ function WaitingSheet(
     const back = () => setQueueFrom(null);
     return (
       <Sheet title="Questions" fullHeight onClose={props.onClose} onBack={back}>
-        {props.renderQuestionQueue(queueFrom, { onDone: props.onClose, onBack: back })}
+        {props.renderQuestionQueue(queueFrom, {
+          onDone: props.onClose,
+          onBack: back,
+          backLabel: title,
+        })}
       </Sheet>
     );
   }
@@ -281,7 +334,7 @@ function WaitingSheet(
             paddingBottom: Math.max(20, insets.bottom),
           }}
         >
-          <BackToList onPress={() => setQuestion(null)} />
+          <BackToList label={title} onPress={() => setQuestion(null)} />
           {props.renderQuestion(question.key, props.onClose)}
         </ScrollView>
       </Sheet>
@@ -290,9 +343,23 @@ function WaitingSheet(
 
   const hidden = artifactId !== null;
   const closeArtifact = () => setArtifactId(null);
+  const note = sheetNote(view, groups, summary);
+  const showsAnswers =
+    (view === "all" || view === "answers") && (answers.length > 0 || answersRead.error !== null);
+  const empty =
+    view === "all"
+      ? groups.length === 0 &&
+        answers.length === 0 &&
+        props.recordDrafts === 0 &&
+        props.pendingDecisions === 0
+      : view === "decisions"
+        ? props.recordDrafts === 0 && props.pendingDecisions === 0
+        : view === "answers"
+          ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
+          : groups.length === 0;
   return (
     <Sheet
-      title={hidden ? "Artifact" : "Waiting and history"}
+      title={hidden ? "Artifact" : title}
       onClose={props.onClose}
       {...(hidden ? { onBack: closeArtifact } : {})}
     >
@@ -309,20 +376,26 @@ function WaitingSheet(
           paddingBottom: Math.max(20, insets.bottom),
         }}
       >
-        <Text className="px-1 font-weave-bold text-base text-foreground">Waiting on you</Text>
-        {groups.length === 0 &&
-        answers.length === 0 &&
-        props.recordDrafts === 0 &&
-        props.pendingDecisions === 0 ? (
+        {view === "all" ? (
+          <Text className="px-1 font-weave-bold text-base text-foreground">Waiting on you</Text>
+        ) : null}
+        {note === null ? null : (
+          <Text className="px-1 font-sans text-xs text-foreground-muted">{note}</Text>
+        )}
+        {empty ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
-            Nothing is waiting on you in this thread.
+            {view === "all"
+              ? "Nothing is waiting on you in this thread."
+              : `No ${title.toLowerCase()} in this thread right now.`}
           </Text>
         ) : null}
         {groups.map((group) => (
           <View key={group.kind} className="gap-1">
-            <Text className="px-1 font-weave-bold text-xs text-foreground-muted">
-              {WAITING_KIND_HEADING[group.kind]}
-            </Text>
+            {view === "all" ? (
+              <Text className="px-1 font-weave-bold text-xs text-foreground-muted">
+                {WAITING_KIND_HEADING[group.kind]}
+              </Text>
+            ) : null}
             {group.items.map((row) => {
               const id = `${row.kind}:${row.key}`;
               const isOpen = expanded === id;
@@ -334,6 +407,7 @@ function WaitingSheet(
                   title={row.title}
                   note={waitingRowNote(row)}
                   noteWarns
+                  age={userTurnAgeLabel(turnAgeOf(turnAges, row.since))}
                   highlighted={row.state === "open" && row.sent !== true}
                   expanded={isOpen}
                   onPress={() => {
@@ -352,14 +426,18 @@ function WaitingSheet(
             })}
           </View>
         ))}
-        <WaitingDecisions
-          threadRef={props.threadRef}
-          recordDrafts={props.recordDrafts}
-          pendingDecisions={props.pendingDecisions}
-        />
-        {answers.length === 0 && answersRead.error === null ? null : (
+        {view === "all" || view === "decisions" ? (
+          <WaitingDecisions
+            threadRef={props.threadRef}
+            recordDrafts={props.recordDrafts}
+            pendingDecisions={props.pendingDecisions}
+          />
+        ) : null}
+        {showsAnswers ? (
           <View className="gap-1">
-            <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>
+            {view === "all" ? (
+              <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>
+            ) : null}
             {answersRead.error === null ? null : (
               <View className="items-start gap-2 px-1">
                 <Text selectable className="text-sm text-danger-foreground">
@@ -380,6 +458,7 @@ function WaitingSheet(
                     title={row.title}
                     note={ANSWER_STATE_LABEL[row.state]}
                     noteWarns={false}
+                    age={userTurnAgeLabel(turnAgeOf(turnAges, row.since))}
                     highlighted={row.state === "answered"}
                     expanded={isOpen}
                     onPress={() => toggle(id)}
@@ -398,14 +477,14 @@ function WaitingSheet(
               );
             })}
           </View>
-        )}
+        ) : null}
         {unlisted > 0 ? (
           <Text className="px-1 font-sans text-xs text-foreground-muted">
             {unlisted} more not listed here. See them on web or desktop.
           </Text>
         ) : null}
 
-        {props.cardsOn ? (
+        {view === "all" && props.cardsOn ? (
           <>
             <Text className="px-1 pt-2 font-weave-bold text-base text-foreground">History</Text>
             {props.questionHistory}
@@ -423,6 +502,7 @@ function WaitingSheet(
                         title={threadQuestionTitle(ask.question)}
                         note={ANSWER_STATE_LABEL[ask.state]}
                         noteWarns={false}
+                        age={null}
                         highlighted={false}
                         expanded={isOpen}
                         onPress={() => toggle(id)}
@@ -448,7 +528,7 @@ function WaitingSheet(
             paddingBottom: Math.max(20, insets.bottom),
           }}
         >
-          {Platform.OS === "android" ? null : <BackToList onPress={closeArtifact} />}
+          {Platform.OS === "android" ? null : <BackToList label={title} onPress={closeArtifact} />}
           <AnswerArtifact
             threadRef={props.threadRef}
             artifactId={artifactId}
@@ -460,16 +540,42 @@ function WaitingSheet(
   );
 }
 
-function BackToList(props: { readonly onPress: () => void }) {
+/** What one kind's sheet holds that its count leaves out: discussions, deferrals, owed answers. */
+function sheetNote(
+  view: WaitingSheetView,
+  groups: ReturnType<typeof groupWaitingRows>,
+  summary: WaitingSummary | null,
+): string | null {
+  if (view === "answers") {
+    const toRead = summary?.answersToRead ?? 0;
+    const owed = summary?.owedAnswers ?? 0;
+    const parts = [
+      toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
+      owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
+    ].filter((part) => part !== null);
+    return parts.length === 0 ? null : parts.join(", ");
+  }
+  if (view !== "questions" && view !== "tasks") return null;
+  const items = groups[0]?.items ?? [];
+  const discussing = items.filter((item) => item.state === "discussing").length;
+  const deferred = items.filter((item) => item.state === "deferred").length;
+  const parts = [
+    discussing > 0 ? `${discussing} discussing` : null,
+    deferred > 0 ? `${deferred} deferred` : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : parts.join(", ");
+}
+
+function BackToList(props: { readonly label: string; readonly onPress: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Back to waiting and history"
+      accessibilityLabel={`Back to ${props.label.toLowerCase()}`}
       onPress={props.onPress}
       className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
     >
       <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
-      <Text className="font-weave-medium text-sm text-primary-text">Waiting and history</Text>
+      <Text className="font-weave-medium text-sm text-primary-text">{props.label}</Text>
     </Pressable>
   );
 }
@@ -480,6 +586,8 @@ function WaitingRow(props: {
   readonly title: string;
   readonly note: string | null;
   readonly noteWarns: boolean;
+  /** How many of the user's turns ago it was asked or answered, such as "2 turns ago". */
+  readonly age: string | null;
   /** The row waits on the user, so its ref takes the accent. */
   readonly highlighted: boolean;
   readonly expanded: boolean;
@@ -488,7 +596,9 @@ function WaitingRow(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${props.refLabel}: ${props.title}${props.note === null ? "" : `, ${props.note}`}`}
+      accessibilityLabel={[`${props.refLabel}: ${props.title}`, props.note, props.age]
+        .filter((part) => part !== null)
+        .join(", ")}
       accessibilityState={{ expanded: props.expanded }}
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
@@ -510,15 +620,24 @@ function WaitingRow(props: {
         >
           {props.title}
         </Text>
-        {props.note === null ? null : (
-          <Text
-            className={cn(
-              "font-sans text-xs",
-              props.noteWarns ? "text-warning-foreground" : "text-foreground-muted",
+        {props.note === null && props.age === null ? null : (
+          <View className="flex-row flex-wrap gap-x-2">
+            {props.note === null ? null : (
+              <Text
+                className={cn(
+                  "font-sans text-xs",
+                  props.noteWarns ? "text-warning-foreground" : "text-foreground-muted",
+                )}
+              >
+                {props.note}
+              </Text>
             )}
-          >
-            {props.note}
-          </Text>
+            {props.age === null ? null : (
+              <Text className="font-sans text-xs tabular-nums text-foreground-muted">
+                {props.age}
+              </Text>
+            )}
+          </View>
         )}
       </View>
       <SymbolView

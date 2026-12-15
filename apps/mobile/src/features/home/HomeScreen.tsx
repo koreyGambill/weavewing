@@ -4,6 +4,7 @@ import {
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
+import { WaitingEverywhereEntry } from "../threads/waiting/WaitingThreadsSheet";
 import { MachineWarning } from "./MachineWarning";
 import { useSidebarThreadGrouping } from "../threads/useSidebarThreadGrouping";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -719,6 +720,7 @@ export function HomeScreen(props: HomeScreenProps) {
     <>
       {listHeader}
       {props.visible ? <MachineWarning /> : null}
+      {props.visible ? <WaitingEverywhereEntry /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

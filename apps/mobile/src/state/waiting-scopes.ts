@@ -1,4 +1,3 @@
-import { parseScopedThreadKey } from "@weave/client-runtime/environment";
 import {
   waitingAttentionTotals,
   type WaitingAttentionTotals,
@@ -37,7 +36,7 @@ export const offlineEnvironmentsAtom = Atom.make((get) => {
   return previous._tag === "Some" && sameStrings(previous.value, next) ? previous.value : next;
 }).pipe(Atom.withLabel("mobile:waiting-offline-environments"));
 
-/** Machine names for All threads rows, or null while only one machine is enabled. */
+/** Machine names for waiting thread rows, or null while only one machine is enabled. */
 export const waitingMachineLabelsAtom = Atom.make((get) => {
   const next = waitingMachineLabels(get(workspaceConnections.environmentsAtom));
   const previous = get.self<ReadonlyMap<EnvironmentId, string> | null>();
@@ -51,32 +50,26 @@ export const waitingMachineLabelsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("mobile:waiting-machine-labels"));
 
 /**
- * The strip's This thread and All threads numbers for a thread key, from the quiet shells the
- * client already streams. It keeps its last value while the numbers hold, so shell changes that
- * leave them alone do not re-render the strip.
+ * What waits on the user across every thread, from the quiet shells the client already streams.
+ * It keeps its last value while the numbers hold, so shell changes that leave them alone do not
+ * re-render the thread list's entry.
  */
-export const waitingScopeTotalsAtom = Atom.family((threadKey: string) =>
-  Atom.make((get) => {
-    const next = waitingAttentionTotals(get(environmentThreadShells.quietThreadShellsAtom), {
-      waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom),
-      current: parseScopedThreadKey(threadKey),
-    });
-    const previous = get.self<WaitingAttentionTotals>();
-    return previous._tag === "Some" &&
-      previous.value.thisThread === next.thisThread &&
-      previous.value.allThreads === next.allThreads &&
-      previous.value.threads === next.threads
-      ? previous.value
-      : next;
-  }).pipe(Atom.withLabel(`mobile:waiting-scope-totals:${threadKey}`)),
-);
+export const waitingEverywhereTotalsAtom = Atom.make((get) => {
+  const next = waitingAttentionTotals(get(environmentThreadShells.quietThreadShellsAtom), {
+    waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom),
+    current: null,
+  });
+  const previous = get.self<WaitingAttentionTotals>();
+  return previous._tag === "Some" &&
+    previous.value.allThreads === next.allThreads &&
+    previous.value.threads === next.threads
+    ? previous.value
+    : next;
+}).pipe(Atom.withLabel("mobile:waiting-everywhere-totals"));
 
-/** The threads All threads counts, read only while its sheet is open. */
-export const waitingThreadRowsAtom = Atom.family((threadKey: string) =>
-  Atom.make((get) =>
-    waitingThreadRows(get(environmentThreadShells.quietThreadShellsAtom), {
-      waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom),
-      current: parseScopedThreadKey(threadKey),
-    }),
-  ).pipe(Atom.withLabel(`mobile:waiting-thread-rows:${threadKey}`)),
-);
+/** The threads with something waiting on the user, read only while their sheet is open. */
+export const waitingThreadRowsAtom = Atom.make((get) =>
+  waitingThreadRows(get(environmentThreadShells.quietThreadShellsAtom), {
+    waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom),
+  }),
+).pipe(Atom.withLabel("mobile:waiting-thread-rows"));

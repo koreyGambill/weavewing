@@ -2083,7 +2083,7 @@ function ThreadDetailBody(
                             onSend={sendQuestionAnswers}
                             onSent={controls.onDone}
                             onShowOthers={controls.onBack}
-                            back={{ label: "Waiting and history", onPress: controls.onBack }}
+                            back={{ label: controls.backLabel, onPress: controls.onBack }}
                           />
                         )}
                         questionHistory={

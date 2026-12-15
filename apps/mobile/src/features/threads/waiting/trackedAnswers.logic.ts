@@ -17,6 +17,8 @@ interface WaitingAnswerRow {
   readonly ref: string;
   readonly title: string;
   readonly state: TrackedAnswerWaitingRow["state"];
+  /** When its latest answer came, or when it was asked while none has. */
+  readonly since: string | undefined;
   readonly ask: TrackedAsk | null;
 }
 
@@ -28,7 +30,8 @@ export function waitingAnswerRows(
   shellRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined,
   asks: ReadonlyArray<TrackedAsk> | undefined,
 ): ReadonlyArray<WaitingAnswerRow> {
-  if (asks === undefined) return (shellRows ?? []).map((row) => ({ ...row, ask: null }));
+  if (asks === undefined)
+    return (shellRows ?? []).map((row) => ({ ...row, since: row.since, ask: null }));
   return [...asks]
     .sort(
       (a, b) =>
@@ -38,7 +41,15 @@ export function waitingAnswerRows(
     .flatMap((ask): WaitingAnswerRow[] =>
       ask.state === "closed" || ask.state === "withdrawn"
         ? []
-        : [{ ref: ask.id, title: threadQuestionTitle(ask.question), state: ask.state, ask }],
+        : [
+            {
+              ref: ask.id,
+              title: threadQuestionTitle(ask.question),
+              state: ask.state,
+              since: ask.answers.at(-1)?.answeredAt ?? ask.createdAt,
+              ask,
+            },
+          ],
     );
 }
 
