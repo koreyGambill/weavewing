@@ -1,3 +1,4 @@
+import { isMacPlatform } from "~/lib/utils";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
@@ -220,7 +221,18 @@ it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
     using _setup = setup();
     await using screen = await renderMarkdown(text);
     screen.anchor().focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    if (isMacPlatform(navigator.platform)) {
+      // Chromium on macOS sends the Shift+F10 keys without opening a context menu.
+      const event = new PointerEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: -1,
+      });
+      expect(event.button).toBe(-1);
+      screen.anchor().dispatchEvent(event);
+    } else {
+      await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    }
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
     await userEvent.click(screen.anchor(), { button: "right" });
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));

@@ -715,6 +715,8 @@ export const layerWorker = Layer.effectDiscard(
     yield* forkParked(
       Stream.unwrap(
         Effect.gen(function* () {
+          // A message may have settled while disconnected, without a matching event here.
+          streaming.clear();
           // Read before the catch-up it wakes, so an event committed meanwhile still wakes it.
           const afterSequence = yield* events.latestApplicationSequence;
           yield* wake;

@@ -231,7 +231,6 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       />
     ) : (
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
-        {threadRef ? <IdleCheckinOffer threadRef={threadRef} /> : null}
         {scopeRef !== null ? (
           <div className="flex min-w-0 px-2 pt-2">
             <Badge variant="outline" size="control" className="min-w-0">
@@ -256,6 +255,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             </Badge>
           </div>
         ) : null}
+        {scopeRef !== null ? <IdleCheckinOffer threadRef={scopeRef} /> : null}
         {inventory.errors.map(({ environmentId, error }) => (
           <p key={environmentId} role="alert" className="px-2 pt-2 text-destructive">
             Could not load automations

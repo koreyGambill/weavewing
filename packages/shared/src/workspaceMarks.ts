@@ -27,19 +27,23 @@ export function messageWebLinks(
     }
     if (seen.has(url.href)) continue;
     seen.add(url.href);
-    const host = url.hostname.toLowerCase();
-    const service = /(^|\.)slack\.com$/.test(host)
-      ? "Slack"
-      : /(^|\.)(notion\.so|notion\.site)$/.test(host)
-        ? "Notion"
-        : /(^|\.)github\.com$/.test(host)
-          ? "GitHub"
-          : /(^|\.)linear\.app$/.test(host)
-            ? "Linear"
-            : "Other";
-    result.push({ url: url.href, service });
+    result.push({ url: url.href, service: webLinkService(url) });
   }
   return result;
+}
+
+/** The service a web URL belongs to, by its host; `Other` for any other host or a malformed URL. */
+export function webLinkService(url: URL | string): WebLinkService {
+  const host = (typeof url === "string" ? URL.parse(url) : url)?.hostname.toLowerCase() ?? "";
+  return /(^|\.)slack\.com$/.test(host)
+    ? "Slack"
+    : /(^|\.)(notion\.so|notion\.site)$/.test(host)
+      ? "Notion"
+      : /(^|\.)github\.com$/.test(host)
+        ? "GitHub"
+        : /(^|\.)linear\.app$/.test(host)
+          ? "Linear"
+          : "Other";
 }
 
 export function collectWorkspaceMarks(

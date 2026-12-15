@@ -66,12 +66,10 @@ function ToolsRow(props: { readonly narrow?: boolean }) {
   const threadItems = useThreadComposerRowItems({
     contextBreakdown: null,
     threadRef,
-    bookmarksThreadRef: null,
     chipsThreadRef: null,
     branch: null,
     gitStatus: null,
     agents: [{ status: "running" }] as never,
-    onRevealBookmark: () => {},
   });
   return (
     <div

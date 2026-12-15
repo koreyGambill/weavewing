@@ -457,21 +457,23 @@ export function SideToolCopyButton({
   onCopy: () => void;
   disabled?: boolean;
 }) {
+  const icon = copied ? <CheckIcon /> : <CopyIcon />;
   return (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size={size}
-            aria-label={label}
-            onClick={onCopy}
-            disabled={disabled}
-          />
-        }
-      >
-        {copied ? <CheckIcon /> : <CopyIcon />}
-      </TooltipTrigger>
+      {disabled ? (
+        // A disabled button takes no pointer events, so the wrapper carries the hint.
+        <TooltipTrigger render={<span className="inline-flex" />}>
+          <Button variant="ghost" size={size} aria-label={label} disabled>
+            {icon}
+          </Button>
+        </TooltipTrigger>
+      ) : (
+        <TooltipTrigger
+          render={<Button variant="ghost" size={size} aria-label={label} onClick={onCopy} />}
+        >
+          {icon}
+        </TooltipTrigger>
+      )}
       <TooltipPopup>{copied ? "Copied" : tooltip}</TooltipPopup>
     </Tooltip>
   );

@@ -1232,7 +1232,7 @@ it.each(["panel", "rail", "shortcut"] as const)(
   },
 );
 
-it("lists bookmark to-dos in Checklist All and keeps plain bookmarks in the thread menu", async () => {
+it("lists bookmark to-dos in Checklist All and leaves plain bookmarks out", async () => {
   const thread = threadWithHistory("checklist-bookmarks", 1);
   const bookmark = {
     threadId: thread.id,
@@ -1249,12 +1249,6 @@ it("lists bookmark to-dos in Checklist All and keeps plain bookmarks in the thre
   );
   const { stack, screen } = await mountApp([thread], 1280);
   await using _app = stack;
-  await userEvent.click(screen.getByRole("button", { name: "Thread menu" }));
-  await userEvent.click(page.getByRole("menuitem", { name: /bookmark/i }));
-  await expect
-    .element(page.getByRole("dialog", { name: "Bookmarks" }).getByText("Saved only"))
-    .toBeVisible();
-  await userEvent.keyboard("{Escape}");
   await act(() => useThreadContextSidebarStore.getState().show("checklist"));
   const checklist = screen.getByRole("region", { name: "Checklist", exact: true });
   const scope = checklist.getByRole("group", { name: "Checklist scope" });

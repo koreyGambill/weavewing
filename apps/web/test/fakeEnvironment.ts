@@ -666,6 +666,7 @@ export function installFakeEnvironment(
     readonly contextCarrySummary?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
+    readonly xwingEnvironments?: boolean;
     readonly vcsStatus?: typeof vcsStatusSnapshot;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -694,6 +695,7 @@ export function installFakeEnvironment(
     options?.contextCarry ||
     options?.contextCarrySummary ||
     options?.linksIndex ||
+    options?.xwingEnvironments ||
     options?.fileAttachmentMaxBytes !== undefined
   ) {
     baseServerConfig = {
@@ -712,6 +714,7 @@ export function installFakeEnvironment(
           ...(options.contextCarry ? { contextCarry: true } : {}),
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
+          ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
         },
       },
     };

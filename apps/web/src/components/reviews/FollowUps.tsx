@@ -161,7 +161,7 @@ export function MessageFollowUpButton({
  * Icon toggles for one bookmark record: bookmark, to-do flag and, when asked, done. Every surface
  * that changes a bookmark uses these so they keep one shape.
  */
-export function BookmarkToggles({
+function BookmarkToggles({
   environmentId,
   target,
   bookmark,
@@ -273,7 +273,7 @@ function BookmarkNoteButton({
 }
 
 /** A bookmark's saved note, kept short where space is tight. */
-export function BookmarkNoteText({ note, className }: { note: string; className?: string }) {
+function BookmarkNoteText({ note, className }: { note: string; className?: string }) {
   return (
     <p
       className={cn(

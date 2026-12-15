@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   relatedShells: [] as unknown[],
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
+  archivedReadEnvironmentIds: [] as unknown[],
+  canReadOrchestration: true,
   environment: null as unknown,
 }));
 
@@ -49,9 +51,19 @@ vi.mock(import("../../state/environments"), async (original) => ({
   useEnvironmentProviders: (() => new Map()) as never,
 }));
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
-  useArchivedThreadSnapshots: (() => ({
-    snapshots: [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }],
-  })) as never,
+  useArchivedThreadSnapshots: ((environmentIds: unknown[]) => {
+    state.archivedReadEnvironmentIds = environmentIds;
+    return {
+      snapshots: environmentIds.includes("environment")
+        ? [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }]
+        : [],
+    };
+  }) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: ((_environmentId: unknown, scope: unknown) =>
+    scope === "orchestration:read" ? state.canReadOrchestration : false) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () =>
@@ -63,6 +75,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import {
+  hostRightPanel,
   selectActiveRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
@@ -86,6 +99,8 @@ function setup() {
   state.relatedShells = [];
   state.threadTitles = { source: "Source" };
   state.archivedThreads = [];
+  state.archivedReadEnvironmentIds = [];
+  state.canReadOrchestration = true;
   state.projection = {
     thread: {
       id: threadId,
@@ -618,6 +633,53 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
   viewport.scrollTop = 0;
   await userEvent.wheel(list, { delta: { y: 300 } });
   await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+});
+
+it("opens Activity rows of a thread shown in another thread's tiles in that host's tiles", async () => {
+  setup();
+  const hostRef = scopeThreadRef(environmentId, ThreadId.make("source"));
+  const guestRef = scopeThreadRef(environmentId, threadId);
+  const sideId = ThreadId.make("side");
+  const drillId = ThreadId.make("drill");
+  state.relatedShells = [
+    { id: sideId, title: "Side", lineage: { sideChat: true, parentThreadId: threadId } },
+    { id: drillId, title: "Nested drill", lineage: { sideChat: true, parentThreadId: sideId } },
+  ];
+  using _hosted = { [Symbol.dispose]: hostRightPanel(guestRef, hostRef) };
+  const surfaces = (ref: typeof hostRef) =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces;
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+
+  await screen.getByRole("button", { name: /^Source/ }).click();
+  expect(surfaces(hostRef)).toEqual([]);
+
+  await screen.getByRole("button", { name: /Nested drill/ }).click();
+  expect(surfaces(hostRef).map((surface) => surface.id)).toEqual([`side-chat:${drillId}`]);
+  await screen.getByRole("button", { name: /Nested drill/ }).click();
+  expect(surfaces(hostRef)).toHaveLength(1);
+  expect(surfaces(guestRef)).toEqual([]);
+});
+
+it("reads archived threads only where the connection may read orchestration", async () => {
+  setup();
+  state.canReadOrchestration = false;
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("Source")).toBeInTheDocument();
+  expect(state.archivedReadEnvironmentIds).toEqual([]);
 });
 
 it("marks a subagent row with its thread's glyph", async () => {

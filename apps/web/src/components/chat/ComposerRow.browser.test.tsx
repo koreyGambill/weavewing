@@ -43,7 +43,7 @@ function NarrowRow() {
         items={[
           {
             id: "computer",
-            priority: COMPOSER_ROW_PRIORITY.computer,
+            priority: COMPOSER_ROW_PRIORITY.branch,
             openPopup: () => computer.current?.open(),
             renderRowItem: () => (
               <BranchToolbarEnvironmentSelector
@@ -102,4 +102,30 @@ it("opens the computer's picker from its shortcut while it sits in the thread me
   await userEvent.keyboard("{Escape}");
   await expect.element(picker).not.toBeInTheDocument();
   await expect.element(prompt).toHaveFocus();
+});
+
+it("leaves the thread menu out of the row while it has no rows", async () => {
+  await import("~/index.css");
+  await using _screen = await render(
+    <div data-slot="composer-shell" className="@container/composer-surface w-[40rem]">
+      <ComposerRow
+        items={[
+          {
+            id: "end",
+            priority: null,
+            endAligned: true,
+            renderRowItem: () => <span className="inline-block w-10">End</span>,
+          },
+        ]}
+      />
+    </div>,
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Thread menu", includeHidden: true }))
+    .not.toBeVisible();
+  const row = document.querySelector<HTMLElement>("[data-composer-row]")!;
+  const end = document.querySelector('[data-composer-row-item="end"]')!.getBoundingClientRect();
+  const rowEnd =
+    row.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(row).paddingRight);
+  expect(Math.abs(end.right - rowEnd)).toBeLessThan(1);
 });

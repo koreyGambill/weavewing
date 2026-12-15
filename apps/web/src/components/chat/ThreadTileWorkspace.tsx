@@ -51,11 +51,13 @@ import {
   X,
 } from "lucide-react";
 import { isMacPlatform } from "@weave/shared/keybindings";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type {
   KeybindingCommand,
   ProjectId,
   SavedTileLayout,
   ScopedThreadRef,
+  ThreadId,
 } from "@weave/contracts";
 import {
   useRightPanelStore,
@@ -1015,15 +1017,28 @@ export function ThreadTileWorkspace(props: {
     const keys = shortcut(command);
     return keys ? `${label} · ${keys}` : label;
   };
-  // Side chats are this thread's children, so its relationship shells name their tabs.
+  // Side chats are usually this thread's children, so its relationship shells name their tabs.
   const relationshipShells = useThreadRelationshipShells(props.threadRef);
-  const sideChatTitles = new Map(relationshipShells.map((shell) => [shell.id, shell.title]));
+  const sideChatRef = (threadId: ThreadId) =>
+    scopeThreadRef(props.threadRef.environmentId, threadId);
   const surfaceThreadTitles = useThreadTitles(
     props.panels.surfaces.flatMap((surface) =>
       (surface.kind === "view" || surface.kind === "related-thread") && surface.threadRef
         ? [surface.threadRef]
-        : [],
+        : surface.kind === "side-chat"
+          ? [sideChatRef(surface.threadId)]
+          : [],
     ),
+  );
+  // A side chat of a related thread, opened from Activity, is no child of this one.
+  const sideChatTitles = new Map(
+    props.panels.surfaces.flatMap((surface) => {
+      if (surface.kind !== "side-chat") return [];
+      const title =
+        relationshipShells.find((shell) => shell.id === surface.threadId)?.title ||
+        surfaceThreadTitles.get(scopedThreadKey(sideChatRef(surface.threadId)));
+      return title ? [[surface.threadId, title] as const] : [];
+    }),
   );
   const defaultTitle = (id: string) => {
     if (id === CONVERSATION_TAB_ID)

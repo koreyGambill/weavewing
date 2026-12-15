@@ -94,12 +94,11 @@ export function openComposerRowControl(
 
 /**
  * Leave order: lower numbers leave into ⋯ first. Tools and Automations are actions people
- * reach for, so they leave last. Agents, diff and location never leave.
+ * reach for, so they leave last. Agents, diff, computer and location never leave.
  */
 export const COMPOSER_ROW_PRIORITY = {
   wake: 10,
   pullRequest: 20,
-  computer: 30,
   branch: 40,
   automation: 50,
   tools: 60,
@@ -162,6 +161,8 @@ export function resolveComposerRowHiddenIds(input: {
   readonly availableWidth: number;
   readonly gap: number;
   readonly menuWidth: number;
+  /** Whether ⋯ has ⋯-only rows; otherwise it shows only once an item leaves into it. */
+  readonly menuHasOwnRows: boolean;
   readonly previousHiddenIds: ReadonlyArray<string>;
 }): ReadonlyArray<string> {
   const leavers = input.items
@@ -175,8 +176,10 @@ export function resolveComposerRowHiddenIds(input: {
   const requiredWidth = (hiddenCount: number) => {
     const hidden = new Set(leavers.slice(0, hiddenCount));
     const shown = input.items.filter((item) => !hidden.has(item.id));
-    // Every shown item is followed by a gap: the next item's, or the menu's.
-    return shown.reduce((sum, item) => sum + item.minimum + input.gap, input.menuWidth);
+    // Every shown item is followed by a gap, the next item's or the menu's, except a last item
+    // with no menu after it.
+    const end = input.menuHasOwnRows || hiddenCount > 0 ? input.menuWidth : -input.gap;
+    return shown.reduce((sum, item) => sum + item.minimum + input.gap, end);
   };
   let hiddenCount = 0;
   while (

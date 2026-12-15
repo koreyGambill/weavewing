@@ -222,7 +222,7 @@ const startWorker = (
   } = {},
 ) =>
   Effect.gen(function* () {
-    const events = yield* Queue.unbounded<ApplicationStoredEvent>();
+    const events = yield* Queue.unbounded<ApplicationStoredEvent | null>();
     const passes = yield* Queue.unbounded<void>();
     let calls = 0;
     let cursorReads = 0;
@@ -251,7 +251,11 @@ const startWorker = (
         Stream.suspend(() =>
           ++subscriptions <= (options.failSubscriptions ?? 0)
             ? Stream.fail(storeFailure)
-            : Stream.fromQueue(events),
+            : Stream.fromQueue(events).pipe(
+                Stream.mapEffect((event) =>
+                  event === null ? Effect.fail(storeFailure) : Effect.succeed(event),
+                ),
+              ),
         ),
     });
     yield* Layer.build(
@@ -263,6 +267,7 @@ const startWorker = (
     return {
       passed,
       publish,
+      disconnect: Queue.offer(events, null),
       /** Projects a domain event, publishes it, and waits for the catch-up it wakes. */
       settle: (event: OrchestrationV2DomainEvent) =>
         Effect.gen(function* () {
@@ -786,6 +791,19 @@ describe("LinkIndex", () => {
       yield* TestClock.adjust("2 seconds");
       yield* worker.passed;
       assert.include(yield* targets(), "https://example.com/late");
+      assert.isFalse((yield* search()).indexing);
+
+      // A settle during backoff never reaches the subscriber. After catch-up the same
+      // message's first streaming event must still invalidate the newly indexed links.
+      const draft = () => message(threadA, "again", "Draft", 9, { streaming: true });
+      yield* worker.settle(draft());
+      yield* worker.disconnect;
+      yield* apply([message(threadA, "again", "https://example.com/again", 9)]);
+      yield* TestClock.adjust("1 second");
+      yield* worker.passed;
+      assert.include(yield* targets(), "https://example.com/again");
+      yield* worker.settle(draft());
+      assert.notInclude(yield* targets(), "https://example.com/again");
       assert.isFalse((yield* search()).indexing);
     }).pipe(Effect.provide(layerTest)),
   );

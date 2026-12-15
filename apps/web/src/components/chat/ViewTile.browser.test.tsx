@@ -595,6 +595,44 @@ it("offers no split of a tile too narrow to divide when a view is dragged onto i
   expect(useToolSidebarStore.getState().open).toBe(true);
 });
 
+it("names a side chat tab of a thread outside the host's side chats by that thread's title", async () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
+    useRightPanelStore.getState().openSideChat(refOf(here), elsewhere.id, "tile-2");
+  });
+  await using _app = stack;
+  await expect
+    .element(screen.getByRole("tab", { name: elsewhere.title, exact: true }))
+    .toBeVisible();
+});
+
+it("points to no other host for related threads when the thread has none", async () => {
+  const { stack, screen } = await mountApp(THREADS, () => {
+    useRightPanelStore.getState().openView(refOf(here), "work-map", null, "tile-2");
+  });
+  await using _app = stack;
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({ type: "show", view: "work-map", section: "work-map:activity" });
+    side.dispatch({ type: "pin" });
+    useToolSidebarStore.setState({ takesRoom: true });
+  });
+  stack.defer(() => {
+    useToolSidebarStore.setState({ takesRoom: false });
+  });
+  const tileTabs = () =>
+    document.querySelector<HTMLElement>(
+      '[data-tile-content="view:work-map"] [role="tablist"][aria-label="Work tabs"]',
+    );
+  await vi.waitFor(() => expect(tileTabs()).not.toBeNull());
+  await userEvent.click(page.elementLocator(tileTabs()!).getByRole("tab", { name: "Activity" }));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("region", { name: "Activity" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll('[data-details-part="lineage"]')).toHaveLength(2),
+  );
+  expect(document.body.textContent).not.toContain("related threads are in");
+});
+
 const fullDetailsCards = () => [
   ...document.querySelectorAll('[data-context-thread-details="context"]'),
 ];

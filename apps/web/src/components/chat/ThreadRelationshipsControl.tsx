@@ -31,6 +31,7 @@ import {
 } from "@weave/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   NodeId,
@@ -502,7 +503,8 @@ export function ThreadRelationshipsPanel(props: {
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
-  const archived = useArchivedThreadSnapshots([props.environmentId]);
+  const canReadOrchestration = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
+  const archived = useArchivedThreadSnapshots(canReadOrchestration ? [props.environmentId] : []);
   const archivedShells = archived.snapshots.find(
     (entry) => entry.environmentId === props.environmentId,
   )?.snapshot.threads;

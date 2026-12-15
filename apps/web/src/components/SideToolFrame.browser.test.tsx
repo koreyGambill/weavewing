@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS, type ThreadTimeline } from "@weave/contracts";
+import { LinksError, WS_METHODS, type ThreadTimeline } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -503,7 +503,7 @@ function indexedEntry(
   key: string,
   target: string,
   options: {
-    readonly kind?: "web" | "github" | "file";
+    readonly kind?: "web" | "github" | "linear" | "file";
     readonly label?: string;
     readonly file?: { panelPath: string; basename: string };
     readonly at?: string;
@@ -767,4 +767,215 @@ it("opens another thread's file through its source thread", async () => {
       scopeThreadRef(ENVIRONMENT_ID, thread.id),
     ),
   ).toMatchObject({ kind: "related-thread", threadRef: scopeThreadRef(ENVIRONMENT_ID, source.id) });
+});
+
+it("starts a link's sources from a fresh first page after its next page expires", async () => {
+  const thread = threadWithHistory("indexed-sources-expired", 1);
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({
+      entries: [indexedEntry(thread.id, "a", "https://example.test/a")],
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  let snapshot = 1;
+  const cursors: Array<string | undefined> = [];
+  using _sources = answerRpc(WS_METHODS.linksOccurrences, (input: { cursor?: string }) => {
+    cursors.push(input.cursor);
+    if (input.cursor !== undefined && input.cursor !== `sources-2@${snapshot}`)
+      return Effect.fail(new LinksError({ reason: "invalid-cursor" }));
+    return Effect.succeed({
+      occurrences: [
+        {
+          source: {
+            threadId: thread.id,
+            threadTitle: input.cursor ? "Second page" : `First page ${snapshot}`,
+            messageId: input.cursor ? "message-2" : "message-1",
+            runId: null,
+            role: "user",
+            occurredAt: "2026-12-08T00:00:00.000Z",
+          },
+        },
+      ],
+      nextCursor: input.cursor ? null : `sources-2@${snapshot}`,
+      indexing: false,
+    });
+  });
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  await userEvent.click(panel.getByRole("button", { name: /^Show sources/ }));
+  await expect.element(panel.getByRole("link", { name: "First page 1" })).toBeVisible();
+  snapshot = 2;
+  await userEvent.click(panel.getByRole("button", { name: "More sources" }));
+  await userEvent.click(panel.getByRole("button", { name: "Start again" }));
+  await expect.element(panel.getByRole("link", { name: "First page 2" })).toBeVisible();
+  const afterRestart = cursors.length;
+  await userEvent.click(panel.getByRole("button", { name: "More sources" }));
+  await expect.element(panel.getByRole("link", { name: "Second page" })).toBeVisible();
+  expect(new Set(cursors.slice(afterRestart))).toEqual(new Set(["sources-2@2"]));
+});
+
+it("keeps a failed link search from reading on with its old cursor or retrying by itself", async () => {
+  const thread = threadWithHistory("indexed-failed-refresh", 1);
+  let failing = false;
+  const cursors: Array<string | undefined> = [];
+  using _search = answerRpc(WS_METHODS.linksSearch, (input: { cursor?: string }) => {
+    cursors.push(input.cursor);
+    if (failing) return Effect.fail(new LinksError({ reason: "query" }));
+    return Effect.succeed(
+      input.cursor
+        ? {
+            entries: [indexedEntry(thread.id, "late", "https://example.test/late")],
+            nextCursor: null,
+            indexing: false,
+          }
+        : {
+            entries: [indexedEntry(thread.id, "a", "https://example.test/a")],
+            nextCursor: "page-2",
+            indexing: true,
+          },
+    );
+  });
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const table = panel.getByRole("table", { name: "Thread links" });
+  await expect.element(table.getByRole("link", { name: "example.test/late" })).toBeVisible();
+  using _timers = fakeTimers();
+
+  failing = true;
+  const beforeRefresh = cursors.length;
+  await userEvent.click(panel.getByRole("button", { name: "Refresh links" }));
+  await expect.element(panel.getByRole("alert").getByText(/Could not search links/)).toBeVisible();
+  expect(table.getByRole("button", { name: "Load more links" }).query()).toBeNull();
+  expect(table.getByText("Loading more links…").query()).toBeNull();
+  expect(
+    panel.getByText("Still indexing older messages, so some links may be missing.").query(),
+  ).toBeNull();
+  const afterFailure = cursors.length;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(cursors.length).toBe(afterFailure);
+  expect(cursors.slice(beforeRefresh)).not.toContain("page-2");
+});
+
+it("files an annotated link under its service's kind by its host", async () => {
+  const thread = threadWithHistory("indexed-annotated-kind", 1);
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({ entries: [], nextCursor: null, indexing: false }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      {
+        url: "https://linear.app/acme/issue/ACM-1",
+        name: "Roadmap issue",
+        service: "Mark",
+        description: "",
+        timestamp: "",
+      },
+      {
+        url: "https://example.test/doc",
+        name: "Design doc",
+        service: "Mark",
+        description: "",
+        timestamp: "",
+      },
+    ]),
+  );
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const table = panel.getByRole("table", { name: "Thread links" });
+  await expect.element(table.getByRole("link", { name: "Roadmap issue" })).toBeVisible();
+
+  await userEvent.click(panel.getByRole("button", { name: "Link filters" }));
+  await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Other web links" }));
+  await expect.element(table.getByRole("link", { name: "Design doc" })).toBeVisible();
+  await expect.element(table.getByRole("link", { name: "Roadmap issue" })).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Other web links" }));
+  await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Linear" }));
+  await expect.element(table.getByRole("link", { name: "Roadmap issue" })).toBeVisible();
+  await expect.element(table.getByRole("link", { name: "Design doc" })).not.toBeInTheDocument();
+});
+
+it("says why it cannot copy every link while the list spans pages", async () => {
+  const thread = threadWithHistory("indexed-copy-pages", 1);
+  using _search = answerRpc(WS_METHODS.linksSearch, (input: { cursor?: string }) =>
+    Effect.succeed(
+      input.cursor
+        ? {
+            entries: [indexedEntry(thread.id, "late", "https://example.test/late")],
+            nextCursor: null,
+            indexing: false,
+          }
+        : {
+            entries: [indexedEntry(thread.id, "a", "https://example.test/a")],
+            nextCursor: "page-2",
+            indexing: false,
+          },
+    ),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  // Every page is loaded, and the list still spans two of them.
+  await expect
+    .element(panel.getByRole("table").getByRole("link", { name: "example.test/late" }))
+    .toBeVisible();
+  const copyAll = panel.getByRole("button", { name: "Copy all links" });
+  await expect.element(copyAll).toBeDisabled();
+  // The disabled button takes no pointer events, so its wrapper is what a pointer reaches.
+  await userEvent.hover(copyAll.element().parentElement ?? copyAll.element());
+  await expect
+    .element(page.getByText("Narrow the list to one page to copy its links"))
+    .toBeVisible();
+  await expect.element(page.getByText(/once every page is loaded/)).not.toBeInTheDocument();
+});
+
+it("lists an annotated pull request once and finds it by its annotation", async () => {
+  const pr = "https://github.com/acme/render/pull/7";
+  const thread = {
+    ...threadWithHistory("indexed-annotated-pr", 1),
+    shell: {
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "acme/render",
+          number: 7,
+          url: pr,
+          source: "manual" as const,
+          linkedAt: "2026-12-01T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        },
+      ],
+    },
+  };
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({ entries: [], nextCursor: null, indexing: false }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      {
+        url: pr,
+        name: "Renderer rewrite",
+        service: "Mark",
+        description: "The big one",
+        timestamp: "",
+      },
+    ]),
+  );
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const table = panel.getByRole("table", { name: "Thread links" });
+  await expect.element(table.getByRole("link", { name: "acme/render#7" })).toBeVisible();
+  expect(table.element().querySelectorAll(`a[href="${pr}"]`)).toHaveLength(1);
+
+  await userEvent.fill(panel.getByRole("searchbox", { name: "Search links" }), "Renderer rewrite");
+  await expect.element(table.getByRole("link", { name: "acme/render#7" })).toBeVisible();
+  expect(table.element().querySelectorAll(`a[href="${pr}"]`)).toHaveLength(1);
 });

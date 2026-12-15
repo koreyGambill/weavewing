@@ -7,10 +7,13 @@ import {
   type EnvironmentId,
   type LinkEntry,
   type LinkKind,
+  type LinksOccurrencesInput,
+  type LinksOccurrencesResult,
   type LinksSearchInput,
   type ScopedThreadRef,
   type ThreadMark,
 } from "@weave/contracts";
+import { webLinkService, type WebLinkService } from "@weave/shared/workspaceMarks";
 import { LinkIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -21,7 +24,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
-import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
@@ -102,11 +105,12 @@ const KIND_SERVICE: Record<LinkKind, string> = {
   file: "File",
 };
 
-const SERVICE_KIND: Record<string, LinkKind> = {
+const SERVICE_KIND: Record<WebLinkService, LinkKind> = {
   GitHub: "github",
   Linear: "linear",
   Slack: "slack",
   Notion: "notion",
+  Other: "web",
 };
 
 const RANGES: ReadonlyArray<{ readonly value: RangeChoice; readonly label: string }> = [
@@ -148,7 +152,8 @@ function ownRowKind(row: LinkRow): KindFilter | null {
     case "pull-request":
       return "github";
     default:
-      return isWebUrl(row.copyValue) ? (SERVICE_KIND[row.service] ?? "web") : null;
+      // Annotations carry no service, so the link's host decides, as the index decides it.
+      return isWebUrl(row.copyValue) ? SERVICE_KIND[webLinkService(row.copyValue)] : null;
   }
 }
 
@@ -271,7 +276,10 @@ function IndexedLinksList({
   const { refresh: refreshFirst } = first;
   // Searching again restarts later pages, so a reader who has scrolled into them refreshes by hand.
   const retryIndexing =
-    first.data?.indexing === true && !first.isPending && laterCursors.length === 0;
+    first.data?.indexing === true &&
+    !first.isPending &&
+    first.error === null &&
+    laterCursors.length === 0;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- retry timer: nothing tells the client when the server finishes indexing older messages
   useEffect(() => {
     if (!retryIndexing) return;
@@ -351,6 +359,12 @@ function IndexedLinksList({
   ].join("\n");
   const copyLinks = () => copy(copyText, "all");
   const canCopy = complete && copyText !== "";
+  // Later pages load only as the list scrolls, so copying waits for a list that fits on one page.
+  const copyHint = !indexReady
+    ? "Loading links…"
+    : complete
+      ? copyLabel
+      : "Narrow the list to one page to copy its links";
 
   const chooseRange = (choice: RangeChoice) =>
     setPreset(
@@ -459,7 +473,7 @@ function IndexedLinksList({
             <SideToolUtcToggle utc={preferences.utc} onChange={preferences.setUtc} />
             <SideToolCopyButton
               label={copyLabel}
-              tooltip={complete ? copyLabel : `${copyLabel} once every page is loaded`}
+              tooltip={copyHint}
               copied={isCopied("all")}
               disabled={!canCopy}
               onCopy={copyLinks}
@@ -475,7 +489,7 @@ function IndexedLinksList({
               Show times in UTC
             </MenuCheckboxItem>
             <MenuItem disabled={!canCopy} onClick={copyLinks}>
-              {isCopied("all") ? "Copied" : copyLabel}
+              {isCopied("all") ? "Copied" : copyHint}
             </MenuItem>
             <MenuItem onClick={refresh}>Refresh links</MenuItem>
           </>
@@ -523,7 +537,7 @@ function IndexedLinksList({
             </span>
           </div>
         ) : null}
-        {searchesIndex && first.data?.indexing ? (
+        {searchesIndex && first.data?.indexing && first.error === null ? (
           <div role="status" className="flex items-center gap-2 border-b px-2 py-1.5 text-xs">
             <span className="min-w-0 flex-1 text-muted-foreground">
               Still indexing older messages, so some links may be missing.
@@ -582,7 +596,11 @@ function IndexedLinksList({
                 onMore={index === laterCursors.length - 1 ? more : null}
               />
             ))}
-            {nextCursor && laterCursors.length === 0 && !first.isPending && !restarting ? (
+            {nextCursor &&
+            laterCursors.length === 0 &&
+            !first.isPending &&
+            first.error === null &&
+            !restarting ? (
               <MoreLinksRow onMore={() => more(nextCursor)} />
             ) : null}
           </LinkRowsTable>
@@ -892,7 +910,7 @@ function indexedLinkRow(
   };
 }
 
-/** Where one link was mentioned, newest first, a page at a time. */
+/** Where one link was mentioned, in the list's order, a page at a time. */
 function LinkSources({
   input,
   linkKey,
@@ -904,45 +922,83 @@ function LinkSources({
   environmentId: EnvironmentId;
   utc: boolean;
 }) {
-  const [cursors, setCursors] = useState<ReadonlyArray<string | undefined>>([undefined]);
+  const [later, setLater] = useState<{
+    readonly cursors: ReadonlyArray<string>;
+    /** When the first page was asked for again; its old cursor waits for the new one. */
+    readonly restartedAfter?: number;
+  }>({ cursors: [] });
   const { cursor: _cursor, ...filter } = input;
+  const firstInput: LinksOccurrencesInput = { ...filter, key: linkKey };
+  const first = useEnvironmentQuery(
+    orchestrationEnvironment.linksOccurrences({ environmentId, input: firstInput }),
+  );
+  const restart = () => {
+    setLater({ cursors: [], restartedAfter: first.dataUpdatedAt });
+    first.refresh();
+  };
+  const firstSettled =
+    !first.isPending &&
+    first.error === null &&
+    (later.restartedAfter === undefined || first.dataUpdatedAt > later.restartedAfter);
+  const more = (next: string) =>
+    setLater((current) =>
+      current.cursors.includes(next) ? current : { cursors: [...current.cursors, next] },
+    );
   return (
     <ul aria-label="Sources" className="space-y-0.5 py-0.5">
-      {cursors.map((cursor, index) => (
-        <LinkSourcesPage
-          key={cursor ?? ""}
+      <LinkSourcesPage
+        page={first}
+        input={firstInput}
+        environmentId={environmentId}
+        utc={utc}
+        restart={restart}
+        onMore={later.cursors.length === 0 && firstSettled ? more : null}
+      />
+      {later.cursors.map((cursor, index) => (
+        <LaterLinkSourcesPage
+          key={cursor}
           environmentId={environmentId}
-          input={{ ...filter, key: linkKey, ...(cursor ? { cursor } : {}) }}
+          input={{ ...firstInput, cursor }}
           utc={utc}
-          restart={() => setCursors([undefined])}
-          onMore={
-            index === cursors.length - 1
-              ? (next) =>
-                  setCursors((current) => (current.includes(next) ? current : [...current, next]))
-              : null
-          }
+          restart={restart}
+          onMore={index === later.cursors.length - 1 ? more : null}
         />
       ))}
     </ul>
   );
 }
 
+function LaterLinkSourcesPage(props: {
+  environmentId: EnvironmentId;
+  input: LinksOccurrencesInput;
+  utc: boolean;
+  restart: () => void;
+  onMore: ((cursor: string) => void) | null;
+}) {
+  const page = useEnvironmentQuery(
+    orchestrationEnvironment.linksOccurrences({
+      environmentId: props.environmentId,
+      input: props.input,
+    }),
+  );
+  return <LinkSourcesPage page={page} {...props} />;
+}
+
 function LinkSourcesPage({
+  page,
   environmentId,
   input,
   utc,
   restart,
   onMore,
 }: {
+  page: EnvironmentQueryView<LinksOccurrencesResult, unknown>;
   environmentId: EnvironmentId;
-  input: Parameters<typeof orchestrationEnvironment.linksOccurrences>[0]["input"];
+  input: LinksOccurrencesInput;
   utc: boolean;
   restart: () => void;
   onMore: ((cursor: string) => void) | null;
 }) {
-  const page = useEnvironmentQuery(
-    orchestrationEnvironment.linksOccurrences({ environmentId, input }),
-  );
   if (!page.data) {
     if (!page.error)
       return (

@@ -358,6 +358,35 @@ it("offers the attached thread an idle check-in once, inside its rules list only
   ).toHaveLength(0);
 });
 
+it("offers the idle check-in under the This thread badge and drops it for every thread", async () => {
+  using _now = setup();
+  state.environment = {
+    serverConfig: { environment: { capabilities: { idleWorkCheckins: true } } },
+  };
+  state.shell = { projectId: "project", lineage: {} };
+  state.tasks = [task("Thread review", { threadId: "thread:x" })];
+  const attached = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("thread:x"),
+  };
+  await using screen = await render(
+    <div data-side-area>
+      <AutomationsTool threadRef={attached} />
+    </div>,
+  );
+  const offer = screen.getByRole("button", { name: /^Enable idle work check-in/ });
+  await expect.element(offer).toBeVisible();
+  const showEvery = screen.getByRole("button", { name: "Show automations for every thread" });
+  expect(showEvery.element().compareDocumentPosition(offer.element())).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  await click(showEvery);
+  await expect.element(showEvery).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: /^Enable idle work check-in/ }).elements(),
+  ).toHaveLength(0);
+});
+
 it("offers no idle check-in to a thread that has one", async () => {
   using _now = setup();
   state.environment = {

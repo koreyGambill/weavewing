@@ -10,9 +10,12 @@ import {
   summarizeComposerRowAgents,
 } from "./composerRowItems";
 
-// On-screen order: computer, location, branch, diff, agents. Gaps of 4 and a 24 px menu.
+// A leaving item between the pull request and the branch in leave order.
+const SPARE_PRIORITY = 30;
+
+// On-screen order: spare, location, branch, diff, agents. Gaps of 4 and a 24 px menu.
 const items: ReadonlyArray<ComposerRowItemWidth> = [
-  { id: "computer", priority: COMPOSER_ROW_PRIORITY.computer, natural: 100, minimum: 100 },
+  { id: "spare", priority: SPARE_PRIORITY, natural: 100, minimum: 100 },
   { id: "location", priority: null, natural: 200, minimum: 90 },
   { id: "branch", priority: COMPOSER_ROW_PRIORITY.branch, natural: 150, minimum: 70 },
   { id: "diff", priority: null, natural: 60, minimum: 60 },
@@ -27,6 +30,7 @@ function hiddenAt(availableWidth: number, previousHiddenIds: ReadonlyArray<strin
     availableWidth,
     gap: 4,
     menuWidth: 24,
+    menuHasOwnRows: true,
     previousHiddenIds,
   });
 }
@@ -36,17 +40,17 @@ describe("resolveComposerRowHiddenIds", () => {
     expect(hiddenAt(minimumRowWidth)).toEqual([]);
   });
 
-  it("moves computer to the menu first, then branch", () => {
-    expect(hiddenAt(minimumRowWidth - 1)).toEqual(["computer"]);
-    expect(hiddenAt(minimumRowWidth - 104)).toEqual(["computer"]);
-    expect(hiddenAt(minimumRowWidth - 105)).toEqual(["computer", "branch"]);
+  it("moves spare to the menu first, then branch", () => {
+    expect(hiddenAt(minimumRowWidth - 1)).toEqual(["spare"]);
+    expect(hiddenAt(minimumRowWidth - 104)).toEqual(["spare"]);
+    expect(hiddenAt(minimumRowWidth - 105)).toEqual(["spare", "branch"]);
   });
 
   it("never moves location, diff or agents, however narrow the row", () => {
-    expect(hiddenAt(50)).toEqual(["computer", "branch"]);
+    expect(hiddenAt(50)).toEqual(["spare", "branch"]);
   });
 
-  it("keeps Tools in the row while computer can leave instead", () => {
+  it("keeps Tools in the row while spare can leave instead", () => {
     const withTools = [
       ...items,
       { id: "tools", priority: COMPOSER_ROW_PRIORITY.tools, natural: 50, minimum: 50 },
@@ -57,12 +61,13 @@ describe("resolveComposerRowHiddenIds", () => {
         availableWidth: minimumRowWidth,
         gap: 4,
         menuWidth: 24,
+        menuHasOwnRows: true,
         previousHiddenIds: [],
       }),
-    ).toEqual(["computer"]);
+    ).toEqual(["spare"]);
   });
 
-  it("leaves pull request, computer, branch, automation, then Tools, and keeps chips whole", () => {
+  it("leaves pull request, spare, branch, automation, then Tools, and keeps chips whole", () => {
     // The full row in its on-screen order; chips and Tools never shorten.
     const fullRow: ReadonlyArray<ComposerRowItemWidth> = [
       ...items,
@@ -82,34 +87,55 @@ describe("resolveComposerRowHiddenIds", () => {
         availableWidth,
         gap: 4,
         menuWidth: 24,
+        menuHasOwnRows: true,
         previousHiddenIds: [],
       });
     expect(hiddenIn(fullWidth)).toEqual([]);
     expect(hiddenIn(fullWidth - 1)).toEqual(["pull-request"]);
     expect(hiddenIn(fullWidth - 44)).toEqual(["pull-request"]);
-    expect(hiddenIn(fullWidth - 45)).toEqual(["pull-request", "computer"]);
-    expect(hiddenIn(fullWidth - 148)).toEqual(["pull-request", "computer"]);
-    expect(hiddenIn(fullWidth - 149)).toEqual(["pull-request", "computer", "branch"]);
-    expect(hiddenIn(fullWidth - 222)).toEqual(["pull-request", "computer", "branch"]);
-    expect(hiddenIn(fullWidth - 223)).toEqual(["pull-request", "computer", "branch", "automation"]);
-    expect(hiddenIn(fullWidth - 306)).toEqual(["pull-request", "computer", "branch", "automation"]);
-    expect(hiddenIn(50)).toEqual(["pull-request", "computer", "branch", "automation", "tools"]);
+    expect(hiddenIn(fullWidth - 45)).toEqual(["pull-request", "spare"]);
+    expect(hiddenIn(fullWidth - 148)).toEqual(["pull-request", "spare"]);
+    expect(hiddenIn(fullWidth - 149)).toEqual(["pull-request", "spare", "branch"]);
+    expect(hiddenIn(fullWidth - 222)).toEqual(["pull-request", "spare", "branch"]);
+    expect(hiddenIn(fullWidth - 223)).toEqual(["pull-request", "spare", "branch", "automation"]);
+    expect(hiddenIn(fullWidth - 306)).toEqual(["pull-request", "spare", "branch", "automation"]);
+    expect(hiddenIn(50)).toEqual(["pull-request", "spare", "branch", "automation", "tools"]);
   });
 
   it("needs extra room before bringing an item back from the menu", () => {
-    expect(hiddenAt(minimumRowWidth, ["computer"])).toEqual(["computer"]);
-    expect(hiddenAt(minimumRowWidth + 15, ["computer"])).toEqual(["computer"]);
-    expect(hiddenAt(minimumRowWidth + 16, ["computer"])).toEqual([]);
+    expect(hiddenAt(minimumRowWidth, ["spare"])).toEqual(["spare"]);
+    expect(hiddenAt(minimumRowWidth + 15, ["spare"])).toEqual(["spare"]);
+    expect(hiddenAt(minimumRowWidth + 16, ["spare"])).toEqual([]);
+  });
+
+  it("reserves room for an empty menu only once an item leaves into it", () => {
+    // Without the menu, the last item needs no trailing gap.
+    const withoutMenu = minimumRowWidth - 24 - 4;
+    const hiddenWithoutMenuRows = (availableWidth: number) =>
+      resolveComposerRowHiddenIds({
+        items,
+        availableWidth,
+        gap: 4,
+        menuWidth: 24,
+        menuHasOwnRows: false,
+        previousHiddenIds: [],
+      });
+    expect(hiddenWithoutMenuRows(withoutMenu)).toEqual([]);
+    expect(hiddenWithoutMenuRows(withoutMenu - 1)).toEqual(["spare"]);
+    // The spare leaves and the menu appears: 104 freed, 28 taken back.
+    expect(hiddenWithoutMenuRows(minimumRowWidth - 104)).toEqual(["spare"]);
+    expect(hiddenWithoutMenuRows(minimumRowWidth - 105)).toEqual(["spare", "branch"]);
   });
 
   it("ignores items that are not in the row", () => {
     expect(
       resolveComposerRowHiddenIds({
-        items: items.filter((item) => item.id !== "computer"),
+        items: items.filter((item) => item.id !== "spare"),
         availableWidth: minimumRowWidth - 1,
         gap: 4,
         menuWidth: 24,
-        previousHiddenIds: ["computer"],
+        menuHasOwnRows: true,
+        previousHiddenIds: ["spare"],
       }),
     ).toEqual([]);
   });
@@ -152,8 +178,8 @@ describe("composerRowItemWidth", () => {
   it("leaves out an item with nothing to show", () => {
     expect(
       composerRowItemWidth({
-        id: "computer",
-        priority: COMPOSER_ROW_PRIORITY.computer,
+        id: "spare",
+        priority: SPARE_PRIORITY,
         shrinks: false,
         rendered: 0,
         content: 0,
@@ -178,6 +204,7 @@ describe("composerRowItemWidth", () => {
         availableWidth: 276,
         gap: 4,
         menuWidth: 32,
+        menuHasOwnRows: true,
         previousHiddenIds: [],
       }),
     ).toEqual(["pull-request", "branch", "automation"]);

@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { use, useLayoutEffect, useState, type ReactNode } from "react";
+import { use, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ThreadDetailsConversations,
   useThreadDetailsDestinations,
@@ -154,6 +154,24 @@ const DETAILS_PART_NAMES: Record<DetailsPart, string> = {
   context: "thread's usage and history",
 };
 
+// A part shows content when its slot holds a row other than a section, or a section whose rows
+// rendered; a section whose rows all rendered nothing collapses (see ThreadDetailsSection).
+const DETAILS_CONTENT =
+  "[data-context-thread-details] > :not(section), [data-context-thread-details] > section > div:last-child:not(:empty)";
+
+/** Whether `element` shows a part of a details card, following it as the part's rows change. */
+function useShowsDetails(element: HTMLElement | null): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      if (element === null) return () => {};
+      const observer = new MutationObserver(onChange);
+      observer.observe(element, { childList: true, subtree: true });
+      return () => observer.disconnect();
+    },
+    () => element?.querySelector(DETAILS_CONTENT) != null,
+  );
+}
+
 /** A part's fallback, or a pointer to the host that shows the same thread's part of the card. */
 function DetailsElsewhere({
   threadRef,
@@ -172,7 +190,8 @@ function DetailsElsewhere({
       conversation.environmentId === threadRef.environmentId &&
       conversation.threadId === threadRef.threadId,
   );
-  const elsewhere = onScreen && destination && destination.host !== host ? destination : null;
+  const other = onScreen && destination && destination.host !== host ? destination : null;
+  const elsewhere = useShowsDetails(other?.element ?? null) ? other : null;
   if (!elsewhere && !fallback) return null;
   return (
     <div className="px-2.5 py-1 text-xs [:where([class~='group/details-destination']):has([data-context-thread-details]:not(:empty))_&]:hidden">
@@ -417,7 +436,23 @@ export function useThreadLinkRows(
     }
     return items;
   })();
-  const markedLinks: ThreadMark[] = [...(marks.data ?? [])];
+  // A pull request the thread lists keeps one row, which its annotation names for search.
+  const listedPullRequests = new Set([
+    ...directPrKeys,
+    ...touchedEnvironmentPullRequests.flatMap(({ url }) => pullRequestKey(url) ?? []),
+  ]);
+  const pullRequestAnnotations = new Map<string, ThreadMark>();
+  const markedLinks: ThreadMark[] = [];
+  for (const mark of marks.data ?? []) {
+    const key = pullRequestKey(mark.url);
+    if (key !== null && listedPullRequests.has(key)) pullRequestAnnotations.set(key, mark);
+    else markedLinks.push(mark);
+  }
+  const annotationSearch = (url: string) => {
+    const key = pullRequestKey(url);
+    const mark = key === null ? undefined : pullRequestAnnotations.get(key);
+    return mark ? [mark.name, mark.description] : [];
+  };
   const seenPullRequests = new Set(directPrKeys);
   for (const { url } of [...markedLinks, ...touchedEnvironmentPullRequests]) {
     const key = pullRequestKey(url);
@@ -497,7 +532,7 @@ export function useThreadLinkRows(
         title: snapshot?.title,
         added: pr.linkedAt,
         state: <PullRequestLinkState state={state} />,
-        search: [pr.url, snapshot?.title, state],
+        search: [pr.url, snapshot?.title, state, ...annotationSearch(pr.url)],
         copyText: [pr.url, snapshot?.title].filter(Boolean).join(" "),
         copyValue: pr.url,
         menu: (
@@ -533,7 +568,7 @@ export function useThreadLinkRows(
           ) : null}
         </>
       ),
-      search: [pr.url, pr.title, pr.state, pr.environmentLabel],
+      search: [pr.url, pr.title, pr.state, pr.environmentLabel, ...annotationSearch(pr.url)],
       copyText: [pr.url, pr.title].filter(Boolean).join(" "),
       copyValue: pr.url,
       menu: (
@@ -1379,6 +1414,8 @@ export function ThreadEnvironments({ threadRef }: { threadRef: ScopedThreadRef }
   const usage = useThreadEnvironmentUsage(threadRef, true);
   const shell = useThreadShell(threadRef);
   const [browseXwing, setBrowseXwing] = useState(false);
+  // This connection cannot read what is attached, so it claims nothing about it.
+  if (!usage.canRead) return null;
   const attached =
     shell?.developmentEnvironment != null ||
     usage.environments.length > 0 ||

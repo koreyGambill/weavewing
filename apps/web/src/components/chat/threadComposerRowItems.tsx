@@ -1,18 +1,15 @@
 import type {
   EnvironmentId,
-  MessageFollowUp,
   OrchestrationV2Subagent,
   ProviderTurnContextBreakdown,
   ScopedThreadRef,
   ThreadId,
   VcsStatusResult,
 } from "@weave/contracts";
-import { BookmarkIcon, BotIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { useThreadFollowUpList } from "../reviews/FollowUps";
-import { orderBookmarks } from "../reviews/bookmarks.logic";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -25,7 +22,6 @@ import {
   summarizeComposerRowAgents,
 } from "./composerRowItems";
 import { sideAreaDetailsRowItem } from "../sideAreaDetailsRowItem";
-import { bookmarkListSummary, ThreadBookmarkList } from "./ThreadBookmarkList";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { useComposerRowChipItems } from "./threadComposerRowChips";
 
@@ -88,15 +84,13 @@ function ComposerRowAgents(props: {
 }
 
 /**
- * The thread's own row items: Agents, Tools, and the pull request and automation chips, then the
- * ⋯-only bookmarks. Every value comes from data the thread view already holds and
- * the app-level scheduled-task list.
+ * The thread's own row items: Agents, Tools, the pull request and automation chips, then the
+ * Context toggle. Every value comes from data the thread view already holds and the app-level
+ * scheduled-task list.
  */
 export function useThreadComposerRowItems(input: {
   /** Null for a draft or embedded view, which gets none of these items. */
   readonly threadRef: ScopedThreadRef | null;
-  /** The thread whose bookmarks the list shows. */
-  readonly bookmarksThreadRef: ScopedThreadRef | null;
   /** The thread or draft the chips describe; null for an embedded view. */
   readonly chipsThreadRef: ScopedThreadRef | null;
   /** The ref the thread works on and its checkout's status, for a PR the shell lacks. */
@@ -105,9 +99,7 @@ export function useThreadComposerRowItems(input: {
   readonly agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
   /** Claude's latest measurement, for the Tools control's per-server costs. */
   readonly contextBreakdown: ProviderTurnContextBreakdown | null;
-  readonly onRevealBookmark: (bookmark: MessageFollowUp) => void;
 }): ReadonlyArray<ComposerRowItem> {
-  const bookmarks = orderBookmarks(useThreadFollowUpList(input.bookmarksThreadRef));
   const tools = useComposerToolsRowItem(input.threadRef, input.contextBreakdown);
   const details = sideAreaDetailsRowItem(input.threadRef);
   const chips = useComposerRowChipItems({
@@ -115,7 +107,7 @@ export function useThreadComposerRowItems(input: {
     branch: input.branch,
     gitStatus: input.gitStatus,
   });
-  const { threadRef, bookmarksThreadRef, onRevealBookmark } = input;
+  const { threadRef } = input;
   if (threadRef === null) return chips;
   const agents = summarizeComposerRowAgents(input.agents);
   return [
@@ -147,32 +139,6 @@ export function useThreadComposerRowItems(input: {
     },
     tools,
     ...chips,
-    {
-      id: "bookmarks",
-      priority: null,
-      hidden: bookmarksThreadRef === null || bookmarks.length === 0,
-      renderMenuRow: ({ openPopover }) => (
-        <MenuItem onClick={() => openPopover()} aria-label={bookmarkListSummary(bookmarks)}>
-          <BookmarkIcon />
-          Bookmarks
-          <MenuItemDetail>{bookmarks.length}</MenuItemDetail>
-        </MenuItem>
-      ),
-      popover: {
-        label: "Bookmarks",
-        render: (close) =>
-          bookmarksThreadRef ? (
-            <ThreadBookmarkList
-              threadRef={bookmarksThreadRef}
-              bookmarks={bookmarks}
-              onReveal={(bookmark) => {
-                close();
-                onRevealBookmark(bookmark);
-              }}
-            />
-          ) : null,
-      },
-    },
     details,
   ];
 }

@@ -3625,13 +3625,11 @@ export default function ChatView(props: ChatViewProps) {
 
   const composerRowItems = useThreadComposerRowItems({
     threadRef: !embedded && isServerThread ? activeThreadRef : null,
-    bookmarksThreadRef: !embedded && isServerThread ? displayedThreadRef : null,
     chipsThreadRef: embedded ? null : activeThreadRef,
     branch: activeThreadBranch,
     gitStatus: gitStatusQuery.data,
     agents: serverProjection?.subagents,
     contextBreakdown: activeContextBreakdown,
-    onRevealBookmark: revealBookmark,
   });
 
   const canAttachPreviewFile =

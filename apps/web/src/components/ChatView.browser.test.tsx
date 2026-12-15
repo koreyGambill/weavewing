@@ -2231,6 +2231,10 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   );
 
   const agents = page.getByRole("button", { name: "Agents: 1 working" });
+  // Let the newly opened thread finish focusing its editor before moving to the row.
+  await expect
+    .element(page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }))
+    .toHaveFocus();
   (await agents.element()).focus();
   await userEvent.keyboard("{Enter}");
   const agentsList = page.getByRole("dialog", { name: "Agents" });
@@ -2239,25 +2243,10 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   await expect.element(agentsList).not.toBeInTheDocument();
   await expect.element(agents).toHaveFocus();
 
-  const menuButton = page.getByRole("button", { name: "Thread menu" });
-  (await menuButton.element()).focus();
-  await userEvent.keyboard("{Enter}");
+  // Bookmarks are not a ⋯ entry, so with every item in the row there is no ⋯ to show.
+  const menuButton = page.getByRole("button", { name: "Thread menu", includeHidden: true });
+  await expect.element(menuButton).not.toBeVisible();
   const menu = page.getByRole("menu");
-  await expect.element(menu.getByRole("menuitem", { name: /bookmark/ })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(menu).not.toBeInTheDocument();
-  await expect.element(menuButton).toHaveFocus();
-
-  await userEvent.keyboard("{Enter}");
-  await expect.element(menu.getByRole("menuitem", { name: /bookmark/ })).toBeVisible();
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(menu.getByRole("menuitem", { name: /bookmark/ })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  const bookmarks = page.getByRole("dialog", { name: "Bookmarks" });
-  await expect.element(bookmarks.getByText("Bookmarked reply")).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(bookmarks).not.toBeInTheDocument();
-  await expect.element(menuButton).toHaveFocus();
 
   // Narrow enough that the branch leaves the row for the menu.
   await page.viewport(390, 860);
@@ -2274,6 +2263,7 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
     name: /^feature\/row-under-the-composer-keyboard\s*Branch$/,
   });
   await expect.element(branchRow, { timeout: 3000 }).toHaveFocus();
+  expect(menu.getByRole("menuitem", { name: /bookmark|computer/i }).query()).toBeNull();
   await userEvent.keyboard("{Enter}");
   const branchPicker = page.getByRole("listbox");
   await expect.element(branchPicker).toBeVisible();

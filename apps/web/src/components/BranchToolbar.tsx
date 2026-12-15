@@ -45,7 +45,6 @@ import {
 import {
   BranchToolbarEnvironmentBadge,
   BranchToolbarEnvironmentSelector,
-  type BranchToolbarEnvironmentSelectorHandle,
 } from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
@@ -89,7 +88,7 @@ import { useComposerMenuProps } from "./chat/composerEventScope";
 import { cn } from "~/lib/utils";
 import { ComposerRow } from "./chat/ComposerRow";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./chat/composerRowItems";
-import { ComposerRowBranchMenuRow, ComposerRowComputerMenuRow } from "./chat/branchToolbarRowItems";
+import { ComposerRowBranchMenuRow } from "./chat/branchToolbarRowItems";
 
 export interface BranchToolbarHandle {
   openBranchPicker: () => void;
@@ -516,7 +515,6 @@ export const BranchToolbar = memo(function BranchToolbar({
   trailing,
 }: BranchToolbarProps) {
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
-  const environmentSelectorRef = useRef<BranchToolbarEnvironmentSelectorHandle>(null);
   const xwingChooserRef = useRef<XwingCheckoutChooserHandle>(null);
   const canReadThreads = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperateThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -682,7 +680,6 @@ export const BranchToolbar = memo(function BranchToolbar({
     resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, worktreeProvider) ===
       whereProjectTitle;
 
-  const canOpenEnvironmentSelector = !envLocked && (showEnvironmentPicker || addTargets.length > 0);
   // A started thread's location menu opens the Xwing chooser, which then shows no trigger.
   const xwingChooserOffered =
     isServerThread &&
@@ -712,12 +709,12 @@ export const BranchToolbar = memo(function BranchToolbar({
   const items: ReadonlyArray<ComposerRowItem> = [
     {
       id: "computer",
-      priority: COMPOSER_ROW_PRIORITY.computer,
+      priority: null,
+      shrinks: true,
       hidden: !availableEnvironments || !showEnvironmentIndicator,
       renderRowItem: () =>
         availableEnvironments ? (
           <BranchToolbarEnvironmentSelector
-            ref={environmentSelectorRef}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}
             envLocked={envLocked}
@@ -727,20 +724,6 @@ export const BranchToolbar = memo(function BranchToolbar({
             {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
           />
         ) : null,
-      ...(canOpenEnvironmentSelector
-        ? { openPopup: () => environmentSelectorRef.current?.open() }
-        : {}),
-      renderMenuRow: ({ openPopover }) => (
-        <ComposerRowComputerMenuRow
-          environment={activeEnvironmentOption}
-          label={autoEnvironmentLabel ?? activeEnvironmentOption?.label ?? "Run on"}
-          onOpen={
-            canOpenEnvironmentSelector
-              ? () => openPopover(() => environmentSelectorRef.current?.open())
-              : undefined
-          }
-        />
-      ),
     },
     {
       id: "location",

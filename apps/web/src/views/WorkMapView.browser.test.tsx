@@ -361,12 +361,13 @@ it("opens Work tabs from the palette and keeps focus when crossing pages", async
     .toHaveAttribute("aria-selected", "true");
 });
 
-it("keeps a thread's Environments and Activity open without orchestration reads, reading no map or pull requests", async () => {
+it("keeps a thread's Environments and Activity open without orchestration reads, reading no map or pull requests, and claiming no Xwing state", async () => {
   const thread = threadWithHistory("restricted-work", 1);
   await page.viewport(1280, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   using _environment = installFakeEnvironment([thread], {
     scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+    xwingEnvironments: true,
   });
   const sessionAtom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
   if (appAtomRegistry.getNodes().has(sessionAtom)) {
@@ -393,9 +394,10 @@ it("keeps a thread's Environments and Activity open without orchestration reads,
     .element(tabs.getByRole("tab", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-disabled", "true");
   await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
-  await expect
-    .element(page.getByRole("region", { name: "This thread", exact: true }))
-    .toBeVisible();
+  const thisThread = page.getByRole("region", { name: "This thread", exact: true });
+  await expect.element(thisThread).toBeVisible();
+  expect(thisThread.getByRole("button", { name: "Browse Xwing" }).elements()).toHaveLength(0);
+  expect(thisThread.element().textContent).not.toContain("No Xwing environment");
   await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
   await expect.element(page.getByText("This connection cannot read runs.")).toBeVisible();
   expect(deniedRead).not.toHaveBeenCalled();

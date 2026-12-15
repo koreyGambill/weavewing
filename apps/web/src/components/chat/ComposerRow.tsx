@@ -130,6 +130,7 @@ function useComposerRowHiddenIds(): readonly [
         gap: Number.parseFloat(style.columnGap) || 0,
         // The border box: ⋯'s auto margin is the row's free space, not part of the control.
         menuWidth: menu ? menu.getBoundingClientRect().width : 0,
+        menuHasOwnRows: menu?.dataset.composerRowMenuOwnRows !== undefined,
         previousHiddenIds,
       });
       const unchanged =
@@ -139,10 +140,10 @@ function useComposerRowHiddenIds(): readonly [
       flushSync(() => setHiddenIds(next));
     };
 
-    let stopResize = () => {};
+    const resize: { stop?: () => void } = {};
     const observeSizes = () => {
-      stopResize();
-      stopResize = observeResize(
+      resize.stop?.();
+      resize.stop = observeResize(
         [
           row,
           ...Array.from(row.querySelectorAll(ITEM_SELECTOR)),
@@ -164,7 +165,7 @@ function useComposerRowHiddenIds(): readonly [
     mutations.observe(row, { childList: true, characterData: true, subtree: true });
     document.fonts.addEventListener("loadingdone", measure);
     return () => {
-      stopResize();
+      resize.stop?.();
       mutations.disconnect();
       document.fonts.removeEventListener("loadingdone", measure);
     };
@@ -176,7 +177,7 @@ function useComposerRowHiddenIds(): readonly [
 /**
  * The row under the composer: each item shows a piece of the thread's state, with the
  * thread menu (⋯) at the right end holding ⋯-only entries and every item that does not
- * fit at this width.
+ * fit at this width. ⋯ shows only while it holds a row.
  */
 export function ComposerRow({
   items,
@@ -270,14 +271,17 @@ export function ComposerRow({
           </div>
         );
       })}
+      {/* An empty ⋯ stays mounted off-flow, so its width is known before an item leaves. */}
       <div
         data-composer-row-menu
+        data-composer-row-menu-own-rows={menuOnlyItems.length > 0 ? "" : undefined}
         aria-hidden={!menuHasRows || undefined}
         inert={!menuHasRows}
         className={cn(
           "flex shrink-0",
-          !hasEndAlignedItem && "ms-auto",
-          !menuHasRows && "invisible",
+          menuHasRows
+            ? !hasEndAlignedItem && "ms-auto"
+            : "pointer-events-none invisible absolute end-0 top-0",
         )}
       >
         <Menu

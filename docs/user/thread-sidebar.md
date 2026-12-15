@@ -378,8 +378,8 @@ In Checklist, the **Bookmarked** section at the top lists this thread's open boo
 to-dos, not its plain bookmarks. Click one to jump to it, or tick it once you're
 finished. **All** at the top of Checklist lists bookmark to-dos across the
 environment. Its filter shows both open and finished to-dos under **All**, open
-ones under **To-do**, and finished ones under **Done**. Find plain bookmarks in
-**Bookmarks** in the thread menu under the composer. Bookmarks are yours only: agents never see them.
+ones under **To-do**, and finished ones under **Done**. Find plain bookmarks on the
+bookmark rail beside the timeline. Bookmarks are yours only: agents never see them.
 In the mobile app, the clock beside a bookmark in **Bookmarks** sets a reminder, and the same
 clock changes or removes it. Your server keeps the reminder, so it holds across devices and
 restarts. When it is due, the inbox on every connected app shows it without the message's text, and
@@ -679,9 +679,10 @@ changes.
 **Open Context** under the composer, or `Cmd+Shift+B` on macOS and
 `Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
 **Tools** and **Automations** sit in the same row; Automations counts the active
-automations that reach the thread. When the row is too narrow, wakes, the pull request,
-computer and branch move into the thread menu (**⋯**) first, then Automations, then
-Tools. Before a new thread's first message, the shortcut shows its details as a card
+automations that reach the thread. When the row is too narrow, wakes, the pull request
+and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
+computer stays in the row and shortens its name instead. **⋯** appears only when something
+has moved into it. Before a new thread's first message, the shortcut shows its details as a card
 in the chat instead.
 To choose what the details show, right-click them or open
 **Settings → Appearance → Thread details**. Hidden rows keep their keyboard
