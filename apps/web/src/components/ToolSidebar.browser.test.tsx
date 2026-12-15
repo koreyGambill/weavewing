@@ -1185,7 +1185,7 @@ it("searches and sorts a thread's artifacts in Library, naming a way out of an e
 });
 
 it.each(["panel", "rail", "shortcut"] as const)(
-  "reveals Context and usage from a legacy %s snapshot",
+  "reveals Context's Usage tab from a legacy %s snapshot",
   async (source) => {
     const { stack, screen } = await mountApp(
       [threadWithHistory("legacy-inspect", 1)],
@@ -1222,13 +1222,9 @@ it.each(["panel", "rail", "shortcut"] as const)(
     if (source === "shortcut") await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
     const panel = screen.getByRole("complementary", { name: "Side panel" });
     await expect
-      .element(panel.getByRole("button", { name: "Context and usage" }))
-      .toBeInViewport({ ratio: 1 });
-    await vi.waitFor(() =>
-      expect(
-        panel.getByRole("region", { name: "Context", exact: true }).element().scrollTop,
-      ).toBeGreaterThan(0),
-    );
+      .element(panel.getByRole("tab", { name: "Usage" }))
+      .toHaveAttribute("aria-selected", "true");
+    await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
   },
 );
 
@@ -1700,21 +1696,23 @@ it("explains why the last visible thread view cannot be hidden", async () => {
     .toHaveAccessibleDescription("Keep at least one thread view in the strip.");
 });
 
-it("respects a collapsed section when the thread views shortcut reopens its view", async () => {
-  const { stack, screen } = await mountApp([threadWithHistory("collapsed-restore", 1)], 1280);
+it("reopens Context on the tab picked after a reveal with the thread views shortcut", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("context-tab-restore", 1)], 1280);
   await using _app = stack;
   await act(() =>
     useThreadContextSidebarStore.getState().show("details", { section: "details:brief" }),
   );
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  const heading = panel.getByRole("button", { name: "Thread brief", exact: true });
-  await expect.element(heading).toBeVisible();
-  await userEvent.click(heading);
-  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(panel.getByRole("tab", { name: "Brief" }))
+    .toHaveAttribute("aria-selected", "true");
+  await userEvent.click(panel.getByRole("tab", { name: "Usage" }));
   await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
   await expect.element(panel).not.toBeInTheDocument();
   await userEvent.keyboard(THREAD_VIEWS_SHORTCUT);
-  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(panel.getByRole("tab", { name: "Usage" }))
+    .toHaveAttribute("aria-selected", "true");
 });
 
 it.each([

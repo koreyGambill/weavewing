@@ -1,17 +1,16 @@
 import type { ScopedThreadRef } from "@weave/contracts";
-import type { ReactNode } from "react";
-import { ThreadBriefEditor } from "../components/reviews/ThreadBriefEditor";
+import type { DraftId } from "../composerDraftStore";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
-import { ThreadDetailsSlot, ThreadInspect, ThreadSummary } from "../components/ThreadToolViews";
+import { ThreadInspect } from "../components/ThreadToolViews";
 import type { DetailsHostKind, LibraryTab, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
+import { ContextView, useConsumeContextReveal } from "./ContextView";
 import { LibraryView } from "./LibraryView";
-import { ViewSection, ViewSectionGroup } from "./ViewSection";
 import type { ViewTarget } from "./viewRegistry";
 
 /**
  * A thread view's content for its target. It renders only from what its host passes, so every
- * host shows the same view. Merged views stack their parts as sections that load as they show.
+ * host shows the same view.
  */
 export function ThreadViewBody({
   view,
@@ -40,9 +39,7 @@ export function ThreadViewBody({
           onLibraryTabChange={onLibraryTabChange}
         />
       ) : view === "details" && draft ? (
-        <ViewSection id="details:inspect" title="Context and usage">
-          {() => <ThreadInspect threadRef={draft.threadRef} draftId={draft.draftId} />}
-        </ViewSection>
+        <DraftContext threadRef={draft.threadRef} draftId={draft.draftId} host={host} />
       ) : (
         <Empty size="compact">
           <EmptyDescription>Open a thread to see its {title.toLowerCase()}.</EmptyDescription>
@@ -52,8 +49,18 @@ export function ThreadViewBody({
   );
 }
 
-function Padded({ children }: { children: ReactNode }) {
-  return <div className="px-2.5 pt-1 pb-3">{children}</div>;
+/** A draft has no thread or brief yet, so its Context is only the composer's usage. */
+function DraftContext({
+  threadRef,
+  draftId,
+  host,
+}: {
+  threadRef: ScopedThreadRef;
+  draftId: DraftId;
+  host: DetailsHostKind;
+}) {
+  useConsumeContextReveal(host);
+  return <ThreadInspect threadRef={threadRef} draftId={draftId} />;
 }
 
 function ThreadViewContent({
@@ -82,35 +89,6 @@ function ThreadViewContent({
         />
       );
     case "details":
-      return (
-        <ViewSectionGroup
-          followsPanelReveal={host === "panel"}
-          order={["details:thread", "details:brief", "details:inspect"]}
-        >
-          <ViewSection id="details:thread" title="Thread">
-            {() => (
-              <ThreadDetailsSlot
-                threadRef={threadRef}
-                part="context"
-                host={host}
-                fallback={<ThreadSummary threadRef={threadRef} />}
-              />
-            )}
-          </ViewSection>
-          <ViewSection id="details:brief" title="Thread brief">
-            {() => (
-              <Padded>
-                <ThreadBriefEditor
-                  key={`${threadRef.environmentId}:${threadRef.threadId}`}
-                  threadRef={threadRef}
-                />
-              </Padded>
-            )}
-          </ViewSection>
-          <ViewSection id="details:inspect" title="Context and usage">
-            {() => <ThreadInspect threadRef={threadRef} />}
-          </ViewSection>
-        </ViewSectionGroup>
-      );
+      return <ContextView threadRef={threadRef} host={host} />;
   }
 }
