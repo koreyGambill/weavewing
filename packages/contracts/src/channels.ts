@@ -8,10 +8,39 @@ export const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUU
 export type ChannelId = typeof ChannelId.Type;
 const ChannelPostId = Schema.Int.check(Schema.isGreaterThan(0));
 const ChannelName = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
-const ChannelSlug = Schema.String.check(
+export const ChannelSlug = Schema.String.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 );
+
+/** The slug a channel name gets, which posts by name also match. Empty for a name of symbols only. */
+export const channelSlugFor = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 64)
+    .replace(/^-|-$/g, "");
+
+export const MAX_FEED_POST_CHANNELS = 20;
+
+/**
+ * The feeds a Post-to-feeds grant may post to, as channel slugs. Alerts is never one: an outside
+ * poster must not raise the owner's alerts.
+ */
+export const FeedPostChannels = Schema.Array(
+  ChannelSlug.check(
+    Schema.makeFilter((slug: string) => slug !== "alerts", {
+      expected: "a feed other than the built-in alerts channel",
+    }),
+  ),
+).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(MAX_FEED_POST_CHANNELS),
+  Schema.makeFilter((slugs) => new Set(slugs).size === slugs.length, {
+    expected: "each channel once",
+  }),
+);
+export type FeedPostChannels = typeof FeedPostChannels.Type;
 const ChannelOutcome = Schema.Literals(["none", "ok", "warn", "fail"]);
 const SingleParagraph = Schema.makeFilter(
   (value: string) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value),
@@ -133,6 +162,16 @@ export const ChannelPost = Schema.Struct({
   ),
   /** Set on a post the server wrote for a subscribed event. */
   event: Schema.optionalKey(ChannelPostEvent),
+  /**
+   * Set on a post from an outside agent or linked environment that holds only a Post-to-feeds
+   * grant. The name is the one the grant was issued under here, never one the poster chose.
+   */
+  postedThrough: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literal("feed-grant"),
+      name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+    }),
+  ),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -228,13 +267,21 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
     "built-in",
     "invalid-input",
     "storage",
+    "channel-not-allowed",
+    "poster-rate-limited",
   ]),
   // Set on rate-limited, so the message can name the channel and its limit.
   channel: Schema.optionalKey(ChannelName),
   postsPerHour: Schema.optionalKey(NonNegativeInt),
+  /** Set on channel-not-allowed: the feeds the poster's grant allows. */
+  allowedChannels: Schema.optionalKey(Schema.Array(ChannelSlug)),
 }) {
   override get message(): string {
     switch (this.reason) {
+      case "channel-not-allowed":
+        return `This sign-in may post only to ${(this.allowedChannels ?? []).join(", ") || "no channels"}${this.channel === undefined ? "" : `, not ${this.channel}`}. Ask whoever issued its code to add the channel.`;
+      case "poster-rate-limited":
+        return `This sign-in may post at most ${this.postsPerHour ?? "a few"} times an hour. Try again later.`;
       case "unacknowledged-limit":
         return "Acknowledge existing posts before posting more to this channel.";
       case "channel-limit":

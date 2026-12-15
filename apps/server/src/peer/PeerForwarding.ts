@@ -150,12 +150,29 @@ const make = Effect.gen(function* () {
     if (Option.isNone(link)) return;
     if (DateTime.isLessThanOrEqualTo(link.value.expiresAt, yield* DateTime.now)) return;
     const { label, access } = link.value;
-    if (access === "read-only" || runtimeModeRank(requested) <= runtimeModeRank(access)) return;
+    if (access === "read-only" || access === "post-to-feeds") return;
+    if (runtimeModeRank(requested) <= runtimeModeRank(access)) return;
     return yield* new OrchestratorMcpFailure({
       code: "runtime_mode_escalation_denied",
       message: `Linked environment "${label}" was linked with ${access} access, so work there cannot run in ${requested}. Omit runtimeMode to run it at a mode up to ${access}, or link it again with broader access.`,
     });
   });
+
+  /**
+   * The linked environment refuses everything but feed posts from a Post-to-feeds link. Saying so
+   * here names the link's level, where the other side can only say the tool is not there.
+   */
+  const assertPostsOnlyWhereFeedsOnly = Effect.fn("PeerForwarding.assertPostsOnlyWhereFeedsOnly")(
+    function* (environmentId: EnvironmentId, toolName: string) {
+      if (toolName === McpInvocationContext.FEED_POST_TOOL) return;
+      const link = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
+      if (Option.isNone(link) || link.value.access !== "post-to-feeds") return;
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: `Linked environment "${link.value.label}" was linked with Post to feeds access, so agents here may only post to its allowed feeds with ${McpInvocationContext.FEED_POST_TOOL}.`,
+      });
+    },
+  );
 
   /** Tool and contract schemas are plain data: they encode and decode without services. */
   const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
@@ -171,6 +188,7 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
+    yield* assertPostsOnlyWhereFeedsOnly(environmentId, toolName);
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {

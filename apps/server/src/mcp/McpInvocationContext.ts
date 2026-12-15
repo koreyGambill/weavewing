@@ -29,6 +29,9 @@ const ALL_MCP_CAPABILITIES = [
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
+/** The one tool a Post-to-feeds client may call. */
+export const FEED_POST_TOOL = "weave_channel_post";
+
 export interface McpThreadCaller {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
@@ -42,6 +45,11 @@ export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /**
+   * The feeds a Post-to-feeds client may post to, read from its session on each request. Set
+   * only at that level, where `feedPostersOnly` in McpHttpServer lets it call nothing else.
+   */
+  readonly feedChannels?: ReadonlyArray<string> | undefined;
   /**
    * Another Weavewing environment's peer link. What it starts here carries its
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
@@ -100,7 +108,9 @@ const interactionModeRank: Record<ProviderInteractionMode, number> = { plan: 0, 
 export const clientModeCeiling = (client: McpClientCaller | undefined): ClientModes => {
   const approved: ClientModes = {
     runtimeMode:
-      client === undefined || client.access === "read-only" ? "approval-required" : client.access,
+      client === undefined || client.access === "read-only" || client.access === "post-to-feeds"
+        ? "approval-required"
+        : client.access,
     interactionMode: "default",
   };
   const asked = client?.narrowedTo;

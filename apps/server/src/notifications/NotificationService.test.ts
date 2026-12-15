@@ -1854,3 +1854,75 @@ it.effect("holds event posts to each subscribed channel's own hourly limit", () 
     assert.deepInclude(unread, { slow: 2, progress: 3 });
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks its posts", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "owner" } as const;
+    const sam = { kind: "system", id: "Sam's agents" } as const;
+    const grant = { key: "session-sam", channels: ["shared-work"] };
+    const created = yield* service.postChannel({ name: "Private", title: "Owner only" }, owner);
+    // A name resolves to the channel it matches; the channel it lands in must be allowed.
+    yield* service.dispatchChannel(
+      { type: "channel.rename", channelId: created.channelId, name: "Shared work" },
+      owner,
+    );
+    const renamed = yield* service
+      .postChannel({ name: "Shared work", title: "Into the renamed channel" }, sam, {
+        feedGrant: grant,
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(renamed.reason, "channel-not-allowed");
+    assert.include(renamed.message, "shared-work");
+    yield* service.dispatchChannel(
+      { type: "channel.rename", channelId: created.channelId, name: "Private" },
+      owner,
+    );
+
+    const refused = yield* service
+      .postChannel({ name: "Private", title: "Peek" }, sam, { feedGrant: grant })
+      .pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "channel-not-allowed");
+    assert.strictEqual(
+      refused.message,
+      "This sign-in may post only to shared-work, not Private. Ask whoever issued its code to add the channel.",
+    );
+    const notCreated = yield* service
+      .postChannel({ name: "Elsewhere", title: "New feed" }, sam, { feedGrant: grant })
+      .pipe(Effect.flip);
+    assert.strictEqual(notCreated.reason, "channel-not-allowed");
+    assert.notInclude(
+      (yield* service.listChannels()).map((channel) => channel.slug),
+      "elsewhere",
+    );
+
+    // An allowed feed that does not exist yet is created by the first post, as for anyone.
+    const posted = yield* service.postChannel(
+      { name: "Shared Work", title: "Merged the API change", body: "See the PR." },
+      sam,
+      { feedGrant: grant },
+    );
+    assert.deepStrictEqual(posted.postedThrough, { kind: "feed-grant", name: "Sam's agents" });
+    assert.deepStrictEqual(posted.author, sam);
+    const [read] = (yield* service.pageChannelByName("shared-work", { limit: 1 })).posts;
+    assert.deepStrictEqual(read?.postedThrough, { kind: "feed-grant", name: "Sam's agents" });
+    const ownPost = yield* service.postChannel({ name: "Shared work", title: "Mine" }, owner);
+    assert.isUndefined(ownPost.postedThrough);
+
+    for (let index = 1; index < Service.FEED_GRANT_POSTS_PER_HOUR; index++) {
+      yield* service.postChannel({ name: "shared-work", title: `Update ${index}` }, sam, {
+        feedGrant: grant,
+      });
+    }
+    const limited = yield* service
+      .postChannel({ name: "shared-work", title: "One too many" }, sam, { feedGrant: grant })
+      .pipe(Effect.flip);
+    assert.strictEqual(limited.reason, "poster-rate-limited");
+    assert.include(limited.message, `${Service.FEED_GRANT_POSTS_PER_HOUR} times an hour`);
+    // The limit is the grant's own: another grant and the owner still post.
+    yield* service.postChannel({ name: "shared-work", title: "Other friend" }, sam, {
+      feedGrant: { ...grant, key: "session-alex" },
+    });
+    yield* service.postChannel({ name: "shared-work", title: "Owner again" }, owner);
+  }).pipe(Effect.provide(testLayer)),
+);

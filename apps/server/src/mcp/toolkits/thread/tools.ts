@@ -356,7 +356,12 @@ const {
 const ChannelPostTool = Tool.make("weave_channel_post", {
   description:
     "Post a finished report to a named feed. Keep it short. For P0 or P1 alerts that need the human, use weave_notify.",
-  parameters: Schema.Struct({ name: channelName, outcome: channelOutcome, ...channelReportFields }),
+  parameters: Schema.Struct({
+    name: channelName,
+    outcome: channelOutcome,
+    ...channelReportFields,
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
   success: ChannelPost,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,

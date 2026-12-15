@@ -1286,6 +1286,25 @@ const withLegacyToolAliases = Effect.fn("McpHttpServer.withLegacyToolAliases")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, aliasingServer));
 });
 
+/**
+ * The one gate for Post-to-feeds clients: every tool, resource and prompt but the feed post is
+ * hidden from their lists and refused as not found when called, whichever toolkit registers it.
+ * Which feeds they may post to is checked where the post resolves its channel.
+ */
+export const feedPostersOnlyPost = McpServer.visibility(
+  // Untraced: it runs once per registration on every list request.
+  Effect.fnUntraced(function* ({ target }: McpServer.MiddlewareOptions) {
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    if (Option.isNone(scope) || scope.value.client?.access !== "post-to-feeds") return true;
+    return (
+      target === McpInvocationContext.FEED_POST_TOOL ||
+      target ===
+        `${LEGACY_TOOL_PREFIX}${McpInvocationContext.FEED_POST_TOOL.slice(CURRENT_TOOL_PREFIX.length)}`
+    );
+  }),
+  { global: true },
+);
+
 /** Pre-rename aliases answer calls but are never listed, so they add nothing to the context. */
 const legacyToolAliasesUnlisted = McpServer.visibility(
   ({ method, target }) => Effect.succeed(!(method === "tools/list" && isLegacyToolAlias(target))),
@@ -1568,6 +1587,7 @@ export const layerTools = Layer.mergeAll(
   layerContextRewindTurnToolkit,
   layerMessageToolkit,
   legacyToolAliasesUnlisted,
+  feedPostersOnlyPost,
 );
 
 const layerToolExposure = Layer.effect(

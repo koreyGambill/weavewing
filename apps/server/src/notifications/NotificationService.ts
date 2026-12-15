@@ -1,5 +1,6 @@
 import {
   Channel,
+  channelSlugFor,
   MAX_CHANNEL_BODY_BYTES,
   ChannelDispatchInput,
   ChannelError,
@@ -120,7 +121,12 @@ export class NotificationService extends Context.Service<
     readonly postChannel: (
       input: ChannelPostInput,
       author: ChannelPost["author"],
-      options?: { readonly suppressNotification?: boolean; readonly sourceIdentity?: string },
+      options?: {
+        readonly suppressNotification?: boolean;
+        readonly sourceIdentity?: string;
+        /** Limits the post to a Post-to-feeds grant's feeds and hourly rate, and marks it. */
+        readonly feedGrant?: FeedGrant;
+      },
     ) => Effect.Effect<ChannelPost, ChannelError>;
     readonly dispatchChannel: (
       input: ChannelDispatchInput,
@@ -207,16 +213,19 @@ const encodeVerification = Schema.encodeEffect(Schema.fromJsonString(Notificatio
 const SEVERITY_RANK: Record<NotificationSeverity, number> = { info: 0, warning: 1, critical: 2 };
 
 const ALERTS_ID = "00000000-0000-4000-8000-000000000001";
-const slugForChannelName = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 64)
-    .replace(/^-|-$/g, "");
+const slugForChannelName = channelSlugFor;
+
+/** A Post-to-feeds grant as a post sees it: its session, which its rate is counted by, and feeds. */
+export interface FeedGrant {
+  readonly key: string;
+  readonly channels: ReadonlyArray<string>;
+}
 const MAX_POSTS = 500;
 const MAX_CHANNELS = 100;
 const MAX_UNACKNOWLEDGED = 1000;
 const FEED_POSTS_PER_HOUR = 100;
+/** How often one Post-to-feeds grant may post, across all its feeds. */
+export const FEED_GRANT_POSTS_PER_HOUR = 30;
 export const THREAD_EVENT_POSTS_PER_HOUR = 10;
 const PROGRESS = { slug: "progress", name: "Progress" } as const;
 const EVENT_AUTHOR_ID = "weave";
@@ -779,6 +788,9 @@ const make = Effect.gen(function* () {
     const event = row.event_json === null ? undefined : yield* decodeEvent(row.event_json);
     return yield* decodePost({
       ...(event === undefined ? {} : { event }),
+      ...(source.kind === "report" && source.postedThrough === "feed-grant"
+        ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
+        : {}),
       id: row.channel_sequence,
       channelId: row.channel_id,
       title: row.title,
@@ -956,7 +968,11 @@ const make = Effect.gen(function* () {
     function* (
       raw: ChannelPostInput,
       author: ChannelPost["author"],
-      options?: { readonly suppressNotification?: boolean; readonly sourceIdentity?: string },
+      options?: {
+        readonly suppressNotification?: boolean;
+        readonly sourceIdentity?: string;
+        readonly feedGrant?: FeedGrant;
+      },
     ) {
       const input = yield* decodePostInput(raw).pipe(
         Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
@@ -976,16 +992,37 @@ const make = Effect.gen(function* () {
       const windowStart = DateTime.formatIso(
         DateTime.subtract(timestamp, { milliseconds: DEDUPE_WINDOW_MS }),
       );
+      const feedGrant = options?.feedGrant;
       const source = {
         kind: "report" as const,
         authorKind: author.kind,
         authorId: author.id,
+        ...(feedGrant === undefined ? {} : { postedThrough: "feed-grant" as const }),
       };
       const authorJson = yield* encodeSource(source);
       const identity = options?.sourceIdentity ?? sourceKey(source);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
           const existing = yield* findChannelByName(input.name);
+          if (feedGrant !== undefined) {
+            // The channel the name resolves to, or the one it would create, must be allowed.
+            if (!feedGrant.channels.includes(existing?.slug ?? slug)) {
+              return yield* new ChannelError({
+                reason: "channel-not-allowed",
+                channel: input.name,
+                allowedChannels: feedGrant.channels.toSorted(),
+              });
+            }
+            yield* reservePost(`grant:${feedGrant.key}`, FEED_GRANT_POSTS_PER_HOUR).pipe(
+              Effect.mapError(
+                () =>
+                  new ChannelError({
+                    reason: "poster-rate-limited",
+                    postsPerHour: FEED_GRANT_POSTS_PER_HOUR,
+                  }),
+              ),
+            );
+          }
           const isAlert = (existing?.slug ?? slug) === "alerts";
           if (
             isAlert !== (input.importance !== undefined) ||

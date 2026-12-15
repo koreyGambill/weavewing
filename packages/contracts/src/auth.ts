@@ -11,6 +11,7 @@ import {
   LiteralsWithLegacy,
 } from "./baseSchemas.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { FeedPostChannels } from "./channels.ts";
 
 export const ServerAuthPolicy = Schema.Literals([
   "desktop-managed-local",
@@ -46,6 +47,11 @@ export const AuthFilesystemWriteScope = "filesystem:write" as const;
 const AuthReviewWriteScope = "review:write" as const;
 export const AuthAccessReadScope = "access:read" as const;
 export const AuthAccessWriteScope = "access:write" as const;
+/**
+ * Lets an outside agent or linked environment post to the feeds its grant names, through
+ * `weave_channel_post` on `/mcp`, and nothing else. No RPC method requires it.
+ */
+export const AuthChannelsPostScope = "channels:post" as const;
 /** Retained for decoding credentials issued for T3 Connect; grant no current access. */
 const AuthRelayReadScope = "relay:read" as const;
 const AuthRelayWriteScope = "relay:write" as const;
@@ -72,6 +78,7 @@ export const AuthEnvironmentScope = Schema.Literals([
   AuthAccessWriteScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  AuthChannelsPostScope,
 ]);
 export type AuthEnvironmentScope = typeof AuthEnvironmentScope.Type;
 export const AuthEnvironmentScopes = Schema.Array(AuthEnvironmentScope);
@@ -115,6 +122,7 @@ const legacyParents: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>>
   [AuthSourceControlWriteScope]: AuthOrchestrationOperateScope,
   [AuthFilesystemWriteScope]: AuthOrchestrationOperateScope,
   [AuthTerminalReadScope]: AuthTerminalOperateScope,
+  [AuthChannelsPostScope]: AuthOrchestrationOperateScope,
 };
 
 /** Keep permission denials decodable by clients with the original scope enum. */
@@ -277,21 +285,24 @@ export const AuthMcpClientAccess = Schema.Literals([
   "auto-accept-edits",
   "auto",
   "full-access",
+  "post-to-feeds",
 ]);
 export type AuthMcpClientAccess = typeof AuthMcpClientAccess.Type;
 
 /** The scopes an agent session gets for an access level, and a pairing code must carry. */
 export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<AuthGrantScope> =>
-  access === "read-only"
-    ? [AuthOrchestrationReadScope]
-    : access === "full-access"
-      ? [
-          AuthOrchestrationReadScope,
-          AuthOrchestrationOperateScope,
-          AuthSettingsWriteScope,
-          AuthSourceControlWriteScope,
-        ]
-      : [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+  access === "post-to-feeds"
+    ? [AuthChannelsPostScope]
+    : access === "read-only"
+      ? [AuthOrchestrationReadScope]
+      : access === "full-access"
+        ? [
+            AuthOrchestrationReadScope,
+            AuthOrchestrationOperateScope,
+            AuthSettingsWriteScope,
+            AuthSourceControlWriteScope,
+          ]
+        : [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
 
 /** The random part of a one-time pairing code: this many characters from this alphabet. */
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -303,6 +314,7 @@ const MCP_APPROVAL_CODE_PREFIXES = {
   "auto-accept-edits": "EDITS",
   auto: "AUTO",
   "full-access": "FULL",
+  "post-to-feeds": "FEEDS",
 } as const satisfies Record<AuthMcpClientAccess, string>;
 
 const MCP_APPROVAL_CODE_PATTERN = new RegExp(
@@ -334,6 +346,8 @@ export const AuthPairingCredentialResult = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
   /** Set when the code approves one agent sign-in at this level. Older servers omit it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
+  /** The feeds a Post-to-feeds code allows. */
+  feedChannels: Schema.optionalKey(FeedPostChannels),
 });
 export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Type;
 
@@ -361,6 +375,8 @@ export const AuthClientSession = Schema.Struct({
   sessionId: AuthSessionId,
   subject: TrimmedNonEmptyString,
   ...authScopeResponseFields,
+  /** The feeds a Post-to-feeds sign-in or link may post to. Absent at every other level. */
+  feedChannels: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   method: ServerAuthSessionMethod,
   client: AuthClientMetadata,
   issuedAt: Schema.DateTimeUtc,
@@ -458,12 +474,41 @@ export const AuthRevokeClientSessionInput = Schema.Struct({
 });
 export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.Type;
 
+/** Replaces the feeds a Post-to-feeds sign-in or link may post to; its next post sees them. */
+export const AuthSetClientFeedChannelsInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  feedChannels: FeedPostChannels,
+});
+export type AuthSetClientFeedChannelsInput = typeof AuthSetClientFeedChannelsInput.Type;
+
+const postsToFeeds = (input: {
+  readonly scopes?: ReadonlyArray<AuthGrantScope>;
+  readonly access?: AuthMcpClientAccess;
+}) => input.access === "post-to-feeds" || input.scopes?.includes(AuthChannelsPostScope) === true;
+
 export const AuthCreatePairingCredentialInput = Schema.Struct({
-  label: Schema.optionalKey(TrimmedNonEmptyString),
+  /** For a Post-to-feeds code, the name its posts carry here, such as `Sam's agents`. */
+  label: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   scopes: Schema.optionalKey(AuthGrantScopes),
   /** Binds the code to one agent sign-in at this level. The server derives the scopes from it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
-});
+  /** The feeds a Post-to-feeds code allows; required with it and refused at any other level. */
+  feedChannels: Schema.optionalKey(FeedPostChannels),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      postsToFeeds(input)
+        ? input.feedChannels !== undefined &&
+          input.label !== undefined &&
+          (input.scopes === undefined ||
+            (input.scopes.length === 1 && input.scopes[0] === AuthChannelsPostScope))
+        : input.feedChannels === undefined,
+    {
+      expected:
+        "a Post-to-feeds code with a name, its feeds and no other scope, or another code without feeds",
+    },
+  ),
+);
 export type AuthCreatePairingCredentialInput = typeof AuthCreatePairingCredentialInput.Type;
 
 export const AuthSessionState = Schema.Struct({

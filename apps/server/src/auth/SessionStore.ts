@@ -60,6 +60,8 @@ export interface VerifiedSession {
   readonly runtimeModeCeiling?: RuntimeMode;
   /** An MCP client that is another Weavewing environment's peer link. */
   readonly peerLink?: true;
+  /** Read from the session's row on each use, so a change applies to its next request. */
+  readonly feedChannels?: ReadonlyArray<string>;
 }
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
@@ -362,6 +364,18 @@ export class ProofKeySessionsError extends Schema.TaggedError<ProofKeySessionsEr
   }
 }
 
+export class SessionFeedChannelsUpdateError extends Schema.TaggedError<SessionFeedChannelsUpdateError>()(
+  "SessionFeedChannelsUpdateError",
+  {
+    sessionId: AuthSessionId,
+    ...sessionCredentialInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to change a session's feeds.";
+  }
+}
+
 export const SessionCredentialInternalError = Schema.Union([
   SessionClaimsEncodingError,
   SessionCredentialIssueError,
@@ -372,6 +386,7 @@ export const SessionCredentialInternalError = Schema.Union([
   SessionRevocationError,
   OtherSessionsRevocationError,
   ProofKeySessionsError,
+  SessionFeedChannelsUpdateError,
 ]);
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
 
@@ -395,6 +410,8 @@ export class SessionStore extends Context.Service<
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
+      /** The feeds a Post-to-feeds session may post to. */
+      readonly feedChannels?: ReadonlyArray<string>;
       /** Each successful verify moves the expiry to then plus `ttl`, so only an idle session expires. */
       readonly extendsOnUse?: boolean;
       readonly replaceActiveForSubjectAndMethod?: boolean;
@@ -434,6 +451,11 @@ export class SessionStore extends Context.Service<
     readonly revokeAllExcept: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
+    /** Replaces a Post-to-feeds session's feeds. False when no such active session exists. */
+    readonly setFeedChannels: (
+      sessionId: AuthSessionId,
+      feedChannels: ReadonlyArray<string>,
+    ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     readonly proofKeyThumbprintOf: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<Option.Option<string>, SessionCredentialInternalError>;
@@ -594,6 +616,7 @@ const make = Effect.gen(function* () {
         sessionId: row.value.sessionId,
         subject: row.value.subject,
         scopes: row.value.scopes,
+        ...(row.value.feedChannels === null ? {} : { feedChannels: row.value.feedChannels }),
         method: row.value.method,
         client: toClientMetadata(row.value.client),
         issuedAt: row.value.issuedAt,
@@ -723,6 +746,7 @@ const make = Effect.gen(function* () {
         expiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(input?.extendsOnUse === true ? { extendsOnUse: true } : {}),
+        ...(input?.feedChannels === undefined ? {} : { feedChannels: input.feedChannels }),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -754,6 +778,7 @@ const make = Effect.gen(function* () {
           sessionId,
           subject: claims.sub,
           scopes: claims.scopes,
+          ...(input?.feedChannels === undefined ? {} : { feedChannels: input.feedChannels }),
           method: claims.method,
           client,
           issuedAt,
@@ -936,6 +961,7 @@ const make = Effect.gen(function* () {
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
+        ...(row.value.feedChannels === null ? {} : { feedChannels: row.value.feedChannels }),
       } satisfies VerifiedSession;
     },
   );
@@ -1064,6 +1090,7 @@ const make = Effect.gen(function* () {
           sessionId: row.sessionId,
           subject: row.subject,
           scopes: row.scopes,
+          ...(row.feedChannels === null ? {} : { feedChannels: row.feedChannels }),
           method: row.method,
           client: toClientMetadata(row.client),
           issuedAt: row.issuedAt,
@@ -1096,6 +1123,25 @@ const make = Effect.gen(function* () {
       return revoked;
     },
   );
+
+  const setFeedChannels: SessionStore["Service"]["setFeedChannels"] = Effect.fn(
+    "SessionStore.setFeedChannels",
+  )(function* (sessionId, feedChannels) {
+    const changed = yield* authSessions
+      .setFeedChannels({ sessionId, feedChannels })
+      .pipe(Effect.mapError((cause) => new SessionFeedChannelsUpdateError({ sessionId, cause })));
+    if (changed) {
+      yield* loadActiveSession(sessionId).pipe(
+        Effect.flatMap((session) =>
+          Option.isSome(session) ? emitUpsert(session.value) : Effect.void,
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to publish a session's feeds.", { cause }),
+        ),
+      );
+    }
+    return changed;
+  });
 
   const proofKeyThumbprintOf: SessionStore["Service"]["proofKeyThumbprintOf"] = (sessionId) =>
     authSessions
@@ -1228,6 +1274,7 @@ const make = Effect.gen(function* () {
     },
     revoke,
     revokeAllExcept,
+    setFeedChannels,
     proofKeyThumbprintOf,
     revokeByProofKey,
     markConnected,

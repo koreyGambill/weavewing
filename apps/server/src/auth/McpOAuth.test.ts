@@ -408,6 +408,145 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
   ),
 );
 
+it.live("signs in a Post-to-feeds agent under its code's name, with only its feeds", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const owner = `Bearer ${(yield* auth.issueSession({ scopes: [...AuthStandardClientScopes] })).token}`;
+      const issue = (body: unknown) =>
+        handler(postJson("/api/auth/pairing-token", body, owner)).pipe(
+          Effect.flatMap((response) =>
+            Effect.promise(() => response.text()).pipe(
+              Effect.map((text) => ({
+                status: response.status,
+                ...(JSON.parse(text || "{}") as { credential?: string; access?: string }),
+              })),
+            ),
+          ),
+        );
+      // A feeds code needs a name and its feeds, and no other level carries feeds.
+      expect(
+        (yield* issue({ access: "post-to-feeds", feedChannels: ["shared-work"] })).status,
+      ).toBe(400);
+      expect(
+        (yield* issue({ label: "Sam", access: "auto", feedChannels: ["shared-work"] })).status,
+      ).toBe(400);
+      expect(
+        (yield* issue({ label: "Sam", access: "post-to-feeds", feedChannels: ["alerts"] })).status,
+      ).toBe(400);
+      const issued = yield* issue({
+        label: "Sam's agents",
+        access: "post-to-feeds",
+        feedChannels: ["shared-work"],
+      });
+      expect(issued).toMatchObject({ status: 200, access: "post-to-feeds" });
+      const code = issued.credential!;
+      expect(code).toMatch(/^FEEDS-[2-9A-HJ-NP-Z]{12}$/);
+
+      // Browser pairing and other levels refuse it and leave it unspent.
+      const browser = yield* handler(
+        at("/api/auth/browser-session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: encodeJson({ credential: code }),
+        }),
+      );
+      expect(browser.status).toBe(401);
+      const params = authorizeParams(yield* registeredClientId(handler));
+      expect(
+        (yield* decide(handler, params, { _tag: "pairing-code", access: "full-access", code }))
+          .status,
+      ).toBe(400);
+      // An owner's one-click approval cannot grant it: it would name no feeds.
+      const details = yield* handler(postJson("/oauth/mcp/approval", params, owner)).pipe(
+        Effect.flatMap(json<{ csrfToken?: string; oneClickAccess?: ReadonlyArray<string> }>),
+      );
+      expect(details.oneClickAccess).not.toContain("post-to-feeds");
+      expect(
+        (yield* decide(
+          handler,
+          params,
+          { _tag: "browser-session", access: "post-to-feeds", csrfToken: details.csrfToken! },
+          owner,
+        )).status,
+      ).toBe(400);
+
+      const approved = yield* decide(handler, params, {
+        _tag: "pairing-code",
+        access: "post-to-feeds",
+        code,
+      });
+      expect(approved.status).toBe(200);
+      const token = yield* handler(
+        at(
+          "/oauth/mcp/token",
+          form({
+            grant_type: "authorization_code",
+            code: new URL(approved.redirectTo!).searchParams.get("code")!,
+            redirect_uri: params.redirect_uri,
+            client_id: params.client_id,
+            code_verifier: verifier,
+          }),
+        ),
+      ).pipe(Effect.flatMap(json<{ access_token: string; scope: string }>));
+      expect(token.scope).toBe("channels:post");
+      const signedIn = () =>
+        auth.authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
+          ),
+        );
+      // The client registered as "Claude Code"; its posts carry the name the code was issued under.
+      const client = yield* signedIn();
+      expect(client).toMatchObject({
+        label: "Sam's agents",
+        access: "post-to-feeds",
+        feedChannels: ["shared-work"],
+      });
+
+      // The token reaches nothing outside /mcp.
+      const session = yield* handler(
+        at("/api/auth/session", { headers: { authorization: `Bearer ${token.access_token}` } }),
+      );
+      expect(yield* json<unknown>(session)).toMatchObject({ authenticated: false });
+      const ticket = yield* handler(
+        at("/api/auth/websocket-ticket", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token.access_token}` },
+        }),
+      );
+      expect(ticket.status).toBe(401);
+
+      // Its feeds change in place, and the next request sees the change.
+      const setFeeds = (sessionId: string, feedChannels: ReadonlyArray<string>) =>
+        handler(
+          postJson("/api/auth/clients/feed-channels", { sessionId, feedChannels }, owner),
+        ).pipe(Effect.flatMap(json<{ updated?: boolean }>));
+      expect(yield* setFeeds(client.sessionId, ["shared-work", "releases"])).toEqual({
+        updated: true,
+      });
+      expect((yield* signedIn()).feedChannels).toEqual(["shared-work", "releases"]);
+      // Another level never gains feeds this way.
+      const other = yield* auth.issueMcpClientSession({
+        label: "Claude Code",
+        access: "auto",
+        peerLink: false,
+        client: { deviceType: "bot" },
+      });
+      expect(yield* setFeeds(other.sessionId, ["shared-work"])).toEqual({ updated: false });
+      const feedsOnlyToken = `Bearer ${token.access_token}`;
+      expect(
+        (yield* handler(
+          postJson(
+            "/api/auth/clients/feed-channels",
+            { sessionId: client.sessionId, feedChannels: ["anything"] },
+            feedsOnlyToken,
+          ),
+        )).status,
+      ).toBe(401);
+    }),
+  ),
+);
+
 it.live("signs in a hosted agent with an https callback that asked for a client secret", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
@@ -711,7 +850,10 @@ it.live("a code minted with an access level's scopes approves that access", () =
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
       const params = authorizeParams(yield* registeredClientId(handler));
-      for (const access of AuthMcpClientAccess.literals) {
+      // Post to feeds also needs the feeds a code names; its own test covers it.
+      for (const access of AuthMcpClientAccess.literals.filter(
+        (level) => level !== "post-to-feeds",
+      )) {
         const code = yield* auth.issuePairingCredential({ scopes: [...mcpClientScopes(access)] });
         const approval = yield* decide(handler, params, {
           _tag: "pairing-code",

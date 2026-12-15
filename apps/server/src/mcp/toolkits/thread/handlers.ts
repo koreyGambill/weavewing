@@ -235,10 +235,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .pipe(Effect.mapError(unavailable));
       }),
   ),
-  weave_channel_post: McpToolAccess.writes((post) =>
+  weave_channel_post: McpToolAccess.postsToFeeds((post) =>
     Effect.gen(function* () {
       const notifications = yield* NotificationService.NotificationService;
       const caller = yield* McpInvocationContext.McpInvocationContext;
+      const client = caller.thread === undefined ? caller.client : undefined;
       const author =
         caller.thread === undefined
           ? {
@@ -257,6 +258,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ...(caller.client === undefined
             ? {}
             : { sourceIdentity: clientPostingIdentity(caller.client) }),
+          ...(client?.access === "post-to-feeds"
+            ? { feedGrant: { key: client.sessionId, channels: client.feedChannels ?? [] } }
+            : {}),
         })
         .pipe(Effect.mapError(channelFailure));
     }),
