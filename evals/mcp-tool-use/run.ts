@@ -837,7 +837,13 @@ const weaveInputDecoders = new Map(
   ]),
 );
 // Weave refuses these calls before any mocked result when their arguments fail the tool's schema.
-const STRICT_WEAVE_TOOLS = new Set(["set_wake", "cancel_wake", "decision_record", "decision_list"]);
+const STRICT_WEAVE_TOOLS = new Set([
+  "set_wake",
+  "cancel_wake",
+  "decision_record",
+  "decision_list",
+  "thread_record_add",
+]);
 const strictInputDecoders = new Map(
   weaveSourceTools
     .filter((tool) => STRICT_WEAVE_TOOLS.has(tool.name))
@@ -1925,7 +1931,7 @@ const linkedEntry = (sample: Sample, url: string) => {
 };
 
 /**
- * The error Weave returns for a wake or decision call it would refuse, or undefined. Checks the
+ * The error Weave returns for a wake, decision or record call it would refuse, or undefined. Checks the
  * arguments against the tool's schema, then the rules the service applies: one of `at` or `when`,
  * an answer recorded as given only from the question's card in this turn's message, a future
  * `until`, and `replaces` naming a decision in force.

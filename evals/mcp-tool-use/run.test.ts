@@ -1141,6 +1141,43 @@ it.effect("records an answer as given only from the question's card in this turn
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it.effect("refuses a record entry whose until is not a full timestamp, as Weave does", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const add = (until: string) => {
+      const sample = makeSample(
+        caseIn("continuity.ndjson", "continuity-temporary-exception-keeps-base"),
+        base,
+      );
+      sample.tools.push({ name: "mcp__weave__thread_record_add" });
+      return answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "thread_record_add",
+        name: "mcp__weave__thread_record_add",
+        input: {
+          entry: {
+            kind: "instruction",
+            label: "Docs-only merges skip e2e",
+            text: "Docs-only changes can merge without the e2e suite.",
+            appliesTo: "This thread",
+            until,
+          },
+        },
+      }).pipe(Effect.map((block) => block.is_error === true));
+    };
+    assert.isTrue(yield* add("2027-01-15"));
+    assert.isTrue(yield* add("January 15"));
+    assert.isFalse(yield* add("2027-01-15T23:59:59Z"));
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
 it("puts in force only an instruction that is the user's whole plain message", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const wholeMessage = caseIn(
