@@ -242,3 +242,41 @@ it("switches to an embedded main chat's own workspace and returns to the host's 
   expect(useComposerDraftStore.getState().getComposerDraft(hostRef)?.prompt).toBe("host draft");
   expect(useComposerDraftStore.getState().getComposerDraft(otherRef)?.prompt).toBe("other draft");
 });
+
+it("switches to the parent's workspace for another thread's tab-based side chat", async () => {
+  await page.viewport(1400, 900);
+  const host = threadWithHistory("side-switch-host", 1);
+  const parent = threadWithHistory("side-switch-parent", 1);
+  const side = { ...threadWithHistory("side-switch-side", 1), sideChatOf: parent.id };
+  using _environment = installFakeEnvironment([host, parent, side]);
+  const hostRef = scopeThreadRef(ENVIRONMENT_ID, host.id);
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideRef = scopeThreadRef(ENVIRONMENT_ID, side.id);
+  using _panels = {
+    [Symbol.dispose]: () => {
+      useRightPanelStore.getState().removeThread(hostRef);
+      useRightPanelStore.getState().removeThread(parentRef);
+    },
+  };
+  const { router, app } = await renderThread(host.id);
+  await using _app = app;
+  await act(() =>
+    useRightPanelStore
+      .getState()
+      .openRelatedThread(hostRef, sideRef, "thread", side.title, "tile-2"),
+  );
+  const pane = () =>
+    document.querySelector(`[data-related-thread-pane="${CSS.escape(scopedThreadKey(sideRef))}"]`);
+  await vi.waitFor(() => expect(pane()).not.toBeNull());
+
+  await userEvent.click(
+    page.elementLocator(pane()!).getByRole("button", { name: `Switch workspace to ${side.title}` }),
+  );
+
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${parent.id}`),
+  );
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, parentRef).surfaces,
+  ).toContainEqual(expect.objectContaining({ id: `side-chat:${side.id}` }));
+});

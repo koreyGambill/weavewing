@@ -26,6 +26,7 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import {
+  CONVERSATION_TAB_ID,
   getTileGroups,
   isNewTab,
   newTabId,
@@ -34,6 +35,11 @@ import {
 } from "../../threadTileLayout";
 import { tileLayoutPaletteItems } from "./tilePaletteItems";
 import { startPaletteThreadDrag } from "../CommandPalette.drag";
+import {
+  dropThreadContext,
+  endThreadContextDrag,
+  moveThreadContextDrag,
+} from "./threadContextDrag";
 import { ThreadTileWorkspace } from "./ThreadTileWorkspace";
 import { bindTilePinch } from "./tilePinch";
 import {
@@ -2141,4 +2147,166 @@ it("opens a dragged thread at a tile edge or in a tab strip, previewing the targ
   expect(getTileGroups(layout())[0]?.tabs.filter((id) => id === tabId)).toHaveLength(1);
   expect(getTileGroups(layout())[0]?.activeTabId).toBe(tabId);
   expect(surfaces().filter((surface) => surface.id === tabId)).toHaveLength(1);
+});
+
+const tileBounds = (groupId: string) =>
+  document.querySelector(`[data-tile-group="${CSS.escape(groupId)}"]`)!.getBoundingClientRect();
+const tilePoint = (groupId: string, where: "left" | "right" | "center") => {
+  const bounds = tileBounds(groupId);
+  const x =
+    where === "left"
+      ? bounds.left + 5
+      : where === "right"
+        ? bounds.right - 5
+        : bounds.left + bounds.width / 2;
+  return { x, y: bounds.top + bounds.height / 2 };
+};
+const dropPreview = () =>
+  document.querySelector<HTMLElement>("[data-tile-drop-preview]")?.dataset.tileDropPreview ?? null;
+const tabsByTile = (layout: Parameters<typeof getTileGroups>[0]) =>
+  getTileGroups(layout).map((group) => group.tabs.map((id) => (isNewTab(id) ? "new" : id)));
+
+/** The main chat closed, leaving the side panels beside a focused New tab tile. */
+async function blankBesidePanels() {
+  const fixture = await setup();
+  const { store, threadRef } = fixture;
+  await act(() => {
+    store.applyTileAction(threadRef, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
+    store.applyTileAction(threadRef, {
+      type: "new-group",
+      targetGroupId: "panels-group",
+      axis: "horizontal",
+      side: "after",
+      groupId: "blank-group",
+      splitId: "blank-split",
+    });
+  });
+  expect(tabsByTile(fixture.layout())).toEqual([["files", "diff"], ["new"]]);
+  expect(fixture.layout().focusedGroupId).toBe("blank-group");
+  return fixture;
+}
+
+const otherThread = {
+  environmentId: EnvironmentId.make("remote"),
+  threadId: ThreadId.make("other"),
+};
+const otherTab = `related-thread:${otherThread.environmentId}:${otherThread.threadId}`;
+
+it("splits a dropped thread beside another tile without taking a focused New tab tile", async () => {
+  await using fixture = await blankBesidePanels();
+  const drag = await act(() =>
+    dragThread(otherThread, "Other chat", [tilePoint("panels-group", "right")]),
+  );
+  await vi.waitFor(() => expect(dropPreview()).toBe("right"));
+  await act(() => drag.release(tilePoint("panels-group", "right")));
+  await vi.waitFor(() =>
+    expect(tabsByTile(fixture.layout())).toEqual([["files", "diff"], [otherTab], ["new"]]),
+  );
+});
+
+it("splits a dropped thread at a New tab tile's edge and keeps the New tab", async () => {
+  await using fixture = await blankBesidePanels();
+  const drag = await act(() =>
+    dragThread(otherThread, "Other chat", [tilePoint("blank-group", "right")]),
+  );
+  await vi.waitFor(() => expect(dropPreview()).toBe("right"));
+  await act(() => drag.release(tilePoint("blank-group", "right")));
+  await vi.waitFor(() =>
+    expect(tabsByTile(fixture.layout())).toEqual([["files", "diff"], ["new"], [otherTab]]),
+  );
+});
+
+it("fills a New tab tile with a thread dropped on its center", async () => {
+  await using fixture = await blankBesidePanels();
+  const drag = await act(() =>
+    dragThread(otherThread, "Other chat", [tilePoint("blank-group", "center")]),
+  );
+  await vi.waitFor(() => expect(dropPreview()).toBe("center"));
+  await act(() => drag.release(tilePoint("blank-group", "center")));
+  await vi.waitFor(() =>
+    expect(tabsByTile(fixture.layout())).toEqual([["files", "diff"], [otherTab]]),
+  );
+});
+
+/** The main chat beside `other`'s main chat, alone in the second tile. */
+async function chatBesideOther(conversationWidth?: number) {
+  const fixture = await setup();
+  const { store, threadRef } = fixture;
+  await act(() => {
+    store.closeSurface(threadRef, "files");
+    store.closeSurface(threadRef, "diff");
+    store.openRelatedThread(threadRef, otherThread, "thread", "Other chat", "tile-2");
+  });
+  expect(tabsByTile(fixture.layout())).toEqual([[CONVERSATION_TAB_ID], [otherTab]]);
+  if (conversationWidth !== undefined) {
+    const root = fixture.layout().root;
+    const width =
+      tileBounds(getTileGroups(root)[0]!.id).width + tileBounds(getTileGroups(root)[1]!.id).width;
+    await act(() =>
+      store.applyTileAction(threadRef, {
+        type: "resize",
+        splitId: root.id,
+        ratio: conversationWidth / width,
+      }),
+    );
+  }
+  return fixture;
+}
+
+it("moves an open thread's only tab to a narrow tile's edge, since its own tile closes", async () => {
+  // Too narrow to split in a third tile, but wide enough once the second tile closes.
+  await using fixture = await chatBesideOther(2 * TILE_MIN_WIDTH_PX - 6);
+  const conversation = getTileGroups(fixture.layout())[0]!.id;
+  const drag = await act(() =>
+    dragThread(otherThread, "Other chat", [tilePoint(conversation, "left")]),
+  );
+  await vi.waitFor(() => expect(dropPreview()).toBe("left"));
+  await act(() => drag.release(tilePoint(conversation, "left")));
+  await vi.waitFor(() =>
+    expect(tabsByTile(fixture.layout())).toEqual([[otherTab], [CONVERSATION_TAB_ID]]),
+  );
+});
+
+it("refuses a dragged thread's own tile edge when that tile shows only it", async () => {
+  await using fixture = await chatBesideOther();
+  const tile = getTileGroups(fixture.layout())[1]!.id;
+  const before = fixture.layout();
+  const threads = [{ ...otherThread, title: "Other chat" }];
+  const label = { title: "Other chat", count: 1 };
+  await act(() => moveThreadContextDrag(tilePoint(tile, "center"), label, threads));
+  await vi.waitFor(() => expect(dropPreview()).toBe("center"));
+  await act(() => moveThreadContextDrag(tilePoint(tile, "right"), label, threads));
+  await vi.waitFor(() => expect(dropPreview()).toBeNull());
+  await act(() => {
+    dropThreadContext(tilePoint(tile, "right"), threads);
+    endThreadContextDrag();
+  });
+  expect(fixture.layout()).toEqual(before);
+});
+
+it("previews several dragged threads where they open together", async () => {
+  await using fixture = await chatBesideOther();
+  const third = { environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("third") };
+  const thirdTab = `related-thread:${third.environmentId}:${third.threadId}`;
+  const threads = [
+    { ...otherThread, title: "Other chat" },
+    { ...third, title: "Third chat" },
+  ];
+  const [conversation, tile] = getTileGroups(fixture.layout()).map((group) => group.id);
+  const label = { title: "2 threads", count: 2 };
+
+  // The lead thread is already alone in its tile, so that tile's edge cannot split it.
+  await act(() => moveThreadContextDrag(tilePoint(tile!, "center"), label, threads));
+  await vi.waitFor(() => expect(dropPreview()).toBe("center"));
+  await act(() => moveThreadContextDrag(tilePoint(tile!, "right"), label, threads));
+  await vi.waitFor(() => expect(dropPreview()).toBeNull());
+  await act(() => moveThreadContextDrag(tilePoint(conversation!, "right"), label, threads));
+  await vi.waitFor(() => expect(dropPreview()).toBe("right"));
+  await act(() => {
+    dropThreadContext(tilePoint(conversation!, "right"), threads);
+    endThreadContextDrag();
+  });
+  await vi.waitFor(() =>
+    expect(tabsByTile(fixture.layout())).toEqual([[CONVERSATION_TAB_ID], [otherTab, thirdTab]]),
+  );
 });
