@@ -227,7 +227,11 @@ it's handled. **Open inbox** in the command palette, a
 notification's **Open inbox** button and a desktop notification open it in the side
 panel at every window width. Critical notifications also send a desktop notification
 and play a sound. Warnings do when Weavewing is in the background, following your
-settings under **Settings → General → Notifications**.
+settings under **Settings → General → Notifications**. While an urgent alert waits for
+acknowledgment, a headline at the top of the window says how many there are, and its
+**Open Feed** button opens the Alerts channel holding one. Dismissing the headline leaves the
+red dot lit until you acknowledge each alert; **Mark unread** on an alert or a new urgent alert
+brings the headline back.
 
 On narrow screens, tap **Waiting on you** in the thread list to open a sheet
 with both alerts and waiting threads. **Show what is waiting on me** in the command
