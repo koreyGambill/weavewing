@@ -116,7 +116,7 @@ export function SummaryHandoffAction({
   const targetRef = destination === null ? null : scopeThreadRef(environmentId, destination);
   const targetShell = useThreadShell(targetRef);
 
-  const prepareHandoff = async (useSavedConversation: boolean, override = modelOverride) => {
+  const prepareHandoff = async (useSavedConversation: boolean) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -125,7 +125,7 @@ export function SummaryHandoffAction({
     setText("");
     setPortable(useSavedConversation);
     setPending(true);
-    setPreparedWith(override);
+    setPreparedWith(modelOverride);
     const result = await prepare(
       {
         environmentId,
@@ -133,7 +133,7 @@ export function SummaryHandoffAction({
           threadId,
           ...(throughRunId ? { throughRunId } : {}),
           ...(useSavedConversation ? { strategy: "portable" } : {}),
-          ...(override ? { modelSelection: override } : {}),
+          ...(modelOverride ? { modelSelection: modelOverride } : {}),
         },
       },
       controller.signal,
@@ -274,12 +274,11 @@ export function SummaryHandoffAction({
                   Nothing reaches another thread until you review the summary and add it to a draft.
                 </p>
               )
-            ) : modelOverride?.instanceId !== preparedWith?.instanceId ||
-              modelOverride?.model !== preparedWith?.model ? (
+            ) : handoff.kind !== "native_unavailable" &&
+              (modelOverride?.instanceId !== preparedWith?.instanceId ||
+                modelOverride?.model !== preparedWith?.model) ? (
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">
-                  This text came from the previous model.
-                </p>
+                <p className="text-xs text-muted-foreground">You changed the summary model.</p>
                 <Button
                   variant="outline"
                   size="xs"
