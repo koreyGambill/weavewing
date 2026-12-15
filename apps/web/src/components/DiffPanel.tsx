@@ -1105,17 +1105,26 @@ export default function DiffPanel({
                               onClick={(event) => event.stopPropagation()}
                               onPointerDown={(event) => event.stopPropagation()}
                             >
-                              <Switch
-                                aria-label={`Use remote version of ${choice.label}`}
-                                checked={useRemote}
-                                className="[--thumb-size:--spacing(3)]"
-                                onCheckedChange={(checked) => {
-                                  const nextRef = checked
-                                    ? choice.remote?.name
-                                    : choice.local?.name;
-                                  if (nextRef) selectBranchBaseRef(nextRef);
-                                }}
-                              />
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <Switch
+                                      aria-label={`Use remote version of ${choice.label}`}
+                                      checked={useRemote}
+                                      className="[--thumb-size:--spacing(3)]"
+                                      onCheckedChange={(checked) => {
+                                        const nextRef = checked
+                                          ? choice.remote?.name
+                                          : choice.local?.name;
+                                        if (nextRef) selectBranchBaseRef(nextRef);
+                                      }}
+                                    />
+                                  }
+                                />
+                                <TooltipPopup side="top">
+                                  {`Compare against ${useRemote ? choice.local?.name : choice.remote?.name} instead`}
+                                </TooltipPopup>
+                              </Tooltip>
                             </div>
                           ) : choice.remote ? (
                             <Tooltip>

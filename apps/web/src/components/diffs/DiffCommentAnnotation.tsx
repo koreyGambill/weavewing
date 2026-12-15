@@ -171,31 +171,52 @@ export function DiffCommentAnnotation({
           ⌘/Ctrl Enter to {submitLabel.toLowerCase()}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
-        <Button variant="ghost-muted" size="xs" onClick={onCancel}>
-          Cancel
-        </Button>
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost-muted" size="xs" onClick={onCancel} />}>
+            Cancel
+          </TooltipTrigger>
+          <TooltipPopup side="top">Discard this comment (Esc)</TooltipPopup>
+        </Tooltip>
         {secondaryAction ? (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={
-              speech?.preparing ||
-              pending ||
-              (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
-            }
-            onClick={() => submit(speech, secondaryAction.onAction, secondaryAction.allowEmpty)}
-          >
-            {secondaryAction.icon}
-            {secondaryAction.label}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={
+                    speech?.preparing ||
+                    pending ||
+                    (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
+                  }
+                  onClick={() =>
+                    submit(speech, secondaryAction.onAction, secondaryAction.allowEmpty)
+                  }
+                />
+              }
+            >
+              {secondaryAction.icon}
+              {secondaryAction.label}
+            </TooltipTrigger>
+            <TooltipPopup side="top">{secondaryAction.label}</TooltipPopup>
+          </Tooltip>
         ) : null}
-        <Button
-          size="xs"
-          disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
-          onClick={() => submit(speech, onComment)}
-        >
-          {submitLabel}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="xs"
+                disabled={
+                  speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)
+                }
+                onClick={() => submit(speech, onComment)}
+              />
+            }
+          >
+            {submitLabel}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{`${submitLabel} (⌘/Ctrl Enter)`}</TooltipPopup>
+        </Tooltip>
       </div>
     </div>
   );
