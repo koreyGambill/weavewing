@@ -4151,9 +4151,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {(composerAttachButton || props.footerLeadingControls) && !dictationTakesFooter ? (
+                {props.footerLeadingControls && !dictationTakesFooter ? (
                   <div className="me-2 flex shrink-0 items-center gap-1 @max-[16rem]/composer-surface:me-1">
-                    {composerAttachButton}
                     {props.footerLeadingControls}
                   </div>
                 ) : null}
@@ -4245,6 +4244,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
                   >
+                    {/* Attach sits just left of the microphone, and stays when voice input is off. */}
+                    {dictationTakesFooter ? null : composerAttachButton}
                     {speechInput.available ? (
                       <>
                         <ComposerSpeechRecordingPill
