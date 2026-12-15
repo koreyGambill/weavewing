@@ -458,7 +458,11 @@ it("dismisses a question, saying the agent hears of it, and takes its response o
   const before = dismissals().length;
   await userEvent.click(dismiss);
   await vi.waitFor(() => expect(dismissals().length).toBe(before + 1));
-  expect(dismissals().at(-1)).toEqual({ threadId: threadRef.threadId, id: "Q8", state: "withdrawn" });
+  expect(dismissals().at(-1)).toEqual({
+    threadId: threadRef.threadId,
+    id: "Q8",
+    state: "withdrawn",
+  });
   await vi.waitFor(() => expect(composerResponses()).toEqual([]));
 });
 
@@ -484,7 +488,9 @@ it("keeps a question's discussion in the composer when the server refuses its di
   await vi.waitFor(() => expect(dismissals().length).toBe(before + 1));
   await expect.element(screen.getByRole("button", { name: "Dismiss Q8" })).toBeEnabled();
   expect(composerResponses()).toEqual([["Q8", "discussion"]]);
-  await expect.element(screen.getByRole("textbox", { name: "Note for Q8" })).toHaveValue("Why the PC?");
+  await expect
+    .element(screen.getByRole("textbox", { name: "Note for Q8" }))
+    .toHaveValue("Why the PC?");
 });
 
 it("offers Dismiss beside Snooze and beside a snoozed question's Reopen, inside a phone-width card", async () => {
