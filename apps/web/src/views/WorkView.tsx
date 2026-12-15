@@ -17,6 +17,7 @@ import {
   type WorkTab,
 } from "../components/ToolSidebar.logic";
 import { cn } from "../lib/utils";
+import { initiativeSection } from "../components/initiative/openInitiative";
 import { useInitiativesEnabled } from "../components/initiative/state";
 import { bitwingAvailable } from "../state/bitwing";
 import { useEnvironments } from "../state/environments";
@@ -171,19 +172,27 @@ export function WorkView({
   host,
   workTab: selectedTab,
   onWorkTabChange,
+  initiative = null,
+  onInitiativeChange,
 }: {
   target: ViewTarget;
   width: number;
   host: ViewHost;
   workTab?: WorkTab;
   onWorkTabChange?: (tab: WorkTab) => void;
+  /** The initiative section a tile shows; the side panel keeps its own. */
+  initiative?: string | null;
+  onInitiativeChange?: (section: `initiative:${string}`) => void;
 }) {
   const panelTab = useToolSidebarStore((state) => state.workTab);
   const panelSection = useToolSidebarStore((state) => state.revealSection);
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
   const thread = target.threadRef;
   const { allowed, off } = useWorkTabAccess(thread, thread !== null);
-  const tab = allowed[preferredTab] ? preferredTab : "work-map:workmap";
+  // A tile restored on an optional tab this connection lost says so under that tab's name; the
+  // side panel falls back to Workmap.
+  const unavailable = host === "tile" && !allowed[preferredTab] && off.has(preferredTab);
+  const tab = allowed[preferredTab] || unavailable ? preferredTab : "work-map:workmap";
 
   function selectTab(value: WorkTab) {
     if (host === "panel")
@@ -194,10 +203,25 @@ export function WorkView({
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkTabs tab={tab} allowed={allowed} off={off} onSelect={selectTab}>
+        {unavailable ? (
+          <p role="status" className="p-3 text-sm text-muted-foreground">
+            {WORK_TAB_LABELS[tab].full} is not available on this connection.
+          </p>
+        ) : null}
         {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
         {tab === "work-map:initiative" ? (
           <Suspense fallback={<TabLoading />}>
-            <InitiativeTool thread={thread} section={host === "panel" ? panelSection : null} />
+            {host === "panel" ? (
+              <InitiativeTool thread={thread} section={panelSection} />
+            ) : (
+              <InitiativeTool
+                thread={thread}
+                section={initiative}
+                onSelect={(environmentId, groupId) =>
+                  onInitiativeChange?.(initiativeSection(environmentId, groupId))
+                }
+              />
+            )}
           </Suspense>
         ) : null}
         {tab === "work-map:map" ? (
@@ -219,7 +243,7 @@ export function WorkView({
             <PullRequestsTool shared={host === "panel"} />
           </Suspense>
         ) : null}
-        {tab === "work-map:bitwing" ? (
+        {tab === "work-map:bitwing" && !unavailable ? (
           <Suspense fallback={<TabLoading />}>
             <BitwingTool threadRef={thread} width={width} />
           </Suspense>

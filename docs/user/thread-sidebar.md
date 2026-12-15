@@ -338,11 +338,10 @@ Pull requests and tickets attached to touched Xwing environments also appear on 
 piece and in the **Links** tab of the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
-delegated to, forked from or opened as side chats. While Initiative, Environments or Activity is
-selected, **Lock to thread** keeps them on one thread, as in the thread views.
-On the other tabs the panel says **Initiative, Environments and
-Activity are locked to** that thread, and **Unlock
-from thread** still works. When the
+delegated to, forked from or opened as side chats. While Initiative, Environments, Activity or
+Bitwing is selected, **Lock to thread** keeps them on one thread, as in the thread views.
+On the other tabs the panel says **Initiative, Environments and Activity are locked to** that
+thread, naming Bitwing too where it is on, and **Unlock from thread** still works. When the
 thread has a piece on the map, the tab also shows its stage, gate status and pull
 requests. Select **Runs** on a map
 card to open Activity on its lead thread. Activity shows when the thread, its delegates and

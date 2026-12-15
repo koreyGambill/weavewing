@@ -12,7 +12,9 @@ import {
 } from "../../rightPanelStore";
 import { DeferEnvironmentQueries } from "../../state/query";
 import { getTileGroups } from "../../threadTileLayout";
+import { setTileInitiative, useTileInitiative } from "../../views/initiativeTileStore";
 import { useUnavailableViews, viewDefinition } from "../../views/viewRegistry";
+import { useWorkLockSubject } from "../../views/workLockSubject";
 import {
   viewSurface,
   viewTileTab,
@@ -26,7 +28,6 @@ import {
   SIDE_AREA_WIDE_MEDIA_QUERY,
   workTab,
   type ViewTab,
-  WORK_LOCK_SUBJECT,
   workTabFollowsThread,
 } from "../ToolSidebar.logic";
 import { SIDE_AREA_SETTLE_MS } from "../ToolSidebar";
@@ -81,6 +82,8 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
   }, [deleted, owner, surface.id]);
 
   const tab = viewTileTab(surface);
+  const initiative = useTileInitiative(owner, surface.id);
+  const lockSubject = useWorkLockSubject(thread);
   const selectTab = (next: ViewTab) => {
     const store = useRightPanelStore.getState();
     // The tab's tile has its own id, so its content mounts anew; focus follows the tab.
@@ -124,9 +127,7 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
         <LockedThreadBar
           state={lockedState}
           onUnlock={() => useRightPanelStore.getState().closeSurface(owner, surface.id)}
-          {...(shownWorkTab && !workTabFollowsThread(shownWorkTab)
-            ? { subject: WORK_LOCK_SUBJECT }
-            : {})}
+          {...(shownWorkTab && !workTabFollowsThread(shownWorkTab) ? { subject: lockSubject } : {})}
         />
       ) : null}
       {narrow ? (
@@ -158,6 +159,8 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             ...(shownWorkTab ? { workTab: shownWorkTab } : {}),
             ...(shownLibraryTab ? { libraryTab: shownLibraryTab } : {}),
             onWorkTabChange: selectTab,
+            initiative,
+            onInitiativeChange: (section) => setTileInitiative(owner, surface.id, section),
             onLibraryTabChange: selectTab,
           })}
         </DeferEnvironmentQueries>

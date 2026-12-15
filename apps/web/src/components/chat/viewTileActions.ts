@@ -4,12 +4,17 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { focusSideArea, useToolSidebarStore } from "../../toolSidebarStore";
 import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
 import {
+  initiativeOfSection,
+  setTileInitiative,
+  takeTileInitiative,
+} from "../../views/initiativeTileStore";
+import {
   viewSurface,
   viewTileThread,
   viewTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
-import { sideAreaTab, type ViewId } from "../ToolSidebar.logic";
+import { sideAreaTab, type ViewId, type ViewTab } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
@@ -52,6 +57,18 @@ function focusTileContent(surfaceId: string, motion?: PromotionMotion) {
   });
 }
 
+/** An Initiative tile opened from the side panel shows the initiative the panel showed. */
+function carryInitiative(
+  owner: ScopedThreadRef,
+  surfaceId: string,
+  viewId: ViewId,
+  tab: ViewTab | undefined,
+) {
+  if (viewId !== "work-map" || tab !== "work-map:initiative") return;
+  const section = initiativeOfSection(useToolSidebarStore.getState().revealSection);
+  setTileInitiative(owner, surfaceId, section);
+}
+
 /** After a view moves into a tile, an unpinned side panel closes and focus follows the view. */
 function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
   const side = useToolSidebarStore.getState();
@@ -68,6 +85,7 @@ export function promoteViewToTile(
 ) {
   const tab = sideAreaTab(useToolSidebarStore.getState(), viewId);
   const surfaceId = viewSurface(viewId, owner, thread, tab).id;
+  carryInitiative(owner, surfaceId, viewId, tab);
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
   finishPromotion(surfaceId, motion);
 }
@@ -82,6 +100,7 @@ export function placeDroppedView(
   place: (surfaceId: string) => void,
 ) {
   const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.tab).id;
+  carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
@@ -95,11 +114,13 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
   const tab = viewTileTab(surface);
+  const section =
+    (tab === "work-map:initiative" ? takeTileInitiative(owner, surface.id) : null) ?? tab;
   side.dispatch({
     type: "show",
     view: surface.viewId,
     keepScope: true,
-    ...(tab ? { section: tab } : {}),
+    ...(section ? { section } : {}),
   });
   useRightPanelStore.getState().closeSurface(owner, surface.id);
   focusSideArea();

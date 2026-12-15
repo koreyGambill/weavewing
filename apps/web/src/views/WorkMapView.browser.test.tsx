@@ -3,6 +3,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
   AuthOrchestrationReadScope,
+  EnvironmentId,
   ProjectId,
   ThreadId,
   WS_METHODS,
@@ -48,13 +49,20 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-// Bitwing's availability needs a server with Bitwing installed; the test turns it on directly.
+// Bitwing's availability needs a server with Bitwing installed; the test turns it on directly. It
+// stays off on another machine's environment.
+const OTHER_MACHINE = "environment-other-machine";
 const bitwing = vi.hoisted(() => ({ on: null as Atom.Writable<boolean> | null }));
 vi.mock("../state/bitwing", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/bitwing")>();
   const { Atom: AtomModule } = await import("effect/reactivity");
   bitwing.on = AtomModule.make(false);
-  return { ...actual, bitwingAvailable: () => bitwing.on! };
+  const off = AtomModule.make(false);
+  return {
+    ...actual,
+    bitwingAvailable: (environmentId: string | null) =>
+      environmentId === "environment-other-machine" ? off : bitwing.on!,
+  };
 });
 
 const NOW = Date.parse("2026-12-03T20:00:00.000Z");
@@ -498,4 +506,74 @@ it("holds Initiative and optional Bitwing as Work tabs, with no rail buttons of 
   await act(() => appAtomRegistry.set(bitwing.on!, false));
   await expect.element(tab("Workmap")).toHaveAttribute("aria-selected", "true");
   expect(tab("Bitwing").elements()).toHaveLength(0);
+});
+
+it("offers Bitwing from the palette and names it in the lock only where the locked thread's machine has it", async () => {
+  const lead = threadWithHistory("lock-lead", 1);
+  const other = threadWithHistory("lock-other", 1);
+  await page.viewport(1280, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  using _environment = installFakeEnvironment([lead, other]);
+  using _workMap = answerRpc(WS_METHODS.workMapSnapshot, () =>
+    Effect.succeed(workMapWithOnePiece(lead)),
+  );
+  using _pullRequests = watchPullRequestReads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${lead.id}.`)).toBeVisible();
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  const tabs = side.getByRole("tablist", { name: "Work tabs" });
+  const sideText = () => document.querySelector("#side-area")?.textContent ?? "";
+
+  await act(() => {
+    const store = useToolSidebarStore.getState();
+    store.dispatch({ type: "show", view: "work-map", section: "work-map:bitwing" });
+    store.dispatch({ type: "lock", thread: { environmentId: ENVIRONMENT_ID, threadId: other.id } });
+  });
+  await act(() => appAtomRegistry.set(bitwing.on!, true));
+  await expect
+    .element(tabs.getByRole("tab", { name: "Bitwing", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  // Bitwing follows the lock like the other thread tabs, so its own bar names only the thread.
+  await vi.waitFor(() => expect(sideText()).toContain(`Locked to ${other.title}`));
+  await userEvent.click(tabs.getByRole("tab", { name: "Workmap", exact: true }));
+  await expect
+    .element(tabs.getByRole("tab", { name: "Workmap", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await vi.waitFor(() =>
+    expect(sideText()).toContain(
+      `Initiative, Environments, Activity and Bitwing are locked to ${other.title}`,
+    ),
+  );
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
+  await page.getByRole("combobox").fill("tickets");
+  await expect.element(page.getByRole("option", { name: "Bitwing", exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  // Locked to a thread on a machine without Bitwing, the palette and the tabs agree it is off.
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({
+      type: "lock",
+      thread: {
+        environmentId: EnvironmentId.make(OTHER_MACHINE),
+        threadId: ThreadId.make("remote-thread"),
+      },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(sideText()).toContain("Initiative, Environments and Activity are locked to"),
+  );
+  expect(tabs.getByRole("tab", { name: "Bitwing", exact: true }).elements()).toHaveLength(0);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
+  await page.getByRole("combobox").fill("work");
+  await expect.element(page.getByRole("option", { name: "Work", exact: true })).toBeVisible();
+  expect(page.getByRole("option", { name: "Bitwing", exact: true }).elements()).toHaveLength(0);
+  await userEvent.keyboard("{Escape}");
 });

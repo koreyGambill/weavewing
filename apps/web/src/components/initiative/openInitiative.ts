@@ -1,6 +1,15 @@
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 
+/** The Work section that shows an initiative, with its add-thread form open when `add` is set. */
+export function initiativeSection(
+  environmentId: EnvironmentId | null,
+  groupId: string,
+  add = false,
+): `initiative:${string}` {
+  return `initiative:${encodeURIComponent(environmentId ?? "")}:${encodeURIComponent(groupId)}:${add}`;
+}
+
 /**
  * Shows an initiative in Work's Initiative tab in the side panel, or why it cannot. Without an environment it shows the first
  * connected one holding the initiative; with `arrivingAt` it stays open on arrival at that thread.
@@ -16,7 +25,7 @@ export function openInitiative(
   useToolSidebarStore.getState().dispatch({
     type: "show",
     view: "work-map",
-    section: `initiative:${encodeURIComponent(environmentId ?? "")}:${encodeURIComponent(groupId)}:${add}`,
+    section: initiativeSection(environmentId, groupId, add),
     ...(thread ? { thread } : {}),
     ...(arrivingAt ? { arriving: true, context } : {}),
   });

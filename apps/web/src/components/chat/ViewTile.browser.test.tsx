@@ -1,6 +1,14 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { WS_METHODS, type ThreadId } from "@weave/contracts";
+import {
+  GroupId,
+  GroupMembershipId,
+  WS_METHODS,
+  type Group,
+  type GroupMembership,
+  type GroupProjection,
+  type ThreadId,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -36,6 +44,7 @@ import {
 } from "./tileTabPreferences";
 import {
   ENVIRONMENT_ID,
+  PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
@@ -67,7 +76,11 @@ const here = threadWithHistory("here", 1);
 const elsewhere = threadWithHistory("elsewhere", 1);
 const THREADS = [here, elsewhere];
 
-async function mountApp(threads: ReadonlyArray<FakeThread>, prepare?: () => void) {
+async function mountApp(
+  threads: ReadonlyArray<FakeThread>,
+  prepare?: () => void,
+  options?: Parameters<typeof installFakeEnvironment>[1],
+) {
   const stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
@@ -82,7 +95,7 @@ async function mountApp(threads: ReadonlyArray<FakeThread>, prepare?: () => void
   });
   useRightPanelStore.setState({ byThreadKey: {} });
   prepare?.();
-  stack.use(installFakeEnvironment(threads));
+  stack.use(installFakeEnvironment(threads, options));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -729,4 +742,165 @@ it("names no place for the full details card when only another thread's Details 
   await expect.element(panel.getByText("Open conversation details")).toBeVisible();
   expect(panel.element().textContent).not.toContain("usage and history are in");
   expect(fullDetailsCards()).toHaveLength(0);
+});
+
+const timestamp = "2026-01-01T00:00:00.000Z";
+const initiative = (
+  id: string,
+  name: string,
+  order: number,
+  leadThread: Group["leadThread"],
+): Group => ({
+  id: GroupId.make(id),
+  name,
+  parentId: null,
+  kind: "initiative",
+  order,
+  homeProject: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+  notes: "",
+  notesEditedAt: null,
+  status: "active",
+  statusChangedAt: null,
+  leadThread,
+  briefRef: null,
+  trackerLinks: [],
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+const member = (id: string, groupId: string, thread: FakeThread): GroupMembership => ({
+  id: GroupMembershipId.make(id),
+  groupId: GroupId.make(groupId),
+  order: 0,
+  thread: refOf(thread),
+  relation: "member",
+  addedBy: { kind: "user" },
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+const ALPHA = "00000000-0000-4000-8000-0000000000a1";
+const BETA = "00000000-0000-4000-8000-0000000000b2";
+const GAMMA = "00000000-0000-4000-8000-0000000000c3";
+// The tile's thread leads Alpha and Beta; Gamma holds only another thread it shares with Alpha.
+const INITIATIVES: GroupProjection = {
+  sequence: 1,
+  groups: [
+    initiative(ALPHA, "Alpha initiative", 0, refOf(here)),
+    initiative(BETA, "Beta initiative", 1, refOf(here)),
+    initiative(GAMMA, "Gamma initiative", 2, null),
+  ],
+  memberships: [
+    member("00000000-0000-4000-8000-0000000000d1", ALPHA, elsewhere),
+    member("00000000-0000-4000-8000-0000000000d2", GAMMA, elsewhere),
+  ],
+};
+const groups = {
+  snapshot: INITIATIVES,
+  importGroups: () => INITIATIVES,
+  dispatch: () => INITIATIVES,
+};
+
+/** An element in the content of the tile tab `tabId`, once it shows. */
+async function inTile(tabId: string, selector: string) {
+  const find = () =>
+    document.querySelector<HTMLElement>(`[data-tile-content="${tabId}"]:not([hidden]) ${selector}`);
+  await vi.waitFor(() => expect(find()).not.toBeNull());
+  return find()!;
+}
+const tileChoice = () => inTile("view:initiative", '[aria-label="Choose initiative"]');
+async function expectTileShows(name: string) {
+  await vi.waitFor(async () => expect((await tileChoice()).textContent).toBe(name));
+}
+
+it("keeps an Initiative tile's choice in the tile, and carries the panel's initiative into and out of it", async () => {
+  const { stack, screen } = await mountApp(
+    THREADS,
+    () =>
+      useRightPanelStore
+        .getState()
+        .openView(refOf(here), "work-map", null, "tile-2", "work-map:initiative"),
+    { groups },
+  );
+  await using _app = stack;
+  await expectTileShows("Alpha initiative");
+
+  await userEvent.click(await tileChoice());
+  await userEvent.click(page.getByRole("option", { name: "Beta initiative" }));
+  await expectTileShows("Beta initiative");
+  expect(useToolSidebarStore.getState().open).toBe(false);
+
+  await userEvent.click(await tileChoice());
+  await userEvent.click(page.getByRole("option", { name: "Alpha initiative" }));
+  await expectTileShows("Alpha initiative");
+  const related = [
+    ...(await inTile("view:initiative", '[aria-label="Initiative"]')).querySelectorAll("button"),
+  ].find((button) => button.textContent === "Gamma initiative")!;
+  await userEvent.click(related);
+  await expectTileShows("Gamma initiative");
+  expect(useToolSidebarStore.getState().open).toBe(false);
+  expect(groupsOf(here)[1]?.tabs).toEqual(["view:initiative"]);
+
+  const frame = screen.getByRole("region", { name: "Tile: Initiative", exact: true });
+  await userEvent.click(frame.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const panelChoice = panel.getByRole("combobox", { name: "Choose initiative" });
+  await expect.element(panelChoice).toHaveTextContent("Gamma initiative");
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "pin" }));
+  await userEvent.click(panelChoice);
+  await userEvent.click(page.getByRole("option", { name: "Beta initiative" }));
+  await expect.element(panelChoice).toHaveTextContent("Beta initiative");
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expectTileShows("Beta initiative");
+
+  // A drop carries the panel's initiative too, here one the tile's thread is not in.
+  await userEvent.click(panelChoice);
+  await userEvent.click(page.getByRole("option", { name: "Alpha initiative" }));
+  await userEvent.click(panel.getByRole("button", { name: "Gamma initiative" }));
+  await expect.element(panelChoice).toHaveTextContent("Gamma initiative");
+  await act(() => useRightPanelStore.getState().closeSurface(refOf(here), "view:initiative"));
+  const grip = document.querySelector<HTMLElement>('[data-strip-view="work-map"]')!;
+  const chat = screen.getByRole("region", { name: "Tile: Main chat", exact: true });
+  const box = chat.element().getBoundingClientRect();
+  await userEvent.dragAndDrop(grip, chat, {
+    targetPosition: { x: 12, y: box.height / 2 },
+    force: true,
+  });
+  await expectTileShows("Gamma initiative");
+  // The panel keeps its own choice while the tile changes.
+  await userEvent.click(await tileChoice());
+  await userEvent.click(page.getByRole("option", { name: "Beta initiative" }));
+  await expectTileShows("Beta initiative");
+  await expect.element(panelChoice).toHaveTextContent("Gamma initiative");
+});
+
+it("says a restored Bitwing tile is unavailable without reading Bitwing, and keeps the other Work tabs", async () => {
+  using tickets = holdRequests(WS_METHODS.bitwingTickets);
+  const { stack } = await mountApp(THREADS, () =>
+    useRightPanelStore
+      .getState()
+      .openView(refOf(here), "work-map", null, "tile-2", "work-map:bitwing"),
+  );
+  await using _app = stack;
+  const status = await inTile("view:bitwing", '[role="status"]');
+  expect(status.textContent).toBe("Bitwing is not available on this connection.");
+  const tabNames = async (tabId: string) =>
+    [...(await inTile(tabId, '[aria-label="Work tabs"]')).querySelectorAll('[role="tab"]')].map(
+      (tab) =>
+        `${tab.getAttribute("data-work-tab")}${tab.getAttribute("aria-selected") === "true" ? "*" : ""}`,
+    );
+  expect(await tabNames("view:bitwing")).toContain("work-map:bitwing*");
+  expect(tickets.started).toEqual([]);
+
+  await userEvent.click(await inTile("view:bitwing", '[data-work-tab="work-map:workmap"]'));
+  await vi.waitFor(async () =>
+    expect(await tabNames("view:thread-map")).toEqual([
+      "work-map:workmap*",
+      "work-map:initiative",
+      "work-map:map",
+      "work-map:activity",
+      "work-map:pull-requests",
+    ]),
+  );
+  expect(tickets.started).toEqual([]);
 });

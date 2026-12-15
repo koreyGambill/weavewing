@@ -33,6 +33,7 @@ import {
   transitionSideArea,
   VIEW_IDS,
   viewFollowsThread,
+  workLockSubject,
   type SideAreaAction,
   type SideAreaState,
 } from "./ToolSidebar.logic";
@@ -864,15 +865,21 @@ describe("Artifacts inside Library", () => {
   });
 });
 
-it("offers lock controls for thread views, and for Work on Environments, Activity or under a lock", () => {
+it("offers lock controls for thread views, and for Work on a thread tab or under a lock", () => {
   expect(viewFollowsThread("questions", "work-map:activity", threadA)).toBe(false);
   expect(viewFollowsThread("links", "work-map:map", null)).toBe(true);
   expect(viewFollowsThread("work-map", "work-map:map", null)).toBe(true);
   expect(viewFollowsThread("work-map", "work-map:workmap", null)).toBe(false);
   expect(viewFollowsThread("work-map", "work-map:pull-requests", null)).toBe(false);
   expect(viewFollowsThread("work-map", "work-map:activity", null)).toBe(true);
+  expect(viewFollowsThread("work-map", "work-map:bitwing", null)).toBe(true);
   expect(viewFollowsThread("work-map", "work-map:pull-requests", threadA)).toBe(true);
   expect(viewFollowsThread("calendar", "work-map:activity", threadA)).toBe(false);
+});
+
+it("names Bitwing among the locked Work tabs only where it is offered", () => {
+  expect(workLockSubject(true)).toBe("Initiative, Environments, Activity and Bitwing");
+  expect(workLockSubject(false)).toBe("Initiative, Environments and Activity");
 });
 
 describe("Initiative and Bitwing inside Work", () => {

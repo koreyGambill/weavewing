@@ -1134,12 +1134,24 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
   }
 }
 
-/** The Work tabs a lock holds, named where the lock bar shows on another tab. */
-export const WORK_LOCK_SUBJECT = "Initiative, Environments and Activity";
+/**
+ * The Work tabs a lock holds, named where the lock bar shows on another tab; Bitwing is named only
+ * where the connection offers it.
+ */
+export function workLockSubject(bitwing: boolean): string {
+  return bitwing
+    ? "Initiative, Environments, Activity and Bitwing"
+    : "Initiative, Environments and Activity";
+}
 
 /** Work's tabs that show one thread beside their own content, so a lock holds them. */
 export function workTabFollowsThread(tab: WorkTab): boolean {
-  return tab === "work-map:initiative" || tab === "work-map:map" || tab === "work-map:activity";
+  return (
+    tab === "work-map:initiative" ||
+    tab === "work-map:map" ||
+    tab === "work-map:activity" ||
+    tab === "work-map:bitwing"
+  );
 }
 
 /**

@@ -17,6 +17,7 @@ import { lastFocusedTerminalFind } from "~/lib/terminalFocus";
 import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmarkActions";
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
+import { resolveSideAreaThread } from "./ToolSidebar.logic";
 import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
 import { viewDefinition } from "../views/viewRegistry";
 import { bitwingAvailable } from "../state/bitwing";
@@ -901,9 +902,14 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? null,
     AuthOrchestrationReadScope,
   );
-  // Work's Activity and Bitwing tabs read the thread beside it, else the primary environment.
+  // Work's Activity and Bitwing tabs read the side panel's thread, the locked one first, else the
+  // primary environment.
+  const lockedThread = useToolSidebarStore((state) => state.locked);
   const workEnvironmentId = useGlobalViewEnvironmentId(
-    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+    resolveSideAreaThread(
+      lockedThread,
+      activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+    ),
   );
   const canReadWorkActivity = useEnvironmentScope(workEnvironmentId, AuthOrchestrationReadScope);
   const canReadBitwing = useAtomValue(bitwingAvailable(workEnvironmentId));

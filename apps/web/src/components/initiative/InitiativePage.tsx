@@ -85,15 +85,17 @@ const isGroupId = Schema.is(GroupId);
 const isEnvironmentId = Schema.is(EnvironmentId);
 
 /**
- * The initiative `section` asks for, else the first one `thread` belongs to. Only the side panel
- * passes a section, since `openInitiative` targets it.
+ * The initiative `section` asks for, else the first one `thread` belongs to. Choosing another one
+ * calls `onSelect`, so a tile keeps the choice to itself; without it the side panel shows it.
  */
 export function InitiativeTool({
   thread,
   section,
+  onSelect = openInitiative,
 }: {
   thread: ScopedThreadRef | null;
   section: string | null;
+  onSelect?: (environmentId: EnvironmentId, groupId: GroupId) => void;
 }) {
   const projections = useAtomValue(groupProjectionsAtom);
   const enabled = useInitiativesEnabled();
@@ -172,7 +174,7 @@ export function InitiativeTool({
                   value={selected.value}
                   onValueChange={(value) => {
                     const next = items.find((item) => item.value === value);
-                    if (next) openInitiative(next.environmentId, next.group.id);
+                    if (next) onSelect(next.environmentId, next.group.id);
                   }}
                 >
                   <SelectTrigger size="xs" variant="ghost" aria-label="Choose initiative">
@@ -205,6 +207,7 @@ export function InitiativeTool({
         environmentId={environmentId}
         add={requested !== undefined && add === "true"}
         onCloseAdd={() => openInitiative(environmentId, group.id)}
+        onSelect={onSelect}
       />
     </section>
   );
@@ -215,11 +218,13 @@ function InitiativeDetails({
   environmentId,
   add = false,
   onCloseAdd,
+  onSelect = openInitiative,
 }: {
   groupId: GroupId | null;
   environmentId: EnvironmentId | undefined;
   add?: boolean;
   onCloseAdd?: () => void;
+  onSelect?: (environmentId: EnvironmentId, groupId: GroupId) => void;
 }) {
   const enabled = useInitiativesEnabled();
   const explicit = useAtomValue(
@@ -265,7 +270,7 @@ function InitiativeDetails({
         <InitiativeContent
           key={`${match.environmentId}:${match.initiative.id}`}
           {...match}
-          {...{ add, onCloseAdd }}
+          {...{ add, onCloseAdd, onSelect }}
         />
       ) : (
         <p role="status" className="mx-auto max-w-4xl px-4 py-6 text-sm text-muted-foreground">
@@ -282,12 +287,14 @@ function InitiativeContent({
   projection,
   add,
   onCloseAdd,
+  onSelect,
 }: {
   environmentId: EnvironmentId;
   initiative: Parameters<typeof initiativeGoals>[2];
   projection: Parameters<typeof initiativeGoals>[0];
   add: boolean;
   onCloseAdd: (() => void) | undefined;
+  onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
 }) {
   const threads = useThreadShells();
   const projects = useProjects();
@@ -593,7 +600,7 @@ function InitiativeContent({
                       <FlagIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                       <button
                         type="button"
-                        onClick={() => openInitiative(environmentId, group.id)}
+                        onClick={() => onSelect(environmentId, group.id)}
                         className="min-w-0 flex-1 truncate text-left hover:underline"
                       >
                         {group.name}

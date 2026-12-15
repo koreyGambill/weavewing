@@ -111,6 +111,7 @@ import {
   type ViewTarget,
 } from "../views/viewRegistry";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
+import { useWorkLockSubject } from "../views/workLockSubject";
 import { promoteViewToTile } from "./chat/viewTileActions";
 import { useRouteDraft, useSelectedThreadRef, useSideAreaThreadRef } from "./threadToolsHost";
 import {
@@ -138,7 +139,6 @@ import {
   resolveViewLayout,
   sideAreaTab,
   viewFollowsThread,
-  WORK_LOCK_SUBJECT,
   workTabFollowsThread,
   type LockedThreadState,
   type ViewId,
@@ -548,8 +548,9 @@ function SideArea({
     select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
   });
   const followsThread = viewFollowsThread(view, workTab, locked);
-  // Work keeps its lock for Environments and Activity while Workmap or Pull requests shows.
+  // Work keeps its lock for the tabs that follow a thread while Workmap or Pull requests shows.
   const lockedTab = view === "work-map" && !workTabFollowsThread(workTab);
+  const lockSubject = useWorkLockSubject(threadRef);
   const viewThread = followsThread ? threadRef : null;
   const canPromote =
     canPromoteToTile(definition) &&
@@ -969,7 +970,7 @@ function SideArea({
         <LockedThreadBar
           state={lockedState}
           onUnlock={unlock}
-          {...(lockedTab ? { subject: WORK_LOCK_SUBJECT } : {})}
+          {...(lockedTab ? { subject: lockSubject } : {})}
         />
       ) : null}
       {lockedState?.kind === "deleted" && followsThread && !lockedTab ? (
