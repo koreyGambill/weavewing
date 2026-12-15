@@ -1,6 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { GroupId, GroupMembershipId, IsoDateTime, type GroupProjection } from "@weave/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+  GroupId,
+  GroupMembershipId,
+  IsoDateTime,
+  type GroupProjection,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -60,6 +67,11 @@ function shownOrder(threads: readonly FakeThread[]) {
     .filter((title) => title !== undefined);
 }
 
+/** Commands a drop sends; opening a thread's route sends a visit, which no drop does. */
+function threadCommands() {
+  return dispatchedCommands().filter((command) => command.type !== "thread.visit");
+}
+
 function pointer(type: string, x: number, y: number) {
   return new PointerEvent(type, {
     bubbles: true,
@@ -73,13 +85,36 @@ function pointer(type: string, x: number, y: number) {
   });
 }
 
+function rowIn(thread: FakeThread, section: string) {
+  return document.querySelector<HTMLElement>(
+    `li[data-thread-item="${CSS.escape(keyOf(thread))}"][data-thread-group="${CSS.escape(section)}"]`,
+  );
+}
+
+function sectionOrder(threads: readonly FakeThread[], section: string) {
+  return threads
+    .map((thread) => ({ thread, row: rowIn(thread, section) }))
+    .filter((entry) => entry.row !== null)
+    .toSorted((a, b) =>
+      a.row!.compareDocumentPosition(b.row!) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    )
+    .map(({ thread }) => thread.title);
+}
+
 /** Drags a row like a hand: press, travel in steps, release at the target's top edge. */
 async function dragAbove(source: FakeThread, target: FakeThread) {
-  const from = rowOf(source)!.getBoundingClientRect();
+  await dragRowAbove(
+    () => rowOf(source)!,
+    () => rowOf(target)!,
+  );
+}
+
+async function dragRowAbove(source: () => HTMLElement, target: () => HTMLElement) {
+  const from = source().getBoundingClientRect();
   const x = from.x + 40;
-  const targetY = () => rowOf(target)!.getBoundingClientRect().top + 4;
+  const targetY = () => target().getBoundingClientRect().top + 4;
   await act(() => {
-    rowOf(source)!.firstElementChild!.dispatchEvent(pointer("pointerdown", x, from.y + 10));
+    source().firstElementChild!.dispatchEvent(pointer("pointerdown", x, from.y + 10));
     document.dispatchEvent(pointer("pointermove", x, from.y + 20));
   });
   for (const step of [0.25, 0.5, 0.75, 1, 1]) {
@@ -97,7 +132,7 @@ async function mountSidebar(stack: AsyncDisposableStack, threads: readonly FakeT
   const screen = await render(<AppRoot router={router} />, { router: false });
   for (const thread of threads) {
     await expect
-      .element(page.getByRole("button", { name: new RegExp(`^${thread.title}`) }))
+      .element(page.getByRole("button", { name: new RegExp(`^${thread.title}`) }).first())
       .toBeVisible();
   }
   return { [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
@@ -110,6 +145,10 @@ interface Fixture {
   readonly withGroup?: boolean;
   /** Runs the last thread on another model, so Model shows two sections. */
   readonly otherModel?: boolean;
+  /** Labels each thread, by position. */
+  readonly tags?: ReadonlyArray<readonly string[]>;
+  /** Leaves out the operate grant, which group edits need. */
+  readonly readOnly?: boolean;
 }
 
 async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
@@ -132,7 +171,11 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
     fixture.otherModel
       ? { ...charlie, modelSelection: { ...charlie.modelSelection, model: "gpt-5.4-mini" } }
       : charlie,
-  ];
+  ].map((thread, index) =>
+    fixture.tags?.[index] === undefined
+      ? thread
+      : { ...thread, shell: { ...thread.shell, tags: [...fixture.tags[index]] } },
+  );
   const grouped = threadWithHistory("delta", 1);
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const groupId = GroupId.make("5b0d4f0e-2f63-4d8e-9a55-1b2f3c4d5e6f");
@@ -176,6 +219,13 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
   stack.use(
     installFakeEnvironment(fixture.withGroup ? [...threads, grouped] : threads, {
       acceptCommands: true,
+      ...(fixture.readOnly
+        ? {
+            scopes: AuthStandardClientScopes.filter(
+              (scope) => scope !== AuthOrchestrationOperateScope,
+            ),
+          }
+        : {}),
       groups: {
         snapshot,
         importGroups: () => snapshot,
@@ -222,7 +272,8 @@ it.each([
   }
   await using _again = await mountSidebar(stack, threads);
   expect(shownOrder(threads)).toEqual(expected);
-  // Reordering Ungrouped never touches group membership.
+  // A reorder is the sidebar's own order: no pin, and no group membership change.
+  expect(threadCommands()).toEqual([]);
   expect(groupCommands).not.toHaveBeenCalled();
 });
 
@@ -251,10 +302,56 @@ it("keeps a thread in its own Model section under Fixed order", async () => {
 it("leaves Ungrouped in send order when dragged under Recency", async () => {
   await using stack = new AsyncDisposableStack();
   const { threads, byTitle } = await setup(stack, { groupBy: "none", order: "recency" });
+  let before: string[];
+  {
+    await using _sidebar = await mountSidebar(stack, threads);
+    before = shownOrder(threads);
+    // The middle row, since the top edge of Active is a drop onto Pinned.
+    await dragAbove(byTitle(before.at(-1)), byTitle(before[1]));
+  }
+  await using _again = await mountSidebar(stack, threads);
+  expect(shownOrder(threads)).toEqual(before);
+  expect(threadCommands()).toEqual([]);
+});
+
+it("reorders a label's second copy of a thread inside that label under Fixed order", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads } = await setup(stack, {
+    groupBy: "label",
+    order: "fixed",
+    tags: [["api", "web"], ["web"], ["web"]],
+  });
+  await using _sidebar = await mountSidebar(stack, threads);
+  const web = "label:web";
+  const before = sectionOrder(threads, web);
+  expect(before).toHaveLength(3);
+  const [first, second, third] = before.map(
+    (title) => threads.find((thread) => thread.title === title)!,
+  ) as [FakeThread, FakeThread, FakeThread];
+  // The first thread also shows under api, so its row here is the second copy.
+  expect(rowIn(first, "label:api")).not.toBeNull();
+  await dragRowAbove(
+    () => rowIn(first, web)!,
+    () => rowIn(third, web)!,
+  );
+  await vi.waitFor(() =>
+    expect(sectionOrder(threads, web)).toEqual([second.title, first.title, third.title]),
+  );
+  expect(threadCommands()).toEqual([]);
+});
+
+it("reorders Ungrouped under Fixed order without the grant group edits need", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, byTitle, groupCommands } = await setup(stack, {
+    groupBy: "none",
+    order: "fixed",
+    readOnly: true,
+  });
   await using _sidebar = await mountSidebar(stack, threads);
   const before = shownOrder(threads);
-  // The middle row, since the top edge of Active is a drop onto Pinned.
-  await dragAbove(byTitle(before.at(-1)), byTitle(before[1]));
-  expect(shownOrder(threads)).toEqual(before);
-  expect(dispatchedCommands()).toEqual([]);
+  await dragAbove(byTitle(before.at(-1)), byTitle(before[0]));
+  await vi.waitFor(() =>
+    expect(shownOrder(threads)).toEqual([before.at(-1), ...before.slice(0, -1)]),
+  );
+  expect(groupCommands).not.toHaveBeenCalled();
 });
