@@ -1,3 +1,4 @@
+import type { ThemeDefinition } from "@weave/shared/themePalettes";
 import defaultThemeVariables from "../../generated-uniwind-default-theme-variables.json";
 import {
   builtInMobileThemeId,
@@ -47,21 +48,25 @@ export function getMobileThemeRuntimeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): MobileThemeVariables {
-  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  return withVisibleSelection(
+    platformThemeVariables(themeId, appearance, platform, environmentThemes),
+  );
 }
 
 function platformThemeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): MobileThemeVariables {
-  const builtInThemeId = builtInMobileThemeId(themeId, appearance);
+  const builtInThemeId = builtInMobileThemeId(themeId, appearance, environmentThemes);
   const usesDefaultPalette =
     builtInThemeId === DEFAULT_MOBILE_THEME_ID || builtInThemeId === "material-you";
   const variables = usesDefaultPalette
     ? defaults[appearance]
-    : getMobileThemeVariables(themeId, appearance);
+    : getMobileThemeVariables(themeId, appearance, environmentThemes);
   const frame = themeColorWithAlpha(
     variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,

@@ -78,7 +78,7 @@ describe("mobile themes", () => {
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
           ? readDefaultMobileThemeVariables(appearance)
-          : getMobileThemeVariables(themeId, appearance);
+          : getMobileThemeVariables(themeId, appearance, []);
       expect(variables["--color-screen"]).toBe(themeColorToNativeColor(colors.canvas));
       expect(variables["--color-thread-canvas"]).toBe(variables["--color-screen"]);
       expect(variables["--color-drawer"]).toBe(themeColorToNativeColor(colors.sidebar));
@@ -146,7 +146,7 @@ describe("mobile themes", () => {
 
   it.each(MOBILE_THEME_IDS)("keeps %s sidebar text readable on Android", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
-      const variables = getMobileThemeRuntimeVariables(themeId, appearance, "android");
+      const variables = getMobileThemeRuntimeVariables(themeId, appearance, "android", []);
       for (const foreground of [
         "--color-drawer-foreground",
         "--color-drawer-foreground-muted",
@@ -164,9 +164,9 @@ describe("mobile themes", () => {
       const generated = readGeneratedMobileThemeVariables(
         themeId === DEFAULT_MOBILE_THEME_ID ? appearance : `${themeId}-${appearance}`,
       );
-      expect(generated).toEqual(getMobileThemeVariables(themeId, appearance));
+      expect(generated).toEqual(getMobileThemeVariables(themeId, appearance, []));
       for (const platform of ["ios", "android"]) {
-        const variables = getMobileThemeRuntimeVariables(themeId, appearance, platform);
+        const variables = getMobileThemeRuntimeVariables(themeId, appearance, platform, []);
         const sheet = variables["--color-sheet-solid"];
         const group = variables["--color-grouped-card"];
         expect(
@@ -261,7 +261,7 @@ describe("mobile themes", () => {
   it("keeps placeholders and selected-row labels readable on their mobile surfaces", () => {
     for (const themeId of BUILT_IN_THEME_IDS) {
       for (const appearance of ["light", "dark"] as const) {
-        const variables = getMobileThemeVariables(themeId, appearance);
+        const variables = getMobileThemeVariables(themeId, appearance, []);
         expect(
           contrastRatio(variables["--color-placeholder"], variables["--color-input"]),
         ).toBeGreaterThanOrEqual(4.5);
@@ -270,7 +270,7 @@ describe("mobile themes", () => {
 
     for (const themeId of BUILT_IN_THEME_IDS) {
       for (const appearance of ["light", "dark"] as const) {
-        const variables = getMobileThemeVariables(themeId, appearance);
+        const variables = getMobileThemeVariables(themeId, appearance, []);
         expect(
           contrastRatio(
             variables["--color-user-bubble-foreground"],

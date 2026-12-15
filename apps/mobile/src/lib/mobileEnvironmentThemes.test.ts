@@ -1,6 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off - reads helper sources to check what they import.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import type { EnvironmentTheme } from "@weave/contracts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   environmentDefaultsPatch,
@@ -26,53 +31,72 @@ const NIGHTFALL: EnvironmentTheme = {
   accent: "#7aa2f7",
   css: "[data-chat-header] { height: 80px; }",
 };
+const published = mobileEnvironmentThemeDefinitions([NIGHTFALL]);
 
-function publish(themes: ReadonlyArray<EnvironmentTheme>) {
-  appAtomRegistry.set(mobileEnvironmentThemesAtom, mobileEnvironmentThemeDefinitions(themes));
-}
-
-afterEach(() => publish([]));
+afterEach(() => appAtomRegistry.set(mobileEnvironmentThemesAtom, []));
 
 describe("published environment themes on mobile", () => {
   it("paints a selected published theme from its palette", () => {
-    publish([NIGHTFALL]);
-
-    const variables = getMobileThemeVariables("nightfall", "dark");
+    const variables = getMobileThemeVariables("nightfall", "dark", published);
     expect(variables["--color-screen"]).toBe("#1a1b26");
-    expect(variables).not.toEqual(getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark"));
-    expect(getMobileThemeRuntimeVariables("nightfall", "dark", "ios")["--color-screen"]).toBe(
-      "#1a1b26",
-    );
-    expect(getMobileThemePreviewColors("nightfall", "dark").canvas).toBe("#1a1b26");
-    expect(getMobileUniwindThemeName("nightfall", "dark")).toBe("dark");
-    expect(paintedMobileThemeId("nightfall", "dark")).toBe("nightfall");
+    expect(variables).not.toEqual(getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark", []));
+    expect(
+      getMobileThemeRuntimeVariables("nightfall", "dark", "ios", published)["--color-screen"],
+    ).toBe("#1a1b26");
+    expect(getMobileThemePreviewColors("nightfall", "dark", published).canvas).toBe("#1a1b26");
+    expect(getMobileTerminalTheme("nightfall", "dark", published).background).toBe("#1a1b26");
+    expect(getMobileUniwindThemeName("nightfall", "dark", published)).toBe("dark");
+    expect(paintedMobileThemeId("nightfall", "dark", published)).toBe("nightfall");
   });
 
   it("follows the palette when the server updates the theme", () => {
-    publish([NIGHTFALL]);
-    publish([{ ...NIGHTFALL, canvas: "#000000" }]);
-
-    expect(getMobileThemeVariables("nightfall", "dark")["--color-screen"]).toBe("#000000");
+    const updated = mobileEnvironmentThemeDefinitions([{ ...NIGHTFALL, canvas: "#000000" }]);
+    expect(getMobileThemeVariables("nightfall", "dark", updated)["--color-screen"]).toBe("#000000");
   });
 
   it("falls back to the standard theme when the server stops publishing it", () => {
-    publish([NIGHTFALL]);
-    publish([]);
-
-    expect(paintedMobileThemeId("nightfall", "dark")).toBe(DEFAULT_MOBILE_THEME_ID);
-    expect(getMobileThemeVariables("nightfall", "dark")).toEqual(
-      getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark"),
+    expect(paintedMobileThemeId("nightfall", "dark", [])).toBe(DEFAULT_MOBILE_THEME_ID);
+    expect(getMobileThemeVariables("nightfall", "dark", [])).toEqual(
+      getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark", []),
     );
-    expect(getMobileThemeRuntimeVariables("nightfall", "dark", "android")).toEqual(
-      getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", "android"),
+    expect(getMobileThemeRuntimeVariables("nightfall", "dark", "android", [])).toEqual(
+      getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", "android", []),
     );
   });
 
   it("paints the standard theme in an appearance the published theme lacks", () => {
-    publish([NIGHTFALL]);
+    expect(paintedMobileThemeId("nightfall", "light", published)).toBe(DEFAULT_MOBILE_THEME_ID);
+    expect(getMobileUniwindThemeName("nightfall", "light", published)).toBe("light");
+  });
 
-    expect(paintedMobileThemeId("nightfall", "light")).toBe(DEFAULT_MOBILE_THEME_ID);
-    expect(getMobileUniwindThemeName("nightfall", "light")).toBe("light");
+  // The React Compiler memoizes render-path calls on their arguments, so a palette read from a
+  // store instead of an argument would stay stale after the published set changes.
+  it("resolves palettes only from the themes it is given", () => {
+    appAtomRegistry.set(mobileEnvironmentThemesAtom, published);
+    expect(getMobileThemeVariables("nightfall", "dark", [])).toEqual(
+      getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark", []),
+    );
+    expect(getMobileTerminalTheme("nightfall", "dark", []).background).not.toBe("#1a1b26");
+
+    appAtomRegistry.set(mobileEnvironmentThemesAtom, []);
+    expect(getMobileThemeRuntimeVariables("nightfall", "dark", "ios", published)).toEqual(
+      getMobileThemeRuntimeVariables("nightfall", "dark", "ios", published),
+    );
+    expect(getMobileThemePreviewColors("nightfall", "dark", published).canvas).toBe("#1a1b26");
+
+    const helperSources = [
+      "lib/mobileTheme.ts",
+      "lib/mobileThemeVariables.ts",
+      "lib/mobileThemeRuntime.ts",
+      "lib/mobileEnvironmentThemes.ts",
+      "lib/htmlRenderTheme.ts",
+      "features/terminal/terminalTheme.ts",
+      "features/review/nativeReviewDiffAdapter.ts",
+    ];
+    for (const file of helperSources) {
+      const source = NodeFS.readFileSync(NodePath.join(__dirname, "..", file), "utf8");
+      expect(source, file).not.toMatch(/atom-registry|appAtomRegistry/);
+    }
   });
 
   it("drops published themes that would take over a mobile theme id", () => {

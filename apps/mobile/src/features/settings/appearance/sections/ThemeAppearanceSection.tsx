@@ -39,12 +39,12 @@ const PreviewOrb = memo(function PreviewOrb(props: {
   const idPrefix = useId().replaceAll(":", "");
   const accentGradientId = `${idPrefix}-accent-glow`;
   const actionGradientId = `${idPrefix}-action-glow`;
-  const { systemColorPalettes } = useAppearancePreferences();
+  const { environmentThemes, systemColorPalettes } = useAppearancePreferences();
   const palette = systemColorPalettes?.[props.appearance];
   const colors =
     props.themeId === "material-you" && palette
       ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
-      : getMobileThemePreviewColors(props.themeId, props.appearance);
+      : getMobileThemePreviewColors(props.themeId, props.appearance, environmentThemes);
   const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
   const accentRadius = Math.hypot(
     Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
@@ -216,17 +216,21 @@ function PreviewPane(props: { readonly compact?: boolean }) {
 }
 
 function ModePreview(props: { readonly mode: MobileThemeMode; readonly themeIds: MobileThemeIds }) {
-  const { themeVariablesByAppearance } = useAppearancePreferences();
+  const { environmentThemes, themeVariablesByAppearance } = useAppearancePreferences();
   if (props.mode === "system") {
     return (
       <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
         <View className="flex-1 flex-row overflow-hidden rounded-[11px]">
-          <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds.light, "light")}>
+          <ScopedTheme
+            theme={getMobileUniwindThemeName(props.themeIds.light, "light", environmentThemes)}
+          >
             <ScopedVariables variables={themeVariablesByAppearance.light}>
               <PreviewPane compact />
             </ScopedVariables>
           </ScopedTheme>
-          <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds.dark, "dark")}>
+          <ScopedTheme
+            theme={getMobileUniwindThemeName(props.themeIds.dark, "dark", environmentThemes)}
+          >
             <ScopedVariables variables={themeVariablesByAppearance.dark}>
               <PreviewPane compact />
             </ScopedVariables>
@@ -238,7 +242,9 @@ function ModePreview(props: { readonly mode: MobileThemeMode; readonly themeIds:
   }
 
   return (
-    <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds[props.mode], props.mode)}>
+    <ScopedTheme
+      theme={getMobileUniwindThemeName(props.themeIds[props.mode], props.mode, environmentThemes)}
+    >
       <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
         <View className="flex-1 flex-row overflow-hidden rounded-[11px]">
           <ScopedVariables variables={themeVariablesByAppearance[props.mode]}>

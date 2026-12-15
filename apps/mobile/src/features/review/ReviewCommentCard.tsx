@@ -56,7 +56,11 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   const { codeSurface, nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const markdownStyles = useMarkdownPreviewStyles();
   const resolveImageSource = useRemoteMediaImageSource(useContext(RemoteMediaEnvironmentContext));
-  const { themeAppearance: appearanceScheme, themeId } = useAppearancePreferences();
+  const {
+    environmentThemes,
+    themeAppearance: appearanceScheme,
+    themeId,
+  } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const [NativeReviewDiffView] = useState(() => resolveNativeReviewDiffView());
   const patch = useMemo(() => buildReviewCommentPatch(props.comment), [props.comment]);
@@ -110,8 +114,8 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     [addedRows, deletedRows, addedTokens, deletedTokens],
   );
   const nativeReviewDiffTheme = useMemo(
-    () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme),
-    [appearanceScheme, appTheme, themeId],
+    () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme, environmentThemes),
+    [appearanceScheme, appTheme, environmentThemes, themeId],
   );
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);
   const nativeThemeJson = useMemo(

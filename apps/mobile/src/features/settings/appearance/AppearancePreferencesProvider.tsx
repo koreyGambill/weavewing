@@ -114,9 +114,15 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
+  environmentThemes: ReadonlyArray<ThemeDefinition>,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
-    const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
+    const base = getMobileThemeRuntimeVariables(
+      themeIds[appearance],
+      appearance,
+      Platform.OS,
+      environmentThemes,
+    );
     return themeIds[appearance] === "material-you" && palettes
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
       : base;
@@ -218,17 +224,21 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
   );
-  const themeId = paintedMobileThemeId(themeIds[themeAppearance], themeAppearance);
+  const environmentThemes = useAtomValue(mobileEnvironmentThemesAtom);
+  const themeId = paintedMobileThemeId(
+    themeIds[themeAppearance],
+    themeAppearance,
+    environmentThemes,
+  );
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
-  // Theme lookups read published palettes outside React; subscribing repaints when they change.
-  const environmentThemes = useAtomValue(mobileEnvironmentThemesAtom);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
+    environmentThemes,
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
-  const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
+  const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance, environmentThemes);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
   const appearance = useMemo(
     () => resolveAppearance({ baseFontSize, codeFontSize, codeWordBreak, terminalFontSize }),

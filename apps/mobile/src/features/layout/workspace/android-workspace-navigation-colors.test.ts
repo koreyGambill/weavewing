@@ -36,7 +36,7 @@ function expectVisibleSelection(colors: ReturnType<typeof androidWorkspaceNaviga
 describe("Android workspace navigation colors", () => {
   it.each(MOBILE_THEME_IDS)("keeps %s selection visible in every navigation layout", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
-      const variables = getMobileThemeRuntimeVariables(themeId, appearance, "android");
+      const variables = getMobileThemeRuntimeVariables(themeId, appearance, "android", []);
       const snapshot = { ...variables };
       for (const [rail, floating] of [
         [false, false],
@@ -95,7 +95,7 @@ describe("Android workspace navigation colors", () => {
         const variables = materialYouPaletteToMobileThemeVariables(
           palette,
           appearance,
-          getMobileThemeRuntimeVariables("material-you", appearance, "android"),
+          getMobileThemeRuntimeVariables("material-you", appearance, "android", []),
         );
         for (const [rail, floating] of [
           [false, false],
