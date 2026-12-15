@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
+import { threadRaisedHandWhileSnoozed } from "@weave/client-runtime/state/thread-settled";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { create } from "zustand";
@@ -11,12 +12,15 @@ import {
 } from "../../panelThreadScope";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
+import { useSnoozeWakeClock } from "../Sidebar.logic";
 import {
   hasWaitingItems,
   sameWaitingLists,
+  splitSnoozedThreads,
   waitingToolLists,
   type WaitingRowTab,
   type WaitingTab,
+  type WaitingToolLists,
 } from "./waitingTool.logic";
 
 /**
@@ -42,12 +46,31 @@ export const waitingToolListsAtom = Atom.make((get) => {
         waitingAnswers: shell.waitingAnswers,
         pendingDecisionCount: shell.pendingDecisionCount,
         recordDraftCount: shell.recordDraftCount,
+        snoozedUntil:
+          shell.snoozedUntil != null && !threadRaisedHandWhileSnoozed(shell)
+            ? shell.snoozedUntil
+            : null,
       })),
     enabled,
   );
   const previous = get.self<typeof next>();
   return previous._tag === "Some" && sameWaitingLists(previous.value, next) ? previous.value : next;
 }).pipe(Atom.withLabel("web-waiting-tool-rows"));
+
+/**
+ * `lists` split at the moment by whether their thread is snoozed. The clock moves only when a
+ * listed snooze ends, so a woken thread's rows return on time without a ticking clock.
+ */
+export function useSnoozedThreadsSplit(lists: WaitingToolLists) {
+  const clockMs = useSnoozeWakeClock([
+    ...lists.questions,
+    ...lists.deferred,
+    ...lists.answers,
+    ...lists.tasks,
+    ...lists.decisions,
+  ]);
+  return splitSnoozedThreads(lists, new Date(clockMs).toISOString());
+}
 
 interface WaitingToolState {
   readonly tab: WaitingTab;
@@ -57,6 +80,8 @@ interface WaitingToolState {
   readonly openChoice: { readonly rowKey: string; readonly questionId: string } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
+  /** Every-thread lists include snoozed threads' rows; off, they wait until the thread wakes. */
+  readonly showSnoozed: boolean;
 }
 
 /** Shared by every host of the tool, so the panel and a tile show the same tab and open row. */
@@ -65,6 +90,7 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
   openKey: null,
   openChoice: null,
   focusThreadKey: null,
+  showSnoozed: false,
 }));
 
 /**

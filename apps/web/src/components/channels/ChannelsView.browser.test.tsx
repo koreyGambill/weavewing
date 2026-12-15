@@ -778,6 +778,7 @@ it("leaves waiting threads to the Collaboration tool instead of a Feed rail butt
           counts: [{ kind: "question", count: 1 }],
           items: [],
           discussing: 0,
+          snoozedUntil: null,
           decisions: 0,
           proposals: 0,
           updatedAtMs: 0,

@@ -15,7 +15,7 @@ import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 
 import { RegistryContext } from "@effect/atom-react";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   ALL_THREADS_SCOPE,
@@ -40,6 +40,9 @@ const refusal = vi.hoisted(() => ({ drafts: false }));
 const cards = vi.hoisted(() => ({
   set: (_ids: ReadonlyArray<EnvironmentId>, _known = true) => {},
 }));
+
+// Snoozes threads, by thread id, in the lists the app registry holds; empty wakes every thread.
+const snoozes = vi.hoisted(() => ({ set: (_until: Readonly<Record<string, string>>) => {} }));
 
 const { ENV, here, elsewhere, designing } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
@@ -183,6 +186,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
     title,
     since: null,
     blocksThread: false,
+    snoozedUntil: null,
   });
   const lists: WaitingToolLists = {
     questions: [
@@ -203,10 +207,25 @@ vi.mock(import("./waitingToolState"), async (original) => {
         projectId: "project-1" as ProjectId,
         decisions: 2,
         proposals: 1,
+        snoozedUntil: null,
       },
     ],
   };
-  return { ...actual, waitingToolListsAtom: Atom.make(lists) };
+  const { appAtomRegistry } = await import("../../rpc/atomRegistry");
+  const listsAtom = Atom.make(lists).pipe(Atom.keepAlive);
+  snoozes.set = (until) => {
+    const snooze = <Row extends { readonly thread: { readonly threadId: string } }>(
+      rows: ReadonlyArray<Row>,
+    ) => rows.map((entry) => ({ ...entry, snoozedUntil: until[entry.thread.threadId] ?? null }));
+    appAtomRegistry.set(listsAtom, {
+      questions: snooze(lists.questions),
+      deferred: snooze(lists.deferred),
+      answers: snooze(lists.answers),
+      tasks: snooze(lists.tasks),
+      decisions: snooze(lists.decisions),
+    });
+  };
+  return { ...actual, waitingToolListsAtom: listsAtom };
 });
 
 function setup() {
@@ -218,6 +237,7 @@ function setup() {
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   cards.set([ENV]);
+  snoozes.set({});
   const workspace = (threadId: string, questions: ThreadQuestion[]) => ({
     threadId,
     revision: 1,
@@ -716,4 +736,72 @@ it("keeps every tab and the chosen one while settings load, and only then folds 
   act(() => cards.set([ENV]));
   await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
   expect(document.body.textContent).not.toContain(offNote);
+});
+
+const registryTool = (thread: typeof here) => (
+  <RegistryContext.Provider value={appAtomRegistry}>{tool(thread)}</RegistryContext.Provider>
+);
+
+it("leaves snoozed threads out of every thread's lists and counts until Show snoozed threads", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  snoozes.set({ [elsewhere.threadId]: "2999-01-01T00:00:00.000Z" });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  await expect
+    .element(screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }))
+    .toBeVisible();
+  expect(document.body.textContent).not.toContain("Back off exponentially");
+  await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
+  await expect.element(page.getByRole("menuitemradio", { name: "Questions 3" })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "Decisions 0" }).click();
+  await screen.getByRole("button", { name: "Show 3 in snoozed threads" }).click();
+  await expect
+    .element(
+      screen.getByRole("button", {
+        name: "Webhook backoff: 2 decisions to confirm, 1 record proposal to review",
+      }),
+    )
+    .toBeVisible();
+  expect(useWaitingToolStore.getState().showSnoozed).toBe(true);
+  act(() => useWaitingToolStore.setState({ tab: "questions" }));
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Show threads: All threads" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Show snoozed threads" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: /^Q3 Back off/ }))
+    .not.toBeInTheDocument();
+});
+
+it("offers snoozed threads' questions from an empty list when every waiting thread is snoozed", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const later = "2999-01-01T00:00:00.000Z";
+  snoozes.set({ [here.threadId]: later, [elsewhere.threadId]: later, [designing.threadId]: later });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  await expect.element(screen.getByText("No questions are waiting on you")).toBeVisible();
+  await screen.getByRole("button", { name: "Show 5 in snoozed threads" }).click();
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+it("keeps a snoozed thread's rows when the filter names that thread", async () => {
+  setup();
+  snoozes.set({ [here.threadId]: "2999-01-01T00:00:00.000Z" });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  await expect
+    .element(screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }))
+    .toBeVisible();
+});
+
+it("returns a snoozed thread's rows to every thread's list when its snooze ends", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  using _timers = fakeTimers({ now: new Date("2026-12-09T12:00:00.000Z") });
+  snoozes.set({ [elsewhere.threadId]: "2026-12-09T12:05:00.000Z" });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  await expect
+    .element(screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }))
+    .toBeVisible();
+  expect(document.body.textContent).not.toContain("Back off exponentially");
+  act(() => void vi.advanceTimersByTime(5 * 60_000));
+  await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
 });

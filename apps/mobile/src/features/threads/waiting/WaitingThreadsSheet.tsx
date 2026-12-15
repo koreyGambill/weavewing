@@ -7,28 +7,48 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
+import { useNowAfter } from "../../../lib/clock";
 import {
   offlineEnvironmentsAtom,
-  waitingEverywhereTotalsAtom,
   waitingMachineLabelsAtom,
   waitingThreadRowsAtom,
 } from "../../../state/waiting-scopes";
+import { nextSnoozeWakeAfter } from "../threadListV2";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import {
+  splitSnoozedWaitingRows,
   waitingAttentionPhrase,
   waitingEverywhere,
   type WaitingThreadRow,
 } from "./waitingStrip.logic";
 
 /**
+ * The waiting thread rows split by whether their thread is snoozed now. The clock moves only
+ * when a listed snooze ends, so a woken thread returns on time without a ticking clock.
+ */
+function useWaitingRowsBySnooze() {
+  const rows = useAtomValue(waitingThreadRowsAtom);
+  const [latestMs, setLatestMs] = useState(() => Date.now());
+  const nowMs = Math.max(latestMs, useNowAfter(nextSnoozeWakeAfter(rows, latestMs)));
+  if (nowMs !== latestMs) setLatestMs(nowMs);
+  return splitSnoozedWaitingRows(rows, new Date(nowMs).toISOString());
+}
+
+/**
  * The thread list's entry to what waits on the user in every thread, hidden while nothing does.
- * It opens a sheet listing those threads; a row opens its thread.
+ * Snoozed threads never count; while only they hold something, the entry shows no number. It
+ * opens a sheet listing those threads; a row opens its thread.
  */
 export function WaitingEverywhereEntry() {
-  const totals = useAtomValue(waitingEverywhereTotalsAtom);
+  const { awake, snoozed } = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
   const [open, setOpen] = useState(false);
-  const entry = waitingEverywhere({ ...totals, offline });
+  const entry = waitingEverywhere({
+    allThreads: awake.reduce((sum, row) => sum + row.attention.total, 0),
+    threads: awake.length,
+    snoozedThreads: snoozed.length,
+    offline,
+  });
   return (
     <>
       {entry === null ? null : (
@@ -53,9 +73,11 @@ export function WaitingEverywhereEntry() {
           {entry.stale === null ? null : (
             <SymbolView name="wifi.slash" size={12} tintColorClassName="accent-foreground-muted" />
           )}
-          <Text className="font-weave-bold text-sm tabular-nums text-primary-text">
-            {entry.count}
-          </Text>
+          {entry.count === null ? null : (
+            <Text className="font-weave-bold text-sm tabular-nums text-primary-text">
+              {entry.count}
+            </Text>
+          )}
           <SymbolView name="chevron.right" size={11} tintColorClassName="accent-foreground-muted" />
         </Pressable>
       )}
@@ -79,7 +101,7 @@ export function WaitingThreadsList(props: {
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
 }) {
   const insets = useSafeAreaInsets();
-  const rows = useAtomValue(waitingThreadRowsAtom);
+  const { awake } = useWaitingRowsBySnooze();
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -90,9 +112,9 @@ export function WaitingThreadsList(props: {
         paddingBottom: Math.max(20, insets.bottom),
       }}
     >
-      {rows.length === 0 ? (
+      {awake.length === 0 ? (
         <Text className="px-1 font-sans text-sm text-foreground-secondary">
-          Nothing is waiting on you in any thread.
+          Nothing is waiting on you in any awake thread.
         </Text>
       ) : null}
       <WaitingThreadRows onOpenThread={props.onOpenThread} />
@@ -101,20 +123,22 @@ export function WaitingThreadsList(props: {
 }
 
 /**
- * The rows of threads with something waiting on the user, without their own scrolling. With
- * `exclude` that thread is left out, and with `heading` the rows are titled, and nothing shows
- * while no row remains.
+ * The rows of threads with something waiting on the user, without their own scrolling. Snoozed
+ * threads are left out until the user asks to see them, and then list apart without counting.
+ * With `exclude` that thread is left out, and with `heading` the rows are titled, and nothing
+ * shows while no row remains.
  */
 export function WaitingThreadRows(props: {
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
   readonly exclude?: ScopedThreadRef;
   readonly heading?: string;
 }) {
-  const all = useAtomValue(waitingThreadRowsAtom);
+  const split = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
   const machines = useAtomValue(waitingMachineLabelsAtom);
+  const [showSnoozed, setShowSnoozed] = useState(false);
   const { exclude } = props;
-  const rows =
+  const kept = (all: ReadonlyArray<WaitingThreadRow>) =>
     exclude === undefined
       ? all
       : all.filter(
@@ -122,7 +146,9 @@ export function WaitingThreadRows(props: {
             row.ref.environmentId !== exclude.environmentId ||
             row.ref.threadId !== exclude.threadId,
         );
-  if (props.heading !== undefined && rows.length === 0) return null;
+  const rows = kept(split.awake);
+  const snoozed = kept(split.snoozed);
+  if (props.heading !== undefined && rows.length === 0 && snoozed.length === 0) return null;
   return (
     <View className="gap-1">
       {props.heading === undefined ? null : (
@@ -141,6 +167,31 @@ export function WaitingThreadRows(props: {
           onPress={() => props.onOpenThread(row.ref)}
         />
       ))}
+      {showSnoozed && snoozed.length > 0 ? (
+        <>
+          <Text className="px-1 pt-2 font-weave-bold text-xs text-foreground-muted">Snoozed</Text>
+          {snoozed.map((row) => (
+            <WaitingThreadItem
+              key={row.key}
+              row={row}
+              machine={machines?.get(row.ref.environmentId) ?? null}
+              snoozed
+              onPress={() => props.onOpenThread(row.ref)}
+            />
+          ))}
+        </>
+      ) : null}
+      {snoozed.length === 0 ? null : (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setShowSnoozed(!showSnoozed)}
+          className="min-h-11 justify-center rounded-xl px-2 active:bg-subtle"
+        >
+          <Text className="font-sans text-sm text-primary-text">
+            {showSnoozed ? "Hide snoozed threads" : `Show snoozed threads (${snoozed.length})`}
+          </Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -149,6 +200,8 @@ function WaitingThreadItem(props: {
   readonly row: WaitingThreadRow;
   /** The thread's machine, named while more than one is enabled. */
   readonly machine: string | null;
+  /** A snoozed thread's row, which reads quietly since it is not counted. */
+  readonly snoozed?: boolean;
   readonly onPress: () => void;
 }) {
   const { row } = props;
@@ -157,12 +210,18 @@ function WaitingThreadItem(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${row.attention.total} waiting on you: ${phrase}`}
+      accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${row.attention.total} waiting on you: ${phrase}`}
       accessibilityHint="Opens the thread"
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
     >
-      <Text className="min-w-6 shrink-0 font-weave-bold text-sm tabular-nums text-primary-text">
+      <Text
+        className={
+          props.snoozed
+            ? "min-w-6 shrink-0 font-sans text-sm tabular-nums text-foreground-muted"
+            : "min-w-6 shrink-0 font-weave-bold text-sm tabular-nums text-primary-text"
+        }
+      >
         {row.attention.total}
       </Text>
       <View className="min-w-0 flex-1 gap-0.5">

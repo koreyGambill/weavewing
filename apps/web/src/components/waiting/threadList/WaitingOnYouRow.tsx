@@ -30,6 +30,7 @@ import {
 import { registerWaitingListOpener } from "./waitingListCommand";
 import { useWaitingMachines, useWaitingOnYou } from "./waitingOnYou";
 import {
+  NO_WAITING_THREADS,
   waitingRowLabel,
   waitingShortcutAction,
   type WaitingThread,
@@ -41,7 +42,7 @@ const ITEM = "[data-waiting-list-item]";
 
 /** Opens the narrow Waiting sheet from the thread list. */
 export function WaitingOnYouRow() {
-  const { threads, visible, enabledCount } = useWaitingOnYou();
+  const { threads, snoozed, visible, enabledCount } = useWaitingOnYou();
   const [open, setOpen] = useState(false);
   // Closing with nothing left keeps the list from reopening when something next waits.
   if (!visible && open) setOpen(false);
@@ -126,7 +127,7 @@ export function WaitingOnYouRow() {
             <SheetTitle>Waiting</SheetTitle>
           </SheetHeader>
           <div className="min-h-0 overflow-y-auto px-3 pb-4">
-            <WaitingThreadsList threads={threads} onDone={close} />
+            <WaitingThreadsList threads={threads} snoozed={snoozed} onDone={close} />
           </div>
         </SheetPopup>
       </Sheet>
@@ -142,18 +143,28 @@ export function openWaitingView() {
 /**
  * Threads with questions or tasks waiting on you, each naming what it
  * waits for, then the ones waiting on their agent. Opening a question lands on Questions.
+ * Snoozed threads stay out of the counted sections and list apart only on request.
  */
 export function WaitingThreadsList({
   threads,
+  snoozed = NO_WAITING_THREADS,
   onDone,
 }: {
   threads: WaitingThreads;
+  /** Threads left out until they wake. */
+  snoozed?: WaitingThreads;
   onDone?: () => void;
 }) {
   const machines = useWaitingMachines();
   const openThread = useOpenWaitingThread(onDone);
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const snoozedThreads = [...snoozed.waiting, ...snoozed.onAgent];
+  const nothingAwake = threads.waiting.length === 0 && threads.onAgent.length === 0;
   return (
     <div className="flex flex-col gap-2 px-1 py-2 text-sm" onKeyDown={moveFocus}>
+      {nothingAwake ? (
+        <p className="px-2 text-muted-foreground">Nothing awake is waiting on you.</p>
+      ) : null}
       {threads.waiting.length > 0 ? (
         <Section title={`Threads · ${threads.waiting.length}`} spaced>
           {threads.waiting.map((thread) => (
@@ -178,6 +189,29 @@ export function WaitingThreadsList({
             />
           ))}
         </Section>
+      ) : null}
+      {showSnoozed && snoozedThreads.length > 0 ? (
+        <Section title="Snoozed" quiet>
+          {snoozedThreads.map((thread) => (
+            <ThreadEntry
+              key={thread.key}
+              thread={thread}
+              machine={machines?.get(thread.ref.environmentId) ?? null}
+              quiet
+              onOpen={openThread}
+            />
+          ))}
+        </Section>
+      ) : null}
+      {snoozedThreads.length > 0 ? (
+        <button
+          type="button"
+          data-waiting-list-item=""
+          className="self-start rounded-md px-2 py-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          onClick={() => setShowSnoozed(!showSnoozed)}
+        >
+          {showSnoozed ? "Hide snoozed threads" : `Show snoozed threads (${snoozedThreads.length})`}
+        </button>
       ) : null}
     </div>
   );

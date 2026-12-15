@@ -117,7 +117,9 @@ The thread's views open in the side panel on the right:
   every thread, so you can answer from one list. Its **Decisions** tab lists the
   threads with decisions or standing instructions to confirm; choose one, or a
   thread in the filter, to review, edit or withdraw what is in force there, see
-  its history and its thread record.
+  its history and its thread record. A snoozed thread's items leave the badge
+  and the every-thread lists until it wakes; turn on **Show snoozed threads** in
+  the filter to list them, or pick the thread there to see all it holds.
 - **Library** has two tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
   and the questions attached to them.
@@ -233,6 +235,9 @@ palette opens it too, or the Inbox's Waiting tab on wider windows. You can bind 
 shortcut under **Settings → Keybindings**. Arrow keys move through the list and Escape
 closes the panel or sheet. Turning off **Waiting-on-you cards** hides the
 narrow-screen row, the palette command and the threads in the Waiting tab.
+Snoozed threads stay out of the sheet and its count until they wake; while only
+snoozed threads hold something, the row shows no number. Choose **Show snoozed
+threads** at the bottom of the sheet to list them.
 
 ### Throughput
 
@@ -812,3 +817,5 @@ with the label **until you wake it** and choose **Wake thread** to bring it back
 Snoozed threads can keep working in the background. An approval, a new question,
 a failed run, or a message or answer you send can bring a thread back early.
 You can snooze an existing question and answer it when the thread wakes.
+While a thread sleeps, its questions, tasks and decisions stay out of the
+Collaboration badge.

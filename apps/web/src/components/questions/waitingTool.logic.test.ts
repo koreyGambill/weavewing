@@ -9,8 +9,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   filterWaitingLists,
+  splitSnoozedThreads,
   waitingBadge,
   waitingFilterThreads,
+  waitingTabCount,
   waitingToolLists,
   type WaitingToolSource,
 } from "./waitingTool.logic";
@@ -225,5 +227,67 @@ describe("waiting decisions", () => {
       blocking: false,
       label: "1 record proposal to review",
     });
+  });
+});
+
+describe("snoozed threads", () => {
+  const WAKE = "2026-03-01T12:00:00.000Z";
+  const BEFORE = "2026-03-01T11:00:00.000Z";
+  const AFTER = "2026-03-01T12:00:01.000Z";
+  const awakeThread = thread("awake", 1, {
+    waiting: [item("question", "Q1"), item("task", "T1")],
+    pendingDecisionCount: 1,
+  });
+  const sleeping = thread("sleeping", 2, {
+    snoozedUntil: WAKE,
+    waiting: [item("question", "Q2"), item("question", "Q3", "deferred"), item("task", "T2")],
+    waitingAnswers: [
+      { ref: "A1" as TrackedAnswerWaitingRow["ref"], title: "Ready", state: "answered" },
+    ],
+    pendingDecisionCount: 2,
+    recordDraftCount: 1,
+  });
+
+  it("leaves a snoozed thread's rows out of the badge, its tone and its breakdown", () => {
+    const { awake, snoozed } = splitSnoozedThreads(
+      waitingToolLists([awakeThread, sleeping], [ENV]),
+      BEFORE,
+    );
+    expect(waitingBadge(awake)).toEqual({
+      count: 3,
+      blocking: true,
+      label: "1 question, 1 task, 1 decision to confirm",
+    });
+    expect(refs(snoozed.questions)).toEqual(["sleeping/Q2"]);
+    expect(refs(snoozed.deferred)).toEqual(["sleeping/Q3"]);
+    expect(refs(snoozed.answers)).toEqual(["sleeping/A1"]);
+    expect(waitingTabCount(snoozed, "decisions")).toBe(3);
+    expect(waitingTabCount(awake, "answers")).toBe(0);
+  });
+
+  it("counts nothing while every waiting thread is snoozed, and keeps its rows apart to show", () => {
+    const lists = waitingToolLists([sleeping], [ENV]);
+    const { awake, snoozed } = splitSnoozedThreads(lists, BEFORE);
+    expect(waitingBadge(awake)).toEqual({ count: 0, blocking: false, label: "" });
+    expect(waitingFilterThreads(awake)).toEqual([]);
+    expect(waitingTabCount(snoozed, "questions")).toBe(1);
+    expect(waitingTabCount(snoozed, "tasks")).toBe(1);
+    expect(waitingBadge(snoozed).count).toBe(5);
+  });
+
+  it("returns a thread's rows once its snooze ends", () => {
+    const lists = waitingToolLists([awakeThread, sleeping], [ENV]);
+    const { awake, snoozed } = splitSnoozedThreads(lists, AFTER);
+    expect(awake).toBe(lists);
+    expect(waitingBadge(awake).count).toBe(8);
+    expect(waitingTabCount(snoozed, "decisions")).toBe(0);
+  });
+
+  it("treats a thread with no snooze time as awake", () => {
+    const lists = waitingToolLists(
+      [thread("cleared", 1, { snoozedUntil: null, waiting: [item("question", "Q1")] })],
+      [ENV],
+    );
+    expect(splitSnoozedThreads(lists, BEFORE).awake).toBe(lists);
   });
 });

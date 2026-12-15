@@ -9,7 +9,6 @@ const harness = vi.hoisted(() => ({
   rows: [] as ReadonlyArray<WaitingThreadRow>,
   offline: [] as ReadonlyArray<string>,
   machines: null as ReadonlyMap<string, string> | null,
-  totals: { thisThread: 0, allThreads: 0, threads: 0 },
   openThread: vi.fn(),
 }));
 
@@ -46,14 +45,12 @@ vi.mock("@effect/atom-react", () => ({
       rows: harness.rows,
       offline: harness.offline,
       machines: harness.machines,
-      totals: harness.totals,
     })[atom],
 }));
 vi.mock("../../../state/waiting-scopes", () => ({
   offlineEnvironmentsAtom: "offline",
   waitingMachineLabelsAtom: "machines",
   waitingThreadRowsAtom: "rows",
-  waitingEverywhereTotalsAtom: "totals",
 }));
 vi.mock("../useDismissThenOpenThread", () => ({
   useDismissThenOpenThread: () => ({
@@ -62,10 +59,16 @@ vi.mock("../useDismissThenOpenThread", () => ({
     onSheetClose: vi.fn(),
   }),
 }));
-import { WaitingEverywhereEntry, WaitingThreadsList } from "./WaitingThreadsSheet";
+import {
+  WaitingEverywhereEntry,
+  WaitingThreadRows,
+  WaitingThreadsList,
+} from "./WaitingThreadsSheet";
 
 const here = { environmentId: EnvironmentId.make("laptop"), threadId: ThreadId.make("here") };
 const there = { environmentId: EnvironmentId.make("desktop"), threadId: ThreadId.make("there") };
+const elsewhere = { environmentId: EnvironmentId.make("laptop"), threadId: ThreadId.make("away") };
+const LATER = "2999-01-01T00:00:00.000Z";
 const attention = (decisions: number) => ({
   questions: 0,
   tasks: 0,
@@ -95,14 +98,13 @@ afterEach(() => {
   harness.rows = [];
   harness.offline = [];
   harness.machines = null;
-  harness.totals = { thisThread: 0, allThreads: 0, threads: 0 };
   harness.openThread.mockClear();
 });
 
 it("names each row's machine while more than one machine is enabled", async () => {
   harness.rows = [
-    { key: "a", ref: here, title: "Fix login", attention: attention(1) },
-    { key: "b", ref: there, title: "Ship docs", attention: attention(2) },
+    { key: "a", ref: here, title: "Fix login", attention: attention(1), snoozedUntil: null },
+    { key: "b", ref: there, title: "Ship docs", attention: attention(2), snoozedUntil: null },
   ];
   harness.machines = new Map([
     [here.environmentId, "Laptop"],
@@ -121,7 +123,9 @@ it("names each row's machine while more than one machine is enabled", async () =
 });
 
 it("leaves machine names out with one machine", async () => {
-  harness.rows = [{ key: "b", ref: there, title: "Ship docs", attention: attention(2) }];
+  harness.rows = [
+    { key: "b", ref: there, title: "Ship docs", attention: attention(2), snoozedUntil: null },
+  ];
   const { container, unmount } = await render();
   try {
     expect(rowButton(container, "Ship docs")?.textContent).toContain("2 decisions");
@@ -133,7 +137,9 @@ it("leaves machine names out with one machine", async () => {
 
 it("says an offline machine's threads show their last known counts", async () => {
   harness.offline = ["Desktop"];
-  harness.rows = [{ key: "b", ref: there, title: "Ship docs", attention: attention(2) }];
+  harness.rows = [
+    { key: "b", ref: there, title: "Ship docs", attention: attention(2), snoozedUntil: null },
+  ];
   const { container, unmount } = await render();
   try {
     expect(container.textContent).toContain("Last known counts from Desktop, offline now.");
@@ -146,8 +152,8 @@ it("says an offline machine's threads show their last known counts", async () =>
 
 it("opens the thread a row names", async () => {
   harness.rows = [
-    { key: "a", ref: here, title: "Fix login", attention: attention(1) },
-    { key: "b", ref: there, title: "Ship docs", attention: attention(2) },
+    { key: "a", ref: here, title: "Fix login", attention: attention(1), snoozedUntil: null },
+    { key: "b", ref: there, title: "Ship docs", attention: attention(2), snoozedUntil: null },
   ];
   const { container, unmount } = await render();
   try {
@@ -169,9 +175,12 @@ describe("the thread list's Waiting on you entry", () => {
   });
 
   it("counts every thread and opens their list, from which a thread opens", async () => {
-    harness.totals = { thisThread: 0, allThreads: 3, threads: 2 };
     harness.offline = ["Desktop"];
-    harness.rows = [{ key: "b", ref: there, title: "Ship docs", attention: attention(2) }];
+    harness.rows = [
+      { key: "a", ref: here, title: "Fix login", attention: attention(1), snoozedUntil: null },
+      { key: "b", ref: there, title: "Ship docs", attention: attention(2), snoozedUntil: null },
+      { key: "c", ref: elsewhere, title: "Dozing", attention: attention(4), snoozedUntil: LATER },
+    ];
     const { container, unmount } = await render(<WaitingEverywhereEntry />);
     try {
       const entry = rowButton(container, "Waiting on you");
@@ -188,4 +197,52 @@ describe("the thread list's Waiting on you entry", () => {
       await unmount();
     }
   });
+
+  it("stays without a number while only snoozed threads hold something, and lists them on request", async () => {
+    harness.rows = [
+      { key: "c", ref: elsewhere, title: "Dozing", attention: attention(4), snoozedUntil: LATER },
+    ];
+    const { container, unmount } = await render(<WaitingEverywhereEntry />);
+    try {
+      const entry = rowButton(container, "Waiting on you");
+      expect(entry?.textContent).toBe("Waiting on you");
+      expect(entry?.getAttribute("aria-label")).toBe(
+        "Waiting on you: 1 snoozed thread, not counted",
+      );
+      await act(async () => entry?.click());
+      expect(container.textContent).toContain("Nothing is waiting on you in any awake thread.");
+      expect(rowButton(container, "Dozing")).toBeUndefined();
+      const show = [...container.querySelectorAll("button")].find(
+        (item) => item.textContent === "Show snoozed threads (1)",
+      );
+      await act(async () => show?.click());
+      expect(rowButton(container, "Dozing")?.getAttribute("aria-label")).toBe(
+        "Dozing: snoozed, 4 waiting on you: 4 decisions",
+      );
+    } finally {
+      await unmount();
+    }
+  });
+});
+
+it("leaves snoozed threads out of the other-threads list until asked", async () => {
+  harness.rows = [
+    { key: "a", ref: here, title: "Fix login", attention: attention(1), snoozedUntil: null },
+    { key: "c", ref: elsewhere, title: "Dozing", attention: attention(4), snoozedUntil: LATER },
+  ];
+  const { container, unmount } = await render(
+    <WaitingThreadRows heading="Other threads" exclude={here} onOpenThread={harness.openThread} />,
+  );
+  try {
+    expect(container.textContent).toContain("Other threads");
+    expect(rowButton(container, "Dozing")).toBeUndefined();
+    const show = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === "Show snoozed threads (1)",
+    );
+    await act(async () => show?.click());
+    await act(async () => rowButton(container, "Dozing")?.click());
+    expect(harness.openThread).toHaveBeenCalledWith(elsewhere);
+  } finally {
+    await unmount();
+  }
 });

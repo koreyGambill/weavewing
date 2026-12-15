@@ -21,6 +21,7 @@ import {
   waitingSummary,
   withQuestionRows,
   waitingThreadRows,
+  splitSnoozedWaitingRows,
   offlineEnvironmentLabels,
   waitingMachineLabels,
 } from "./waitingStrip.logic";
@@ -217,24 +218,44 @@ describe("waitingAttentionPhrase", () => {
 
 describe("waitingEverywhere", () => {
   it("hides when nothing in any thread needs the user, even with a machine offline", () => {
-    expect(waitingEverywhere({ allThreads: 0, threads: 0, offline: [] })).toBeNull();
-    expect(waitingEverywhere({ allThreads: 0, threads: 0, offline: ["Desktop"] })).toBeNull();
+    expect(
+      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 0, offline: [] }),
+    ).toBeNull();
+    expect(
+      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 0, offline: ["Desktop"] }),
+    ).toBeNull();
+  });
+
+  it("keeps an entry without a number while only snoozed threads hold something", () => {
+    expect(
+      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 2, offline: [] }),
+    ).toEqual({ count: null, label: "2 snoozed threads, not counted", stale: null });
+    expect(
+      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 2, offline: [] })?.count,
+    ).toBe("1");
   });
 
   it("counts what waits across threads", () => {
-    expect(waitingEverywhere({ allThreads: 7, threads: 3, offline: [] })).toEqual({
+    expect(
+      waitingEverywhere({ allThreads: 7, threads: 3, snoozedThreads: 0, offline: [] }),
+    ).toEqual({
       count: "7",
       label: "7 waiting on you in 3 threads",
       stale: null,
     });
-    expect(waitingEverywhere({ allThreads: 1, threads: 1, offline: [] })?.label).toBe(
-      "1 waiting on you in 1 thread",
-    );
+    expect(
+      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 0, offline: [] })?.label,
+    ).toBe("1 waiting on you in 1 thread");
   });
 
   it("says the count is last known while a machine is offline", () => {
     expect(
-      waitingEverywhere({ allThreads: 3, threads: 2, offline: ["Desktop", "Laptop"] }),
+      waitingEverywhere({
+        allThreads: 3,
+        threads: 2,
+        snoozedThreads: 0,
+        offline: ["Desktop", "Laptop"],
+      }),
     ).toEqual({
       count: "3",
       label: "3 waiting on you in 2 threads. Last known counts from Desktop, Laptop, offline now",
@@ -347,6 +368,31 @@ describe("waitingThreadRows", () => {
       { waitingCardsEnvironmentIds: [env] },
     );
     expect(rows.map((row) => row.title)).toEqual(["Thread decision-off"]);
+  });
+
+  it("splits out threads snoozed at the clock and keeps those whose snooze has ended", () => {
+    const rows = waitingThreadRows(
+      [
+        shell("awake", { pendingDecisionCount: 1, updatedAt: "2026-01-04T00:00:00.000Z" }),
+        shell("dozing", {
+          pendingDecisionCount: 1,
+          snoozedUntil: "2026-01-05T13:00:00.000Z",
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        }),
+        shell("woken", {
+          pendingDecisionCount: 1,
+          snoozedUntil: "2026-01-05T11:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        }),
+      ],
+      { waitingCardsEnvironmentIds: [env] },
+    );
+    const { awake, snoozed } = splitSnoozedWaitingRows(rows, "2026-01-05T12:00:00.000Z");
+    expect(awake.map((row) => row.title)).toEqual(["Thread awake", "Thread woken"]);
+    expect(snoozed.map((row) => row.title)).toEqual(["Thread dozing"]);
+    const later = splitSnoozedWaitingRows(rows, "2026-01-05T14:00:00.000Z");
+    expect(later.awake).toBe(rows);
+    expect(later.snoozed).toEqual([]);
   });
 });
 

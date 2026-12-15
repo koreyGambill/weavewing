@@ -24,6 +24,7 @@ const entry = (id: string, title: string): WaitingThread => ({
   decisions: 0,
   proposals: 0,
   updatedAtMs: 0,
+  snoozedUntil: null,
 });
 
 vi.mock(import("./waitingOnYou"), () => ({
@@ -42,6 +43,7 @@ vi.mock(import("./waitingOnYou"), () => ({
       ],
       onAgent: [{ ...entry("t3", "Release notes"), counts: [], discussing: 1 }],
     },
+    snoozed: { waiting: [], onAgent: [] },
     visible: true,
     enabledCount: 1,
   })),
@@ -123,6 +125,34 @@ it("shows only waiting threads in the narrow sheet", async () => {
   ).not.toBeNull();
 });
 
+it("keeps an unnumbered row while every waiting thread is snoozed, so they stay reachable", async () => {
+  await page.viewport(390, 844);
+  const dozing = { ...entry("t5", "Dozing audit"), snoozedUntil: "2999-01-01T00:00:00.000Z" };
+  const usual = vi.mocked(useWaitingOnYou).getMockImplementation()!;
+  vi.mocked(useWaitingOnYou).mockReturnValue({
+    threads: { waiting: [], onAgent: [] },
+    snoozed: { waiting: [dozing], onAgent: [] },
+    visible: true,
+    enabledCount: 1,
+  });
+  try {
+    await using screen = await render(
+      <SidebarProvider defaultOpen>
+        <WaitingOnYouRow />
+      </SidebarProvider>,
+    );
+    const row = screen.getByRole("button", { name: "Waiting", exact: true });
+    await expect.element(row).toBeVisible();
+    expect(row.element().textContent).toBe("Waiting");
+    await userEvent.click(row);
+    await expect
+      .element(page.getByRole("button", { name: "Show snoozed threads (1)" }))
+      .toBeVisible();
+  } finally {
+    vi.mocked(useWaitingOnYou).mockImplementation(usual);
+  }
+});
+
 it("replaces the wide thread-list row with the Waiting tool", async () => {
   await page.viewport(1280, 800);
   await using screen = await render(
@@ -159,6 +189,29 @@ it("lists waiting threads, then those waiting on the agent, in Waiting", async (
   expect(document.activeElement).toBe(
     waiting.getByRole("button", { name: /Keep the retry cap\?/ }).element(),
   );
+});
+
+it("keeps snoozed threads out of Waiting until asked, and offers them when nothing else waits", async () => {
+  const dozing = { ...entry("t5", "Dozing audit"), snoozedUntil: "2999-01-01T00:00:00.000Z" };
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <WaitingThreadsList
+        threads={{ waiting: [], onAgent: [] }}
+        snoozed={{ waiting: [dozing], onAgent: [] }}
+      />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Nothing awake is waiting on you.")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Dozing audit");
+
+  await userEvent.click(screen.getByRole("button", { name: "Show snoozed threads (1)" }));
+  const shown = screen.getByRole("region", { name: "Snoozed" });
+  await expect.element(shown.getByRole("button", { name: "Dozing audit: 1 task" })).toBeVisible();
+  // Shown snoozed threads still count nowhere: no numbered section names them.
+  expect(screen.container.querySelector('[aria-label^="Threads"]')).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Hide snoozed threads" }));
+  await expect.element(page.getByText("Dozing audit")).not.toBeInTheDocument();
 });
 
 it("opens a thread with an answer to read on its Checklist's answers", async () => {

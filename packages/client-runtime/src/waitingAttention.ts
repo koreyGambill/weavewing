@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId, WaitingCounts } from "@weave/contracts";
+import type { EnvironmentId, ThreadId, WaitingCounts } from "@weave/contracts";
 
 /** The thread-shell fields that say what waits on the user; both clients' shells carry them. */
 export interface WaitingAttentionSource {
@@ -74,44 +74,4 @@ export function waitingAttentionParts(
     { kind: "decisions", count: attention.decisions + attention.proposals },
   ];
   return parts.filter((part) => part.count > 0);
-}
-
-export interface WaitingAttentionTotals {
-  /** What waits on the user in the current thread; zero without one. */
-  readonly thisThread: number;
-  /** What waits on the user across every unarchived thread, always including the current one. */
-  readonly allThreads: number;
-  /** How many threads have something waiting on the user. */
-  readonly threads: number;
-}
-
-/**
- * The strip's two numbers, from shells the client already streams, so no thread is fetched. An
- * archived current thread still counts toward every thread, so "All threads" never reads less
- * than "This thread".
- */
-export function waitingAttentionTotals(
-  shells: Iterable<WaitingAttentionSource>,
-  options: {
-    readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId>;
-    readonly current: ScopedThreadRef | null;
-  },
-): WaitingAttentionTotals {
-  const enabled = new Set(options.waitingCardsEnvironmentIds);
-  let thisThread = 0;
-  let allThreads = 0;
-  let threads = 0;
-  for (const shell of shells) {
-    const isCurrent =
-      options.current !== null &&
-      shell.id === options.current.threadId &&
-      shell.environmentId === options.current.environmentId;
-    if (shell.archivedAt !== null && !isCurrent) continue;
-    const { total } = threadWaitingAttention(shell, enabled.has(shell.environmentId));
-    if (isCurrent) thisThread = total;
-    if (total === 0) continue;
-    allThreads += total;
-    threads += 1;
-  }
-  return { thisThread, allThreads, threads };
 }

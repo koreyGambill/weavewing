@@ -7,6 +7,7 @@ import type {
 } from "@weave/contracts";
 
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
+import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { waitingStripSummary } from "../waitingStrip.logic";
 
@@ -22,6 +23,11 @@ export interface WaitingThreadSource {
   readonly waitingCounts?: WaitingCounts | undefined;
   readonly recordDraftCount?: number | undefined;
   readonly pendingDecisionCount?: number | undefined;
+  /**
+   * When the thread's own snooze ends, unless it has raised its hand since; null or absent while
+   * it is not snoozed. Whether that time has passed is left to the reader's clock.
+   */
+  readonly snoozedUntil?: string | null | undefined;
 }
 
 export interface WaitingThread {
@@ -39,6 +45,8 @@ export interface WaitingThread {
   /** Proposals in the thread record that await review. */
   readonly proposals: number;
   readonly updatedAtMs: number;
+  /** Its thread's snooze, as {@link WaitingThreadSource.snoozedUntil}; null while not snoozed. */
+  readonly snoozedUntil: string | null;
 }
 
 export interface WaitingThreadItem {
@@ -109,6 +117,7 @@ export function selectWaitingThreads(
       decisions: attention.decisions,
       proposals: attention.proposals,
       updatedAtMs: Date.parse(thread.updatedAt),
+      snoozedUntil: thread.snoozedUntil ?? null,
     };
     (attention.total > 0 ? waiting : onAgent).push(entry);
   }
@@ -125,6 +134,7 @@ const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.decisions === b.decisions &&
   a.proposals === b.proposals &&
   a.updatedAtMs === b.updatedAtMs &&
+  a.snoozedUntil === b.snoozedUntil &&
   a.items.length === b.items.length &&
   a.items.every(
     (item, index) =>
@@ -144,6 +154,30 @@ const sameList = (a: ReadonlyArray<WaitingThread>, b: ReadonlyArray<WaitingThrea
 
 export const sameWaitingThreads = (a: WaitingThreads, b: WaitingThreads) =>
   sameList(a.waiting, b.waiting) && sameList(a.onAgent, b.onAgent);
+
+/**
+ * The threads awake at `now`, and apart those still snoozed then. With nothing snoozed, `awake`
+ * is `threads` itself.
+ */
+export function splitSnoozedWaitingThreads(
+  threads: WaitingThreads,
+  now: string,
+): { readonly awake: WaitingThreads; readonly snoozed: WaitingThreads } {
+  const snoozed = (thread: WaitingThread) =>
+    thread.snoozedUntil !== null &&
+    effectiveSnoozed(
+      { snoozedUntil: thread.snoozedUntil, hasPendingApprovals: false, hasPendingUserInput: false },
+      { now },
+    );
+  if (!threads.waiting.some(snoozed) && !threads.onAgent.some(snoozed)) {
+    return { awake: threads, snoozed: NO_WAITING_THREADS };
+  }
+  const part = (keep: boolean): WaitingThreads => ({
+    waiting: threads.waiting.filter((thread) => snoozed(thread) !== keep),
+    onAgent: threads.onAgent.filter((thread) => snoozed(thread) !== keep),
+  });
+  return { awake: part(true), snoozed: part(false) };
+}
 
 /** Labels the Waiting row with the number of threads that need attention. */
 export function waitingRowLabel(threads: number): string {
