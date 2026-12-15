@@ -106,7 +106,8 @@ Environment themes and defaults come from the server serving your web app or the
 main local environment. With the desktop app's local environment off, they come from the
 [background service](./background-service.md) on the same machine while the app is connected to
 it. Upstream T3 Code's hosted web app (app.t3.codes) and other connections do not use them.
-The mobile app follows a single environment that is turned on, the first one it saved.
+The mobile app follows its primary connection when it has one, and otherwise the first
+environment in its list that is turned on.
 
 Select a published theme in **Settings → Appearance** to follow its palette as the server updates
 it. **Duplicate** makes an independent copy you can edit. A saved custom theme with the same ID

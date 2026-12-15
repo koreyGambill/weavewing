@@ -10,6 +10,11 @@ export interface ServerConfigProjection {
   readonly config: ServerConfig;
   readonly latestEvent: ServerConfigStreamEvent;
   readonly source: "cache" | "live";
+  /**
+   * True once this connection's theme event has arrived. A snapshot carries the previous
+   * connection's themes until then, so they may be stale.
+   */
+  readonly environmentThemesCurrent: boolean;
 }
 
 /**
@@ -106,6 +111,20 @@ export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
   event: ServerConfigStreamEvent,
 ): Option.Option<ServerConfigProjection> {
+  const environmentThemesCurrent =
+    event.type === "environmentThemesUpdated" ||
+    (event.type !== "snapshot" &&
+      Option.getOrUndefined(current)?.environmentThemesCurrent === true);
+  return Option.map(projectServerConfigEvent(current, event), (projection) => ({
+    ...projection,
+    environmentThemesCurrent,
+  }));
+}
+
+function projectServerConfigEvent(
+  current: Option.Option<ServerConfigProjection>,
+  event: ServerConfigStreamEvent,
+): Option.Option<Omit<ServerConfigProjection, "environmentThemesCurrent">> {
   switch (event.type) {
     case "snapshot": {
       // Wire snapshots never contain published themes. Keep the previous set

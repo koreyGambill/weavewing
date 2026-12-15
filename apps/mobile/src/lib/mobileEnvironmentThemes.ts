@@ -46,7 +46,7 @@ export const mobileEnvironmentThemesAtom = Atom.make<ReadonlyArray<ThemeDefiniti
   Atom.withLabel("mobile:environment-themes"),
 );
 
-export function findMobileEnvironmentTheme(themeId: string): ThemeDefinition | null {
+function findMobileEnvironmentTheme(themeId: string): ThemeDefinition | null {
   return (
     appAtomRegistry.get(mobileEnvironmentThemesAtom).find((theme) => theme.id === themeId) ?? null
   );

@@ -567,6 +567,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         config: withoutEnvironmentThemes(cached),
         latestEvent: cachedConfigSnapshotEvent(withoutEnvironmentThemes(cached)),
         source: "cache" as const,
+        environmentThemesCurrent: false,
       })),
     );
     const persistence = yield* Queue.sliding<ServerConfig>(1);
