@@ -739,6 +739,10 @@ export function installFakeEnvironment(
     })),
   ];
   holdCommand = options?.holdCommand ?? (() => false);
+  // Earlier tests' accepted commands were acknowledged past every snapshot they saw. New fixtures
+  // are newer server state, so their snapshot must pass those sequences, or the app keeps applying
+  // those commands' optimistic updates, such as a settle, to this test's threads.
+  sequence += 1;
   // A shell subscription from an earlier test outlives it in the app's atom registry; send it the
   // new fixtures, or that test's threads keep answering for this one's.
   if (shellSubscriber !== null) Effect.runSync(Queue.offer(shellSubscriber, shellSnapshot()));

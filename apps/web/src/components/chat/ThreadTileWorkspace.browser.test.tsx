@@ -19,7 +19,7 @@ import {
 } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { act, render, stubGlobal } from "../../../test/render";
+import { act, render, setViewport, stubGlobal } from "../../../test/render";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -125,8 +125,8 @@ async function setup(
   await updateClientSettings({ panelAnimationDurationMs: 0 });
   resources.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
   const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(1100, 800);
-  resources.defer(() => page.viewport(viewport.width, viewport.height));
+  await setViewport(1100, 800);
+  resources.defer(() => setViewport(viewport.width, viewport.height));
 
   const threadRef = {
     environmentId: EnvironmentId.make("tiles"),

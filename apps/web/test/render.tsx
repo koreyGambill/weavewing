@@ -145,3 +145,28 @@ export function stubGlobal(name: string, value: unknown): Disposable {
     [Symbol.dispose]: restore,
   };
 }
+
+/**
+ * Resizes the test viewport and waits for the page's `resize` event, which Vitest's
+ * `page.viewport` resolves before. A late event would otherwise land in the test and cancel
+ * whatever listens for resizes, such as a pointer drag.
+ */
+export async function setViewport(width: number, height: number): Promise<void> {
+  if (window.innerWidth === width && window.innerHeight === height) {
+    await page.viewport(width, height);
+    return;
+  }
+  let resized = false;
+  const onResize = () => {
+    resized = window.innerWidth === width && window.innerHeight === height;
+  };
+  window.addEventListener("resize", onResize);
+  try {
+    await page.viewport(width, height);
+    await vi.waitFor(() => {
+      if (!resized) throw new Error(`The viewport has not reported ${width}x${height} yet`);
+    });
+  } finally {
+    window.removeEventListener("resize", onResize);
+  }
+}
