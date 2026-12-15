@@ -203,7 +203,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     minWidthPx: 280,
     PickerCount: ChannelsMark,
-    render: () => createElement(ChannelsView),
+    render: ({ target }) => createElement(ChannelsView, { threadRef: target.threadRef }),
   },
   questions: {
     id: "questions",

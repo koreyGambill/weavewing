@@ -547,9 +547,9 @@ export function useThreadLinkRows(
             {snapshot ? (
               <MenuItem onClick={() => copy(snapshot.headBranch)}>Copy branch</MenuItem>
             ) : null}
-            <MenuItem render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
+            <WorkspaceLinkMenuItem href={pr.url} threadRef={threadRef}>
               Open pull request
-            </MenuItem>
+            </WorkspaceLinkMenuItem>
           </>
         ),
       };
@@ -583,18 +583,19 @@ export function useThreadLinkRows(
       menu: (
         <>
           <MenuItem onClick={() => copy(pr.url)}>Copy link</MenuItem>
-          <MenuItem render={<a href={pr.url} target="_blank" rel="noreferrer" />}>
+          <WorkspaceLinkMenuItem href={pr.url} threadRef={threadRef}>
             Open pull request
-          </MenuItem>
+          </WorkspaceLinkMenuItem>
         </>
       ),
     })),
     ...markedLinks.map((mark): LinkRow => {
       const url = URL.parse(mark.url);
-      const pr = githubPullRequest(mark.url);
+      const pr = sourceControlClients.parseChangeRequestUrl(mark.url)?.link;
+      const inWorkspace = linkOpensInWorkspace(mark.url);
       const fallbackTitle =
         pr && url
-          ? `${url.pathname.split("/").slice(1, 3).join("/")} #${pr.number}`
+          ? `${pr.repository} #${pr.number}`
           : url?.hostname
             ? [url.hostname, url.pathname.split("/").filter(Boolean).at(-1)]
                 .filter(Boolean)
@@ -641,7 +642,7 @@ export function useThreadLinkRows(
           >
             <MiddleTruncate value={label} />
           </button>
-        ) : pr ? (
+        ) : inWorkspace ? (
           <PullRequestToolLink href={mark.url} threadRef={threadRef}>
             {label}
           </PullRequestToolLink>
@@ -667,7 +668,11 @@ export function useThreadLinkRows(
             ) : null}
             {openEnvironment ? (
               <MenuItem onClick={openEnvironment}>Open in Work</MenuItem>
-            ) : mark.contextSource ? null : (
+            ) : mark.contextSource ? null : inWorkspace ? (
+              <WorkspaceLinkMenuItem href={mark.url} threadRef={threadRef}>
+                Open link
+              </WorkspaceLinkMenuItem>
+            ) : (
               <MenuItem render={<a href={mark.url} target="_blank" rel="noreferrer" />}>
                 Open link
               </MenuItem>
@@ -1162,6 +1167,38 @@ export function PullRequestToolLink({
     >
       <MiddleTruncate value={children} />
     </a>
+  );
+}
+
+/**
+ * A row menu item that opens its link where the row's link opens it, keeping modified clicks
+ * native.
+ */
+export function WorkspaceLinkMenuItem({
+  href,
+  threadRef,
+  children,
+}: {
+  href: string;
+  threadRef: ScopedThreadRef;
+  children: string;
+}) {
+  const openPrLink = useOpenPrLink(threadRef);
+  return (
+    <MenuItem
+      render={<a href={href} target="_blank" rel="noreferrer" />}
+      onClick={(event) => openPrLink(event, href)}
+    >
+      {children}
+    </MenuItem>
+  );
+}
+
+/** Whether a link has a place in the workspace: a change request on a supported host, or a commit. */
+export function linkOpensInWorkspace(url: string): boolean {
+  return (
+    sourceControlClients.parseChangeRequestUrl(url) !== null ||
+    sourceControlClients.parseCommitUrl(url) !== null
   );
 }
 

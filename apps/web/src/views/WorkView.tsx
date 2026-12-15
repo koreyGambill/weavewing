@@ -217,7 +217,7 @@ function WorkEnvironments({
       </section>
       {canReadMap ? (
         <div className="flex shrink-0 flex-col">
-          <WorkMapView width={width} />
+          <WorkMapView width={width} thread={thread} />
         </div>
       ) : null}
     </div>

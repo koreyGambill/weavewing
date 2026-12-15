@@ -15,12 +15,13 @@ import {
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelPostInput,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useOpenThread } from "../ThreadOpenLink";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { memo, useRef, useState } from "react";
+import { createContext, memo, useContext, useRef, useState } from "react";
 
 import {
   channelBellAttentionAtom,
@@ -180,8 +181,11 @@ export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
   );
 }
 
+/** The thread on screen beside the Feed, where a confirmed pull request link may open. */
+const FeedThreadContext = createContext<ScopedThreadRef | null>(null);
+
 /** Hosts the selected channel and its scrollback in the side tool. */
-export function ChannelsView() {
+export function ChannelsView({ threadRef = null }: { threadRef?: ScopedThreadRef | null }) {
   const entries = useAtomValue(channelsAtom);
   const { key, alertEnvironment, notificationId, postId } = useChannelSelection();
   const entry = alertEnvironment
@@ -191,13 +195,15 @@ export function ChannelsView() {
     : (entries.find((item) => item.key === key) ?? entries[0]);
   if (!entry) return <SideToolEmpty>No channels available.</SideToolEmpty>;
   return (
-    <ChannelFeed
-      key={entry.key}
-      entry={entry}
-      entries={entries}
-      notificationId={notificationId}
-      postId={postId}
-    />
+    <FeedThreadContext value={threadRef}>
+      <ChannelFeed
+        key={entry.key}
+        entry={entry}
+        entries={entries}
+        notificationId={notificationId}
+        postId={postId}
+      />
+    </FeedThreadContext>
   );
 }
 
@@ -877,6 +883,7 @@ const PostMessage = memo(function PostMessage({
   const showPreview = collapsed && longPost;
   const [deleting, setDeleting] = useState(false);
   const [linkPrompt, setLinkPrompt] = useState<FeedDestination | null>(null);
+  const feedThread = useContext(FeedThreadContext);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
   const { copyToClipboard } = useCopyToClipboard<"post" | "sender">({
     target: "post",
@@ -1202,7 +1209,12 @@ const PostMessage = memo(function PostMessage({
           <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
         ) : null}
         {linkPrompt ? (
-          <FeedLinkDialog destination={linkPrompt} close={() => setLinkPrompt(null)} />
+          <FeedLinkDialog
+            destination={linkPrompt}
+            close={() => setLinkPrompt(null)}
+            // A post reaches pull requests only through its own environment's access.
+            thread={feedThread?.environmentId === environmentId ? feedThread : null}
+          />
         ) : null}
         {deleting ? (
           <ConfirmDelete

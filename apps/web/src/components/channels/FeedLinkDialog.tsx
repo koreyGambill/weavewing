@@ -3,6 +3,13 @@ import {
   feedLinkPrompt,
   type FeedDestination,
 } from "@weave/shared/feedLinkDestination";
+import type { ScopedThreadRef } from "@weave/contracts";
+
+import { useClientSettings } from "../../hooks/useSettings";
+import {
+  useOpenChangeRequestLink,
+  usePullRequestPreviewTarget,
+} from "../../lib/openPullRequestLink";
 
 import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
@@ -29,15 +36,26 @@ function openFeedLink(url: string) {
     });
 }
 
-/** Names a Feed link's real destination and opens it outside the app only on Open. */
+/**
+ * Names a Feed link's real destination and opens it only on the user's choice: outside the app,
+ * or, for a pull request of a project in `thread`'s environment, beside that thread.
+ */
 export function FeedLinkDialog({
   destination,
   close,
+  thread = null,
 }: {
   destination: FeedDestination;
   close: () => void;
+  /** The open thread, when the post came from its environment. */
+  thread?: ScopedThreadRef | null;
 }) {
   const { title, warning, shown, shortened } = feedLinkPrompt(destination);
+  const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+  const pullRequest = usePullRequestPreviewTarget(thread?.environmentId ?? null, destination.url);
+  const openChangeRequest = useOpenChangeRequestLink(thread ?? undefined);
+  // A warned address never opens inside the app, where its real host is out of view.
+  const inWorkspace = openInApp && warning === null && pullRequest !== null;
   return (
     <Dialog
       open
@@ -58,13 +76,26 @@ export function FeedLinkDialog({
           <Button variant="outline" onClick={close}>
             Cancel
           </Button>
+          {inWorkspace ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                close();
+                openFeedLink(destination.url);
+              }}
+            >
+              Open in browser
+            </Button>
+          ) : null}
           <Button
-            onClick={() => {
+            onClick={(event) => {
               close();
-              openFeedLink(destination.url);
+              if (!inWorkspace || !openChangeRequest(event, destination.url)) {
+                openFeedLink(destination.url);
+              }
             }}
           >
-            Open
+            {inWorkspace ? "Open in workspace" : "Open"}
           </Button>
         </DialogFooter>
       </DialogPopup>
