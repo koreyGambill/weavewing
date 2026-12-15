@@ -79,6 +79,14 @@
       "types": "./src/themePreview.ts",
       "import": "./src/themePreview.ts"
     },
+    "./themeColors": {
+      "types": "./src/themeColors.ts",
+      "import": "./src/themeColors.ts"
+    },
+    "./environmentThemes": {
+      "types": "./src/environmentThemes.ts",
+      "import": "./src/environmentThemes.ts"
+    },
     "./textDirection": {
       "types": "./src/textDirection.ts",
       "import": "./src/textDirection.ts"
@@ -644,6 +652,7 @@
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@weave/contracts": "workspace:*",
+    "culori": "^4.0.2",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
@@ -669,6 +678,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
+    "@types/culori": "^4.0.1",
     "@types/mdast": "^4.0.4",
     "@types/node": "catalog:",
     "hast-util-to-html": "^9.0.5",

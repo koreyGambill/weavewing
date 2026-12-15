@@ -18,6 +18,9 @@ import {
   type ResolvedAppearance,
 } from "../../../lib/appearancePreferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import { installEnvironmentThemes } from "../../../state/environment-themes";
+import { mobileEnvironmentThemesAtom } from "../../../lib/mobileEnvironmentThemes";
+import type { ThemeDefinition } from "@weave/shared/themePalettes";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../../state/preferences";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 import {
@@ -32,6 +35,7 @@ import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
   normalizeMobileThemeMode,
+  paintedMobileThemeId,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
   type MobileThemeId,
@@ -55,6 +59,8 @@ interface AppearancePreferencesContextValue {
   readonly systemColorsAvailable: boolean;
   readonly systemColorsActive: boolean;
   readonly themeVariables: MobileThemeVariables;
+  /** Themes the theme source environment publishes, offered beside the built-ins. */
+  readonly environmentThemes: ReadonlyArray<ThemeDefinition>;
   readonly themeVariablesByAppearance: Readonly<
     Record<MobileThemeAppearance, MobileThemeVariables>
   >;
@@ -179,9 +185,13 @@ export function installAppearanceRuntime(): () => void {
     immediate: true,
   });
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
+  const uninstallEnvironmentThemes = installEnvironmentThemes(
+    () => currentRuntimeState().themeAppearance,
+  );
   return () => {
     unsubscribeRuntime();
     releasePalettes();
+    uninstallEnvironmentThemes();
   };
 }
 
@@ -208,9 +218,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
   );
-  const themeId = themeIds[themeAppearance];
+  const themeId = paintedMobileThemeId(themeIds[themeAppearance], themeAppearance);
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+  // Theme lookups read published palettes outside React; subscribing repaints when they change.
+  const environmentThemes = useAtomValue(mobileEnvironmentThemesAtom);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
@@ -305,6 +317,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       systemColorsAvailable: isSystemColorsAvailable,
       systemColorsActive,
       themeVariables,
+      environmentThemes,
       themeVariablesByAppearance,
       systemColorPalettes,
       isReady,
@@ -328,6 +341,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeAppearance,
       systemColorsActive,
       themeVariables,
+      environmentThemes,
       themeVariablesByAppearance,
       systemColorPalettes,
       isReady,

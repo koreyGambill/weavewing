@@ -1,3 +1,5 @@
+import { defaultThemeToApply, themeSetsOwnMode } from "@weave/shared/environmentThemes";
+
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { themeEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
@@ -6,38 +8,6 @@ import { setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "weave:default-theme-applied:v2:";
 const APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX = "weave:default-appearance-applied:v1:";
-
-/** Include set time so reasserting the same theme still applies. */
-export function defaultThemeGeneration(theme: string, setAt: string): string {
-  return setAt.length > 0 ? `${theme}@${setAt}` : theme;
-}
-
-export function defaultThemeToApply(input: {
-  readonly environmentId: string | null;
-  readonly defaultTheme: string;
-  readonly defaultThemeSetAt: string;
-  readonly appliedGeneration: string | null;
-  readonly resolves: boolean;
-}): string | null {
-  if (input.environmentId === null || input.defaultTheme.length === 0) return null;
-  const generation = defaultThemeGeneration(input.defaultTheme, input.defaultThemeSetAt);
-  if (input.appliedGeneration === generation) return null;
-  // The setting and the palette it names arrive independently, so an id that
-  // does not resolve yet is not a failure -- adoption re-checks when the
-  // published set changes.
-  if (!input.resolves) return null;
-  return generation;
-}
-
-/** A single-appearance theme sets its own mode unless a mode was set with it or after it. */
-export function themeSetsOwnMode(input: {
-  readonly defaultThemeSetAt: string;
-  readonly defaultAppearance: string;
-  readonly defaultAppearanceSetAt: string;
-}): boolean {
-  // ISO timestamps from one server compare correctly as strings.
-  return input.defaultAppearance === "" || input.defaultAppearanceSetAt < input.defaultThemeSetAt;
-}
 
 function readAppliedGeneration(storageKey: string): string | null {
   if (typeof window === "undefined") return null;

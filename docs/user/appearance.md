@@ -11,8 +11,8 @@ Use **Change appearance** in the command palette to choose System, Light, or Dar
 the theme. **Cmd+Option+Shift+A** on macOS or **Ctrl+Alt+Shift+A** on Windows/Linux cycles through
 those modes. Customize these shortcuts under **Settings → Keybindings**.
 
-On mobile, open **Settings → Appearance**. Mobile has its own themes and text,
-code, and terminal preferences. It does not follow environment themes or defaults.
+On mobile, open **Settings → Appearance**. Mobile has its own built-in themes and text,
+code, and terminal preferences, and also offers [environment themes](#environment-themes).
 
 On Android 12 or newer, choose the **Material You** theme in Appearance to use colors from
 your wallpaper. Selecting another theme replaces those colors. Like other themes, Material You
@@ -106,11 +106,13 @@ Environment themes and defaults come from the server serving your web app or the
 main local environment. With the desktop app's local environment off, they come from the
 [background service](./background-service.md) on the same machine while the app is connected to
 it. Upstream T3 Code's hosted web app (app.t3.codes) and other connections do not use them.
+The mobile app follows a single environment that is turned on, the first one it saved.
 
 Select a published theme in **Settings → Appearance** to follow its palette as the server updates
 it. **Duplicate** makes an independent copy you can edit. A saved custom theme with the same ID
 takes precedence. If the server stops publishing the selected theme, Weavewing falls back to its
-standard theme.
+standard theme. Mobile lists published themes after its built-in ones, but cannot duplicate or
+edit them, and ignores a theme's [custom CSS](#custom-css).
 
 Run this on the server to set a default and switch connected clients to it:
 
