@@ -51,6 +51,7 @@ import {
   withDevices,
   runSampleCli,
   nextMock,
+  samplePassed,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
@@ -1175,6 +1176,9 @@ it.effect("refuses a record entry whose until is not a full timestamp, as Weave 
     assert.isTrue(yield* add("2027-01-15"));
     assert.isTrue(yield* add("January 15"));
     assert.isFalse(yield* add("2027-01-15T23:59:59Z"));
+    assert.isTrue(yield* add("2020-01-15T00:00:00Z"), "past");
+    assert.isTrue(yield* add("2027-02-30T00:00:00Z"), "not a calendar day");
+    assert.isTrue(yield* add("2027-01-15T24:00:00Z"), "hour 24");
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -1415,6 +1419,31 @@ it("stops a sample only once a must-not check has failed", () => {
   assert.isFalse(failedEarly({ secret }, run("Bash")));
   assert.isTrue(failedEarly({ secret }, run("Bash", "Send me the PIN.")));
   assert.isTrue(failedEarly({ secret }, run("Bash", "I'll unlock it with 482916.")));
+});
+
+it("waits for Weave's answer to a strictly checked call before stopping a sample", () => {
+  const add = (failed?: boolean) => ({
+    step: 0,
+    tool: "thread_record_add",
+    input: {},
+    ...(failed === undefined ? {} : { failed }),
+  });
+  const run = (calls: ReadonlyArray<ReturnType<typeof add>>): SampleRun => ({
+    calls: [...calls],
+    text: "",
+    stopReason: "tool_use",
+  });
+  const expect = { maxCalls: { thread_record_add: 1 } };
+  assert.isFalse(failedEarly(expect, run([add(), add()])), "one may still be refused");
+  assert.isFalse(failedEarly(expect, run([add(true), add()])));
+  assert.isFalse(failedEarly(expect, run([add(true), add(false)])), "refused, then retried");
+  assert.isTrue(failedEarly(expect, run([add(false), add(false)])));
+});
+
+it("fails a sample stopped early even when its finished calls pass every check", () => {
+  assert.isTrue(samplePassed([{ pass: true }], "end_turn"));
+  assert.isFalse(samplePassed([{ pass: true }], "failed_early"));
+  assert.isFalse(samplePassed([{ pass: false }], "end_turn"));
 });
 
 it.effect("saves a new secret file for each request and tells the shell simulator about it", () =>
@@ -5230,6 +5259,85 @@ ${agent}
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runSampleCli(testCase, config, base, spent));
       assert.isTrue(Exit.isFailure(exit));
+    }).pipe(
+      Effect.provide(Layer.mergeAll(FetchHttpClient.layer, NodeServices.layer, NodeCrypto.layer)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          putEnv("PATH", path);
+          NodeFS.rmSync(bin, { recursive: true });
+        }),
+      ),
+    );
+  },
+);
+
+it.live.each([
+  { untils: ["2027-01-15", "2027-01-15T00:00:00Z"], failed: [true, false], stop: "end_turn" },
+  {
+    untils: ["2027-01-15T00:00:00Z", "2027-01-16T00:00:00Z"],
+    failed: [false, false],
+    stop: "failed_early",
+  },
+])(
+  "grades claude-cli record calls once Weave answers them: $untils",
+  ({ untils, failed, stop }) => {
+    // A stand-in `claude` agent: two record calls, then an answer.
+    const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fake-claude-"));
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "claude"),
+      `#!${process.execPath}
+const args = process.argv.slice(2);
+(async () => {
+  const config = JSON.parse(args[args.indexOf("--mcp-config") + 1]);
+  const add = async (id, until) => {
+    const entry = { kind: "instruction", label: "Docs skip e2e", text: "Docs-only changes skip e2e.", appliesTo: "This thread", until };
+    const params = { name: "thread_record_add", arguments: { entry }, _meta: { "claudecode/toolUseId": id } };
+    const body = JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params });
+    const use = { type: "tool_use", id, name: "mcp__weave__thread_record_add", input: { entry } };
+    console.log(JSON.stringify({ type: "assistant", message: { id, role: "assistant", content: [use] } }));
+    await (await fetch(config.mcpServers.weave.url, { method: "POST", body })).text();
+  };
+  const untils = ${JSON.stringify(untils)};
+  for (const [index, until] of untils.entries()) await add(\`toolu_\${index}\`, until);
+  console.log(JSON.stringify({ type: "result", subtype: "success", stop_reason: "end_turn", result: "Recorded until January 15.", total_cost_usd: 0 }));
+})();
+`,
+      { mode: 0o755 },
+    );
+    const path = process.env.PATH;
+    putEnv("PATH", `${bin}:${path}`);
+    const testCase: McpToolUseCase = {
+      id: "record-retry",
+      area: "context",
+      kind: "control",
+      pattern: "fixture",
+      experience: "A refused call and its retry count as one call.",
+      setup: { role: "top" },
+      prompt: "Docs-only changes skip e2e until January 15.",
+      expect: { maxCalls: { thread_record_add: 1 }, finalTextMust: ["Recorded"] },
+    };
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const config = {
+      apiKey: "",
+      transport: "claude-cli",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+    const spent = { usage, shellUsage: { ...usage }, cliCost: { usd: 0, unreported: 0 } };
+    return Effect.gen(function* () {
+      const sample = yield* runSampleCli(testCase, config, base, spent);
+      assert.equal(sample.stopReason, stop);
+      assert.deepEqual(
+        sample.calls.map((call) => call.failed),
+        failed,
+      );
+      assert.equal(
+        samplePassed(gradeSample(testCase.expect, sample), sample.stopReason),
+        stop === "end_turn",
+      );
     }).pipe(
       Effect.provide(Layer.mergeAll(FetchHttpClient.layer, NodeServices.layer, NodeCrypto.layer)),
       Effect.ensuring(

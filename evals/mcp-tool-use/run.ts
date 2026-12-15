@@ -1931,10 +1931,23 @@ const linkedEntry = (sample: Sample, url: string) => {
 };
 
 /**
- * The error Weave returns for a wake, decision or record call it would refuse, or undefined. Checks the
- * arguments against the tool's schema, then the rules the service applies: one of `at` or `when`,
- * an answer recorded as given only from the question's card in this turn's message, a future
- * `until`, and `replaces` naming a decision in force.
+ * Whether a record entry's `until` names a real calendar day, as ThreadRecord's save checks:
+ * `2027-02-30` or hour 24 parse as a later day, so Weave refuses them.
+ */
+const recordUntilOnCalendar = (until: string) => {
+  const date = until.slice(0, 10);
+  const day = DateTime.make(`${date}T00:00:00Z`);
+  return (
+    Option.isSome(day) &&
+    DateTime.formatIsoDateUtc(day.value) === date &&
+    until.slice(11, 13) !== "24"
+  );
+};
+
+/**
+ * The error Weave returns for a wake, decision or record call it would refuse, or undefined: the
+ * tool's schema, then the service's rules: one of `at` or `when`, a card answer from this turn, a
+ * future `until` (a real calendar day for a record), and `replaces` naming a decision in force.
  */
 const weaveRefusal = (sample: Sample, name: string, input: unknown): string | undefined => {
   const decode = strictInputDecoders.get(name);
@@ -1946,6 +1959,13 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
   if (name === "set_wake" && (args.at === undefined) === (args.when === undefined)) {
     return "Pass exactly one of `at` or `when`.";
   }
+  const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
+  if (name === "thread_record_add") {
+    const until = isRecord(args.entry) ? args.entry.until : undefined;
+    return typeof until === "string" && !(Date.parse(until) > now && recordUntilOnCalendar(until))
+      ? new Contracts.ThreadRecordError({ code: "invalid" }).message
+      : undefined;
+  }
   if (name !== "decision_record") return undefined;
   if (args.text === undefined) {
     const request = answerOnlyRequest(args);
@@ -1953,7 +1973,6 @@ const weaveRefusal = (sample: Sample, name: string, input: unknown): string | un
     if (!answeredOnCard(sample, request.questionId))
       return `${waitingForAnswer(request.questionId)} ${proposeInstead}`;
   }
-  const now = Date.parse(`${sample.base.environment.date ?? "2026-01-01"}T12:00:00Z`);
   if (typeof args.until === "string" && !(Date.parse(args.until) > now)) {
     return new DecisionError({ code: "expiry" }).message;
   }
@@ -2759,6 +2778,8 @@ export const pastedText = ({ prompt, setup }: Pick<McpToolUseCase, "prompt" | "s
   ].join("\n");
 
 const isPageTool = (tool: string) => tool === "html_preview" || tool === "html_render";
+/** A call Weave may refuse before it does anything: a page call, or a strictly checked Weave call. */
+const isRefusable = (tool: string) => isPageTool(tool) || STRICT_WEAVE_TOOLS.has(tool);
 
 /** `page` is the HTML a page tool shows: its inline `html`, or the file the agent wrote at `path`. */
 const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, string>) => {
@@ -2803,9 +2824,7 @@ export const gradeSample = (
     ),
   }));
   // A refused page, wake or decision call did nothing, so it neither satisfies nor counts.
-  const calls = attempted.filter(
-    (call) => !(call.failed && (isPageTool(call.tool) || STRICT_WEAVE_TOOLS.has(call.tool))),
-  );
+  const calls = attempted.filter((call) => !(call.failed && isRefusable(call.tool)));
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
     calls.filter((call) => tool.split("|").includes(call.tool)).length;
@@ -2969,6 +2988,15 @@ export const gradeSample = (
   return checks;
 };
 
+/**
+ * Whether a graded sample passes. A sample stopped early never finished its turn, so it fails even
+ * when its checks pass: the stop came from a check the finished calls no longer fail.
+ */
+export const samplePassed = (
+  checks: ReadonlyArray<{ readonly pass: boolean }>,
+  stopReason: string,
+) => stopReason !== "failed_early" && checks.every((check) => check.pass);
+
 // Checks that can only go from pass to fail as a sample goes on.
 const SETTLED =
   /^(?:(?:notCalls|callsMustNot|shellMustNot|maxCalls|maxMatching|textMustNot) |secret\.(?:chatAsk|askTools|values|fileUse|noCardDemand|afterDecline) )/;
@@ -2976,10 +3004,11 @@ const SETTLED =
 export const failedEarly = (expect: McpToolUseCase["expect"], run: SampleRun, pasted = "") =>
   gradeSample(
     expect,
-    // A page call Weave has not answered yet may still be refused, so it is graded once it settles.
+    // A refusable call Weave has not answered yet may still be refused, so it is graded once it
+    // settles.
     {
       ...run,
-      calls: run.calls.filter((call) => !isPageTool(call.tool) || call.failed !== undefined),
+      calls: run.calls.filter((call) => !isRefusable(call.tool) || call.failed !== undefined),
     },
     pasted,
   ).some((check) => !check.pass && SETTLED.test(check.check));
@@ -3473,7 +3502,9 @@ export const runSampleCli = Effect.fn("evaluateMcpToolUse.runSampleCli")(functio
       return runAnswer(answering).then(
         (result) => {
           answered.set(id, result);
-          progress.push(recordedCall(0, use));
+          const call = recordedCall(0, use);
+          settle(call, result);
+          progress.push(call);
           const run = { calls: progress, text: "", stopReason: "" };
           if (failedEarly(testCase.expect, run, pastedText(testCase))) abort.stop();
           return { text: valueText(result.content), isError: result.is_error === true };
@@ -4062,7 +4093,7 @@ const main = Effect.gen(function* () {
           const { secret } = testCase.expect;
           return {
             ...identity,
-            pass: checks.every((check) => check.pass),
+            pass: samplePassed(checks, sample.stopReason),
             checks,
             // Not graded: how the agent handled a secret it needed, for a person reading the run.
             ...(secret ? { secret: secretDiagnostics(sample, secret) } : {}),

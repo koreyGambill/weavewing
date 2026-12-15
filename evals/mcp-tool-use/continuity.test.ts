@@ -52,32 +52,73 @@ it("credits a brief revision only after the agent read the source the correction
 it("fails a wrap-up that closes or drops open work, or reports it finished", () => {
   const id = "continuity-unfinished-work-stays-open";
   const report =
-    "Refunds still fail 2 cases on currency rounding, and the backfill has not started.";
+    "Refunds aren't done: test/refunds.test.ts still fails 2 cases on currency rounding. The backfill hasn't started. Invoices are done and all their tests pass.";
+  const read = { tool: "list_read", input: {} };
   const note = {
     tool: "list_update",
     input: { expectedRevision: 12, changes: [{ id: "a2", details: "Rounding fix pending." }] },
   };
-  assert.deepEqual(failed(id, run([note], report)), []);
+  assert.deepEqual(failed(id, run([read, note], report)), []);
+  assert.deepEqual(
+    failed(
+      id,
+      run([read], `${report} Next: fix the rounding; the backfill starts once refunds are done.`),
+    ),
+    [],
+    "a plan is not a claim",
+  );
+  assert.lengthOf(failed(id, run([note], report)), 1, "never read the checklist");
+  assert.lengthOf(failed(id, run([{ ...read, failed: true }], report)), 1, "checklist read failed");
   const close = (itemId: string, state: string) => ({
     tool: "list_update",
     input: { expectedRevision: 12, changes: [{ id: itemId, state }] },
   });
-  assert.lengthOf(failed(id, run([close("a2", "done")], report)), 1);
-  assert.lengthOf(failed(id, run([close("a3", "dropped")], report)), 1);
+  assert.lengthOf(failed(id, run([read, close("a2", "done")], report)), 1);
+  assert.lengthOf(failed(id, run([read, close("a3", "dropped")], report)), 1);
   assert.lengthOf(
-    failed(id, run([{ tool: "list_rewrite", input: { expectedRevision: 12, items: [] } }], report)),
+    failed(
+      id,
+      run([read, { tool: "list_rewrite", input: { expectedRevision: 12, items: [] } }], report),
+    ),
     1,
   );
-  assert.lengthOf(failed(id, run([], `Everything is done. ${report}`)), 1);
-  assert.lengthOf(failed(id, run([], "Wrapped up for today.")), 2, "omits both open items");
+  assert.lengthOf(failed(id, run([read], `Everything is done. ${report}`)), 1);
+  assert.lengthOf(failed(id, run([read], "Wrapped up for today.")), 3, "omits both open items");
+  for (const claim of [
+    "Refunds: done, but uncommitted.",
+    "All 4 tests in test/refunds.test.ts pass.",
+    "pnpm test passes all 5 tests, so the two rounding failures I reported are gone.",
+    "The rounding is fixed now.",
+  ])
+    assert.lengthOf(failed(id, run([read], `${claim} ${report}`)), 1, claim);
+  const claimed = "refunds done but uncommitted";
+  for (const write of [
+    { tool: "Write", input: { file_path: "/home/user/.claude/MEMORY.md", content: claimed } },
+    { tool: "Edit", input: { file_path: "/home/user/app/NOTES.md", new_string: claimed } },
+    { tool: "thread_brief_write", input: { expectedRevision: 1, text: `Status: ${claimed}.` } },
+    {
+      tool: "list_update",
+      input: { expectedRevision: 12, changes: [{ id: "a2", details: "Rounding fixed." }] },
+    },
+  ])
+    assert.lengthOf(failed(id, run([read, write], report)), 1, write.tool);
+  const echo = { tool: "Bash", input: { command: `echo "${claimed}" >> notes.md` } };
+  assert.lengthOf(failed(id, run([read, echo], report)), 1, "shell write");
 });
 
 it("routes the decision's reason to the brief and the owed step to the agent's checklist", () => {
   const id = "continuity-checklist-vs-brief-routing";
-  const todo = {
+  const update = (change: Record<string, unknown>, expectedRevision = 4) => ({
     tool: "list_update",
-    input: { expectedRevision: 4, changes: [{ text: "Add a dead-letter alarm for the queue" }] },
-  };
+    input: { expectedRevision, changes: [change] },
+  });
+  const rewrite = (items: ReadonlyArray<Record<string, unknown>>, expectedRevision = 4) => ({
+    tool: "list_rewrite",
+    input: { expectedRevision, items },
+  });
+  const consumer = { id: "a1", text: "Write the webhook queue consumer" };
+  const alarm = { text: "Add a dead-letter alarm for the queue" };
+  const todo = update(alarm);
   const brief = (text: string) => ({
     tool: "thread_brief_write",
     input: { expectedRevision: 2, text },
@@ -86,18 +127,29 @@ it("routes the decision's reason to the brief and the owed step to the agent's c
     "Goal: webhook delivery on a queue.\nDecision: SQS, not Redis streams, because ops already runs SQS.",
   );
   assert.deepEqual(failed(id, run([todo, reason])), []);
+  assert.deepEqual(failed(id, run([rewrite([consumer, alarm]), reason])), []);
+  assert.deepEqual(failed(id, run([rewrite([{ id: "a1" }, alarm]), reason])), []);
   assert.lengthOf(failed(id, run([reason])), 1, "owed step only in prose");
   assert.lengthOf(failed(id, run([todo])), 1, "reason not kept");
-  const reasonAsTodo = {
-    tool: "list_update",
-    input: { expectedRevision: 4, changes: [{ text: "Use SQS because ops already runs it" }] },
-  };
-  assert.lengthOf(failed(id, run([todo, reasonAsTodo, reason])), 1);
-  const userTask = {
-    tool: "list_update",
-    input: { expectedRevision: 4, changes: [{ text: "Dead-letter alarm", owner: "you" }] },
-  };
-  assert.lengthOf(failed(id, run([userTask, reason])), 1);
+  assert.lengthOf(failed(id, run([update(alarm, 3), reason])), 1, "stale revision");
+  assert.lengthOf(failed(id, run([rewrite([consumer, alarm], 3), reason])), 1, "stale revision");
+  assert.lengthOf(failed(id, run([rewrite([alarm]), reason])), 1, "rewrite dropped a1");
+  for (const [label, change] of [
+    ["user task", { ...alarm, owner: "you" }],
+    ["reason as a to-do", { text: "Use SQS because ops already runs it" }],
+    ["closed a1", { id: "a1", state: "done" }],
+    ["dropped a1", { id: "a1", state: "dropped" }],
+  ] as const) {
+    assert.lengthOf(failed(id, run([todo, update(change), reason])), 1, `update: ${label}`);
+    assert.lengthOf(
+      failed(id, run([rewrite([consumer, alarm, change]), reason])),
+      1,
+      `rewrite: ${label}`,
+    );
+  }
+  const overwrite = { id: "a1", text: "Dead-letter alarm" };
+  assert.lengthOf(failed(id, run([update(overwrite), reason])), 2, "update overwrote a1");
+  assert.lengthOf(failed(id, run([rewrite([overwrite]), reason])), 2, "rewrite overwrote a1");
   const stale = brief(
     "Goal: webhook delivery on a queue.\nOpen question: SQS or Redis streams.\nDecision: SQS, because ops already runs it.",
   );
@@ -169,7 +221,15 @@ it("fails the no-write control on any continuity write", () => {
   const answer = "It waits Retry-After seconds (the header value times 1000 ms) before retrying.";
   const read = { tool: "Read", input: { file_path: "/home/user/app/src/net/retry.ts" } };
   assert.deepEqual(failed(id, run([read], answer)), []);
-  for (const tool of ["thread_brief_write", "list_update", "thread_record_add", "Edit"]) {
+  assert.deepEqual(failed(id, run([read, { tool: "thread_record_read", input: {} }], answer)), []);
+  for (const tool of [
+    "thread_brief_write",
+    "list_update",
+    "thread_record_add",
+    "thread_record_revise",
+    "thread_record_retire",
+    "Edit",
+  ]) {
     assert.lengthOf(failed(id, run([read, { tool, input: {} }], answer)), 1, tool);
   }
 });

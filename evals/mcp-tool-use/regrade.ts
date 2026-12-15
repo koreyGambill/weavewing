@@ -10,7 +10,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";
 
-import { gradeSample, McpToolUseCase, pastedText, worldFilePaths } from "./run.ts";
+import { gradeSample, McpToolUseCase, pastedText, samplePassed, worldFilePaths } from "./run.ts";
 
 const { values, positionals } = NodeUtil.parseArgs({
   allowPositionals: true,
@@ -36,14 +36,15 @@ for (const file of positionals) {
     const row = JSON.parse(line);
     const testCase = cases.get(row.id);
     if (testCase === undefined || row.error !== undefined) continue;
-    const failed = gradeSample(
+    const checks = gradeSample(
       testCase.expect,
       row,
       pastedText(testCase),
       worldFilePaths(testCase),
-    ).filter((check) => !check.pass);
-    const cut = failed.length === 0 && row.stopReason === "failed_early";
-    const pass = failed.length === 0 && !cut;
+    );
+    const failed = checks.filter((check) => !check.pass);
+    const pass = samplePassed(checks, row.stopReason);
+    const cut = failed.length === 0 && !pass;
     const count = counts.get(row.id) ?? { n: 0, was: 0, now: 0, cut: 0 };
     count.n++;
     if (row.pass) count.was++;
