@@ -427,11 +427,16 @@ it("leaves snoozed and discussed items to Collaboration, below the composer", as
     .not.toBeInTheDocument();
   await expect.element(taskArea.getByText("1 discussing")).toBeVisible();
 
-  await page.getByRole("button", { name: "Open Collaboration" }).click();
+  // Collaboration counts only what waits on the user, so the snoozed and discussed items leave it.
+  const collaboration = page.getByRole("button", { name: "Open Collaboration (1 waiting)" });
+  await vi.waitFor(() => expect(collaboration.element().textContent).toBe("1"));
+  await collaboration.click();
   await vi.waitFor(() =>
     expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
   );
-  await expect.element(page.getByRole("button", { name: "Close Collaboration" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Close Collaboration (1 waiting)" }))
+    .toBeVisible();
 });
 
 it("clears the row once the thread is caught up, keeping Collaboration below", async () => {
@@ -454,7 +459,10 @@ it("clears the row once the thread is caught up, keeping Collaboration below", a
   await vi.waitFor(() =>
     expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
   );
-  await expect.element(page.getByRole("button", { name: "Open Collaboration" })).toBeVisible();
+  const collaboration = page.getByRole("button", { name: "Open Collaboration" });
+  await expect.element(collaboration).toBeVisible();
+  // Nothing waits, so the control keeps its icon and shows no zero.
+  expect(collaboration.element().textContent).toBe("");
 });
 
 it("keeps a kind closed when its content leaves and comes back", async () => {

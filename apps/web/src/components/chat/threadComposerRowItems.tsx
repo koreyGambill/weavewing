@@ -7,9 +7,13 @@ import type {
   VcsStatusResult,
 } from "@weave/contracts";
 import { BotIcon, FlagIcon, HourglassIcon } from "lucide-react";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useQuietThreadShell } from "~/state/entities";
+import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useThreadGoals } from "../initiative/GoalsStrip";
 import { useSelectedThreadRef } from "../threadToolsHost";
@@ -67,7 +71,6 @@ function ComposerRowAgents(props: {
             />
             <span aria-hidden className="tabular-nums">
               {summary.count}
-              <span className="@max-md/composer-surface:hidden"> {summary.word}</span>
             </span>
           </PopoverTrigger>
         </TooltipTrigger>
@@ -103,7 +106,12 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
       shown.threadId === threadRef.threadId
     );
   });
-  const label = pressed ? "Close Collaboration" : "Open Collaboration";
+  const shell = useQuietThreadShell(threadRef);
+  const waitingCardsOn = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(
+    threadRef.environmentId,
+  );
+  const waiting = shell === null ? 0 : threadWaitingAttention(shell, waitingCardsOn).total;
+  const label = `${pressed ? "Close" : "Open"} Collaboration${waiting > 0 ? ` (${waiting} waiting)` : ""}`;
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex" />}>
@@ -119,7 +127,11 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
           }
         >
           <HourglassIcon />
-          <span className="@max-[44rem]/composer-surface:hidden">Collaboration</span>
+          {waiting > 0 ? (
+            <span aria-hidden className="tabular-nums">
+              {waiting}
+            </span>
+          ) : null}
         </ComposerControl>
       </TooltipTrigger>
       <TooltipPopup>Questions, answers, tasks and decisions, with their history</TooltipPopup>

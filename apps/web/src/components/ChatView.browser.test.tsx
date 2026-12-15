@@ -2090,7 +2090,8 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   const lineageControl = page.getByRole("button", {
     name: "Agents: 1 working, 1 failed, 1 done",
   });
-  await expect.element(lineageControl).toHaveTextContent("1 working");
+  // The dot carries the status, so the row shows only the number.
+  await vi.waitFor(() => expect(lineageControl.element().textContent).toBe("1"));
   await lineageControl.click();
   const lineage = page.getByRole("dialog", { name: "Agents" });
   const agent = lineage.getByRole("button", { name: /Fixture running agent/ });
@@ -2437,7 +2438,35 @@ it("drops the automation chip when the automation that started the thread is del
   await expect.element(chip).not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "Automations: none on this thread" }))
-    .toHaveTextContent("Automations");
+    .toBeVisible();
+});
+
+it("puts Attach files just before the microphone, or send without one", async () => {
+  const thread = threadWithHistory("row-attach-order", 1);
+  using _environment = installFakeEnvironment([thread], { fileAttachmentMaxBytes: 1024 });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const attach = page.getByRole("button", { name: "Attach files" });
+  await expect.element(attach).toBeVisible();
+  const actions = attach.element().closest('[data-chat-composer-actions="right"]');
+  expect(actions).not.toBeNull();
+  const buttons = [...actions!.querySelectorAll("button")].filter(
+    (button) => !button.closest('[data-chat-composer-footer-controls="true"]'),
+  );
+  const names = buttons.map((button) => button.getAttribute("aria-label"));
+  const next = names[names.indexOf("Attach files") + 1];
+  // The microphone follows when voice input is available; without it, send does.
+  expect(["Start voice input", "Submit message"]).toContain(next);
 });
 
 it("offers Automations with a count of the active ones, hidden at zero", async () => {
@@ -2450,7 +2479,7 @@ it("offers Automations with a count of the active ones, hidden at zero", async (
   await using _row = await renderRowAtWidth("row-active-automations", "/w/render", 1280);
   await summaries.emit({ tasks: [] });
   const automations = page.getByRole("button", { name: /^Automations?:/ });
-  await vi.waitFor(() => expect(automations.element().textContent).toBe("Automations"));
+  await vi.waitFor(() => expect(automations.element().textContent).toBe(""));
   await act(() =>
     summaries.emit({
       tasks: [
@@ -2460,7 +2489,7 @@ it("offers Automations with a count of the active ones, hidden at zero", async (
       ],
     }),
   );
-  await vi.waitFor(() => expect(automations.element().textContent).toBe("Automations2"));
+  await vi.waitFor(() => expect(automations.element().textContent).toBe("2"));
   await automations.click();
   await expect.element(page.getByRole("menuitem", { name: /Paused sweep/ })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "Open Automations" })).toBeVisible();

@@ -207,10 +207,8 @@ export interface ComposerRowAgentsSummary {
   readonly tone: "working" | "failed" | "idle";
   /** "2 working", "1 failed", "3 done", or "3 past" once any ended without completing. */
   readonly label: string;
-  /** The label's number, shown alone at phone widths. */
+  /** The label's number, shown beside the status dot. */
   readonly count: number;
-  /** The label's word: "working", "failed", "done" or "past". */
-  readonly word: string;
   /** Every count, for the tooltip and accessible name. */
   readonly description: string;
 }
@@ -248,7 +246,6 @@ export function summarizeComposerRowAgents(
     tone,
     label: `${count} ${word}`,
     count,
-    word,
     description: `Agents: ${parts.join(", ")}`,
   };
 }
