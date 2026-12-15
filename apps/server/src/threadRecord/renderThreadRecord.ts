@@ -152,7 +152,7 @@ const compactionCheck = (proposals: number) =>
         ]
       : [
           `${CHECK_OPENING} ${READ_RECORD}`,
-          "- Propose it with `thread_record_add` only when the summary kept the user's exact words and your searches found it in no state: confirmed, proposed, retired or expired. Copy those words into text unchanged, and set source only to a message ID the summary kept. Never write a quote or an ID the summary does not hold.",
+          "- Propose it with `thread_record_add` only when the summary kept the user's exact words and your searches found it in no state: confirmed, proposed, retired or expired. Copy those words into text unchanged, leaving out other topics from the same message, and set source only to a message ID the summary kept. Never write a quote or an ID the summary does not hold.",
           "- When the summary kept only a paraphrase, propose nothing; ask the user in your reply to restate the instruction if they want it kept.",
           SKIPPED,
           "- If `thread_record_add` reports the record's limit, retire, revise and shorten nothing; name the instructions you could not add in your reply.",
