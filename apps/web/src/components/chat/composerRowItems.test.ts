@@ -67,7 +67,7 @@ describe("resolveComposerRowHiddenIds", () => {
     ).toEqual(["spare"]);
   });
 
-  it("leaves pull request, spare, branch, automation, then Tools, and keeps chips whole", () => {
+  it("keeps branch and automation visible down to 400 px and moves whole chips below that", () => {
     // The full row in its on-screen order; chips and Tools never shorten.
     const fullRow: ReadonlyArray<ComposerRowItemWidth> = [
       ...items,
@@ -95,7 +95,9 @@ describe("resolveComposerRowHiddenIds", () => {
     expect(hiddenIn(fullWidth - 44)).toEqual(["pull-request"]);
     expect(hiddenIn(fullWidth - 45)).toEqual(["pull-request", "spare"]);
     expect(hiddenIn(fullWidth - 148)).toEqual(["pull-request", "spare"]);
-    expect(hiddenIn(fullWidth - 149)).toEqual(["pull-request", "spare", "branch"]);
+    expect(hiddenIn(fullWidth - 149)).toEqual(["pull-request", "spare", "tools"]);
+    expect(hiddenIn(400)).toEqual(["pull-request", "spare", "tools"]);
+    expect(hiddenIn(399)).toEqual(["pull-request", "spare", "branch"]);
     expect(hiddenIn(fullWidth - 222)).toEqual(["pull-request", "spare", "branch"]);
     expect(hiddenIn(fullWidth - 223)).toEqual(["pull-request", "spare", "branch", "automation"]);
     expect(hiddenIn(fullWidth - 306)).toEqual(["pull-request", "spare", "branch", "automation"]);
