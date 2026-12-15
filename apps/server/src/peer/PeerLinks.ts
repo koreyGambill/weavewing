@@ -409,6 +409,23 @@ const make = Effect.gen(function* () {
       );
 
   /**
+   * The link's addresses its token may still go to: a 100.x route was a tailnet node when linked,
+   * and another network may route it now. Fails when none is left, naming the addresses it had.
+   */
+  const credentialOrigins = Effect.fn("PeerLinks.credentialOrigins")(function* (link: PeerLink) {
+    const urls = yield* Effect.filter(link.urls, (url) =>
+      peerOrigin(url, tailnetAddresses).pipe(Effect.isSuccess),
+    );
+    if (urls.length === 0 && link.urls.length > 0) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: `${link.label} is linked only at ${link.urls.join(", ")}, which this machine's Tailscale no longer lists.`,
+      });
+    }
+    return urls;
+  });
+
+  /**
    * Ends the link this machine holds to `environmentId`, there first and then here, before a new
    * one is made. Only the link's own addresses that still answer as that environment receive its
    * token: a new address could be anything claiming the id. Fails, changing nothing, when no
@@ -422,7 +439,16 @@ const make = Effect.gen(function* () {
     const earlier = yield* toLink(row.value);
     const token = yield* secrets.get(row.value.secret_name).pipe(Effect.catch(failStorage));
     if (Option.isSome(token)) {
-      const found = yield* firstAnswering(earlier.urls, environmentId);
+      const origins = yield* credentialOrigins(earlier).pipe(
+        Effect.mapError(
+          (error) =>
+            new PeerLinkError({
+              reason: error.reason,
+              message: `${error.message} Its earlier link could not be ended there, so nothing changed; forget the link here first.`,
+            }),
+        ),
+      );
+      const found = yield* firstAnswering(origins, environmentId);
       if (Option.isNone(found)) {
         return yield* new PeerLinkError({
           reason: "unreachable",
@@ -930,7 +956,7 @@ const make = Effect.gen(function* () {
       const token = yield* secrets.get(row.value.secret_name);
       if (Option.isNone(token)) return;
       const link = yield* toLink(row.value);
-      const found = yield* firstAnswering(link.urls, environmentId).pipe(
+      const found = yield* firstAnswering(yield* credentialOrigins(link), environmentId).pipe(
         Effect.timeoutOption(LIST_PROBE_TIMEOUT),
         Effect.map(Option.flatten),
       );
@@ -985,16 +1011,7 @@ const make = Effect.gen(function* () {
           message: `The link to ${link.label} lost its credential. Link it again.`,
         });
       }
-      // A 100.x route was a tailnet node when linked; another network may route it now.
-      const urls = yield* Effect.filter(link.urls, (url) =>
-        peerOrigin(url, tailnetAddresses).pipe(Effect.isSuccess),
-      );
-      if (urls.length === 0 && link.urls.length > 0) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} is linked only at ${link.urls.join(", ")}, which this machine's Tailscale no longer lists.`,
-        });
-      }
+      const urls = yield* credentialOrigins(link);
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it.
       const direct = yield* firstAnswering(urls, environmentId);

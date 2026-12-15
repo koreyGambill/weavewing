@@ -611,10 +611,10 @@ describe("linking again ends the earlier link first, only where it was", () => {
     return { a, b, fullToken, accepts, feedsCode, peerSessions };
   });
 
-  it.effect("never sends the earlier token to a new address that claims the peer's id", () =>
+  it.live("never sends the earlier token to a new address that claims the peer's id", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { a, fullToken } = yield* linkedAtFull;
+        const { a, b, fullToken } = yield* linkedAtFull;
         const received = yield* Ref.make<ReadonlyArray<string>>([]);
         const impostor = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
           Effect.flatMap((server) =>
@@ -626,14 +626,18 @@ describe("linking again ends the earlier link first, only where it was", () => {
           ),
         );
         const code = yield* impostor.auth.issuePairingCredential();
-        yield* a.links
+        // Box is silent at the link's own address, so only the new one could answer.
+        yield* Ref.set(b.asleep, true);
+        const failed = yield* a.links
           .link({
             url: impostor.url,
             pairingCode: code.credential,
             access: "full-access",
             expectedEnvironmentId: box.environmentId,
           })
-          .pipe(Effect.ignore);
+          .pipe(Effect.flip);
+        expect(failed.message).toContain(`did not answer at ${new URL(b.url).origin}`);
+        expect(failed.message).toContain("nothing changed");
         expect(
           (yield* Ref.get(received)).some(
             (body) => new URLSearchParams(body).get("token") === fullToken,
@@ -1635,6 +1639,17 @@ it.effect(
         const dropped = yield* known.resolve(box.environmentId).pipe(Effect.flip);
         expect(dropped.message).toContain("Tailscale no longer lists");
         expect(yield* Ref.get(peersRead)).toBe(3);
+        // Linking again never sends the earlier token there either, to end that link.
+        const relinkThere = yield* known
+          .link({
+            url: b.url,
+            pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+            access: "post-to-feeds",
+            expectedEnvironmentId: box.environmentId,
+          })
+          .pipe(Effect.flip);
+        expect(relinkThere.message).toContain("Tailscale no longer lists");
+        expect(relinkThere.message).toContain("nothing changed");
         // A stopped Tailscale replaces the saved listing, so a later failed read confirms none.
         yield* Ref.set(unreadable, true);
         const afterStop = yield* relink(yield* restarted()).pipe(Effect.flip);
