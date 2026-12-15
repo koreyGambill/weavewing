@@ -50,6 +50,7 @@ const STORAGE_KEYS = [
   "weave:sidebar:thread-order",
   "weave:sidebar:group-presentation:v1",
   "weave:sidebar:thread-groups:v1",
+  "weave:sidebar:group-by-collapsed",
 ];
 
 function keyOf(thread: FakeThread) {
@@ -110,6 +111,9 @@ async function dragAbove(source: FakeThread, target: FakeThread) {
 }
 
 async function dragRowAbove(source: () => HTMLElement, target: () => HTMLElement) {
+  // The shift guard ignores presses on rows that moved in the last 500ms; rows that settled after
+  // the clock was frozen would count as just moved.
+  vi.mocked(performance.now).mockReturnValue(performance.now() + 1e9);
   const from = source().getBoundingClientRect();
   const x = from.x + 40;
   const targetY = () => target().getBoundingClientRect().top + 4;
@@ -162,20 +166,19 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
   for (const key of STORAGE_KEYS) localStorage.removeItem(key);
   localStorage.setItem("weave:sidebar:group-by", JSON.stringify(fixture.groupBy));
   localStorage.setItem("weave:sidebar:thread-order", JSON.stringify(fixture.order));
-  const [alpha, bravo, charlie] = ["alpha", "bravo", "charlie"].map((name) =>
-    threadWithHistory(name, 1),
-  ) as [FakeThread, FakeThread, FakeThread];
-  const threads = [
-    alpha,
-    bravo,
-    fixture.otherModel
-      ? { ...charlie, modelSelection: { ...charlie.modelSelection!, model: "gpt-5.4-mini" } }
-      : charlie,
-  ].map((thread, index) =>
-    fixture.tags?.[index] === undefined
-      ? thread
-      : { ...thread, shell: { ...thread.shell, tags: [...fixture.tags[index]] } },
-  );
+  const base = threadWithHistory("alpha", 1);
+  const otherModel = { ...base.modelSelection!, model: "gpt-5.4-mini" };
+  const threads = ["alpha", "bravo", "charlie"].map((name, index) => {
+    const thread = threadWithHistory(
+      name,
+      1,
+      fixture.otherModel && index === 2 ? otherModel : base.modelSelection,
+    );
+    const tags = fixture.tags?.[index];
+    if (tags === undefined) return thread;
+    const tagged: FakeThread = { ...thread, shell: { tags: [...tags] } };
+    return tagged;
+  });
   const grouped = threadWithHistory("delta", 1);
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const groupId = GroupId.make("5b0d4f0e-2f63-4d8e-9a55-1b2f3c4d5e6f");
