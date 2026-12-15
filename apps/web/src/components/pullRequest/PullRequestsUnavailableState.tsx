@@ -1,5 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ExternalLinkIcon } from "lucide-react";
+import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -11,12 +11,15 @@ export function PullRequestsUnavailableState({
   onRetry,
   refreshing = false,
   host,
+  onBack,
 }: {
   title?: string;
   error: string;
   onRetry?: () => void;
   refreshing?: boolean;
   host?: { readonly url: string; readonly openLabel: string };
+  /** A pull request tab's way back to its picker, since a failed load hides the header. */
+  onBack?: () => void;
 }) {
   return (
     <Empty className="scrollbar-gutter-both min-h-0 justify-center-safe overflow-y-auto [&>*]:shrink-0">
@@ -27,8 +30,14 @@ export function PullRequestsUnavailableState({
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{error}</EmptyDescription>
       </EmptyHeader>
-      {onRetry || host ? (
+      {onRetry || host || onBack ? (
         <div className="flex flex-wrap justify-center gap-2">
+          {onBack ? (
+            <Button size="sm" variant="outline" onClick={onBack}>
+              <ArrowLeftIcon aria-hidden className="size-3.5" />
+              Choose another pull request
+            </Button>
+          ) : null}
           {onRetry ? (
             <Button
               size="sm"

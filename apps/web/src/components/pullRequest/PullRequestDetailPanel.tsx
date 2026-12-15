@@ -1869,6 +1869,7 @@ export function PullRequestDetailPanel({
                   },
                 }
               : {})}
+            {...(onBack ? { onBack } : {})}
           />
         ) : detail ? (
           <PullRequestMarkdownContext value={markdownContext}>
