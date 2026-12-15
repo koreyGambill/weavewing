@@ -51,8 +51,18 @@ vi.mock("../../../components/ui/AppText", () => ({
   AppTextInput: () => null,
 }));
 vi.mock("../../../components/ui/Button", () => ({
-  Button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
-    <button type="button" disabled={props.disabled} onClick={props.onPress}>
+  Button: (props: {
+    label: string;
+    accessibilityHint?: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-description={props.accessibilityHint}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
       {props.label}
     </button>
   ),
@@ -199,6 +209,14 @@ it("shows a question snoozed on another device as deferred, with Reopen in place
   expect(card.button("Reopen")?.disabled).toBe(false);
   expect(card.button("Not yet")).toBeUndefined();
   expect(card.button("Discuss")?.disabled).toBe(false);
+});
+
+it("tells a screen reader that the agent sees a dismissal when the user next sends", async () => {
+  setup({ canAct: true, draftText: null });
+  await using card = await renderCard();
+  expect(card.button("Dismiss")?.getAttribute("aria-description")).toBe(
+    "Closes it without answering. The agent will see that you dismissed it when you next send a message.",
+  );
 });
 
 it("keeps Discuss off on a connection that cannot answer questions", async () => {
