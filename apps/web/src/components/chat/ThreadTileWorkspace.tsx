@@ -1902,9 +1902,7 @@ export function ThreadTileWorkspace(props: {
       if (zone === "tabs") apply({ type: "merge-groups", groupId: drag.id, targetGroupId });
       else apply({ type: "swap-groups", firstGroupId: drag.id, secondGroupId: targetGroupId });
     } else {
-      const targetGroup = getTileGroups(currentLayout()).find(
-        (group) => group.id === targetGroupId,
-      );
+      const targetGroup = groups.find((group) => group.id === targetGroupId);
       const index = tabElement?.dataset.tabId
         ? targetGroup?.tabs.indexOf(tabElement.dataset.tabId)
         : undefined;
