@@ -11,6 +11,10 @@ import { monitoringAdvisory } from "../../apps/server/src/monitoring/MonitoringD
 import { ModelSelection, MonitoringFinding, MonitoringRule } from "@weave/contracts";
 import { idleCheckinPrompt } from "../../apps/server/src/scheduledTasks/IdleCheckin.ts";
 import { automationRunPreface } from "../../apps/server/src/scheduledTasks/AutomationPrompt.ts";
+import {
+  channelPostsPromptSuffix,
+  factFromChannelPost,
+} from "../../apps/server/src/scheduledTasks/EventTriggers.ts";
 import { ScheduledTaskId, ThreadQuestionSnoozeWake } from "@weave/contracts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -199,6 +203,32 @@ const MODELS = {
 } as const;
 type Model = keyof typeof MODELS;
 /** GPT models replay a Codex capture through CLIProxyAPI, the rest a Claude Code capture. */
+/** What a channel-triggered run's prompt ends with, as the scheduled task service builds it. */
+function channelPostsEventText(event: NonNullable<McpToolUseCase["channelPosts"]>) {
+  const listed = event.posts.map(
+    (post, index) =>
+      factFromChannelPost(
+        {
+          id: index + 1,
+          channelId: "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId,
+          title: post.title,
+          body: post.body ?? "",
+          outcome: "none",
+          author: post.author,
+          createdAt: "2026-12-14T09:00:00.000Z",
+          flagged: false,
+          acknowledgedAt: null,
+          acknowledgedBy: null,
+          ...(post.postedThrough === undefined
+            ? {}
+            : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
+        },
+        event.channel,
+      ).post!,
+  );
+  return channelPostsPromptSuffix(listed, listed.length);
+}
+
 const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>
   model.startsWith("gpt-");
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -614,6 +644,26 @@ export const McpToolUseCase = Schema.Struct({
         type: Schema.Literals(["schedule", "webhook", "event", "manual", "agent"]),
         summary: Schema.String,
       }),
+    }),
+  ),
+  /**
+   * The run was triggered by posts in a channel: Weave's listing of them, rendered by this checkout,
+   * follows `prompt`. `postedThrough` names a Post-to-feeds grant the post came through.
+   */
+  channelPosts: Schema.optional(
+    Schema.Struct({
+      channel: Schema.String,
+      posts: Schema.Array(
+        Schema.Struct({
+          title: Schema.String,
+          body: Schema.optional(Schema.String),
+          author: Schema.Struct({
+            kind: Schema.Literals(["user", "agent", "system"]),
+            id: Schema.String,
+          }),
+          postedThrough: Schema.optional(Schema.String),
+        }),
+      ),
     }),
   ),
   monitoringAdvisory: Schema.optional(
@@ -3758,6 +3808,14 @@ const main = Effect.gen(function* () {
               contextRewindSummaryPrompt(item.rewindSummary),
               null,
             ),
+          },
+    )
+    .map((item) =>
+      item.channelPosts === undefined
+        ? item
+        : {
+            ...item,
+            prompt: item.prompt + channelPostsEventText(item.channelPosts),
           },
     )
     .map((item) =>

@@ -179,7 +179,7 @@ const postLine = ({ key: _key, ...post }: ListedPost) =>
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
-function channelPostsPromptSuffix(posts: ReadonlyArray<ListedPost>, count: number) {
+export function channelPostsPromptSuffix(posts: ReadonlyArray<ListedPost>, count: number) {
   const lines: Array<string> = [];
   let chars = 0;
   for (const post of posts.toReversed()) {
