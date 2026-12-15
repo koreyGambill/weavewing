@@ -1617,6 +1617,36 @@ it.effect("a repeated linked report wakes only the task that opted in, once per 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("opting out before cooldown expires cancels a queued repeat", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const channel = yield* createChannel("builds");
+        const post = () =>
+          postTo("builds", "Green", undefined, { link: "https://ci.example.test/run/7" });
+        const { task } = yield* service.upsert(
+          yield* channelPostTask(channel, { wakeOnRepeats: true, cooldownSeconds: 60 }),
+        );
+        yield* queued(`channel:${channel}`, yield* post());
+        yield* f.tick;
+        yield* TestClock.adjust("10 seconds");
+        const repeated = yield* post();
+        yield* queued(`channel:${channel}`, `${repeated}:2`);
+        const disabled = yield* channelPostTask(channel, {
+          wakeOnRepeats: false,
+          cooldownSeconds: 60,
+        });
+        const saved = yield* service.upsert({ ...disabled, id: task.id });
+        expect(saved.task.nextRunAt).toBeNull();
+        yield* TestClock.adjust("60 seconds");
+        yield* f.tick;
+        expect(yield* Ref.get(f.launches)).toHaveLength(1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a channel task keeps waking on repeats when an older client saves it", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
