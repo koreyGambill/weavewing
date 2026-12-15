@@ -471,3 +471,85 @@ it("offers no reminder without server support or permission to change bookmarks"
   harness.reminders = false;
   harness.canWrite = true;
 });
+
+it("lists only open marks with Snooze, and keeps snoozed ones reachable to unsnooze", async () => {
+  const threadId = ThreadId.make("marks-thread");
+  const todo = (id: string, overrides: Partial<MessageFollowUp> = {}) =>
+    ({
+      ...bookmarkIn(threadId),
+      id,
+      messageId: MessageId.make(`message-${id}`),
+      todo: true,
+      excerpt: `To-do ${id}`,
+      ...overrides,
+    }) satisfies MessageFollowUp;
+  harness.reminders = true;
+  harness.canWrite = true;
+  harness.data = [
+    todo("open"),
+    todo("snoozed", { remindAt: "2999-01-01T00:00:00.000Z" }),
+    todo("done", { doneAt: "2026-11-29T00:00:00.000Z" }),
+  ];
+  harness.update.mockReset();
+  harness.update.mockResolvedValue({ _tag: "Success" });
+  harness.alert.mockReset();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const press = (label: string) =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click(),
+    );
+  try {
+    await act(async () =>
+      root.render(
+        <ThreadFollowUpsSheet
+          kind="todo"
+          marks
+          environmentId={environmentId}
+          threadId={threadId}
+          onClose={() => {}}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("To-do open");
+    expect(container.textContent).not.toContain("To-do snoozed");
+    expect(container.textContent).not.toContain("To-do done");
+
+    await press("Snooze");
+    await press("Pick for Snooze until");
+    expect(harness.update).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId,
+        messageId: MessageId.make("message-open"),
+        action: "remind",
+        bookmarkId: "open",
+        remindAt: harness.pickedAt,
+      },
+    });
+
+    await press("Show snoozed and done");
+    expect(container.textContent).toContain("To-do snoozed");
+    expect(container.textContent).toContain("To-do done");
+    await press("Change or unsnooze");
+    const [title, , buttons] = harness.alert.mock.lastCall as [
+      string,
+      string,
+      ReadonlyArray<{ text: string; onPress?: () => void }>,
+    ];
+    expect(title).toBe("Snoozed");
+    await act(async () => buttons.find((button) => button.text === "Unsnooze")?.onPress?.());
+    expect(harness.update).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId,
+        messageId: MessageId.make("message-snoozed"),
+        action: "remind",
+        bookmarkId: "snoozed",
+      },
+    });
+  } finally {
+    harness.reminders = false;
+    await act(async () => root.unmount());
+  }
+});

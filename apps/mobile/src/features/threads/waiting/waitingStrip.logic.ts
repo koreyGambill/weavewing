@@ -42,8 +42,6 @@ export interface WaitingSummary {
   readonly unlisted: number;
   /** The same, by the control whose sheet would list them. */
   readonly unlistedBy: Readonly<Record<"questions" | "answers" | "tasks", number>>;
-  /** Any question still waits on someone, so Questions has something to show. */
-  readonly hasQuestions: boolean;
 }
 
 export function trackedAnswerCountLabel(count: number, status: "to read" | "owed"): string {
@@ -91,18 +89,16 @@ export function waitingSummary(
         ? Math.max(0, counts.live! - counts.liveQuestions! - (live.length - listedQuestions))
         : unlistedItems,
     },
-    hasQuestions:
-      counts.liveQuestions === undefined ? listedQuestions > 0 : counts.liveQuestions > 0,
   };
 }
 
 /** What the row above the composer can open for the current thread. */
-export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "goals";
+export type LocalControlKind = "questions" | "answers" | "tasks" | "decisions" | "marks";
 
 export interface LocalControlTab {
   readonly kind: LocalControlKind;
   readonly label: string;
-  /** What waits on the user, shown on the control; zero shows none. */
+  /** What waits on the user, shown on the control; always above zero. */
   readonly count: number;
   /** What the control's sheet holds, for screen readers. */
   readonly spoken: string;
@@ -111,71 +107,69 @@ export interface LocalControlTab {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 const spokenParts = (parts: ReadonlyArray<string | null>) =>
-  parts.filter((part) => part !== null).join(", ") || "nothing waiting on you";
+  parts.filter((part) => part !== null).join(", ");
 
 /**
- * The controls above the composer, in a fixed order, for what this thread alone has to show. A
- * kind with nothing to list has no control, so a thread with nothing gets no row at all.
+ * The controls above the composer, in a fixed order, for what waits on the user in this thread
+ * alone. A kind shows only while it holds something to act on, so the row clears once the user
+ * is caught up; deferred, discussed and owed items stay reachable from Collaboration.
  */
 export function localControlTabs(input: {
   readonly summary: WaitingSummary | null;
   readonly groups: ReturnType<typeof groupWaitingRows>;
-  readonly answerRows: number;
   readonly decisions: number;
   readonly proposals: number;
-  readonly goals: boolean;
+  /** The thread's open to-do bookmarks not snoozed. */
+  readonly marks: number;
 }): ReadonlyArray<LocalControlTab> {
   const { summary, groups } = input;
-  const listed = (kind: WaitingItemKind) =>
-    groups.find((group) => group.kind === kind)?.items ?? [];
   const listedIn = (kind: WaitingItemKind, state: WaitingItemSummary["state"]) =>
-    listed(kind).filter((item) => item.state === state).length;
+    (groups.find((group) => group.kind === kind)?.items ?? []).filter(
+      (item) => item.state === state,
+    ).length;
   const countOf = (kind: WaitingItemKind) =>
     summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
   const tabs: LocalControlTab[] = [];
-  if (summary !== null) {
-    const asked = countOf("question");
+  const asked = countOf("question");
+  if (asked > 0) {
     const talking = listedIn("question", "discussing");
     const deferred = listedIn("question", "deferred");
-    if (asked + talking > 0 || listed("question").length > 0 || summary.hasQuestions) {
-      tabs.push({
-        kind: "questions",
-        label: "Questions",
-        count: asked,
-        spoken: spokenParts([
-          asked > 0 ? plural(asked, "question", "questions") : null,
-          talking > 0 ? `${talking} discussing` : null,
-          deferred > 0 ? `${deferred} deferred` : null,
-        ]),
-      });
-    }
-    // Answers owed wait on the agent, not the user, so they show without counting.
-    const toRead = summary.answersToRead ?? 0;
-    const owed = summary.owedAnswers ?? 0;
-    if (toRead + owed + input.answerRows > 0) {
-      tabs.push({
-        kind: "answers",
-        label: "Answers",
-        count: toRead,
-        spoken: spokenParts([
-          toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
-          owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
-        ]),
-      });
-    }
-    const todo = countOf("task");
-    if (todo > 0 || listed("task").length > 0) {
-      const talkingTasks = listedIn("task", "discussing");
-      tabs.push({
-        kind: "tasks",
-        label: "Tasks",
-        count: todo,
-        spoken: spokenParts([
-          todo > 0 ? plural(todo, "task", "tasks") : null,
-          talkingTasks > 0 ? `${talkingTasks} discussing` : null,
-        ]),
-      });
-    }
+    tabs.push({
+      kind: "questions",
+      label: "Questions",
+      count: asked,
+      spoken: spokenParts([
+        plural(asked, "question", "questions"),
+        talking > 0 ? `${talking} discussing` : null,
+        deferred > 0 ? `${deferred} deferred` : null,
+      ]),
+    });
+  }
+  const toRead = summary?.answersToRead ?? 0;
+  if (toRead > 0) {
+    const owed = summary?.owedAnswers ?? 0;
+    tabs.push({
+      kind: "answers",
+      label: "Answers",
+      count: toRead,
+      spoken: spokenParts([
+        trackedAnswerCountLabel(toRead, "to read"),
+        owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
+      ]),
+    });
+  }
+  const todo = countOf("task");
+  if (todo > 0) {
+    const talkingTasks = listedIn("task", "discussing");
+    tabs.push({
+      kind: "tasks",
+      label: "Tasks",
+      count: todo,
+      spoken: spokenParts([
+        plural(todo, "task", "tasks"),
+        talkingTasks > 0 ? `${talkingTasks} discussing` : null,
+      ]),
+    });
   }
   if (input.decisions + input.proposals > 0) {
     tabs.push({
@@ -192,7 +186,14 @@ export function localControlTabs(input: {
       ]),
     });
   }
-  if (input.goals) tabs.push({ kind: "goals", label: "Goals", count: 0, spoken: "" });
+  if (input.marks > 0) {
+    tabs.push({
+      kind: "marks",
+      label: "Marks",
+      count: input.marks,
+      spoken: plural(input.marks, "open mark", "open marks"),
+    });
+  }
   return tabs;
 }
 

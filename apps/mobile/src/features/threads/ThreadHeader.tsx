@@ -58,7 +58,7 @@ export function ThreadHeader(props: {
   readonly threadCwd?: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-  /** Opens the thread's "Waiting and history" sheet; absent where the thread has none. */
+  /** Opens the thread's Collaboration sheet; absent where the thread has none. */
   readonly onOpenWaiting?: () => void;
   /** Opens the thread's "Questions" sheet; absent where the thread has none. */
   readonly onOpenQuestions?: () => void;
@@ -139,7 +139,7 @@ export function ThreadHeader(props: {
   if (props.onOpenWaiting) {
     items.push({
       id: "waiting",
-      title: "Waiting and history",
+      title: "Collaboration",
       icon: "person.badge.clock",
       onPress: props.onOpenWaiting,
     });

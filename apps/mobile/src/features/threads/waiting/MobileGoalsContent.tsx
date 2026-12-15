@@ -30,13 +30,14 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { Sheet } from "../../../components/ui/Sheet";
 import { RelativeTime } from "../../../components/RelativeTime";
 import { cn } from "../../../lib/cn";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useThreadShell, useThreadShells } from "../../../state/entities";
 import { useGroupProjection, useLiveShellEnvironments } from "../../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
-import { useOpenLinkedThread } from "../useOpenLinkedThread";
+import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { goalSheetRows, goalSummaryParts, type GoalSummaryTone } from "./mobileGoals.logic";
 
 /**
@@ -70,19 +71,28 @@ const TONE_CLASS: Record<GoalSummaryTone, string> = {
   muted: "text-foreground-muted",
 };
 
+/** The thread's Goals sheet; a session it opens opens only after the sheet has dismissed. */
+export function MobileGoalsSheet(props: {
+  readonly goals: MobileThreadGoals;
+  readonly onClose: () => void;
+}) {
+  const navigation = useDismissThenOpenThread(props.onClose);
+  return (
+    <Sheet title="Goals" open={navigation.open} onClose={navigation.onSheetClose}>
+      <MobileGoalsContent goals={props.goals} openThread={navigation.openThread} />
+    </Sheet>
+  );
+}
+
 /**
  * The Goals sheet body: what the thread's goals need and who works on them now, with each row
  * opening its lead note, tracker links, current work and recent sessions. Scrolls on its own.
  */
-export function MobileGoalsContent(props: {
+function MobileGoalsContent(props: {
   readonly goals: MobileThreadGoals;
-  readonly onDismiss: () => void;
+  readonly openThread: OpenThread;
 }) {
-  const openLinkedThread = useOpenLinkedThread();
-  const openThread = (thread: ScopedThreadRef) => {
-    props.onDismiss();
-    openLinkedThread(thread);
-  };
+  const { openThread } = props;
   return (
     <ScrollView
       className="flex-1"

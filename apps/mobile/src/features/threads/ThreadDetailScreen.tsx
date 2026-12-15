@@ -249,6 +249,7 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadWakesRow } from "./ThreadWakesRow";
 import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
+import { CollaborationShortcuts } from "./waiting/CollaborationShortcuts";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -285,7 +286,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
-  /** The thread's "Waiting and history" sheet, opened from the strip or the header. */
+  /** The thread's Collaboration sheet, opened from below the composer or the header. */
   readonly waitingSheetOpen?: boolean;
   readonly onWaitingSheetOpenChange?: (open: boolean) => void;
   /** The thread's "Questions" sheet, opened from the header. */
@@ -1005,6 +1006,7 @@ function ThreadDetailBody(
     props.creationState?.kind !== "failed" &&
     props.compactBeforeSend == null;
   const floatingAgents = agentsInComposer ? null : agentsSegment;
+  const collaborationRef = props.draftMode ? null : props.selectedThreadDetailRef;
   const showFloatingStatus =
     showWorkingControl ||
     queuedCount > 0 ||
@@ -2326,6 +2328,18 @@ function ThreadDetailBody(
                             : null
                         }
                         onOpenAgents={openAgents}
+                        renderCollaboration={
+                          collaborationRef === null
+                            ? null
+                            : (size) => (
+                                <CollaborationShortcuts
+                                  key={selectedThreadKey}
+                                  threadRef={collaborationRef}
+                                  size={size}
+                                  onOpenCollaboration={() => props.onWaitingSheetOpenChange?.(true)}
+                                />
+                              )
+                        }
                         editorRef={composerEditorRef}
                         sendRef={composerSendRef}
                         placeholder={composerPlaceholder({

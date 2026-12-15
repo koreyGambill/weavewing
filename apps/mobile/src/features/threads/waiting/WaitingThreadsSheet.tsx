@@ -80,8 +80,6 @@ export function WaitingThreadsList(props: {
 }) {
   const insets = useSafeAreaInsets();
   const rows = useAtomValue(waitingThreadRowsAtom);
-  const offline = useAtomValue(offlineEnvironmentsAtom);
-  const machines = useAtomValue(waitingMachineLabelsAtom);
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
@@ -92,16 +90,49 @@ export function WaitingThreadsList(props: {
         paddingBottom: Math.max(20, insets.bottom),
       }}
     >
-      {offline.length === 0 ? null : (
-        <Text className="px-1 pb-2 font-sans text-xs text-warning-foreground">
-          Last known counts from {offline.join(", ")}, offline now.
-        </Text>
-      )}
       {rows.length === 0 ? (
         <Text className="px-1 font-sans text-sm text-foreground-secondary">
           Nothing is waiting on you in any thread.
         </Text>
       ) : null}
+      <WaitingThreadRows onOpenThread={props.onOpenThread} />
+    </ScrollView>
+  );
+}
+
+/**
+ * The rows of threads with something waiting on the user, without their own scrolling. With
+ * `exclude` that thread is left out, and with `heading` the rows are titled, and nothing shows
+ * while no row remains.
+ */
+export function WaitingThreadRows(props: {
+  readonly onOpenThread: (thread: ScopedThreadRef) => void;
+  readonly exclude?: ScopedThreadRef;
+  readonly heading?: string;
+}) {
+  const all = useAtomValue(waitingThreadRowsAtom);
+  const offline = useAtomValue(offlineEnvironmentsAtom);
+  const machines = useAtomValue(waitingMachineLabelsAtom);
+  const { exclude } = props;
+  const rows =
+    exclude === undefined
+      ? all
+      : all.filter(
+          (row) =>
+            row.ref.environmentId !== exclude.environmentId ||
+            row.ref.threadId !== exclude.threadId,
+        );
+  if (props.heading !== undefined && rows.length === 0) return null;
+  return (
+    <View className="gap-1">
+      {props.heading === undefined ? null : (
+        <Text className="px-1 pt-2 font-weave-bold text-base text-foreground">{props.heading}</Text>
+      )}
+      {offline.length === 0 ? null : (
+        <Text className="px-1 pb-2 font-sans text-xs text-warning-foreground">
+          Last known counts from {offline.join(", ")}, offline now.
+        </Text>
+      )}
       {rows.map((row) => (
         <WaitingThreadItem
           key={row.key}
@@ -110,7 +141,7 @@ export function WaitingThreadsList(props: {
           onPress={() => props.onOpenThread(row.ref)}
         />
       ))}
-    </ScrollView>
+    </View>
   );
 }
 

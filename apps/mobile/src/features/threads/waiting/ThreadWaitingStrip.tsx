@@ -22,10 +22,12 @@ import { useThreadShell } from "../../../state/entities";
 import { useWaitingCardsEnabled } from "../../../state/thread-questions";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
+import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
+import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "./AnswerArtifact";
-import { MobileGoalsContent, useMobileThreadGoals } from "./MobileGoalsContent";
 import { TrackedAnswerCard } from "./TrackedAnswerCard";
 import { WaitingDecisions } from "./WaitingDecisions";
+import { WaitingThreadRows } from "./WaitingThreadsSheet";
 import {
   ANSWER_STATE_LABEL,
   closedAnswers,
@@ -57,19 +59,21 @@ const LOCAL_CONTROL_SYMBOL: Record<LocalControlKind, AppSymbolName> = {
   answers: ANSWER_SYMBOL,
   tasks: WAITING_KIND_SYMBOL.task,
   decisions: "checkmark.circle",
-  goals: "flag.fill",
+  marks: "flag",
 };
 
-/** What a sheet shows: one kind from its control, or everything from the header's menu. */
-type WaitingSheetView = LocalControlKind | "all";
+/**
+ * What a sheet shows: one kind from its control, or everything from Collaboration below the
+ * composer or the header's menu. Marks opens its own sheet.
+ */
+type WaitingSheetView = Exclude<LocalControlKind, "marks"> | "all";
 
 const SHEET_TITLE: Record<WaitingSheetView, string> = {
-  all: "Waiting and history",
+  all: "Collaboration",
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
   decisions: "Decisions",
-  goals: "Goals",
 };
 
 interface WaitingSheetProps {
@@ -101,10 +105,10 @@ interface WaitingSheetProps {
 }
 
 /**
- * One row of controls above the composer for what the current thread alone holds: its
- * questions, tracked answers, tasks, decisions and goals, each opening a sheet with only that
- * kind. `open` shows everything, with history, in the same sheet; the header's menu opens it.
- * Other threads' waiting items are reached from the thread list.
+ * One row of controls above the composer for what waits on the user in the current thread
+ * alone: its questions, tracked answers, tasks, decisions and open marks, each opening a sheet
+ * with only that kind. The row clears once nothing waits. `open` shows Collaboration: everything
+ * with deferred, owed and history, and other threads waiting on the user.
  */
 export function ThreadWaitingStrip(
   props: WaitingSheetProps & {
@@ -127,22 +131,21 @@ function LocalControls(
   const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
   const counts = cardsOn ? shell?.waitingCounts : undefined;
   const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
-  const goals = useMobileThreadGoals(props.threadRef);
+  const marks = useActiveThreadFollowUps(props.threadRef.environmentId, props.threadRef.threadId);
   const recordDrafts = shell?.recordDraftCount ?? 0;
   const pendingDecisions = shell?.pendingDecisionCount ?? 0;
   const tabs = localControlTabs({
     summary: waitingSummary(rows, counts),
     groups: groupWaitingRows(rows),
-    answerRows: answerRows?.length ?? 0,
     decisions: pendingDecisions,
     proposals: recordDrafts,
-    goals: goals !== null,
+    marks: marks.length,
   });
   const [selected, setSelected] = useState<LocalControlKind | null>(null);
   const { width } = useWindowDimensions();
   // Labels give way to icon and count before the row would wrap on a narrow phone.
   const compact = tabs.length > 3 || (tabs.length > 2 && width < 360);
-  const view: WaitingSheetView | null = props.open ? "all" : selected;
+  const view: WaitingSheetView | null = props.open ? "all" : selected === "marks" ? null : selected;
   return (
     <>
       {tabs.length === 0 ? null : (
@@ -164,6 +167,15 @@ function LocalControls(
           ))}
         </View>
       )}
+      {selected === "marks" && !props.open ? (
+        <ThreadFollowUpsSheet
+          kind="todo"
+          marks
+          environmentId={props.threadRef.environmentId}
+          threadId={props.threadRef.threadId}
+          onClose={() => setSelected(null)}
+        />
+      ) : null}
       {view === null ? null : (
         <WaitingSheet
           {...props}
@@ -174,7 +186,6 @@ function LocalControls(
           cardsOn={cardsOn}
           recordDrafts={recordDrafts}
           pendingDecisions={pendingDecisions}
-          goals={goals}
           onClose={() => {
             setSelected(null);
             if (props.open) props.onOpenChange(false);
@@ -230,11 +241,12 @@ function WaitingSheet(
     readonly cardsOn: boolean;
     readonly recordDrafts: number;
     readonly pendingDecisions: number;
-    readonly goals: ReturnType<typeof useMobileThreadGoals>;
     readonly onClose: () => void;
   },
 ) {
   const insets = useSafeAreaInsets();
+  // Collaboration opens another thread only once its sheet has dismissed.
+  const navigation = useDismissThenOpenThread(props.onClose);
   const { view } = props;
   const [expanded, setExpanded] = useState<string | null>(null);
   // The asks Got it and Reopen returned, shown until the query catches up.
@@ -293,20 +305,6 @@ function WaitingSheet(
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
   const title = SHEET_TITLE[view];
 
-  if (view === "goals") {
-    return (
-      <Sheet title={title} onClose={props.onClose}>
-        {props.goals === null ? (
-          <Text className="px-5 pt-3 font-sans text-sm text-foreground-secondary">
-            This thread has no goals.
-          </Text>
-        ) : (
-          <MobileGoalsContent goals={props.goals} onDismiss={props.onClose} />
-        )}
-      </Sheet>
-    );
-  }
-
   if (queueFrom !== null && props.renderQuestionQueue !== undefined) {
     const back = () => setQueueFrom(null);
     return (
@@ -360,7 +358,8 @@ function WaitingSheet(
   return (
     <Sheet
       title={hidden ? "Artifact" : title}
-      onClose={props.onClose}
+      open={navigation.open}
+      onClose={navigation.onSheetClose}
       {...(hidden ? { onBack: closeArtifact } : {})}
     >
       <ScrollView
@@ -514,6 +513,13 @@ function WaitingSheet(
               </View>
             )}
           </>
+        ) : null}
+        {view === "all" ? (
+          <WaitingThreadRows
+            heading="Other threads"
+            exclude={props.threadRef}
+            onOpenThread={navigation.openThread}
+          />
         ) : null}
       </ScrollView>
       {artifactId === null ? null : (

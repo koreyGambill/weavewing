@@ -18,7 +18,8 @@ const harness = vi.hoisted(() => ({
   shell: {} as Record<string, unknown>,
   cardsOn: true as boolean | null,
   width: 390,
-  goals: null as { readonly title: string } | null,
+  marks: [] as ReadonlyArray<unknown>,
+  openThread: vi.fn(),
   turnAges: new Map<string, number>() as ReadonlyMap<string, number>,
 }));
 
@@ -92,11 +93,31 @@ vi.mock("../../../state/thread-questions", () => ({
 vi.mock("../../../state/user-turn-ages", () => ({
   useThreadUserTurnAges: () => harness.turnAges,
 }));
-vi.mock("./MobileGoalsContent", () => ({
-  useMobileThreadGoals: () => harness.goals,
-  MobileGoalsContent: (props: { goals: { title: string }; onDismiss: () => void }) => (
-    <button type="button" onClick={props.onDismiss}>
-      Goal {props.goals.title}
+vi.mock("../ThreadFollowUps", () => ({
+  useActiveThreadFollowUps: () => harness.marks,
+  ThreadFollowUpsSheet: (props: { marks?: boolean; onClose: () => void }) => (
+    <div role="dialog" aria-label={props.marks ? "Marks" : "Follow-ups"}>
+      <button type="button" onClick={props.onClose}>
+        Close marks
+      </button>
+    </div>
+  ),
+}));
+vi.mock("../useDismissThenOpenThread", () => ({
+  useDismissThenOpenThread: (onClose: () => void) => ({
+    open: true,
+    openThread: harness.openThread,
+    onSheetClose: onClose,
+  }),
+}));
+vi.mock("./WaitingThreadsSheet", () => ({
+  WaitingThreadRows: (props: {
+    heading?: string;
+    exclude?: unknown;
+    onOpenThread: (thread: unknown) => void;
+  }) => (
+    <button type="button" onClick={() => props.onOpenThread("other-thread")}>
+      {props.heading} {props.exclude === undefined ? "with" : "without"} this thread
     </button>
   ),
 }));
@@ -160,7 +181,7 @@ describe("the controls above the composer", () => {
     harness.rows = undefined;
     harness.cardsOn = true;
     harness.width = 390;
-    harness.goals = null;
+    harness.marks = [];
     harness.turnAges = new Map();
   });
 
@@ -176,10 +197,10 @@ describe("the controls above the composer", () => {
       pendingDecisionCount: 2,
     };
     harness.rows = [{ ref: "A1", title: "Where is the cache?", state: "answered" }];
-    harness.goals = { title: "Ship mobile" };
+    harness.marks = [{ excerpt: "Check the logs" }];
   };
 
-  it("shows each kind this thread holds in order, as icon and count when all five show", async () => {
+  it("shows each kind waiting on the user in order, as icon and count when all five show", async () => {
     everyKind();
     const { container, unmount } = await renderOpenSheet(false);
     try {
@@ -188,11 +209,11 @@ describe("the controls above the composer", () => {
         "Answers: 1 answer to read, 1 answer owed",
         "Tasks: 1 task",
         "Decisions: 2 decisions to confirm, 1 record proposal to review",
-        "Goals",
+        "Marks: 1 open mark",
       ]);
       expect(control(container, "Questions")?.textContent).toBe("1");
       expect(control(container, "Decisions")?.textContent).toBe("3");
-      expect(control(container, "Goals")?.textContent).toBe("");
+      expect(control(container, "Marks")?.textContent).toBe("1");
       expect(container.textContent).not.toContain("This thread");
       expect(container.textContent).not.toContain("All threads");
     } finally {
@@ -201,26 +222,34 @@ describe("the controls above the composer", () => {
   });
 
   it("names up to three controls, and keeps only icon and count for three on a small phone", async () => {
-    harness.shell = { waitingCounts: { question: 0, task: 0, owed: 2 }, pendingDecisionCount: 1 };
+    harness.shell = { waitingCounts: { question: 0, task: 0, answer: 2 }, pendingDecisionCount: 1 };
     const { container, unmount } = await renderOpenSheet(false);
     try {
-      expect(control(container, "Answers")?.textContent).toBe("Answers");
+      expect(control(container, "Answers")?.textContent).toBe("Answers2");
       expect(control(container, "Decisions")?.textContent).toBe("Decisions1");
     } finally {
       await unmount();
     }
-    harness.goals = { title: "Ship mobile" };
+    harness.marks = [{ excerpt: "Check the logs" }];
     harness.width = 320;
     const small = await renderOpenSheet(false);
     try {
-      expect(control(small.container, "Answers")?.textContent).toBe("");
+      expect(control(small.container, "Answers")?.textContent).toBe("2");
       expect(control(small.container, "Decisions")?.textContent).toBe("1");
     } finally {
       await small.unmount();
     }
   });
 
-  it("shows no row while nothing in this thread has anything to list", async () => {
+  it("shows no row once only deferred, discussed and owed items remain", async () => {
+    harness.shell = {
+      waiting: [
+        { kind: "question", ref: "Q1", key: "Q1", title: "Which port?", state: "deferred" },
+        { kind: "task", ref: "T1", key: "T1", title: "Rotate the key", state: "discussing" },
+      ],
+      waitingCounts: { question: 0, task: 0, owed: 2, discussing: 1, live: 2, liveQuestions: 1 },
+    };
+    harness.rows = [{ ref: "A1", title: "Where is the cache?", state: "owed" }];
     const { container, unmount } = await renderOpenSheet(false);
     try {
       expect(container.querySelector("button")).toBeNull();
@@ -324,14 +353,15 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("opens Goals with the thread's goals, which close the sheet", async () => {
+  it("opens Marks with the thread's open to-dos, which closes back to the row", async () => {
     everyKind();
     const { container, unmount } = await renderOpenSheet(false);
     try {
-      await act(async () => control(container, "Goals")?.click());
-      expect(sheet(container)?.getAttribute("aria-label")).toBe("Goals");
-      await act(async () => findButton(container, "Goal Ship mobile")?.click());
+      await act(async () => control(container, "Marks")?.click());
+      expect(sheet(container)?.getAttribute("aria-label")).toBe("Marks");
+      await act(async () => findButton(container, "Close marks")?.click());
       expect(sheet(container)).toBeNull();
+      expect(control(container, "Marks")).toBeDefined();
     } finally {
       await unmount();
     }
@@ -352,7 +382,7 @@ describe("the controls above the composer", () => {
     const onOpenChange = vi.fn();
     const { container, unmount } = await renderOpenSheet(true, onOpenChange);
     try {
-      expect(sheet(container)?.getAttribute("aria-label")).toBe("Waiting and history");
+      expect(sheet(container)?.getAttribute("aria-label")).toBe("Collaboration");
       expect(container.textContent).not.toContain("discussing");
       expect(container.textContent).not.toContain("owed");
       expect(container.textContent).not.toContain("Rotate the key");
@@ -361,6 +391,8 @@ describe("the controls above the composer", () => {
       expect(container.textContent).not.toContain("Nothing is waiting on you");
       expect(container.textContent).not.toContain("History");
       expect(container.textContent).toContain("Review 2 decisions and 1 drafts");
+      await act(async () => findButton(container, "Other threads without this thread")?.click());
+      expect(harness.openThread).toHaveBeenCalledWith("other-thread");
     } finally {
       await unmount();
     }
@@ -412,7 +444,7 @@ it.each([true, false])("offers retry on a read failure with waiting rows: %s", a
 });
 
 it.each([
-  { platform: "ios", back: "Waiting and history" },
+  { platform: "ios", back: "Collaboration" },
   { platform: "android", back: "Header Back" },
 ])(
   "returns from an artifact to the same expanded answer on $platform",
