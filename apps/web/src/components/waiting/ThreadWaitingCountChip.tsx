@@ -102,7 +102,17 @@ export function ThreadWaitingCountChip({
               className="inline-flex h-full cursor-pointer items-center gap-px rounded-sm px-0.5 hover:bg-info/15 focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Icon aria-hidden />
-              {count > 1 ? <span className="tabular-nums">{count}</span> : null}
+              {count > 1 ? (
+                <span
+                  className={
+                    parts.length > 1
+                      ? "tabular-nums @max-[18rem]/thread-list:hidden"
+                      : "tabular-nums"
+                  }
+                >
+                  {count}
+                </span>
+              ) : null}
             </button>
           );
         })}

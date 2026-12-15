@@ -32,7 +32,10 @@ import {
 } from "@weave/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import { minuteTickMs, toServerClock } from "@weave/client-runtime/clock";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  threadWaitingAttention,
+  waitingAttentionParts,
+} from "@weave/client-runtime/waiting-attention";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -1497,7 +1500,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ? [branchItem, ...rowItems("details")].filter((item) => item !== null)
     : rowItems("details");
   const titleAutomation = titleIds.includes("automation") ? automationMarker : null;
-  const titleWaiting = titleIds.includes("waiting") ? waitingChip : null;
+  // Several icons compete with the project name and status on a card's metadata line.
+  const waitingOnTitle =
+    metadataIds.includes("waiting") &&
+    attention.total >= 3 &&
+    waitingAttentionParts(attention).length >= 3;
+  const titleWaiting = titleIds.includes("waiting") || waitingOnTitle ? waitingChip : null;
   const titleLocality = titleIds.includes("machine") ? computerLocalityIcon : null;
   const detailsAutomation = rowLayout.details.includes("automation") ? automationMarker : null;
   const detailsWaiting = rowLayout.details.includes("waiting") ? waitingChip : null;
@@ -2000,7 +2008,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
                 </span>
               )}
-              {showsDropVerb || !metadataIds.includes("waiting") ? null : waitingChip}
+              {showsDropVerb || waitingOnTitle || !metadataIds.includes("waiting")
+                ? null
+                : waitingChip}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
             {!showsDropVerb &&
