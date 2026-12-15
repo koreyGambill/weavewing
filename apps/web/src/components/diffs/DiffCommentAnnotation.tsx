@@ -179,41 +179,34 @@ export function DiffCommentAnnotation({
         </Tooltip>
         {secondaryAction ? (
           <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={
-                    speech?.preparing ||
-                    pending ||
-                    (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
-                  }
-                  onClick={() =>
-                    submit(speech, secondaryAction.onAction, secondaryAction.allowEmpty)
-                  }
-                />
-              }
-            >
-              {secondaryAction.icon}
-              {secondaryAction.label}
+            <TooltipTrigger render={<span className="inline-flex" />}>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={
+                  speech?.preparing ||
+                  pending ||
+                  (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
+                }
+                onClick={() => submit(speech, secondaryAction.onAction, secondaryAction.allowEmpty)}
+              >
+                {secondaryAction.icon}
+                {secondaryAction.label}
+              </Button>
             </TooltipTrigger>
             <TooltipPopup side="top">{secondaryAction.label}</TooltipPopup>
           </Tooltip>
         ) : null}
         <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="xs"
-                disabled={
-                  speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)
-                }
-                onClick={() => submit(speech, onComment)}
-              />
-            }
-          >
-            {submitLabel}
+          {/* A disabled button gets no pointer events, so the wrapper keeps the hint reachable. */}
+          <TooltipTrigger render={<span className="inline-flex" />}>
+            <Button
+              size="xs"
+              disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
+              onClick={() => submit(speech, onComment)}
+            >
+              {submitLabel}
+            </Button>
           </TooltipTrigger>
           <TooltipPopup side="top">{`${submitLabel} (⌘/Ctrl Enter)`}</TooltipPopup>
         </Tooltip>

@@ -207,6 +207,18 @@ describe("diff comment drafts", () => {
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
   });
 
+  it("explains the disabled submit button before anything is typed", async () => {
+    using _drafts = setup();
+    await using _screen = await render(view([file("shared.ts")]), { container });
+    await click("Comment on shared.ts");
+    const submit = page.getByRole("button", { name: "Add to message" });
+    await expect.element(submit).toBeDisabled();
+
+    await userEvent.hover(submit.element().parentElement!);
+
+    await expect.element(page.getByText("Add to message (⌘/Ctrl Enter)")).toBeVisible();
+  });
+
   it("shows a comment edited in its composer chip, and drops one removed there", async () => {
     using _drafts = setup();
     await using _screen = await render(
