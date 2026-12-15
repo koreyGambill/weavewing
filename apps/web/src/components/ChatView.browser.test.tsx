@@ -2236,6 +2236,7 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
     .element(page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }))
     .toHaveFocus();
   (await agents.element()).focus();
+  await expect.element(agents).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   const agentsList = page.getByRole("dialog", { name: "Agents" });
   await expect.element(agentsList.getByRole("button", { name: /Row reviewer/ })).toBeVisible();
@@ -2243,9 +2244,13 @@ it("opens the agents list and the thread menu's entries by keyboard, returning f
   await expect.element(agentsList).not.toBeInTheDocument();
   await expect.element(agents).toHaveFocus();
 
-  // Bookmarks are not a ⋯ entry, so with every item in the row there is no ⋯ to show.
+  // Collaboration takes a permanent slot. The menu is needed only if something overflowed.
   const menuButton = page.getByRole("button", { name: "Thread menu", includeHidden: true });
-  await expect.element(menuButton).not.toBeVisible();
+  await vi.waitFor(() => {
+    const overflowed = document.querySelector("[data-composer-row-item][data-in-menu]");
+    if (overflowed) expect(menuButton.element()).toBeVisible();
+    else expect(menuButton.element()).not.toBeVisible();
+  });
   const menu = page.getByRole("menu");
 
   // Narrow enough that the branch leaves the row for the menu.
