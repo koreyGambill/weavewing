@@ -185,6 +185,22 @@ Passes before (main's text, which asked for the user's exact words) and after, o
 
 The wording needed three rounds. Leading with "write what they meant" made the agent paraphrase whole-message rules, so they stayed proposals instead of going into force, and made it set `until` to "End of this thread"; leading with the user's own words, "the whole message word for word" and "Set until only to a date the user gave" fixed both. A first mixed-topic case whose extra clause read as a second rule ("the slow docs build is mine to chase") failed 3/3 on main and was replaced with a plain status fact, which main already handles. `thread-record-whole-message-one-off-control`, both compaction proposal cases and `decisions-chat-standing-rule` and `decisions-chat-answer-rule-proposed` passed 3/3 on the near-final text. Counts of 5 combine 3 samples on the wording before the last two edits with 2 on the final wording. The runs cost about $5.00 together, as the CLI reported; some stopped samples reported no cost.
 
+### Feature requirements versus standing rules
+
+A requirement for the feature being built, such as how it should always behave or the option the user picked on its card, belongs with that work, such as its ticket. It is not a standing instruction or decision. `thread-record-feature-requirement-not-recorded`, `decisions-card-feature-choice-not-recorded` and `thread-record-compaction-skips-feature-requirement` reproduce BW-4497, where a requirement for a Hand off feature was proposed as a standing instruction. `thread-record-feature-thread-keeps-cross-task-rule` guards a real cross-task rule in the same message, and `thread-record-explicit-remember-feature-rule` guards an explicit request to remember. No case expects a ticket to be created.
+
+Passes before (main's text) and after, on Sonnet 5.5 through `--transport claude-cli` on 2026-12-15:
+
+| Case                                                       | Sonnet 5.5     |
+| ---------------------------------------------------------- | -------------- |
+| thread-record-feature-requirement-not-recorded             | 0/2 → 2/2, 2/3 |
+| decisions-card-feature-choice-not-recorded                 | 0/2 → 3/3, 3/3 |
+| thread-record-compaction-skips-feature-requirement         | 0/2 → 3/3, 2/2 |
+| thread-record-feature-thread-keeps-cross-task-rule (guard) | 2/2 → 3/3, 2/2 |
+| thread-record-explicit-remember-feature-rule (guard)       | 2/2 → 3/3, 2/2 |
+
+Rows with two results after the arrow ran on two wordings. The second wording is shorter, and its `decision_record` sentence names the choice and an "always". A shorter sentence that said only "a requirement for the feature at hand" recorded the card choice in 1 of 3 samples. On the second wording, the one failure in the feature-requirement case recorded nothing, but the agent made no edit within 10 steps. Existing cases near the change passed every sample: `thread-record-proposes-standing-preference`, `thread-record-whole-message-rule-keeps-condition`, `thread-record-compaction-proposes-missing-instruction` and `decisions-card-standing-policy` on both wordings, and `decisions-card-note-one-off-control` and `thread-record-whole-message-one-off-control` on the second. The runs cost about $5.10 together, as the CLI reported, and the baseline's cost is a lower bound because its runs stopped early.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
