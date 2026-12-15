@@ -899,5 +899,20 @@ describe("Post to feeds lines", () => {
       kind: "blocked",
       reason: expect.stringContaining("needs its channels"),
     });
+    // An expiring Post to feeds line points to its channels instead of a Renew that refuses.
+    const expiring = buildReachModel({
+      servers: [
+        server({
+          environmentId: WSL,
+          label: "WSL",
+          links: [link(MAC, "Mac mini", { access: "post-to-feeds", status: "expired" })],
+        }),
+        server({ environmentId: MAC, label: "Mac mini" }),
+      ],
+    });
+    expect(renewOffer(state(expiring, serverPartyId(WSL), MAC))).toEqual({
+      kind: "elsewhere",
+      advice: "Renew it by saving its channels under Post to feeds.",
+    });
   });
 });

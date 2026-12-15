@@ -1067,6 +1067,10 @@ export function renewOffer(square: ReachSquare): RenewOffer | null {
   const { link, state, changes } = square;
   if (link === null || state.kind !== "level") return null;
   if (state.broken === null && state.expiresInDays === null) return null;
+  // Its channels live only on the other machine, so it renews by saving them again.
+  if (link.access === "post-to-feeds" && changes.canRelink) {
+    return { kind: "elsewhere", advice: "Renew it by saving its channels under Post to feeds." };
+  }
   if (changes.canRelink) return { kind: "renew" };
   return changes.renewElsewhere === null
     ? null

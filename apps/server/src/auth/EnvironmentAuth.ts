@@ -501,8 +501,9 @@ export class EnvironmentAuth extends Context.Service<
     /**
      * Ends the agent or link session `token` holds, and nothing else. Possessing the token is the
      * authority, so no other credential is needed; anything but a live MCP client token is ignored.
+     * Fails when it could not check or end the session, so a caller never takes that as done.
      */
-    readonly revokeMcpClientToken: (token: string) => Effect.Effect<void>;
+    readonly revokeMcpClientToken: (token: string) => Effect.Effect<void, ServerAuthInternalError>;
     /**
      * Replaces the feeds a Post-to-feeds sign-in or link may post to. Its next request sees them.
      * False when no active Post-to-feeds session has this id.
@@ -1498,12 +1499,16 @@ export const make = Effect.gen(function* () {
 
   const revokeMcpClientToken: EnvironmentAuth["Service"]["revokeMcpClientToken"] = (token) =>
     sessions.verify(token).pipe(
+      Effect.asSome,
+      Effect.catchIf(SessionStore.isSessionCredentialInvalidError, () => Effect.succeedNone),
       Effect.flatMap((session) =>
-        isMcpClientSubject(session.subject) && session.method === "bearer-access-token"
-          ? sessions.revoke(session.sessionId)
+        Option.isSome(session) &&
+        isMcpClientSubject(session.value.subject) &&
+        session.value.method === "bearer-access-token"
+          ? sessions.revoke(session.value.sessionId).pipe(Effect.asVoid)
           : Effect.void,
       ),
-      Effect.ignore,
+      Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokeMcpClientToken"),
     );
 

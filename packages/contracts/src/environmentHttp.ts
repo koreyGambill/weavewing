@@ -629,6 +629,7 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
     HttpApiEndpoint.post("revoke", "/oauth/mcp/revoke", {
       payload: AuthMcpRevokeRequest,
       success: Schema.Void,
+      error: EnvironmentInternalError,
     }),
   ) {}
 
