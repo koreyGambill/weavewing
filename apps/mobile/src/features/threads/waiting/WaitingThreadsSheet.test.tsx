@@ -10,6 +10,14 @@ const harness = vi.hoisted(() => ({
   offline: [] as ReadonlyArray<string>,
   machines: null as ReadonlyMap<string, string> | null,
   openThread: vi.fn(),
+  active: new Set<() => void>(),
+}));
+
+vi.mock("../../../lib/appState", () => ({
+  subscribeAppActive: (listener: () => void) => {
+    harness.active.add(listener);
+    return () => harness.active.delete(listener);
+  },
 }));
 
 vi.mock("react-native", () => ({
@@ -195,6 +203,31 @@ describe("the thread list's Waiting on you entry", () => {
       expect(harness.openThread).toHaveBeenCalledWith(there);
     } finally {
       await unmount();
+    }
+  });
+
+  it("counts a thread whose snooze expired while the app was in the background", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-01T00:00:00Z") });
+    harness.rows = [
+      {
+        key: "c",
+        ref: elsewhere,
+        title: "Dozing",
+        attention: attention(4),
+        snoozedUntil: "2026-12-01T01:00:00Z",
+      },
+    ];
+    const { container, unmount } = await render(<WaitingEverywhereEntry />);
+    try {
+      expect(rowButton(container, "Waiting on you")?.textContent).toBe("Waiting on you");
+      vi.setSystemTime(Date.parse("2026-12-01T02:00:00Z"));
+      await act(async () => {
+        for (const listener of harness.active) listener();
+      });
+      expect(rowButton(container, "Waiting on you")?.textContent).toBe("Waiting on you4");
+    } finally {
+      await unmount();
+      vi.useRealTimers();
     }
   });
 

@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { deadlineStore } from "@weave/client-runtime/clock";
 import type { ScopedThreadRef } from "@weave/contracts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
+import { subscribeAppActive } from "../../../lib/appState";
 import { useNowAfter } from "../../../lib/clock";
 import {
   offlineEnvironmentsAtom,
@@ -29,7 +31,10 @@ import {
 function useWaitingRowsBySnooze() {
   const rows = useAtomValue(waitingThreadRowsAtom);
   const [latestMs, setLatestMs] = useState(() => Date.now());
-  const nowMs = Math.max(latestMs, useNowAfter(nextSnoozeWakeAfter(rows, latestMs)));
+  const wakeMs = nextSnoozeWakeAfter(rows, latestMs);
+  const nowMs = Math.max(latestMs, useNowAfter(wakeMs));
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- background timers can miss a snooze deadline
+  useEffect(() => subscribeAppActive(deadlineStore(wakeMs).refresh), [wakeMs]);
   if (nowMs !== latestMs) setLatestMs(nowMs);
   return splitSnoozedWaitingRows(rows, new Date(nowMs).toISOString());
 }
