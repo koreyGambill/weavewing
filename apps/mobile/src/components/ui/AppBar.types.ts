@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ColorValue } from "react-native";
+import type { ColorValue, ImageSourcePropType } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
@@ -26,6 +26,8 @@ export type AppBarMenuItem =
       readonly icon?: string;
       /** Android: tints the icon, such as a label's color dot. */
       readonly iconColor?: ColorValue;
+      /** iOS native header menus: an untinted image, since they tint SF Symbols themselves. */
+      readonly iconSource?: ImageSourcePropType;
       readonly subtitle?: string;
       readonly disabled?: boolean;
       readonly selected?: boolean;

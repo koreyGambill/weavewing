@@ -4,7 +4,6 @@ import type {
 } from "@react-navigation/native-stack";
 
 import type { AppBarMenuItem } from "../../../components/ui/AppBar.types";
-import { colorDotImageSource } from "../../../lib/colorDotImage";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 type NativeHeaderMenuItems = NativeStackHeaderItemMenu["menu"]["items"];
@@ -26,19 +25,13 @@ function toNativeHeaderMenuItems(items: ReadonlyArray<AppBarMenuItem>): NativeHe
           type: "action" as const,
           label: item.title,
           description: item.subtitle,
-          icon: menuItemIcon(item.icon, item.iconColor),
+          icon: item.iconSource
+            ? { type: "image" as const, source: item.iconSource, tinted: false }
+            : undefined,
           onPress: item.onPress,
           state: item.selected ? ("on" as const) : undefined,
         },
   );
-}
-
-/** A colored dot becomes an untinted image, since the native menu tints SF Symbols itself. */
-function menuItemIcon(icon: string | undefined, color: unknown): NativeHeaderIcon | undefined {
-  if (icon === undefined) return undefined;
-  const dot =
-    icon === "circle.fill" && typeof color === "string" ? colorDotImageSource(color) : null;
-  return dot ? { type: "image", source: dot, tinted: false } : sfSymbolIcon(icon);
 }
 
 /** The sidebar column's bar items, as native header items so the title can size around them. */

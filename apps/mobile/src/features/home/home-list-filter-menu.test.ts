@@ -1,9 +1,21 @@
 import { ENVIRONMENT_ACCENTS } from "@weave/client-runtime/environment-accents";
 import type { EnvironmentId } from "@weave/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+
+vi.mock("../../lib/environmentAccentDots.generated", async () => {
+  const { ENVIRONMENT_ACCENTS } = await import("@weave/client-runtime/environment-accents");
+  return {
+    ENVIRONMENT_ACCENT_DOT_SOURCES: Object.fromEntries(
+      ENVIRONMENT_ACCENTS.map((accent) => [
+        accent.name,
+        { light: `${accent.name}-light.png`, dark: `${accent.name}-dark.png` },
+      ]),
+    ),
+  };
+});
 
 function environment(
   environmentId: string,
@@ -53,6 +65,7 @@ it("marks environments that have a color on this device with a dot in that color
   expect(items.find((item) => item.id === "environment:env-work")).toMatchObject({
     icon: "circle.fill",
     iconColor: teal.dark,
+    iconSource: "Teal-dark.png",
   });
   expect(items.find((item) => item.id === "environment:env-home")).not.toHaveProperty("icon");
 });
