@@ -18,6 +18,7 @@ import {
   type VcsStatusResult,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  OrchestrationV2PrepareSummaryHandoffError,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -2569,6 +2570,9 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
     ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
     (input: unknown) => {
       calls.push(input);
+      if (calls.length === 2) {
+        return Effect.fail(new OrchestrationV2PrepareSummaryHandoffError({ cause: "Unavailable" }));
+      }
       return Effect.promise(() => held).pipe(
         Effect.as({ kind: "summary", text: "Summary of the work.", truncated: false }),
       );
@@ -2633,9 +2637,21 @@ it("opens Hand off idle and requests a summary only when Generate summary is cli
   await expect
     .element(dialog.getByRole("textbox", { name: "Handoff text" }))
     .not.toBeInTheDocument();
+  const picker = dialog.getByRole("button", { name: "Summary model" });
+  await picker.click();
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  await generate.click();
+  const retry = dialog.getByRole("button", { name: "Retry" });
+  await expect.element(retry).toBeEnabled();
+  expect(calls[1]).toMatchObject({ strategy: "portable" });
+  await picker.click();
+  await page.getByRole("option", { name: /GPT-5\.4/ }).click();
+  expect(calls).toHaveLength(2);
+  await retry.click();
+  await vi.waitFor(() => expect(calls[2]).toEqual({ threadId: thread.id }));
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(3);
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
     "Keep this draft",

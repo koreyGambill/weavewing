@@ -347,7 +347,9 @@ export function SummaryHandoffAction({
             <DialogAction
               disabled={pending}
               onClick={() =>
-                void prepareHandoff((error !== null && portable) || modelOverride !== null)
+                void prepareHandoff(
+                  (error !== null && portable && preparedWith === null) || modelOverride !== null,
+                )
               }
             >
               {error ? "Retry" : "Generate summary"}
