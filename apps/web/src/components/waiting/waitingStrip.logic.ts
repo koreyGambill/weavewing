@@ -5,6 +5,7 @@ import {
   type WaitingItemKind,
   type WaitingItemSummary,
 } from "@weave/contracts";
+import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   collapseWaitingGroups,
   type WaitingDisplayItem,
@@ -217,17 +218,19 @@ export function groupWaitingItems(
   });
 }
 
-/** The row chip's accessible label, such as "3 waiting on you: 1 question, 2 tasks". */
-export function waitingChipLabel(counts: WaitingCounts): string {
-  const parts = WAITING_KINDS.flatMap((kind) =>
-    counts[kind] > 0
-      ? [
-          `${counts[kind]} ${counts[kind] === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
-        ]
-      : [],
-  );
-  if (counts.answer) parts.push(`${counts.answer} ${counts.answer === 1 ? "answer" : "answers"}`);
-  return `${waitingTotalWithAnswers(counts)} waiting on you: ${parts.join(", ")}`;
+/**
+ * A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 decisions to confirm".
+ * It names every kind the row marks with an icon, in the same order.
+ */
+export function waitingAttentionLabel(attention: ThreadWaitingAttention): string {
+  const parts = [
+    attention.questions > 0 ? plural(attention.questions, "question", "questions") : null,
+    attention.answers > 0 ? trackedAnswerCountLabel(attention.answers, "to read") : null,
+    attention.tasks > 0 ? plural(attention.tasks, "task", "tasks") : null,
+    attention.decisions > 0 ? decisionCountLabel(attention.decisions) : null,
+    attention.proposals > 0 ? proposalCountLabel(attention.proposals) : null,
+  ];
+  return `${attention.total} waiting on you: ${spokenParts(parts)}`;
 }
 
 /**

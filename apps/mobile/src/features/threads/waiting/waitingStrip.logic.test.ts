@@ -1,4 +1,7 @@
-import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  threadWaitingAttention,
+  type ThreadWaitingAttention,
+} from "@weave/client-runtime/waiting-attention";
 import {
   EnvironmentId,
   ThreadId,
@@ -11,7 +14,6 @@ import {
   groupWaitingRows,
   waitingAttentionPhrase,
   waitingBadgeLabel,
-  waitingCountsPhrase,
   waitingEverywhere,
   localControlTabs,
   waitingSummary,
@@ -150,11 +152,18 @@ describe("groupWaitingRows", () => {
   });
 });
 
-it("phrases counts per kind and speaks nothing for a row with none waiting", () => {
-  expect(waitingCountsPhrase(counts({ question: 1, task: 2 }))).toBe("1 question, 2 tasks");
-  expect(waitingBadgeLabel(counts({ task: 2 }))).toBe("2 waiting on you: 2 tasks");
-  expect(waitingBadgeLabel(counts({ discussing: 1 }))).toBeNull();
-  expect(waitingBadgeLabel(undefined)).toBeNull();
+it("speaks every kind a row marks, decisions included, and nothing for a row with none", () => {
+  expect(
+    waitingBadgeLabel(
+      threadWaitingAttention(
+        { waitingCounts: counts({ question: 1, task: 2 }), pendingDecisionCount: 1 },
+        true,
+      ),
+    ),
+  ).toBe("4 waiting on you: 1 question, 2 tasks, 1 decision");
+  expect(
+    waitingBadgeLabel(threadWaitingAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
+  ).toBeNull();
 });
 
 describe("withQuestionRows", () => {

@@ -52,6 +52,30 @@ export function threadWaitingAttention(
   return total === 0 ? NOTHING : { questions, tasks, answers, decisions, proposals, total };
 }
 
+/** A kind a thread row marks with its own icon, as the composer's buttons name them. */
+export type WaitingAttentionKind = "questions" | "answers" | "tasks" | "decisions";
+
+export interface WaitingAttentionPart {
+  readonly kind: WaitingAttentionKind;
+  readonly count: number;
+}
+
+/**
+ * The kinds needing the user in the composer's order, each with its count; empty kinds are left
+ * out. Record proposals count as decisions, as the composer's Decisions button holds both.
+ */
+export function waitingAttentionParts(
+  attention: ThreadWaitingAttention,
+): ReadonlyArray<WaitingAttentionPart> {
+  const parts: ReadonlyArray<WaitingAttentionPart> = [
+    { kind: "questions", count: attention.questions },
+    { kind: "answers", count: attention.answers },
+    { kind: "tasks", count: attention.tasks },
+    { kind: "decisions", count: attention.decisions + attention.proposals },
+  ];
+  return parts.filter((part) => part.count > 0);
+}
+
 export interface WaitingAttentionTotals {
   /** What waits on the user in the current thread; zero without one. */
   readonly thisThread: number;

@@ -6,7 +6,7 @@ import {
   hasLiveQuestions,
   localControlTabs,
   trackedAnswerCountLabel,
-  waitingChipLabel,
+  waitingAttentionLabel,
   waitingStripSummary,
 } from "./waitingStrip.logic";
 
@@ -172,10 +172,19 @@ describe("groupWaitingItems", () => {
   });
 });
 
-describe("waitingChipLabel", () => {
-  it("names each kind with a count", () => {
-    expect(waitingChipLabel(counts({ question: 1, task: 2 }))).toBe(
-      "3 waiting on you: 1 question, 2 tasks",
+describe("waitingAttentionLabel", () => {
+  it("names each kind needing the user, in the row's icon order", () => {
+    expect(
+      waitingAttentionLabel({
+        questions: 1,
+        answers: 2,
+        tasks: 1,
+        decisions: 1,
+        proposals: 2,
+        total: 7,
+      }),
+    ).toBe(
+      "7 waiting on you: 1 question, 2 answers to read, 1 task, 1 decision to confirm, 2 record proposals to review",
     );
   });
 });

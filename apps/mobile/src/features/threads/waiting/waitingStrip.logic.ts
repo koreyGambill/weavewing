@@ -2,7 +2,6 @@ import {
   isWaitingItemState,
   type EnvironmentId,
   type ScopedThreadRef,
-  waitingTotal,
   waitingTotalWithAnswers,
   type WaitingCounts,
   type WaitingItemKind,
@@ -19,11 +18,6 @@ import {
 } from "@weave/client-runtime/design-groups";
 
 const WAITING_KINDS: ReadonlyArray<WaitingItemKind> = ["question", "task"];
-
-export const WAITING_KIND_LABEL: Record<WaitingItemKind, { one: string; many: string }> = {
-  question: { one: "question", many: "questions" },
-  task: { one: "task", many: "tasks" },
-};
 
 export const WAITING_KIND_HEADING: Record<WaitingItemKind, string> = {
   question: "Questions",
@@ -226,23 +220,11 @@ export function groupWaitingRows(
   });
 }
 
-/** Per-kind counts in words, such as "1 question, 2 tasks". */
-export function waitingCountsPhrase(counts: WaitingCounts): string {
-  return WAITING_KINDS.flatMap((kind) =>
-    counts[kind] > 0
-      ? [
-          `${counts[kind]} ${counts[kind] === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
-        ]
-      : [],
-  ).join(", ");
-}
-
-/** A thread row's spoken waiting count, such as "3 waiting on you: 1 question, 2 tasks". */
-export function waitingBadgeLabel(counts: WaitingCounts | undefined): string | null {
-  const total = waitingTotal(counts);
-  return counts === undefined || total === 0
+/** A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 decisions". */
+export function waitingBadgeLabel(attention: ThreadWaitingAttention): string | null {
+  return attention.total === 0
     ? null
-    : `${total} waiting on you: ${waitingCountsPhrase(counts)}`;
+    : `${attention.total} waiting on you: ${waitingAttentionPhrase(attention)}`;
 }
 
 /** Why a listed row is not counted as waiting on the user, if it is not. */

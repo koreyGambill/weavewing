@@ -32,9 +32,9 @@ import {
 } from "@weave/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import { minuteTickMs, toServerClock } from "@weave/client-runtime/clock";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   AuthOrchestrationOperateScope,
-  waitingTotalWithAnswers,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
@@ -918,9 +918,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       isActive: props.isActive,
       isSelected,
     });
+  const attention = threadWaitingAttention(thread, props.waitingCardsEnabled);
   const waitingChip =
-    waitingCounts !== undefined && waitingTotalWithAnswers(waitingCounts) > 0 ? (
+    attention.total > 0 ? (
       <ThreadWaitingCountChip
+        attention={attention}
         counts={waitingCounts}
         waiting={thread.waiting}
         answers={thread.waitingAnswers}
@@ -975,21 +977,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       icon: "woke" as const,
                       className: "text-warning-foreground",
                     }
-                  : needsDecision
+                  : // Its waiting chip says what the user owes, so a finished turn reads no Done.
+                    !needsDecision && isUnread
                     ? {
-                        // The short form keeps the status whole beside the project name.
-                        label: "Decision",
-                        hint: "Needs Decision",
-                        icon: "input" as const,
-                        className: "text-indigo-600 dark:text-indigo-300",
+                        label: "Done",
+                        icon: "done" as const,
+                        className: "text-success-foreground",
                       }
-                    : isUnread
-                      ? {
-                          label: "Done",
-                          icon: "done" as const,
-                          className: "text-success-foreground",
-                        }
-                      : null;
+                    : null;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1995,9 +1990,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                               </span>
                             }
                           />
-                          <TooltipPopup side="top">
-                            {"hint" in topStatus ? topStatus.hint : topStatus.label}
-                          </TooltipPopup>
+                          <TooltipPopup side="top">{topStatus.label}</TooltipPopup>
                         </Tooltip>
                       )
                     ) : rowVisibility.activityTime !== "hidden" ? (

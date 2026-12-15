@@ -24,6 +24,7 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type { PresentedEnvironmentProject } from "../home/homeThreadList";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { EnvironmentThreadSearchMatch } from "@weave/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -74,6 +75,7 @@ import {
   resolveThreadPrBadgeAction,
   type ThreadPrPresentation,
 } from "../../state/thread-pr-presentation";
+import { useWaitingCardsEnabled } from "../../state/thread-questions";
 import { useThreadPr } from "../../state/use-thread-pr";
 import { environmentThreadShells } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
@@ -730,6 +732,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const pr = useThreadPr(thread);
   const { layout: rowLayout, placements, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
+  // Decisions show where waiting cards are off; a setting still loading reads as on.
+  const attention = threadWaitingAttention(
+    thread,
+    useWaitingCardsEnabled(thread.environmentId) !== false,
+  );
   const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr).accessibilityLabel : null;
   const handleOpenPullRequests = useCallback(() => {
     if (pr) onOpenThreadPullRequests(thread, pr);
@@ -770,7 +777,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     providerNameLabel,
     hasQueuedMessages: props.hasQueuedMessages === true,
     regeneratingTitle: isRegeneratingTitle,
-    waitingLabel: waitingBadgeLabel(thread.waitingCounts),
+    waitingLabel: waitingBadgeLabel(attention),
   });
 
   const rowAccessibilityLabel = thread.tags?.length
@@ -1415,7 +1422,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View className="mt-1 max-w-[55%] shrink-0 flex-row flex-wrap items-center justify-end gap-1.5">
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             <ThreadWaitingBadge
-              counts={showsWaiting ? thread.waitingCounts : undefined}
+              attention={showsWaiting ? attention : null}
               {...(selected
                 ? {
                     foregroundClassName: selectedThreadRowColors.foregroundClassName,
@@ -1610,7 +1617,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               <View className="mt-1 max-w-[55%] shrink-0 flex-row flex-wrap items-center justify-end gap-1.5">
                 {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
                 <ThreadWaitingBadge
-                  counts={showsWaiting ? thread.waitingCounts : undefined}
+                  attention={showsWaiting ? attention : null}
                   {...(selected
                     ? {
                         foregroundClassName: selectedThreadRowColors.foregroundClassName,
@@ -1717,6 +1724,11 @@ export function RecentThreadRow(
   const pr = useThreadPr(thread);
   const { layout: rowLayout, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
+  // Decisions show where waiting cards are off; a setting still loading reads as on.
+  const attention = threadWaitingAttention(
+    thread,
+    useWaitingCardsEnabled(thread.environmentId) !== false,
+  );
   const { fontScale } = useWindowDimensions();
   const machineIconSize = useScaledTextRole("label").fontSize * fontScale;
   const appearance = getThreadListV2RowAppearance(useUniwindTheme(), false, false);
@@ -1774,7 +1786,7 @@ export function RecentThreadRow(
     providerNameLabel,
     hasQueuedMessages: props.queued,
     regeneratingTitle: false,
-    waitingLabel: waitingBadgeLabel(thread.waitingCounts),
+    waitingLabel: waitingBadgeLabel(attention),
   });
   return (
     <Pressable
@@ -1815,7 +1827,7 @@ export function RecentThreadRow(
           </View>
           <View className="max-w-[50%] flex-row flex-wrap items-center justify-end gap-1.5">
             {props.queued ? <QueuedMessageIcon selected={false} /> : null}
-            <ThreadWaitingBadge counts={showsWaiting ? thread.waitingCounts : undefined} />
+            <ThreadWaitingBadge attention={showsWaiting ? attention : null} />
             {thread.pinnedAt ? (
               <SymbolView name="pin" size={11} tintColorClassName="accent-icon-muted" />
             ) : null}
