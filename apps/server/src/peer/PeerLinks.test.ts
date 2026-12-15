@@ -121,13 +121,19 @@ const makeA = (
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
+/**
+ * Box for a test that needs nothing else to answer as it: other files serve `box` at random
+ * loopback ports, which a link that looks for its peer on nearby ports could find.
+ */
+const boxAlone = descriptorOf("environment-box-alone", "Box");
 const probe = (
   a: Effect.Success<ReturnType<typeof makeA>>,
   limits: PeerMcpClient.PeerCallLimits = { runtimeMode: "full-access", interactionMode: "default" },
   tool = "probe",
+  peer: ExecutionEnvironmentDescriptor = box,
 ) =>
   a.peer.call({
-    environmentId: box.environmentId,
+    environmentId: peer.environmentId,
     tool,
     arguments: {},
     limits,
@@ -857,17 +863,17 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
 it.effect("never sends a link's token to an address that stops answering as that peer", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveB(box);
+      const b = yield* serveB(boxAlone);
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-      yield* probe(a);
+      yield* probe(a, undefined, undefined, boxAlone);
       expect((yield* Ref.get(b.bearers)).length).toBeGreaterThan(0);
 
       // The address now answers as another environment, as a reused LAN address would.
       yield* Ref.set(b.descriptor, descriptorOf("environment-impostor", "Impostor"));
       yield* Ref.set(b.bearers, []);
-      const failed = yield* probe(a).pipe(Effect.flip);
+      const failed = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(failed.message).toContain("Box did not answer");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unreachable"]);
@@ -1397,25 +1403,27 @@ it.effect("a link stored without a granted lifetime keeps its expiry however it 
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveB(box);
+      const b = yield* serveB(boxAlone);
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-      yield* probe(a);
+      yield* probe(a, undefined, undefined, boxAlone);
 
       const [session] = yield* linkedSessions(b);
       yield* b.auth.revokeSession(session!.sessionId);
-      const revoked = yield* probe(a).pipe(Effect.flip);
+      const revoked = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(revoked.code).toBe("capability_denied");
       expect(revoked.message).toContain("revoked there");
       // B still answers, but it refuses the link's credential.
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
 
       yield* Ref.set(b.descriptor, laptop);
-      expect((yield* probe(a).pipe(Effect.flip)).code).toBe("orchestration_error");
-      yield* Ref.set(b.descriptor, box);
+      expect((yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip)).code).toBe(
+        "orchestration_error",
+      );
+      yield* Ref.set(b.descriptor, boxAlone);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
-      yield* a.links.recordOutcome(yield* a.links.resolve(box.environmentId), {
+      yield* a.links.recordOutcome(yield* a.links.resolve(boxAlone.environmentId), {
         error: "A later transport failure.",
       });
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unauthorized"]);
@@ -1428,20 +1436,23 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
       // A link made with a peer that later answers without the fence, as
       // one made before the fence or a peer moved back to such a version.
-      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf(boxAlone.environmentId, "Box", { linkFence: false }),
+      );
       yield* Ref.set(b.bearers, []);
-      const unfenced = yield* probe(a).pipe(Effect.flip);
+      const unfenced = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(unfenced.code).toBe("capability_denied");
       expect(unfenced.message).toContain("cannot keep a linked agent's limits");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
-      yield* Ref.set(b.descriptor, box);
+      yield* Ref.set(b.descriptor, boxAlone);
 
       // A link stored before links were marked: its session there is not a
       // link's, so the peer would not fence its work even though it can.
       yield* a.sql`UPDATE peer_environment_links SET fenced = 0`;
       // Linking again is its only way back, as for an expired link.
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
-      const legacy = yield* probe(a).pipe(Effect.flip);
+      const legacy = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(legacy.code).toBe("capability_denied");
       expect(legacy.message).toContain("Link it again");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
@@ -1450,12 +1461,12 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
-      yield* probe(a);
+      yield* probe(a, undefined, undefined, boxAlone);
 
       yield* TestClock.adjust(Duration.days(31));
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
       yield* Ref.set(b.bearers, []);
-      const expired = yield* probe(a).pipe(Effect.flip);
+      const expired = yield* probe(a, undefined, undefined, boxAlone).pipe(Effect.flip);
       expect(expired.code).toBe("capability_denied");
       expect(expired.message).toContain("expired");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
@@ -1478,7 +1489,10 @@ it.effect(
           .pipe(Effect.flip);
         expect(older.reason).toBe("incompatible");
         // Nor one whose link's work could reach the user's own threads there.
-        yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+        yield* Ref.set(
+          b.descriptor,
+          descriptorOf(boxAlone.environmentId, "Box", { linkFence: false }),
+        );
         const unfenced = yield* a.links
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
