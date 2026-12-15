@@ -1,3 +1,4 @@
+import { deadlineStore } from "@weave/client-runtime/clock";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,6 +19,8 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
+import { subscribeAppActive } from "../../lib/appState";
+import { useNowAfter } from "../../lib/clock";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { updateMessageFollowUp, useThreadMessageFollowUps } from "../../state/message-follow-ups";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -36,26 +39,19 @@ type NoteEdit = {
 };
 export type MessageMarkKind = "bookmark" | "todo";
 const markKinds = ["bookmark", "todo"] as const;
-// Longer delays overflow the timer, which then fires at once.
-const MAX_TIMER_MS = 2_147_483_647;
-
 /**
  * The current time, moved on when the soonest snoozed to-do comes due, so a snoozed to-do
- * returns to open views on time.
+ * returns to open views on time, including after the app returns from the background.
  */
 function useFollowUpClock(items: ReadonlyArray<MessageFollowUp> | null | undefined) {
-  const [now, setNow] = useState(Date.now);
-  const next = nextFollowUpDueMs(items, now);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- schedules the clock tick for the next snoozed to-do coming due
-  useEffect(() => {
-    if (next === null) return;
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      Math.min(Math.max(0, next - Date.now()), MAX_TIMER_MS),
-    );
-    return () => clearTimeout(timer);
-  }, [next]);
-  return now;
+  const [latestMs, setLatestMs] = useState(Date.now);
+  const dueMs = nextFollowUpDueMs(items, latestMs);
+  const nowMs = Math.max(latestMs, useNowAfter(dueMs));
+  // Each pass moves the deadline to the next later reminder, so this settles.
+  if (nowMs !== latestMs) setLatestMs(nowMs);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- background suspends timers, so the reminder deadline is re-checked on return
+  useEffect(() => subscribeAppActive(deadlineStore(dueMs).refresh), [dueMs]);
+  return nowMs;
 }
 
 /** This thread's open to-dos not snoozed, which the Marks control above the composer counts. */

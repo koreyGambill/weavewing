@@ -11,7 +11,9 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  actionableWaitingGroups,
   groupWaitingRows,
+  listedActionableCount,
   waitingAttentionPhrase,
   waitingBadgeLabel,
   waitingEverywhere,
@@ -51,7 +53,6 @@ describe("waitingSummary", () => {
       discussing: 0,
       total: 1,
       unlisted: 0,
-      unlistedBy: { questions: 0, answers: 0, tasks: 0 },
     });
   });
 
@@ -69,21 +70,6 @@ describe("waitingSummary", () => {
     ]);
     expect(summary?.total).toBe(45);
     expect(summary?.unlisted).toBe(16);
-    expect(summary?.unlistedBy).toEqual({ questions: 16, answers: 0, tasks: 16 });
-  });
-
-  it("splits the rows the capped list leaves out by kind once the live questions are counted", () => {
-    const rows = [
-      row({ kind: "question", ref: "Q1" }),
-      ...Array.from({ length: 30 }, (_, index) => row({ kind: "task", ref: `T${index + 1}` })),
-    ];
-    const summary = waitingSummary(
-      rows,
-      counts({ question: 3, task: 43, answer: 2, live: 46, liveQuestions: 3 }),
-      1,
-    );
-    expect(summary?.unlistedBy).toEqual({ questions: 2, answers: 1, tasks: 13 });
-    expect(summary?.unlisted).toBe(16);
   });
 
   it("falls back to the rows for discussing and claims nothing unlisted when an older server omits them", () => {
@@ -97,7 +83,6 @@ describe("waitingSummary", () => {
       discussing: 1,
       total: 1,
       unlisted: 0,
-      unlistedBy: { questions: 0, answers: 0, tasks: 0 },
     });
     // Only a discussion remains, so the strip still shows.
     expect(waitingSummary(rows.slice(1), counts({}))?.discussing).toBe(1);
@@ -110,7 +95,6 @@ describe("waitingSummary", () => {
       owedAnswers: 2,
       total: 0,
       unlisted: 2,
-      unlistedBy: { questions: 0, answers: 2, tasks: 0 },
     });
     expect(waitingSummary([], counts({ answer: 3, owed: 4, live: 0 }), 5)).toMatchObject({
       answersToRead: 3,
@@ -160,6 +144,28 @@ it("speaks every kind a row marks, decisions included, and nothing for a row wit
   expect(
     waitingBadgeLabel(threadWaitingAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
   ).toBeNull();
+});
+
+describe("actionableWaitingGroups", () => {
+  it("keeps only rows waiting on the user, and a design group while any choice waits", () => {
+    const groups = actionableWaitingGroups(
+      groupWaitingRows([
+        row({ kind: "question", ref: "Q1", group: "G1", groupTitle: "Layout", sent: true }),
+        row({ kind: "question", ref: "Q2", group: "G1", groupTitle: "Layout" }),
+        row({ kind: "question", ref: "Q3", group: "G1", groupTitle: "Layout" }),
+        row({ kind: "question", ref: "Q4", group: "G2", groupTitle: "Icons", state: "deferred" }),
+        row({ kind: "question", ref: "Q5", state: "discussing" }),
+        row({ kind: "question", ref: "Q6", sent: true }),
+        row({ kind: "question", ref: "Q7" }),
+        row({ kind: "task", ref: "T1", state: "discussing" }),
+      ]),
+    );
+    expect(groups.map((group) => [group.kind, group.items.map((item) => item.ref)])).toEqual([
+      ["question", ["G1", "Q7"]],
+    ]);
+    // Q2 and Q3 wait in the one Layout row, so nothing is left to call unlisted.
+    expect(listedActionableCount(groups)).toBe(3);
+  });
 });
 
 describe("withQuestionRows", () => {
@@ -245,13 +251,12 @@ describe("localControlTabs", () => {
   ) =>
     localControlTabs({
       summary: waitingSummary(rows, waitingCounts),
-      groups: groupWaitingRows(rows),
       decisions: extra.decisions ?? 0,
       proposals: extra.proposals ?? 0,
       marks: extra.marks ?? 0,
     });
 
-  it("shows every actionable kind in a stable order with what waits on the user as its count", () => {
+  it("shows and speaks only what waits on the user, every actionable kind in a stable order", () => {
     const tabs = tabsFor(
       [
         row({ kind: "question", ref: "Q1" }),
@@ -264,13 +269,8 @@ describe("localControlTabs", () => {
       { decisions: 2, proposals: 1, marks: 2 },
     );
     expect(tabs).toEqual([
-      {
-        kind: "questions",
-        label: "Questions",
-        count: 1,
-        spoken: "1 question, 1 discussing, 1 deferred",
-      },
-      { kind: "answers", label: "Answers", count: 3, spoken: "3 answers to read, 1 answer owed" },
+      { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
+      { kind: "answers", label: "Answers", count: 3, spoken: "3 answers to read" },
       { kind: "tasks", label: "Tasks", count: 2, spoken: "2 tasks" },
       {
         kind: "decisions",

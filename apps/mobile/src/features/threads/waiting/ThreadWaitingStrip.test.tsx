@@ -205,8 +205,8 @@ describe("the controls above the composer", () => {
     const { container, unmount } = await renderOpenSheet(false);
     try {
       expect(controls(container)).toEqual([
-        "Questions: 1 question, 1 deferred",
-        "Answers: 1 answer to read, 1 answer owed",
+        "Questions: 1 question",
+        "Answers: 1 answer to read",
         "Tasks: 1 task",
         "Decisions: 2 decisions to confirm, 1 record proposal to review",
         "Marks: 1 open mark",
@@ -301,7 +301,7 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("opens Questions with its discussions noted and a question's queue going back to Questions", async () => {
+  it("opens Questions with only open questions, discussions left to Collaboration, and a question's queue going back to Questions", async () => {
     everyKind();
     const renderQuestionQueue = vi.fn(
       (questionId: string, queue: { readonly backLabel: string; readonly onBack: () => void }) => (
@@ -320,7 +320,8 @@ describe("the controls above the composer", () => {
     const { container, unmount } = await renderOpenSheet(false, () => {}, renderQuestionQueue);
     try {
       await act(async () => control(container, "Questions")?.click());
-      expect(sheet(container)?.textContent).toContain("1 discussing");
+      expect(sheet(container)?.textContent).toContain("1 discussing in Collaboration");
+      expect(sheet(container)?.textContent).not.toContain("Which host?");
       expect(sheet(container)?.textContent).not.toContain("Rotate the key");
       await act(async () => findButton(container, "Which port?")?.click());
       const queue = findButton(container, "Queue from Q1 back to Questions");
@@ -332,13 +333,19 @@ describe("the controls above the composer", () => {
     }
   });
 
-  it("opens Answers with what is owed and Decisions with its reviews", async () => {
+  it("opens Answers with only replies to read, owed ones left to Collaboration, and Decisions with its reviews", async () => {
     everyKind();
+    harness.rows = [
+      { ref: "A1", title: "Where is the cache?", state: "answered" },
+      { ref: "A2", title: "Who owns the cron?", state: "owed" },
+    ];
     const { container, unmount } = await renderOpenSheet(false);
     try {
       await act(async () => control(container, "Answers")?.click());
-      expect(sheet(container)?.textContent).toContain("1 answer to read, 1 answer owed");
+      expect(sheet(container)?.textContent).toContain("1 answer owed in Collaboration");
       expect(sheet(container)?.textContent).toContain("Where is the cache?");
+      expect(sheet(container)?.textContent).not.toContain("Who owns the cron?");
+      expect(sheet(container)?.textContent).not.toContain("more not listed");
       expect(sheet(container)?.textContent).not.toContain("Review");
     } finally {
       await unmount();
@@ -350,6 +357,42 @@ describe("the controls above the composer", () => {
       expect(sheet(second.container)?.textContent).toBe("Review 2 decisions and 1 drafts");
     } finally {
       await second.unmount();
+    }
+  });
+
+  it("lists a design group with an open choice as one row, counts its choices, and keeps queued and deferred rows in Collaboration", async () => {
+    const design = { group: "G1", groupTitle: "Settings layout" };
+    harness.shell = {
+      waiting: [
+        { kind: "question", ref: "Q1", key: "Q1", title: "Tabs", state: "open", ...design },
+        { kind: "question", ref: "Q2", key: "Q2", title: "Rail", state: "open", ...design },
+        { kind: "question", ref: "Q3", key: "Q3", title: "Grid", state: "deferred", ...design },
+        { kind: "question", ref: "Q4", key: "Q4", title: "Which port?", state: "open", sent: true },
+        { kind: "question", ref: "Q5", key: "Q5", title: "Which host?", state: "open" },
+      ],
+      waitingCounts: { question: 4, task: 0, live: 5, liveQuestions: 5 },
+    };
+    const questions = await renderOpenSheet(false);
+    try {
+      expect(controls(questions.container)).toEqual(["Questions: 4 questions"]);
+      await act(async () => control(questions.container, "Questions")?.click());
+      const text = sheet(questions.container)?.textContent;
+      expect(text).toContain("Settings layout");
+      expect(text).toContain("Which host?");
+      expect(text).not.toContain("Which port?");
+      // Q1, Q2 and Q5 are listed; the fourth counted question is not.
+      expect(text).toContain("1 more not listed here");
+    } finally {
+      await questions.unmount();
+    }
+    const everything = await renderOpenSheet(true);
+    try {
+      const text = sheet(everything.container)?.textContent;
+      expect(text).toContain("Settings layout");
+      expect(text).toContain("Which port?");
+      expect(text).toContain("Answer queued");
+    } finally {
+      await everything.unmount();
     }
   });
 

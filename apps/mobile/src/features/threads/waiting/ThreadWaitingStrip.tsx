@@ -37,7 +37,9 @@ import {
 import { turnAgeOf } from "./turnAges.logic";
 import {
   WAITING_KIND_HEADING,
+  actionableWaitingGroups,
   groupWaitingRows,
+  listedActionableCount,
   localControlTabs,
   trackedAnswerCountLabel,
   waitingRowNote,
@@ -136,7 +138,6 @@ function LocalControls(
   const pendingDecisions = shell?.pendingDecisionCount ?? 0;
   const tabs = localControlTabs({
     summary: waitingSummary(rows, counts),
-    groups: groupWaitingRows(rows),
     decisions: pendingDecisions,
     proposals: recordDrafts,
     marks: marks.length,
@@ -259,19 +260,16 @@ function WaitingSheet(
         returned,
       )
     : undefined;
-  const answers = readsAnswers ? waitingAnswerRows(props.answerRows, asks) : [];
+  const waitingAnswers = readsAnswers ? waitingAnswerRows(props.answerRows, asks) : [];
+  // Answers lists only replies ready to read; owed and queued asks stay in Collaboration.
+  const answers =
+    view === "answers" ? waitingAnswers.filter((row) => row.state === "answered") : waitingAnswers;
   const answered = closedAnswers(asks);
   const summary = waitingSummary(
     props.rows,
     props.counts,
-    asks === undefined ? answers.length : null,
+    asks === undefined ? waitingAnswers.length : null,
   );
-  const unlisted =
-    view === "all"
-      ? (summary?.unlisted ?? 0)
-      : view === "questions" || view === "answers" || view === "tasks"
-        ? (summary?.unlistedBy[view] ?? 0)
-        : 0;
   const rememberReturned = (ask: TrackedAsk) =>
     setReturned((current) => new Map(current).set(ask.id, ask));
   // The artifact an answer's More opened, shown over the list, which stays mounted beneath it
@@ -292,12 +290,26 @@ function WaitingSheet(
     null,
   );
   const [queueFrom, setQueueFrom] = useState<string | null>(null);
-  const groups = groupWaitingRows(props.rows).filter(
+  const kindGroups = groupWaitingRows(props.rows).filter(
     (group) =>
       view === "all" ||
       (view === "questions" && group.kind === "question") ||
       (view === "tasks" && group.kind === "task"),
   );
+  // One kind's sheet lists only what waits on the user; Collaboration keeps every row.
+  const groups = view === "all" ? kindGroups : actionableWaitingGroups(kindGroups);
+  const countOf = (kind: WaitingItemKind) =>
+    summary?.counts.find((entry) => entry.kind === kind)?.count ?? 0;
+  const unlisted =
+    view === "all"
+      ? (summary?.unlisted ?? 0)
+      : view === "questions"
+        ? Math.max(0, countOf("question") - listedActionableCount(groups))
+        : view === "tasks"
+          ? Math.max(0, countOf("task") - listedActionableCount(groups))
+          : view === "answers" && asks === undefined
+            ? Math.max(0, (summary?.answersToRead ?? 0) - answers.length)
+            : 0;
   const turnAges = useThreadUserTurnAges(props.threadRef, [
     ...groups.flatMap((group) => group.items.map((item) => item.since)),
     ...answers.map((row) => row.since),
@@ -341,7 +353,7 @@ function WaitingSheet(
 
   const hidden = artifactId !== null;
   const closeArtifact = () => setArtifactId(null);
-  const note = sheetNote(view, groups, summary);
+  const note = sheetNote(view, kindGroups, summary);
   const showsAnswers =
     (view === "all" || view === "answers") && (answers.length > 0 || answersRead.error !== null);
   const empty =
@@ -546,20 +558,15 @@ function WaitingSheet(
   );
 }
 
-/** What one kind's sheet holds that its count leaves out: discussions, deferrals, owed answers. */
+/** What one kind's sheet leaves to Collaboration: discussions, deferrals, owed answers. */
 function sheetNote(
   view: WaitingSheetView,
   groups: ReturnType<typeof groupWaitingRows>,
   summary: WaitingSummary | null,
 ): string | null {
   if (view === "answers") {
-    const toRead = summary?.answersToRead ?? 0;
     const owed = summary?.owedAnswers ?? 0;
-    const parts = [
-      toRead > 0 ? trackedAnswerCountLabel(toRead, "to read") : null,
-      owed > 0 ? trackedAnswerCountLabel(owed, "owed") : null,
-    ].filter((part) => part !== null);
-    return parts.length === 0 ? null : parts.join(", ");
+    return owed > 0 ? `${trackedAnswerCountLabel(owed, "owed")} in Collaboration` : null;
   }
   if (view !== "questions" && view !== "tasks") return null;
   const items = groups[0]?.items ?? [];
@@ -569,7 +576,7 @@ function sheetNote(
     discussing > 0 ? `${discussing} discussing` : null,
     deferred > 0 ? `${deferred} deferred` : null,
   ].filter((part) => part !== null);
-  return parts.length === 0 ? null : parts.join(", ");
+  return parts.length === 0 ? null : `${parts.join(", ")} in Collaboration`;
 }
 
 function BackToList(props: { readonly label: string; readonly onPress: () => void }) {
