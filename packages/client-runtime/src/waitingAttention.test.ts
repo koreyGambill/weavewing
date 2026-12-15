@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   threadWaitingAttention,
+  waitingAttentionParts,
   waitingAttentionTotals,
   type WaitingAttentionSource,
 } from "./waitingAttention.ts";
@@ -53,6 +54,44 @@ describe("threadWaitingAttention", () => {
         false,
       ).total,
     ).toBe(3);
+  });
+});
+
+describe("waitingAttentionParts", () => {
+  it("lists each kind needing the user in the composer's order, proposals counted as decisions", () => {
+    expect(
+      waitingAttentionParts(
+        threadWaitingAttention(
+          {
+            waitingCounts: counts({ question: 2, task: 1, answer: 3, owed: 4, discussing: 5 }),
+            pendingDecisionCount: 1,
+            recordDraftCount: 2,
+          },
+          true,
+        ),
+      ),
+    ).toEqual([
+      { kind: "questions", count: 2 },
+      { kind: "answers", count: 3 },
+      { kind: "tasks", count: 1 },
+      { kind: "decisions", count: 3 },
+    ]);
+  });
+
+  it("leaves out empty kinds, so only owed or discussing items list nothing", () => {
+    expect(
+      waitingAttentionParts(
+        threadWaitingAttention({ waitingCounts: counts({ owed: 2, discussing: 1 }) }, true),
+      ),
+    ).toEqual([]);
+    expect(
+      waitingAttentionParts(
+        threadWaitingAttention(
+          { waitingCounts: counts({ question: 1 }), recordDraftCount: 1 },
+          false,
+        ),
+      ),
+    ).toEqual([{ kind: "decisions", count: 1 }]);
   });
 });
 
