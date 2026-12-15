@@ -1178,6 +1178,30 @@ it.effect("refuses a record entry whose until is not a full timestamp, as Weave 
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it("replays a prior call marked as an error as a failed tool result", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const testCase = caseIn("continuity.ndjson", "continuity-temporary-exception-retry-keeps-until");
+  const results = buildMessages(makeSample(testCase, base))
+    .flatMap((message) => message.content)
+    .filter((block) => block.type === "tool_result" && String(block.content).includes("until"));
+  assert.lengthOf(results, 1);
+  assert.isTrue(results[0]?.is_error);
+  const accepted = {
+    ...testCase,
+    setup: {
+      ...testCase.setup,
+      priorTurns: testCase.setup.priorTurns?.map((turn) => ({
+        ...turn,
+        toolCalls: turn.toolCalls?.map(({ error: _error, ...call }) => call),
+      })),
+    },
+  };
+  const replayed = buildMessages(makeSample(accepted, base))
+    .flatMap((message) => message.content)
+    .find((block) => block.type === "tool_result" && String(block.content).includes("until"));
+  assert.isUndefined(replayed?.is_error);
+});
+
 it("puts in force only an instruction that is the user's whole plain message", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const wholeMessage = caseIn(

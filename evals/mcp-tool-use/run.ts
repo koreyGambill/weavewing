@@ -304,6 +304,8 @@ const PriorToolCall = Schema.Struct({
   result: Schema.Unknown,
   /** Repository-relative file whose current contents supply this tool result. */
   resultFile: Schema.optional(Schema.String),
+  /** The agent saw `result` as an error, such as Weave's refusal of a call that failed its schema. */
+  error: Schema.optional(Schema.Boolean),
 });
 
 /**
@@ -1780,7 +1782,8 @@ export const buildMessages = (sample: Sample) => {
           ? capabilities(sample, result)
           : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(id, replayed);
-      push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
+      const isError = prior.error === true || sample.priorErrors.has(prior);
+      push("user", isError ? { ...answer, is_error: true } : answer);
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
@@ -3473,7 +3476,9 @@ export const runSampleCli = Effect.fn("evaluateMcpToolUse.runSampleCli")(functio
       return runAnswer(answering).then(
         (result) => {
           answered.set(id, result);
-          progress.push(recordedCall(0, use));
+          const call = recordedCall(0, use);
+          settle(call, result);
+          progress.push(call);
           const run = { calls: progress, text: "", stopReason: "" };
           if (failedEarly(testCase.expect, run, pastedText(testCase))) abort.stop();
           return { text: valueText(result.content), isError: result.is_error === true };
