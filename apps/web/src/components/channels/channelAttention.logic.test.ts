@@ -54,9 +54,15 @@ it("counts only raised urgent alerts for the headline", () => {
   expect(
     urgentAlertCounts([
       { key: "raised", channel: alerts },
-      { key: "important", channel: { ...alerts, unacknowledgedAlerts: { urgent: 0, important: 4 } } },
+      {
+        key: "important",
+        channel: { ...alerts, unacknowledgedAlerts: { urgent: 0, important: 4 } },
+      },
       { key: "quiet", channel: { ...alerts, settings: { ...alerts.settings, raiseBell: false } } },
-      { key: "muted", channel: { ...alerts, settings: { ...alerts.settings, unreadDot: "muted" } } },
+      {
+        key: "muted",
+        channel: { ...alerts, settings: { ...alerts.settings, unreadDot: "muted" } },
+      },
       { key: "feed", channel: feed },
     ]),
   ).toEqual(
@@ -76,7 +82,11 @@ it("keeps a dismissed headline hidden until a channel's urgent alerts outnumber 
   const two = at(["a", 2]);
   expect(urgentHeadline(at(["a", 2]), two)).toEqual({ urgent: 2, target: null, dismissed: two });
   // Acknowledging one lowers the dismissal so marking it unread brings the headline back.
-  expect(urgentHeadline(at(["a", 1]), two)).toEqual({ urgent: 1, target: null, dismissed: at(["a", 1]) });
+  expect(urgentHeadline(at(["a", 1]), two)).toEqual({
+    urgent: 1,
+    target: null,
+    dismissed: at(["a", 1]),
+  });
   expect(urgentHeadline(at(["a", 2]), at(["a", 1]))).toMatchObject({ target: "a" });
   // A disconnected machine keeps its level, so reconnecting does not raise the headline.
   expect(urgentHeadline(none, two)).toEqual({ urgent: 0, target: null, dismissed: two });

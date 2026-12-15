@@ -37,11 +37,9 @@ export function urgentAlertCounts(entries: Iterable<{ key: string; channel: Chan
 }
 
 /**
- * Decides whether the urgent headline shows and which channel it opens. `dismissed` holds, per
- * channel, how many urgent alerts were outstanding when the user dismissed it. Each level falls
- * with that channel's acknowledgments, so marking one unread or a new urgent alert on any machine
- * raises the headline again even when another machine's acknowledgment keeps the total unchanged.
- * A channel missing from `counts`, such as a disconnected machine, keeps its level.
+ * Picks the channel the urgent headline opens, or null to hide it. `dismissed` holds each channel's
+ * urgent count at dismissal and falls with its acknowledgments, so a mark-unread or new alert in
+ * any channel shows the headline again. Channels missing from `counts` keep their level.
  */
 export function urgentHeadline(
   counts: ReadonlyMap<string, number>,
