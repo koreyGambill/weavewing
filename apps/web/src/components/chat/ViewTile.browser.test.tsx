@@ -428,7 +428,7 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
       .openView(refOf(here), "work-map", null, "tile-2", "work-map:pull-requests");
   });
   await using _app = stack;
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   const tileTabs = screen.getByRole("tablist", { name: "Tile tabs" });
   await expect
     .element(tileTabs.getByRole("tab", { name: "Pull requests", exact: true }))
@@ -522,7 +522,7 @@ it("keeps Library's Links and Artifacts as separate tiles, opening the side pane
     useRightPanelStore.getState().openView(refOf(here), "links", null, "tile-2", "links:links");
   });
   await using _app = stack;
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   const tileTabs = screen.getByRole("tablist", { name: "Tile tabs" });
   await expect.element(tileTabs.getByRole("tab", { name: "Links", exact: true })).toBeVisible();
   const state = () =>

@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
-import { useSearch } from "@tanstack/react-router";
 import { ThreadOpenLink } from "~/components/ThreadOpenLink";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
@@ -125,7 +124,6 @@ function projectOptionLabel(
 
 /** Initiatives as swimlanes of their threads, work items and waits, as a canvas or a list. */
 export function WorkmapView({ host }: { host: ViewHost }) {
-  const pageInitiative = useSearch({ strict: false, select: (search) => search.initiative });
   const panelTarget = workmapTarget(
     useToolSidebarStore((state) =>
       host === "panel" && state.view === "work-map" ? state.revealSection : null,
@@ -134,20 +132,10 @@ export function WorkmapView({ host }: { host: ViewHost }) {
   const focusRequest = useToolSidebarStore((state) =>
     host === "panel" && state.open && state.view === "work-map" ? sideAreaOpenRequests() : 0,
   );
-  const target =
-    host === "page"
-      ? pageInitiative === undefined
-        ? undefined
-        : ({ kind: "initiative", key: pageInitiative } as const)
-      : panelTarget;
   return (
     <WorkmapContent
-      key={
-        panelTarget
-          ? `${panelTarget.kind}:${panelTarget.key}:${focusRequest}`
-          : (pageInitiative ?? "")
-      }
-      target={target}
+      key={panelTarget ? `${panelTarget.kind}:${panelTarget.key}:${focusRequest}` : ""}
+      target={panelTarget}
     />
   );
 }

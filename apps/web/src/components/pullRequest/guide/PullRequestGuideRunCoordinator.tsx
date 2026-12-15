@@ -1,4 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import type { PullRequestReviewGuideResult } from "@weave/contracts";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
@@ -12,7 +11,7 @@ import {
 } from "~/threadNotifications";
 
 import { toastManager } from "../../ui/toast";
-import { readPullRequestListPreferences } from "../pullRequestListPreferences";
+import { openPullRequestInWork } from "../openPullRequestInWork";
 import { useGuideRunStore, type GuideRunWatch } from "./guideRunStore";
 
 const RUN_POLL_MS = 5_000;
@@ -26,7 +25,6 @@ function isGuideShown(runKey: string): boolean {
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
 export function startGuideRunNotifications(
   registry: AtomRegistry.AtomRegistry,
-  router: AnyRouter,
 ): () => void {
   const running = new Map<string, () => void>();
   const sync = (watches: Readonly<Record<string, GuideRunWatch>>) => {
@@ -37,7 +35,7 @@ export function startGuideRunNotifications(
     }
     for (const [key, watch] of Object.entries(watches)) {
       if (running.has(key)) continue;
-      const stop = watchGuideRun(registry, router, key, watch);
+      const stop = watchGuideRun(registry, key, watch);
       // The first read can settle the run before it is recorded as running.
       if (useGuideRunStore.getState().watches[key] === watch) running.set(key, stop);
       else stop();
@@ -56,7 +54,6 @@ export function startGuideRunNotifications(
 
 function watchGuideRun(
   registry: AtomRegistry.AtomRegistry,
-  router: AnyRouter,
   runKey: string,
   watch: GuideRunWatch,
 ): () => void {
@@ -96,16 +93,12 @@ function watchGuideRun(
       `${watch.reference.repository} #${watch.reference.number}`;
     const open = () => {
       useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
-      void router.navigate({
-        to: "/pull-requests",
-        search: {
-          ...readPullRequestListPreferences(),
-          repository: watch.reference.repository,
-          number: watch.reference.number,
-          selectedProjectId: watch.reference.projectId,
-          selectedEnvironmentId: watch.environmentId,
-          ...(watch.reference.host === undefined ? {} : { selectedHost: watch.reference.host }),
-        },
+      openPullRequestInWork({
+        environmentId: watch.environmentId,
+        projectId: watch.reference.projectId,
+        ...(watch.reference.host === undefined ? {} : { host: watch.reference.host }),
+        repository: watch.reference.repository,
+        number: watch.reference.number,
       });
     };
     const mode = getClientSettings().notificationMode;

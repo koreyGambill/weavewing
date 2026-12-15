@@ -19,17 +19,16 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
   planNextReopen,
-  pullRequestsSearchForRestore,
   reopenClosedView,
 } from "../reopenClosedView";
 import {
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
-  selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { openPullRequestInWork } from "./pullRequest/openPullRequestInWork";
 import { readProject, readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -129,14 +128,7 @@ export function ReopenClosedViewShortcut() {
     }
     useClosedViewStore.getState().remove(restore.id);
     if (globalPullRequests) {
-      const selected = selectSelectedRightPanelSurface(
-        useRightPanelStore.getState().byThreadKey,
-        ref,
-      );
-      await navigate({
-        to: "/pull-requests",
-        search: (previous) => pullRequestsSearchForRestore(previous, selected),
-      });
+      openPullRequestInWork();
     } else {
       const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;
       if (draftId !== null)

@@ -17,7 +17,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useAtomValue } from "@effect/atom-react";
-import { useRouter, useRouterState, type ParsedLocation } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -45,7 +45,6 @@ import {
   Columns2Icon,
   PinIcon,
   SquarePlus,
-  ExternalLink,
   X,
 } from "lucide-react";
 import {
@@ -95,15 +94,13 @@ import {
 } from "../themePalette";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import {
-  completeSideAreaHandoff,
-  isSideAreaHandoffArriving,
   provideSideAreaContext,
   sideAreaOpenRequests,
   takeSideAreaFocusRequest,
   toggleSideArea,
   useToolSidebarStore,
 } from "../toolSidebarStore";
-import { HostedView, useOpenViewPage } from "../views/ViewPageHost";
+import { resolveHostedViewLayout } from "../views/viewHost.logic";
 import {
   PANEL_VIEW_DEFINITIONS,
   useUnavailableViews,
@@ -192,10 +189,6 @@ const EXPANDED_STRIP_WIDTH_PX = 176;
 // using any of them is not a click outside it.
 const LAYER_SELECTOR =
   '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-context-menu], [data-side-area-toggle], [data-side-area-strip], [data-dropdown-terminal], [data-dropdown-terminal-toggle]';
-
-function sideAreaRoute({ pathname, state }: ParsedLocation) {
-  return { pathname, key: state.__TSR_key, index: state.__TSR_index };
-}
 
 function threadKey(ref: ScopedThreadRef | null) {
   return ref ? `${ref.environmentId}:${ref.threadId}` : null;
@@ -331,12 +324,6 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     select: (state) => threadKey(resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})),
   });
   const router = useRouter();
-  // The resolved location changes once the matches the thread key comes from have rendered.
-  const routePathname = useRouterState({ select: (state) => state.resolvedLocation?.pathname });
-  const routeIndex = useRouterState({
-    select: (state) => state.resolvedLocation?.state.__TSR_index,
-  });
-  const routeKey = useRouterState({ select: (state) => state.resolvedLocation?.state.__TSR_key });
   const seenThreadKey = useRef(routeThreadKey);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   // The route's thread, and the thread the side area follows there: a focused side chat's, say.
@@ -348,19 +335,8 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (seenThreadKey.current === routeThreadKey) return;
     seenThreadKey.current = routeThreadKey;
-    if (isSideAreaHandoffArriving(sideAreaRoute(router.state.location))) return;
     useToolSidebarStore.getState().dispatch({ type: "routeChanged", context: readContext() });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Only a thread switch dismisses; the router is read for the location it switched to.
   }, [routeThreadKey, readContext]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- A page's handoff ends on the entry it went to; focus stays in the side area, which the destination's composer leaves alone.
-  useEffect(() => {
-    const route = { pathname: routePathname, key: routeKey, index: routeIndex };
-    if (!completeSideAreaHandoff(route, toggleRef.current)) return;
-    const panel = document.querySelector("[data-side-area]");
-    if (panel && !panel.contains(document.activeElement)) {
-      panel.querySelector<HTMLElement>("header button")?.focus({ preventScroll: true });
-    }
-  }, [routePathname, routeKey, routeIndex]);
   const sidebar = useSidebar();
   // On a phone the side area is a sheet the thread drawer would cover, so the drawer gives way.
   const closeDrawer = useStableCallback((layout: HTMLElement) => {
@@ -586,7 +562,6 @@ function SideArea({
   const viewDragging = useViewDragStore((state) => state.drag !== null);
   const lockedState = useLockedThreadState(locked);
   const unlock = () => dispatch({ type: "lock", thread: null });
-  const openViewPage = useOpenViewPage();
   const heading = useSideAreaOpenFocus<HTMLHeadingElement>();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
@@ -943,26 +918,6 @@ function SideArea({
             </TooltipTrigger>
             <TooltipPopup>Open as tile</TooltipPopup>
           </Tooltip>
-          {definition.page ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={`Open ${definition.title} as a page`}
-                    onClick={() => {
-                      dispatch({ type: "close" });
-                      void openViewPage(definition);
-                    }}
-                  />
-                }
-              >
-                <ExternalLink />
-              </TooltipTrigger>
-              <TooltipPopup>Open {definition.title} as a page</TooltipPopup>
-            </Tooltip>
-          ) : null}
           {wide && !floating && !maximized ? (
             <HeaderToggle
               label="Overlay"
@@ -1176,15 +1131,13 @@ function SideAreaBody({
   return (
     <DeferEnvironmentQueries value={followsThread && settledKey !== key}>
       <Fragment key={definition.scope === "thread" ? `${key}:${definition.id}` : definition.id}>
-        <HostedView
-          definition={definition}
-          target={target}
-          layout={layout}
-          host="panel"
-          width={width}
-          slots={slots}
-          onOpenFullSize={() => useToolSidebarStore.getState().dispatch({ type: "close" })}
-        />
+        {definition.render({
+          target,
+          layout: resolveHostedViewLayout(definition, { layout, width }),
+          host: "panel",
+          width,
+          slots,
+        })}
       </Fragment>
     </DeferEnvironmentQueries>
   );

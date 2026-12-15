@@ -131,7 +131,7 @@ Change the **Composer: Track Answer** binding in **Settings → Keybindings**.
 
 ## Copy pull request references
 
-With a PR open in a tile or on the Pull requests page, use `mod+shift+c`
+With a PR open in a tile or in Work's **Pull requests** tab, use `mod+shift+c`
 to copy its URL. Copying its number with a `#` prefix has no default key; bind
 one in Settings. Search for “Copy Link or Thread”
 or “Copy Number”. They copy the selected PR and leave terminal input alone.

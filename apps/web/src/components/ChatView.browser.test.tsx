@@ -428,7 +428,7 @@ it.each([
     using cleanup = new DisposableStack();
     const { app, router, leadRef, showLinks } = await renderLinksInSideArea(lead, cleanup);
     await using _app = app;
-    using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
     const pinned = width < 981;
     const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
 
@@ -1970,7 +1970,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
     // AppRoot brings its own router.
     router: false,
   });
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus() };
   const mainEditor = screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
   const sideEditor = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
   await expect.element(sideEditor).toBeVisible();

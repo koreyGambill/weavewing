@@ -278,7 +278,7 @@ function BitwingBrowser({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
       const onPage = target === null || target === document.body;
-      // The tool also opens as a page and in a tile, where no side panel surrounds it.
+      // The tool also opens in a tile, where no side panel surrounds it.
       const inTool = target !== null && rootRef.current?.contains(target) === true;
       if (!onPage && !inTool && !target?.closest("[data-side-area]")) return;
       // Menus and dialogs close themselves first, and a search field clears itself first.

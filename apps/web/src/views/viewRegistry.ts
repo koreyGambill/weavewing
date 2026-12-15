@@ -36,14 +36,13 @@ import {
   WaitingCountHint,
 } from "./threadViewCounts";
 import type { ViewCountProps } from "./ViewCount";
-import { viewSupportsHost } from "./viewPage.logic";
+import { viewSupportsHost } from "./viewHost.logic";
 
 export type { ViewId, ViewLayout };
 export type RegisteredViewId = ViewId;
 export type ViewScope = "thread" | "global";
-export type ViewHost = "panel" | "tile" | "page";
-/** Where a global view opens full size: the shared view page or a route of its own. */
-export type ViewPage = "/view/$viewId";
+/** Where a view's body renders. Views live beside the conversation, never in place of it. */
+export type ViewHost = "panel" | "tile";
 
 const InitiativeTool = lazy(async () => ({
   default: (await import("../components/initiative/InitiativePage")).InitiativeTool,
@@ -125,12 +124,7 @@ export interface ViewDefinition {
    * palette leave out a view this denies, so a client without the grant never offers it.
    */
   readonly permission?: (environmentId: EnvironmentId | null) => Atom.Atom<boolean>;
-  /** The route that shows a global view full size; hosts narrower than `minWidthPx` link to it. */
-  readonly page?: ViewPage;
-  /**
-   * Hosts that render this view's body; omitted means panel and tile, plus the shared page when
-   * `page` is "/view/$viewId".
-   */
+  /** Hosts that render this view's body; omitted means the side panel and tiles. */
   readonly hosts?: ReadonlyArray<ViewHost>;
   readonly render: (props: {
     readonly target: ViewTarget;
@@ -143,8 +137,6 @@ export interface ViewDefinition {
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;
-    /** Returns from a page to where it was opened, with the view in the side panel. */
-    readonly onOpenInSidePanel?: () => void;
   }) => ReactNode;
 }
 
@@ -246,7 +238,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
       "Rules that act on their own: each runs an agent when its trigger fires, on a schedule, a webhook or an event such as a turn ending. See when each fires next and how its last run went, pause or edit it, run it now, and open its runs. Beside a thread, it offers that thread an idle work check-in.",
     scope: "global",
     minWidthPx: 280,
-    page: "/view/$viewId",
     render: ({ target }) =>
       createElement(
         GlobalViewBody,
@@ -262,7 +253,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
       "Each day's events from the iCal calendars this environment subscribes to, with the automation runs scheduled that day. Manage the automations themselves in Automations, and add or remove calendars under Settings → Calendar.",
     scope: "global",
     minWidthPx: 280,
-    page: "/view/$viewId",
     render: () =>
       createElement(
         GlobalViewBody,
@@ -279,7 +269,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
-    page: "/view/$viewId",
     permission: (environmentId) => throughputSummary.permissionAtom(environmentId),
     render: ({ target, layout, width }) => createElement(ThroughputView, { target, layout, width }),
   },
@@ -292,7 +281,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
-    page: "/view/$viewId",
     render: (props) => createElement(WorkView, props),
   },
   bitwing: {
@@ -303,7 +291,6 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
       "Bitwing tickets and groups on this environment's computer: the tickets this thread links in its checklist or mentions, the group tree, search across every ticket, and each ticket's description and comments. Read-only here; change tickets with the bitwing CLI.",
     scope: "global",
     minWidthPx: 280,
-    page: "/view/$viewId",
     permission: (environmentId) => bitwingAvailable(environmentId),
     render: ({ target, width }) =>
       lazyView(

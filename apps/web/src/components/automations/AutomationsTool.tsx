@@ -149,7 +149,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
       const inPanel = target === null || target === document.body;
-      // The tool also opens as a page and in a tile, where no side panel surrounds it.
+      // The tool also opens in a tile, where no side panel surrounds it.
       const inTool = target !== null && rootRef.current?.contains(target) === true;
       if (!inPanel && !inTool && !target?.closest("[data-side-area]")) return;
       // Menus and dialogs close themselves first.

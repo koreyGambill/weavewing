@@ -3,7 +3,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { use } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
 import "~/index.css";
@@ -30,9 +30,9 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 // The Pull requests tab's code never finishes loading.
-vi.mock("~/components/pullRequest/PullRequestsPage", () => {
+vi.mock("~/components/pullRequest/PullRequestsTool", () => {
   const never = new Promise<never>(() => {});
-  return { PullRequestsPage: () => null, PullRequestsTool: () => use(never) };
+  return { PullRequestsTool: () => use(never) };
 });
 
 const thread = threadWithHistory("work-view", 1);
@@ -68,20 +68,12 @@ it("shows the pull request list's loading state while the Pull requests tab load
   await expect.element(panel.getByRole("status", { name: "Loading pull requests…" })).toBeVisible();
 });
 
-it("returns from the Activity page to its thread with Activity in the side panel", async () => {
-  const { stack, router } = await mountWork("work-map:activity");
+it("keeps the thread on screen when a legacy Activity link opens Work beside it", async () => {
+  const { stack, router } = await mountWork("work-map:pull-requests");
   await using _app = stack;
-  await expect
-    .element(sidePanel().getByRole("tab", { name: "Activity" }))
-    .toHaveAttribute("aria-selected", "true");
   await act(() =>
-    router.navigate({
-      to: "/view/$viewId",
-      params: { viewId: "work-map" },
-      search: { tab: "work-map:activity" },
-    }),
+    router.navigate({ href: "/view/work-map?tab=work-map%3Aactivity" }),
   );
-  await userEvent.click(page.getByRole("button", { name: "Return to thread" }));
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`),
   );

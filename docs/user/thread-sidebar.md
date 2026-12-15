@@ -187,13 +187,13 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
-Automations, Calendar, Throughput and Work also open as full pages beside the thread list. Work's
-**Pull requests** tab opens full size on the Pull requests page at `/pull-requests`.
-**Maximize side panel** expands any view below the title bar. Calendar also has an
-**Open as page** button, and the command palette offers **Open Calendar as a page**,
-**Open Workmap as a page** and **Open Pull requests as a page**. **Work** opens the side panel.
-**Workmap**, **Activity** and **Pull requests** open their respective tabs there. On the Calendar page, **Open in side panel** moves the view back
-into the panel and returns you to where you were.
+Tools open only beside the conversation, in the side panel or a tile, never as a page in its
+place. For more room, **Maximize side panel** expands any view below the title bar, and **Open as
+tile** moves it into the workspace. In the command palette, **Work** opens the side panel, and
+**Workmap**, **Activity** and **Pull requests** open their tabs there. A pull request link opened
+outside any thread opens in Work's **Pull requests** tab. Older links to a tool's page, such as
+`/view/calendar`, `/pull-requests` or an initiative's page, open that tool in the side panel and
+keep the thread you were on.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
 an unanswered question or an unread alert.
