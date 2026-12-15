@@ -149,6 +149,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         revealSection,
         workTab,
         libraryTab,
+        contextTab,
       }) => ({
         open,
         stripVisible,
@@ -168,6 +169,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         locked,
         workTab,
         libraryTab,
+        contextTab,
         threadView: storedViewId(threadView, threadSection),
       }),
       // Before version 1 no handoff had happened; the shape is read by `restoreSideArea`.

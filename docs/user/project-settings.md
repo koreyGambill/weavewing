@@ -297,7 +297,7 @@ cannot receive the advisory.
 
 ## Context reviews
 
-Open **Context → Context and usage → Context** in the side panel to see each turn's instruction sizes,
+Open **Context → Usage → Context** in the side panel to see each turn's instruction sizes,
 injected tools, file and knowledge reads, repeated reads and reported token usage.
 Read counts from shell commands are inferred. Missing provider telemetry stays
 unknown. Use **Older turns** to page through the history.

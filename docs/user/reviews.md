@@ -257,9 +257,9 @@ Workspace is available in web and desktop builds with workspace support. An
 older connected environment needs a build with support before it can serve the
 panel.
 
-## Context and usage: loads and tokens
+## Context usage: loads and tokens
 
-Open **Context** in the side panel; its **Context and usage** part has Loads, Context and Tokens.
+Open **Context** in the side panel; its **Usage** tab has Loads, Context and Tokens.
 
 Loads shows file reads, skill loads, and related tool activity observed in the
 conversation. Use Refresh to update these views while an agent is working. Reported events and events inferred from command text are labeled
@@ -281,7 +281,7 @@ instruction snapshot stay unavailable rather than inheriting today's prompt.
 **Settings › Agent context** shows everything that shapes what a new session
 receives for one provider and project: instruction files with their `@` imports,
 skills grouped by where they come from, and the compiled order under **View
-compiled**. **Edit in Settings** in Context and usage opens the same view for a
+compiled**. **Edit in Settings** on Context's Usage tab opens the same view for a
 thread.
 
 Each row names the real file behind any link, its Git repository and whether it
