@@ -22,23 +22,43 @@ export function channelBellAttention(channels: Iterable<Channel>) {
   return { alerts, pendingPosts, unreadPosts };
 }
 
-/** Counts the urgent alerts the bell raises; important alerts and Feed posts never reach the headline. */
-export function urgentAlertCount(channels: Iterable<Channel>) {
-  let urgent = 0;
-  for (const channel of channels) {
+/**
+ * Counts the urgent alerts the bell raises in each eligible Alerts channel, keyed by channel.
+ * Important alerts, Feed posts, muted channels and channels that do not raise the bell never count.
+ */
+export function urgentAlertCounts(entries: Iterable<{ key: string; channel: Channel }>) {
+  const counts = new Map<string, number>();
+  for (const { key, channel } of entries) {
     if (channel.kind !== "alerts" || !channel.settings.raiseBell) continue;
     if (channel.settings.unreadDot === "muted") continue;
-    urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
+    counts.set(key, channel.unacknowledgedAlerts?.urgent ?? 0);
   }
-  return urgent;
+  return counts;
 }
 
 /**
- * Decides whether the urgent headline shows. `dismissed` is how many urgent alerts were outstanding
- * when the user dismissed it; it falls with acknowledgments so marking one unread raises it again,
- * while unrelated channel updates leave a dismissed headline hidden.
+ * Decides whether the urgent headline shows and which channel it opens. `dismissed` holds, per
+ * channel, how many urgent alerts were outstanding when the user dismissed it. Each level falls
+ * with that channel's acknowledgments, so marking one unread or a new urgent alert on any machine
+ * raises the headline again even when another machine's acknowledgment keeps the total unchanged.
+ * A channel missing from `counts`, such as a disconnected machine, keeps its level.
  */
-export function urgentHeadline(urgent: number, dismissed: number | null) {
-  const level = dismissed === null || urgent === 0 ? null : Math.min(dismissed, urgent);
-  return { show: urgent > (level ?? 0), dismissed: level };
+export function urgentHeadline(
+  counts: ReadonlyMap<string, number>,
+  dismissed: ReadonlyMap<string, number>,
+) {
+  let urgent = 0;
+  let target: string | null = null;
+  let lowered: Map<string, number> | null = null;
+  for (const [key, count] of counts) {
+    urgent += count;
+    const level = dismissed.get(key) ?? 0;
+    if (count < level) {
+      lowered ??= new Map(dismissed);
+      if (count === 0) lowered.delete(key);
+      else lowered.set(key, count);
+    }
+    if (target === null && count > level) target = key;
+  }
+  return { urgent, target, dismissed: lowered ?? dismissed };
 }

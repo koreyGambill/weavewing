@@ -1,6 +1,6 @@
 import type { Channel } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { channelBellAttention, urgentAlertCount, urgentHeadline } from "./channelAttention";
+import { channelBellAttention, urgentAlertCounts, urgentHeadline } from "./channelAttention";
 
 const alerts: Channel = {
   id: "00000000-0000-4000-8000-000000000001" as Channel["id"],
@@ -52,26 +52,38 @@ it("counts only raised urgent alerts for the headline", () => {
     unacknowledgedAlerts: { urgent: 5, important: 0 },
   };
   expect(
-    urgentAlertCount([
-      alerts,
-      { ...alerts, unacknowledgedAlerts: { urgent: 0, important: 4 } },
-      { ...alerts, settings: { ...alerts.settings, raiseBell: false } },
-      { ...alerts, settings: { ...alerts.settings, unreadDot: "muted" } },
-      feed,
+    urgentAlertCounts([
+      { key: "raised", channel: alerts },
+      { key: "important", channel: { ...alerts, unacknowledgedAlerts: { urgent: 0, important: 4 } } },
+      { key: "quiet", channel: { ...alerts, settings: { ...alerts.settings, raiseBell: false } } },
+      { key: "muted", channel: { ...alerts, settings: { ...alerts.settings, unreadDot: "muted" } } },
+      { key: "feed", channel: feed },
     ]),
-  ).toBe(2);
+  ).toEqual(
+    new Map([
+      ["raised", 2],
+      ["important", 0],
+    ]),
+  );
 });
 
-it("keeps a dismissed headline hidden until urgent alerts outnumber the dismissal", () => {
-  expect(urgentHeadline(0, null)).toEqual({ show: false, dismissed: null });
-  expect(urgentHeadline(2, null)).toEqual({ show: true, dismissed: null });
+it("keeps a dismissed headline hidden until a channel's urgent alerts outnumber its dismissal", () => {
+  const none = new Map<string, number>();
+  const at = (...entries: Array<[string, number]>) => new Map(entries);
+  expect(urgentHeadline(at(["a", 0]), none)).toEqual({ urgent: 0, target: null, dismissed: none });
+  expect(urgentHeadline(at(["a", 0], ["b", 2]), none)).toMatchObject({ urgent: 2, target: "b" });
   // Dismissing two hides the headline while both stay outstanding.
-  expect(urgentHeadline(2, 2)).toEqual({ show: false, dismissed: 2 });
+  const two = at(["a", 2]);
+  expect(urgentHeadline(at(["a", 2]), two)).toEqual({ urgent: 2, target: null, dismissed: two });
   // Acknowledging one lowers the dismissal so marking it unread brings the headline back.
-  expect(urgentHeadline(1, 2)).toEqual({ show: false, dismissed: 1 });
-  expect(urgentHeadline(2, 1)).toEqual({ show: true, dismissed: 1 });
-  // A new urgent alert after the dismissal shows it again.
-  expect(urgentHeadline(3, 2)).toEqual({ show: true, dismissed: 2 });
-  // Once every urgent alert is handled the dismissal is forgotten.
-  expect(urgentHeadline(0, 2)).toEqual({ show: false, dismissed: null });
+  expect(urgentHeadline(at(["a", 1]), two)).toEqual({ urgent: 1, target: null, dismissed: at(["a", 1]) });
+  expect(urgentHeadline(at(["a", 2]), at(["a", 1]))).toMatchObject({ target: "a" });
+  // A disconnected machine keeps its level, so reconnecting does not raise the headline.
+  expect(urgentHeadline(none, two)).toEqual({ urgent: 0, target: null, dismissed: two });
+  // An acknowledgment on one machine does not hide a new urgent alert on another.
+  expect(urgentHeadline(at(["a", 0], ["b", 2]), at(["a", 1], ["b", 1]))).toEqual({
+    urgent: 2,
+    target: "b",
+    dismissed: at(["b", 1]),
+  });
 });
