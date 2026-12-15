@@ -6,6 +6,8 @@ generated:
   - apps/mobile/.generated
   - apps/desktop/dist-electron
   - apps/desktop/node_modules
+  - .weave/caches
+  - .vite-hooks/_
 variables:
   WEAVE_PORT: { secret: false }
   WEAVE_WEB_PORT: { secret: false }
