@@ -2,7 +2,7 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
-const THREAD_VIEW_IDS = ["checklist", "initiative", "artifacts", "links", "details"] as const;
+const THREAD_VIEW_IDS = ["checklist", "initiative", "links", "details"] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
@@ -414,8 +414,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Checklist",
   questions: "Collaboration",
   initiative: "Initiative",
-  artifacts: "Artifacts",
-  links: "Links",
+  links: "Library",
   details: "Context",
   inbox: "Feed",
   automations: "Automations",
@@ -470,6 +469,15 @@ export type WorkTab = (typeof WORK_TABS)[number];
 /** The tab Work opens on without a remembered or requested one, as before Workmap joined it. */
 export const DEFAULT_WORK_TAB: WorkTab = "work-map:map";
 
+/** Library's tabs in their order. Library keeps the Links view's id, so Links is `links:links`. */
+export const LIBRARY_TABS = ["links:links", "links:artifacts"] as const;
+export type LibraryTab = (typeof LIBRARY_TABS)[number];
+
+export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:links";
+
+/** A tab of a view that opens one tile per tab. */
+export type ViewTab = WorkTab | LibraryTab;
+
 const PersistedSideArea = Schema.Struct({
   open: Schema.Boolean,
   view: Schema.String,
@@ -482,6 +490,7 @@ const PersistedSideArea = Schema.Struct({
   stripVisible: Schema.optionalKey(Schema.Boolean),
   stripExpanded: Schema.optionalKey(Schema.Boolean),
   workTab: Schema.optionalKey(Schema.String),
+  libraryTab: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Unknown),
   toolOrder: Schema.optionalKey(Schema.Unknown),
   toolGroups: Schema.optionalKey(Schema.Unknown),
@@ -517,6 +526,7 @@ export interface SideAreaState {
   /** A destination the last thread view shortcut should reopen. */
   readonly threadSection: ViewSectionId | null;
   readonly workTab: WorkTab;
+  readonly libraryTab: LibraryTab;
   /** A section waiting to scroll into view. */
   readonly revealSection: ViewSectionId | null;
   /** A thread a view was opened for while navigating to it; arriving there keeps it open. */
@@ -539,6 +549,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   threadView: "details",
   threadSection: null,
   workTab: DEFAULT_WORK_TAB,
+  libraryTab: DEFAULT_LIBRARY_TAB,
   revealSection: null,
   arrival: null,
 };
@@ -551,6 +562,7 @@ export interface SideAreaContext {
 
 export type SideAreaAction =
   | { type: "selectWorkTab"; tab: WorkTab }
+  | { type: "selectLibraryTab"; tab: LibraryTab }
   | { type: "toggle" }
   | { type: "toggleStrip" }
   | { type: "toggleStripLabels" }
@@ -639,7 +651,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
       maximized: false,
       floating: false,
       arrival: null,
-      hidden: restoreWorkmapHidden(
+      hidden: restoreMergedHidden(
         current.value.hidden,
         current.value.workTab === undefined
           ? restoreWorkHidden(current.value.hidden)
@@ -649,6 +661,10 @@ export function restoreSideArea(value: unknown): SideAreaState {
         workTabOfSection(shown?.section) ??
         workTab(current.value.workTab) ??
         INITIAL_SIDE_AREA.workTab,
+      libraryTab:
+        libraryTabOfSection(shown?.section) ??
+        libraryTab(current.value.libraryTab) ??
+        INITIAL_SIDE_AREA.libraryTab,
       toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
       revealSection: shown?.section ?? null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
@@ -690,6 +706,8 @@ const RETIRED_VIEWS: Partial<
   alerts: { view: "inbox" },
   waiting: { view: "questions" },
   "thread-map": { view: "work-map", section: "work-map:workmap" },
+  // Artifacts became Library's second tab, beside Links.
+  artifacts: { view: "links", section: "links:artifacts" },
   // Decisions, which had taken in the thread record, became a tab of Waiting.
   decisions: { view: "questions", section: "questions:decisions" },
   "thread-record": { view: "questions", section: "questions:decisions" },
@@ -704,6 +722,36 @@ function workTabOfSection(section: ViewSectionId | null | undefined): WorkTab | 
   return section?.startsWith("thread-map:") ? "work-map:workmap" : workTab(section);
 }
 
+export function libraryTab(value: unknown): LibraryTab | undefined {
+  return LIBRARY_TABS.find((tab) => tab === value);
+}
+
+/** The Library tab a section belongs to: Artifacts for itself, Links for its own filters. */
+function libraryTabOfSection(section: ViewSectionId | null | undefined): LibraryTab | undefined {
+  return section === "links:artifacts"
+    ? "links:artifacts"
+    : section?.startsWith("links:")
+      ? "links:links"
+      : undefined;
+}
+
+/** The tab `section` selects in `view`, for the views that open one tile per tab. */
+export function viewTabOf(view: ViewId, section: ViewSectionId | null | undefined) {
+  if (view === "work-map") return workTabOfSection(section);
+  if (view === "links") return libraryTabOfSection(section);
+  return undefined;
+}
+
+/** The tab the side panel shows in `view`, for the views that open one tile per tab. */
+export function sideAreaTab(
+  state: Pick<SideAreaState, "workTab" | "libraryTab">,
+  view: ViewId,
+): ViewTab | undefined {
+  if (view === "work-map") return state.workTab;
+  if (view === "links") return state.libraryTab;
+  return undefined;
+}
+
 /** A section of a merged view, named `<view>:<section>`. */
 export type ViewSectionId =
   | `initiative:${string}`
@@ -712,6 +760,7 @@ export type ViewSectionId =
   | "questions:decisions"
   | "links:links"
   | "links:threads"
+  | "links:artifacts"
   | WorkTab
   | "details:thread"
   | "details:brief"
@@ -777,7 +826,10 @@ export function canHideView(view: ViewId, hidden: ReadonlyArray<ViewId>): boolea
 
 function restoreHiddenViews(value: unknown): ReadonlyArray<ViewId> {
   if (!Array.isArray(value)) return [];
-  const hidden = VIEW_IDS.filter((id) => id !== "tool-settings" && value.includes(id));
+  return VIEW_IDS.filter((id) => id !== "tool-settings" && value.includes(id));
+}
+
+function keepOneThreadView(hidden: ReadonlyArray<ViewId>): ReadonlyArray<ViewId> {
   return THREAD_VIEW_IDS.every((id) => hidden.includes(id))
     ? hidden.filter((id) => id !== THREAD_VIEW_IDS[0])
     : hidden;
@@ -796,21 +848,34 @@ function restoreWorkHidden(value: unknown): ReadonlyArray<ViewId> {
   );
 }
 
-/** Work absorbed Workmap, so it stays hidden only when both were. */
-function restoreWorkmapHidden(
+/** Each view that absorbed another, with the absorbed view's stored id. */
+const ABSORBED_VIEWS = [
+  { view: "work-map", absorbed: "thread-map" },
+  { view: "links", absorbed: "artifacts" },
+] as const;
+
+/** Work absorbed Workmap and Library absorbed Artifacts, so each stays hidden only when both were. */
+function restoreMergedHidden(
   stored: unknown,
   hidden: ReadonlyArray<ViewId>,
 ): ReadonlyArray<ViewId> {
-  const workmapHidden = Array.isArray(stored) && stored.includes("thread-map");
-  return workmapHidden ? hidden : hidden.filter((id) => id !== "work-map");
+  const storedIds: ReadonlyArray<unknown> = Array.isArray(stored) ? stored : [];
+  return keepOneThreadView(
+    hidden.filter((id) =>
+      ABSORBED_VIEWS.every(({ view, absorbed }) => id !== view || storedIds.includes(absorbed)),
+    ),
+  );
 }
 
 /**
- * The hidden views to store. A hidden Work also names Workmap, which tells this build Work was
- * hidden after the two merged and keeps Workmap hidden in older builds.
+ * The hidden views to store. A hidden merged view also names the view it absorbed, which tells
+ * this build it was hidden after the merge and keeps the absorbed view hidden in older builds.
  */
 export function storedHiddenViews(hidden: ReadonlyArray<ViewId>): ReadonlyArray<string> {
-  return hidden.includes("work-map") ? [...hidden, "thread-map"] : hidden;
+  return [
+    ...hidden,
+    ...ABSORBED_VIEWS.filter(({ view }) => hidden.includes(view)).map(({ absorbed }) => absorbed),
+  ];
 }
 
 function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
@@ -818,20 +883,20 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
   const old = new Set(value);
   const mapped = new Set(value.map(migrateViewId));
   // An alias counts for its old view, and each member of a merged view must have been hidden.
-  if (!(old.has("links") || old.has("marks") || old.has("ticket")) || !old.has("related")) {
+  if (
+    !(old.has("links") || old.has("marks") || old.has("ticket")) ||
+    !old.has("related") ||
+    !old.has("artifacts")
+  ) {
     mapped.delete("links");
   }
-  if (
-    !old.has("details") ||
-    !old.has("environments") ||
-    !(old.has("inspect") || old.has("context"))
-  ) {
+  if (!old.has("details") || !(old.has("inspect") || old.has("context"))) {
     mapped.delete("details");
   }
   if (!wasWorkHidden(old)) mapped.delete("work-map");
   // Waiting holds Decisions now, so hiding Decisions alone never hid Waiting.
   if (!old.has("questions") && !old.has("waiting")) mapped.delete("questions");
-  return restoreHiddenViews([...mapped]);
+  return keepOneThreadView(restoreHiddenViews([...mapped]));
 }
 
 /** The left rail's stored selection: the view it showed and the last tool it remembered. */
@@ -868,6 +933,7 @@ export function adoptRetiredRail(state: SideAreaState, rail: RetiredRailSelectio
     view: shown.view,
     revealSection: shown.section ?? null,
     workTab: workTabOfSection(shown.section) ?? state.workTab,
+    libraryTab: libraryTabOfSection(shown.section) ?? state.libraryTab,
   };
 }
 
@@ -894,6 +960,8 @@ function withView(
     floating: state.view === view && state.floating,
     revealSection: section,
     workTab: view === "work-map" ? (workTabOfSection(section) ?? state.workTab) : state.workTab,
+    libraryTab:
+      view === "links" ? (libraryTabOfSection(section) ?? state.libraryTab) : state.libraryTab,
     ...(isThreadViewId(view) ? { threadView: view, threadSection: section } : {}),
   };
 }
@@ -902,6 +970,13 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
   switch (action.type) {
     case "selectWorkTab":
       return { ...state, workTab: action.tab, revealSection: null };
+    case "selectLibraryTab":
+      return {
+        ...state,
+        libraryTab: action.tab,
+        revealSection: null,
+        ...(state.threadView === "links" ? { threadSection: null } : {}),
+      };
     case "toggleStrip":
       return {
         ...state,
@@ -1041,9 +1116,9 @@ export function resolveSideAreaThread(
 /**
  * The parts of the conversation's details card, each moved into the view that holds it: the
  * workspace, branch and changes into Work's Environments tab, related threads into its Activity
- * tab, the thread's automations into Automations, and the rest into Context.
+ * tab, and the rest into Context.
  */
-export const DETAILS_PARTS = ["environment", "lineage", "automations", "context"] as const;
+export const DETAILS_PARTS = ["environment", "lineage", "context"] as const;
 export type DetailsPart = (typeof DETAILS_PARTS)[number];
 
 /** The hosts that can show a part of the details card. */
@@ -1062,17 +1137,17 @@ export type DetailsDestinations<Element> = {
 };
 
 /**
- * Where each part of the conversation's details card renders. Only the selected thread's
- * conversation has a card, so the first host showing a part for that thread gets the part.
- * `hosts` is in priority order; other hosts point to it.
+ * Where each part of `thread`'s details card renders: the first host showing that part for the
+ * thread. Every conversation on screen resolves its own, so a focused thread tile leaves the other
+ * threads' parts in place. `hosts` is in priority order; other hosts point to it.
  */
 export function resolveDetailsDestinations<Element>(
   hosts: ReadonlyArray<DetailsDestination<Element>>,
-  selected: ScopedThreadRef | null,
+  thread: ScopedThreadRef | null,
 ): DetailsDestinations<Element> {
   const destinations: { [Part in DetailsPart]?: DetailsDestination<Element> } = {};
   for (const host of hosts) {
-    if (sameThread(host.threadRef, selected)) destinations[host.part] ??= host;
+    if (sameThread(host.threadRef, thread)) destinations[host.part] ??= host;
   }
   return destinations;
 }

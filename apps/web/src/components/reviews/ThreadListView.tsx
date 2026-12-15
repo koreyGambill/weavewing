@@ -746,7 +746,8 @@ function TodoLinkChip({
             type="button"
             aria-label={`Open artifact: ${description}`}
             onClick={() =>
-              useThreadContextSidebarStore.getState().show("artifacts", {
+              useThreadContextSidebarStore.getState().show("links", {
+                section: "links:artifacts",
                 artifactId: link.target,
                 artifactThread: threadRef,
               })

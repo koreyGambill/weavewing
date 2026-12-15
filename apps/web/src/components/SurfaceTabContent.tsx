@@ -53,7 +53,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import type { TerminalMoveMenu } from "./terminal/useTerminalMoveMenus";
 import { VIEW_ICONS } from "~/views/viewIcons";
-import { viewTabTitle, viewTileTitle, workTileTab } from "~/views/viewTiles.logic";
+import { viewTabTitle, viewTileTab, viewTileTitle } from "~/views/viewTiles.logic";
 
 export interface TileSurfaceActions {
   keybindings: ResolvedKeybindingsConfig;
@@ -118,7 +118,7 @@ export function surfaceTitle(
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
   sideChatTitles?: ReadonlyMap<string, string>,
-  /** Titles of the threads view tabs are locked to, by thread key. */
+  /** Titles of related threads and of the threads view tabs are locked to, by thread key. */
   threadTitles?: ReadonlyMap<string, string>,
 ): string {
   switch (surface.kind) {
@@ -143,14 +143,14 @@ export function surfaceTitle(
     case "side-chat":
       return sideChatTitles?.get(surface.threadId) || "Side chat";
     case "related-thread":
-      return sideChatTitles?.get(surface.threadRef.threadId) || surface.title;
+      return threadTitles?.get(scopedThreadKey(surface.threadRef)) || surface.title;
     case "notes":
       return "Notes";
     case "questions":
       return "Collaboration";
     case "view":
       return viewTabTitle(
-        viewTileTitle(surface.viewId, workTileTab(surface)),
+        viewTileTitle(surface.viewId, viewTileTab(surface)),
         surface.threadRef
           ? (threadTitles?.get(scopedThreadKey(surface.threadRef)) ?? "another thread")
           : null,

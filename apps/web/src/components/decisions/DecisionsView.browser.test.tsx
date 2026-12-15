@@ -20,6 +20,7 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { toastManager } from "../ui/toast";
 import { clearDecisionFocusRequest, openDecisionInPanel } from "./decisionReveal";
 import { DecisionsView } from "./DecisionsView";
+import { turnAgeKey } from "../../state/userTurnAges.logic";
 
 /** A fake environment: the overview and history it serves, and the commands it was sent. */
 const server = vi.hoisted(() => {
@@ -99,6 +100,9 @@ vi.mock(import("../../state/query"), async (original) => {
     }) as never,
   };
 });
+// Turn ages as the server would answer them, by `turnAgeKey`; empty unless a test sets some.
+const turnAges = vi.hoisted(() => ({ ages: new Map<string, number>() }));
+vi.mock(import("../../state/userTurnAges"), () => ({ useUserTurnAges: () => turnAges.ages }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
@@ -818,6 +822,20 @@ it("confirms a decision awaiting you from In force, with its scope and end date"
     },
   ]);
   expect(server.refreshes).toBe(1);
+});
+
+it("says how many turns ago each awaiting decision was proposed, above its card", async () => {
+  setup(fullOverview());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  turnAges.ages = new Map([[turnAgeKey(threadRef, d24.createdAt), 2]]);
+  await using _screen = await render(view());
+
+  const awaiting = page.getByRole("region", { name: "Awaiting you" });
+  await expect.element(awaiting.getByText("Proposed 2 turns ago")).toBeVisible();
+  await expect
+    .element(awaiting.getByRole("region", { name: "D-24: decision awaiting your confirmation" }))
+    .toBeVisible();
+  turnAges.ages = new Map();
 });
 
 it("sends History's Review to the awaiting card in In force", async () => {

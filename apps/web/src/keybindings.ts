@@ -550,7 +550,7 @@ export function terminalNavigationShortcutData(
         : null;
     }
     if (event.metaKey) return null;
-    if (event.ctrlKey && !event.altKey) return key === "backspace" ? "\x15" : "\x0b";
+    if (event.ctrlKey && !event.altKey && key === "delete") return "\x0b";
     if (event.altKey && !event.ctrlKey) return key === "backspace" ? "\x1b\x7f" : "\x1bd";
     return null;
   }

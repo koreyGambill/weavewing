@@ -11,7 +11,6 @@ import {
   type XwingRepositoryDetail,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ArrowLeftIcon, Boxes, PlusIcon, TerminalSquareIcon } from "lucide-react";
 import { useState } from "react";
@@ -28,7 +27,6 @@ import {
   xwingEnvironmentInspect,
   xwingEnvironmentsList,
 } from "../../state/xwingEnvironments";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { RelativeTime } from "../RelativeTime";
@@ -319,20 +317,15 @@ function EnvironmentThreads({
                 <RelativeTime timestamp={row.lastSelectedAt} />
               </>
             );
-            // The live shell leaves archived threads out, which the tile opener reads as deleted.
-            return row.archivedAt === null ? (
-              <ThreadOpenLink key={key} thread={thread} className={className}>
-                {content}
-              </ThreadOpenLink>
-            ) : (
-              <Link
+            return (
+              <ThreadOpenLink
                 key={key}
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(thread)}
+                thread={thread}
+                hint={{ title: row.threadTitle }}
                 className={className}
               >
                 {content}
-              </Link>
+              </ThreadOpenLink>
             );
           })}
         </>

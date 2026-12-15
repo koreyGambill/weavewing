@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@weave/contracts";
 import { create } from "zustand";
 
-import type { ViewId, WorkTab } from "../components/ToolSidebar.logic";
+import type { ViewId, ViewTab } from "../components/ToolSidebar.logic";
 
 /** The drag data type the side panel's grip sets, beside the tile drag types. */
 export const VIEW_DRAG_TYPE = "application/x-weavewing-view";
@@ -10,8 +10,8 @@ export const VIEW_DRAG_TYPE = "application/x-weavewing-view";
 export interface ViewDrag {
   readonly viewId: ViewId;
   readonly thread: ScopedThreadRef | null;
-  /** The tab a dragged Work opens on. */
-  readonly workTab?: WorkTab;
+  /** The tab a dragged Work or Library opens on. */
+  readonly tab?: ViewTab;
 }
 
 /** Drag data is unreadable during dragover, so the workspace reads the dragged view from here. */

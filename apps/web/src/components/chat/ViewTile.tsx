@@ -15,14 +15,17 @@ import { getTileGroups } from "../../threadTileLayout";
 import { useUnavailableViews, viewDefinition } from "../../views/viewRegistry";
 import {
   viewSurface,
+  viewTileTab,
   viewTileThread,
-  workTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
 import { LockedThreadBar, useLockedThreadState } from "../ToolSidebar";
 import {
+  libraryTab,
   resolveViewLayout,
   SIDE_AREA_WIDE_MEDIA_QUERY,
+  workTab,
+  type ViewTab,
   WORK_LOCK_SUBJECT,
   workTabFollowsThread,
 } from "../ToolSidebar.logic";
@@ -77,7 +80,24 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
     if (deleted) useRightPanelStore.getState().closeSurface(owner, surface.id);
   }, [deleted, owner, surface.id]);
 
-  const tab = workTileTab(surface);
+  const tab = viewTileTab(surface);
+  const selectTab = (next: ViewTab) => {
+    const store = useRightPanelStore.getState();
+    // The tab's tile has its own id, so its content mounts anew; focus follows the tab.
+    const id = viewSurface(surface.viewId, owner, surface.threadRef ?? null, next).id;
+    // With no tile of its own open, this tile takes the tab's id, keeping its name and theme.
+    const renamed = !selectThreadRightPanelState(store.byThreadKey, owner).surfaces.some(
+      (entry) => entry.id === id,
+    );
+    store.selectViewTab(owner, surface.id, next);
+    if (renamed) moveTabPreferences(owner, surface.id, id);
+    requestWorkspaceFocus({
+      area: "document",
+      selector: `[data-tile-content="${id}"] [data-view-tab="${next}"][aria-selected="true"]`,
+    });
+  };
+  const shownWorkTab = workTab(tab);
+  const shownLibraryTab = libraryTab(tab);
   const narrow = width > 0 && width < definition.minWidthPx;
   const layout = narrow
     ? "compact"
@@ -104,7 +124,9 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
         <LockedThreadBar
           state={lockedState}
           onUnlock={() => useRightPanelStore.getState().closeSurface(owner, surface.id)}
-          {...(tab && !workTabFollowsThread(tab) ? { subject: WORK_LOCK_SUBJECT } : {})}
+          {...(shownWorkTab && !workTabFollowsThread(shownWorkTab)
+            ? { subject: WORK_LOCK_SUBJECT }
+            : {})}
         />
       ) : null}
       {narrow ? (
@@ -133,22 +155,10 @@ function ViewTileBody({ surface, owner }: { surface: ViewSurface; owner: ScopedT
             host: "tile",
             width,
             slots: { actions },
-            ...(tab ? { workTab: tab } : {}),
-            onWorkTabChange: (next) => {
-              const store = useRightPanelStore.getState();
-              // The tab's tile has its own id, so its content mounts anew; focus follows the tab.
-              const id = viewSurface("work-map", owner, surface.threadRef ?? null, next).id;
-              // With no tile of its own open, this tile takes the tab's id, keeping its name and theme.
-              const renamed = !selectThreadRightPanelState(store.byThreadKey, owner).surfaces.some(
-                (entry) => entry.id === id,
-              );
-              store.selectWorkTab(owner, surface.id, next);
-              if (renamed) moveTabPreferences(owner, surface.id, id);
-              requestWorkspaceFocus({
-                area: "document",
-                selector: `[data-tile-content="${id}"] [data-work-tab="${next}"][aria-selected="true"]`,
-              });
-            },
+            ...(shownWorkTab ? { workTab: shownWorkTab } : {}),
+            ...(shownLibraryTab ? { libraryTab: shownLibraryTab } : {}),
+            onWorkTabChange: selectTab,
+            onLibraryTabChange: selectTab,
           })}
         </DeferEnvironmentQueries>
       )}

@@ -11,6 +11,7 @@ import {
   type ScopedThreadRef,
   type ThreadQuestion,
   type ThreadQuestionSentNote,
+  userTurnAgeLabel,
 } from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon, ScaleIcon } from "lucide-react";
@@ -37,6 +38,8 @@ import {
   waitingCardsKnownOffAtom,
 } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useUserTurnAges } from "../../state/userTurnAges";
+import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { TrackedAnswerBody } from "../answers/ThreadAnswerCard";
@@ -54,6 +57,7 @@ import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger }
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
+import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
 import { decisionCountLabel, proposalCountLabel } from "../waiting/waitingStrip.logic";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
@@ -107,6 +111,10 @@ const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
 const THIS_VALUE = "this";
 const ALL_VALUE = "all";
 
+function selectWaitingTab(tab: WaitingTab) {
+  useWaitingToolStore.setState({ tab, openKey: null, openChoice: null, focusThreadKey: null });
+}
+
 const toggleRow = (key: string) =>
   useWaitingToolStore.setState((state) => ({
     openKey: state.openKey === key ? null : key,
@@ -156,7 +164,7 @@ export function WaitingTool({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a side area restored from a build with a Decisions view asks for this tab once, then releases the request
   useEffect(() => {
     if (!revealDecisions) return;
-    useWaitingToolStore.setState({ tab: "decisions", openKey: null, openChoice: null });
+    selectWaitingTab("decisions");
     useToolSidebarStore.getState().consumeRevealSection("questions:decisions");
   }, [revealDecisions]);
   const scope = usePanelThreadScopes((state) => state.questions);
@@ -173,7 +181,7 @@ export function WaitingTool({
   const openKey =
     storedOpenKey !== null && listed.some((row) => row.key === storedOpenKey)
       ? storedOpenKey
-      : focusThreadKey === null
+      : tab !== "questions" || focusThreadKey === null
         ? null
         : (shown.questions.find((row) => row.threadKey === focusThreadKey)?.key ?? null);
   const threads = waitingFilterThreads(lists);
@@ -182,6 +190,12 @@ export function WaitingTool({
   const scopedTitle = useThreadShell(scopedRef)?.title ?? null;
   const places = usePlaces();
   const [deferredOpen, setDeferredOpen] = useState(false);
+  const turnAges = useUserTurnAges(
+    [...shown.questions, ...shown.deferred, ...shown.answers, ...shown.tasks].map((row) => ({
+      thread: row.thread,
+      at: row.since,
+    })),
+  );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -239,9 +253,7 @@ export function WaitingTool({
     >
       <Tabs.Root
         value={tab}
-        onValueChange={(value: WaitingTab) =>
-          useWaitingToolStore.setState({ tab: value, openChoice: null })
-        }
+        onValueChange={selectWaitingTab}
         className="@container/side-tool flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <SideToolStrip
@@ -251,9 +263,7 @@ export function WaitingTool({
               label="Collaboration tabs"
               tabs={tabs}
               value={tab}
-              onChange={(value) =>
-                useWaitingToolStore.setState({ tab: value as WaitingTab, openChoice: null })
-              }
+              onChange={(value) => selectWaitingTab(value as WaitingTab)}
             />
           }
           search={null}
@@ -359,7 +369,13 @@ export function WaitingTool({
               )}
             </SideToolEmpty>
           ) : (
-            <WaitingRows rows={rows} openKey={openKey} places={places} detailKeys={detailKeys} />
+            <WaitingRows
+              rows={rows}
+              openKey={openKey}
+              places={places}
+              turnAges={turnAges}
+              detailKeys={detailKeys}
+            />
           )}
           {tab === "questions" && shown.deferred.length > 0 ? (
             <DeferredRows
@@ -368,6 +384,7 @@ export function WaitingTool({
               rows={shown.deferred}
               openKey={openKey}
               places={places}
+              turnAges={turnAges}
               detailKeys={detailKeys}
             />
           ) : null}
@@ -487,12 +504,15 @@ function WaitingRows({
   rows,
   openKey,
   places,
+  turnAges,
   detailKeys,
   setAside = false,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
   readonly places: (row: WaitingToolRow) => string;
+  /** From `useUserTurnAges`, for each row's `since`. */
+  readonly turnAges: ReadonlyMap<string, number>;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   /** The rows are set-aside questions, which say how each comes back. */
   readonly setAside?: boolean;
@@ -505,6 +525,7 @@ function WaitingRows({
             row={row}
             open={row.key === openKey}
             place={places(row)}
+            turns={turnAgeOf(turnAges, row.thread, row.since)}
             setAside={setAside}
           />
           {row.key === openKey ? <WaitingRowDetail row={row} detailKeys={detailKeys} /> : null}
@@ -554,20 +575,24 @@ const WaitingRowLine = memo(function WaitingRowLine({
   row,
   open,
   place,
+  turns,
   setAside,
 }: {
   readonly row: WaitingToolRow;
   readonly open: boolean;
   readonly place: string;
+  /** How many of the user's turns ago `since` was, or null while unknown. */
+  readonly turns: number | null;
   readonly setAside: boolean;
 }) {
   const Icon = TAB_ICON[row.tab];
+  const turnLabel = userTurnAgeLabel(turns);
   return (
     <button
       type="button"
       data-waiting-row={row.key}
       aria-expanded={open}
-      aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${row.blocksThread ? ", blocks its thread" : ""}`}
+      aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${turnLabel === null ? "" : `, ${turnLabel.toLowerCase()}`}${row.blocksThread ? ", blocks its thread" : ""}`}
       onClick={() => toggleRow(row.key)}
       className={cn(
         "flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
@@ -584,24 +609,38 @@ const WaitingRowLine = memo(function WaitingRowLine({
         ) : null}
         <span className="min-w-0 flex-1 truncate">{row.title}</span>
         {row.since ? (
-          <CardAge since={row.since} verb={row.tab === "answers" ? "Answered" : "Asked"} compact />
+          <CardAge
+            since={row.since}
+            verb={row.tab === "answers" ? "Answered" : "Asked"}
+            compact
+            turns={turns}
+          />
         ) : null}
+        <TurnAgeLabel
+          turns={turns}
+          separated={row.since !== null}
+          className="hidden @min-[400px]/side-tool:inline"
+        />
         {row.blocksThread ? (
           <Badge variant="warning" size="sm" className="shrink-0">
             Blocks thread
           </Badge>
         ) : null}
       </span>
-      <span className="flex min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
+      <span className="flex w-full min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
         <ThreadTitle thread={row.thread} className="self-center">
           {row.threadTitle}
         </ThreadTitle>
-        {place ? <span className="shrink-0 truncate">· {place}</span> : null}
+        {place ? <span className="min-w-0 truncate">· {place}</span> : null}
         {setAside ? (
           <span className="shrink-0 truncate">
             · <QuestionSnoozeLabel wake={row.snooze} />
           </span>
         ) : null}
+        <TurnAgeLabel
+          turns={turns}
+          className="ml-auto text-2xs leading-4 @min-[400px]/side-tool:hidden"
+        />
       </span>
     </button>
   );

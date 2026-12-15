@@ -14,7 +14,7 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import { WorkTabs } from "../../views/WorkView";
+import { useWorkTabAccess, WorkTabs } from "../../views/WorkView";
 import type { WorkTab } from "../ToolSidebar.logic";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
@@ -115,6 +115,7 @@ export function PullRequestsColumn({
   listBody: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
+  const workTabs = useWorkTabAccess(null, false);
   const contentArea = workspaceAreaProps("pull-requests", 1, "Pull requests");
   const markerRef = useRef<HTMLDivElement | null>(null);
   const [condensed, setCondensed] = useState(false);
@@ -292,7 +293,7 @@ export function PullRequestsColumn({
         </WorkspacePageHeader>
       )}
       {onWorkTab ? (
-        <WorkTabs tab="work-map:pull-requests" thread={null} fill={false} onSelect={onWorkTab}>
+        <WorkTabs tab="work-map:pull-requests" allowed={workTabs} fill={false} onSelect={onWorkTab}>
           {list}
         </WorkTabs>
       ) : (

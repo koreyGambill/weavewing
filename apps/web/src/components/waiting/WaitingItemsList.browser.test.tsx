@@ -13,10 +13,23 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { turnAgeKey } from "../../state/userTurnAges.logic";
 import { WaitingItemsList } from "./WaitingItemsList";
 import { groupWaitingItems } from "./waitingStrip.logic";
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
+
+// Turn ages as the server would answer them, by `turnAgeKey`; empty unless a test sets some.
+const turnAges = vi.hoisted(() => ({
+  ages: new Map<string, number>(),
+  requests: [] as Array<ReadonlyArray<{ readonly at: string | null | undefined }>>,
+}));
+vi.mock(import("../../state/userTurnAges"), () => ({
+  useUserTurnAges: (requests) => {
+    turnAges.requests.push(requests);
+    return turnAges.ages;
+  },
+}));
 
 const sent: unknown[] = [];
 vi.mock(import("../../state/use-atom-command"), () => ({
@@ -149,4 +162,62 @@ it("answers every drafted choice of a design group, including ones past the list
       ),
     ).toEqual(["Q1", "Q2"]),
   );
+});
+
+it("shows how many turns ago each item was asked in wide and narrow popups", async () => {
+  const askedAt = "2026-12-09T10:00:00.000Z";
+  const answeredAt = "2026-12-09T11:00:00.000Z";
+  const decidedAt = "2026-12-09T12:00:00.000Z";
+  turnAges.ages = new Map([
+    [turnAgeKey(threadRef, askedAt), 0],
+    [turnAgeKey(threadRef, answeredAt), 1],
+    [turnAgeKey(threadRef, decidedAt), 4],
+  ]);
+  turnAges.requests.length = 0;
+  const items: ReadonlyArray<WaitingItemSummary> = [
+    { ...waiting[0]!, since: askedAt },
+    // An age the server has not given shows nothing, never "This turn".
+    { ...waiting[1]!, since: "2026-12-09T09:00:00.000Z" },
+  ];
+  const Wide = ({ width }: { width: number }) => (
+    <div style={{ width }}>
+      <WaitingItemsList
+        threadRef={threadRef}
+        groups={groupWaitingItems(items)}
+        workspace={workspace}
+        unlisted={0}
+        hasQuestions
+        answerRows={[
+          { ref: "A1", title: "Why did it fail?", state: "answered", since: answeredAt },
+        ]}
+        decisions={[
+          {
+            id: "D1",
+            text: "Use exponential backoff",
+            createdAt: decidedAt,
+          } as never,
+        ]}
+      />
+    </div>
+  );
+  await using screen = await render(<Wide width={800} />);
+  const row = (name: RegExp) =>
+    screen.getByRole("button", { name }).element().closest("li") as HTMLElement;
+  await expect.element(screen.getByText("This turn")).toBeVisible();
+  expect(row(/^T1:/).textContent).toContain("This turn");
+  expect(row(/^T2:/).querySelector("[data-turn-age]")).toBeNull();
+  expect(row(/^A1/).textContent).toContain("1 turn ago");
+  expect(row(/^Confirm D1/).textContent).toContain("4 turns ago");
+  // One read covers every row the list shows.
+  expect(turnAges.requests.at(-1)?.map((request) => request.at)).toEqual([
+    askedAt,
+    "2026-12-09T09:00:00.000Z",
+    answeredAt,
+    decidedAt,
+  ]);
+
+  await screen.rerender(<Wide width={400} />);
+  await expect.element(screen.getByText("This turn")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Done: T1" })).toBeVisible();
+  turnAges.ages = new Map();
 });

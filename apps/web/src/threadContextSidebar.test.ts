@@ -273,7 +273,14 @@ describe("thread views store", () => {
   // side panel after, what the views store remembers]. The owner thread's route is open and the
   // side panel follows it.
   it.each([
-    ["palette: open artifacts", "artifacts", {}, {}, { view: "artifacts", locked: null }, {}],
+    [
+      "palette: open artifacts",
+      "links",
+      { section: "links:artifacts" },
+      {},
+      { view: "links", libraryTab: "links:artifacts", locked: null },
+      {},
+    ],
     [
       "palette: open environments",
       "work-map",
@@ -318,26 +325,26 @@ describe("thread views store", () => {
     ["automation marker", "automations", {}, {}, { view: "automations" }, {}],
     [
       "review reminder, from another thread",
-      "artifacts",
-      { thread: child, artifactId: "r1", arriving: true },
+      "links",
+      { thread: child, section: "links:artifacts", artifactId: "r1", arriving: true },
       {},
-      { view: "artifacts", locked: null, arrival: child },
+      { view: "links", libraryTab: "links:artifacts", locked: null, arrival: child },
       { artifactSelection: { thread: child, id: "r1" } },
     ],
     [
       "review reminder, on its thread",
-      "artifacts",
-      { thread: owner, artifactId: "r1", arriving: true },
+      "links",
+      { thread: owner, section: "links:artifacts", artifactId: "r1", arriving: true },
       lockedElsewhere,
-      { view: "artifacts", locked: null, arrival: null },
+      { view: "links", libraryTab: "links:artifacts", locked: null, arrival: null },
       { artifactSelection: { thread: owner, id: "r1" } },
     ],
     [
       "review panel, reviews button",
-      "artifacts",
-      { thread: owner },
+      "links",
+      { thread: owner, section: "links:artifacts" },
       lockedElsewhere,
-      { view: "artifacts", locked: null },
+      { view: "links", libraryTab: "links:artifacts", locked: null },
       { artifactSelection: null },
     ],
     [
@@ -459,12 +466,12 @@ describe("thread views store", () => {
     vi.stubGlobal("document", { activeElement: null });
     vi.stubGlobal("HTMLElement", Object);
     const store = useThreadContextSidebarStore.getState();
-    store.show("artifacts", { thread: child, artifactId: "plan" });
+    store.show("links", { thread: child, section: "links:artifacts", artifactId: "plan" });
     expect(useThreadContextSidebarStore.getState().artifactSelection).toEqual({
       thread: child,
       id: "plan",
     });
-    store.show("artifacts", { artifactThread: child, artifactId: "plan" });
+    store.show("links", { artifactThread: child, section: "links:artifacts", artifactId: "plan" });
     expect(useThreadContextSidebarStore.getState().artifactSelection).toEqual({
       thread: child,
       id: "plan",

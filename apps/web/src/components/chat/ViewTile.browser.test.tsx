@@ -225,7 +225,7 @@ it("keeps a view promoted from a panel locked elsewhere on that thread, then mov
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(here)).surfaces,
   ).toEqual([]);
-  await expect.element(panel.getByRole("heading", { name: "Links", level: 2 })).toHaveFocus();
+  await expect.element(panel.getByRole("heading", { name: "Library", level: 2 })).toHaveFocus();
 });
 
 it("sends nothing for hidden view tabs and cancels a view's requests when its tab hides", async () => {
@@ -235,7 +235,7 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
   const { stack, screen } = await mountApp(THREADS, () => {
     const store = useRightPanelStore.getState();
     store.openView(refOf(thread), "checklist", null, "tile-2");
-    store.openView(refOf(thread), "artifacts", null, "tile-2");
+    store.openView(refOf(thread), "links", null, "tile-2", "links:artifacts");
     store.openView(refOf(thread), "work-map", null, "tile-2", "work-map:activity");
   });
   await using _app = stack;
@@ -370,7 +370,7 @@ it("shows Work's lock controls on Environments, Activity or under a lock, and pr
   expect(useViewDragStore.getState().drag).toEqual({
     viewId: "work-map",
     thread: refOf(elsewhere),
-    workTab: "work-map:map",
+    tab: "work-map:map",
   });
   grip.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
 
@@ -492,7 +492,7 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
   await act(() =>
     useRightPanelStore
       .getState()
-      .selectWorkTab(refOf(here), "view:work-map", "work-map:pull-requests"),
+      .selectViewTab(refOf(here), "view:work-map", "work-map:pull-requests"),
   );
   expect(state().surfaces.map((surface) => surface.id)).toEqual([
     "view:pull-requests",
@@ -512,6 +512,51 @@ it("keeps one Work tile per tab, renaming a tile whose tab changes and focusing 
     expect(state().surfaces).toHaveLength(3);
     expect(state().activeSurfaceId).toBe(id);
   }
+});
+
+it("keeps Library's Links and Artifacts as separate tiles, opening the side panel's tab", async () => {
+  const { stack, screen, router } = await mountApp(THREADS, () => {
+    useRightPanelStore.getState().openView(refOf(here), "links", null, "tile-2", "links:links");
+  });
+  await using _app = stack;
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  const tileTabs = screen.getByRole("tablist", { name: "Tile tabs" });
+  await expect.element(tileTabs.getByRole("tab", { name: "Links", exact: true })).toBeVisible();
+  const state = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(here));
+  const libraryTabsIn = (id: string) =>
+    page.elementLocator(
+      document.querySelector<HTMLElement>(
+        `[data-tile-content="${id}"] [aria-label="Library tabs"]`,
+      )!,
+    );
+
+  await userEvent.click(libraryTabsIn("view:links").getByRole("tab", { name: "Artifacts" }));
+  expect(state().surfaces.map((surface) => surface.id)).toEqual(["view:artifacts"]);
+  await expect.element(tileTabs.getByRole("tab", { name: "Artifacts", exact: true })).toBeVisible();
+  await expect
+    .element(libraryTabsIn("view:artifacts").getByRole("tab", { name: "Artifacts" }))
+    .toHaveFocus();
+
+  // The side panel on Links opens its own Links tile beside the Artifacts one.
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({ type: "show", view: "links", section: "links:links" });
+    side.dispatch({ type: "pin" });
+    useToolSidebarStore.setState({ takesRoom: true });
+  });
+  stack.defer(() => {
+    useToolSidebarStore.setState({ takesRoom: false });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  expect(state().surfaces.map((surface) => surface.id)).toEqual(["view:artifacts", "view:links"]);
+  await act(() =>
+    useToolSidebarStore.getState().dispatch({ type: "selectLibraryTab", tab: "links:artifacts" }),
+  );
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  expect(state().surfaces).toHaveLength(2);
+  expect(state().activeSurfaceId).toBe("view:artifacts");
 });
 
 it("offers no split of a tile too narrow to divide when a view is dragged onto its edge", async () => {
@@ -601,7 +646,7 @@ it.each(["own", "other"] as const)(
       expect(ownContent()?.contains(fullDetailsCards()[0]!)).toBe(true);
     });
     const otherTile = document.querySelector(`[data-tile-content="${ids.other}"]`)!;
-    expect(otherTile.textContent).not.toContain("The full details are in");
+    expect(otherTile.textContent).not.toContain("usage and history are in");
   },
 );
 
@@ -616,6 +661,6 @@ it("names no place for the full details card when only another thread's Details 
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByText("Open conversation details")).toBeVisible();
-  expect(panel.element().textContent).not.toContain("The full details are in");
+  expect(panel.element().textContent).not.toContain("usage and history are in");
   expect(fullDetailsCards()).toHaveLength(0);
 });

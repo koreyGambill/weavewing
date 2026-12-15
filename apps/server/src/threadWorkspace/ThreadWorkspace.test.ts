@@ -129,7 +129,12 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   let laneStatus: OrchestrationV2Run["status"] = "running";
   const sends: ThreadManagement.ThreadManagementSendInput[] = [];
   const mirror = { waiting: [] as ReadonlyArray<WaitingItemSummary> };
-  const threadState = { archivedAt: null as DateTime.Utc | null };
+  const threadState = {
+    archivedAt: null as DateTime.Utc | null,
+    deletedAt: null as DateTime.Utc | null,
+  };
+  // The times each prompt count read asked about.
+  const promptCountReads: Array<ReadonlyArray<string>> = [];
   const delegatedChildren = new Set<ThreadId>();
   // Like the orchestrator's command receipts: a repeated command id delivers nothing new.
   const delivered: ThreadManagement.ThreadManagementSendInput[] = [];
@@ -183,6 +188,11 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
         }),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
+      countUserPromptsAfter: (_thread, after) =>
+        Effect.sync(() => {
+          promptCountReads.push(after);
+          return after.map((_, index) => index + 2);
+        }),
       getCurrentUserMessageId: (_thread, options) =>
         Effect.sync(() => {
           if (options?.soleSince === undefined) return turnMessage.current;
@@ -199,6 +209,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
               id,
               waiting: mirror.waiting,
               archivedAt: threadState.archivedAt,
+              deletedAt: threadState.deletedAt,
               ...(delegatedChildren.has(id)
                 ? {
                     lineage: {
@@ -280,6 +291,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
     delivered,
     hooks,
     threadState,
+    promptCountReads,
     delegatedChildren,
     mirror,
     mirrored,
@@ -550,6 +562,24 @@ it.effect("pages archived tracked answers with counts from the whole environment
     expect(next.entries).toHaveLength(2);
     expect(next.cursor).toBeUndefined();
     expect(new Set([...first.entries, ...next.entries].map((row) => row.ask.id)).size).toBe(52);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reads turn ages per thread and leaves unknown ones null", () =>
+  Effect.gen(function* () {
+    const { service, threadState, promptCountReads } = yield* harness();
+    const ages = yield* service.userTurnAges({
+      threads: [{ threadId, at: ["2026-03-01T10:00:00Z", "not a time", "2026-03-01T11:00:00Z"] }],
+    });
+    expect(ages).toEqual({ threads: [{ threadId, turns: [2, null, 3] }] });
+    expect(promptCountReads).toEqual([["2026-03-01T10:00:00.000Z", "2026-03-01T11:00:00.000Z"]]);
+
+    threadState.deletedAt = at;
+    const gone = yield* service.userTurnAges({
+      threads: [{ threadId, at: ["2026-03-01T10:00:00Z"] }],
+    });
+    expect(gone).toEqual({ threads: [{ threadId, turns: [null] }] });
+    expect(promptCountReads).toHaveLength(1);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

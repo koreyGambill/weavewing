@@ -2,15 +2,10 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { ThreadBriefEditor } from "../components/reviews/ThreadBriefEditor";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
-import {
-  ThreadArtifacts,
-  ThreadDetailsSlot,
-  ThreadInspect,
-  ThreadLinks,
-  ThreadSummary,
-} from "../components/ThreadToolViews";
-import type { DetailsHostKind, ThreadViewId } from "../components/ToolSidebar.logic";
+import { ThreadDetailsSlot, ThreadInspect, ThreadSummary } from "../components/ThreadToolViews";
+import type { DetailsHostKind, LibraryTab, ThreadViewId } from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
+import { LibraryView } from "./LibraryView";
 import { ViewSection, ViewSectionGroup } from "./ViewSection";
 import type { ViewTarget } from "./viewRegistry";
 
@@ -23,17 +18,27 @@ export function ThreadViewBody({
   title,
   target,
   host,
+  libraryTab,
+  onLibraryTabChange,
 }: {
   view: ThreadViewId;
   title: string;
   target: ViewTarget;
   host: DetailsHostKind;
+  libraryTab?: LibraryTab | undefined;
+  onLibraryTabChange?: ((tab: LibraryTab) => void) | undefined;
 }) {
   const { threadRef, draft } = target;
   return (
     <section aria-label={title} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
       {threadRef ? (
-        <ThreadViewContent view={view} threadRef={threadRef} host={host} />
+        <ThreadViewContent
+          view={view}
+          threadRef={threadRef}
+          host={host}
+          libraryTab={libraryTab}
+          onLibraryTabChange={onLibraryTabChange}
+        />
       ) : view === "details" && draft ? (
         <ViewSection id="details:inspect" title="Context and usage">
           {() => <ThreadInspect threadRef={draft.threadRef} draftId={draft.draftId} />}
@@ -55,26 +60,25 @@ function ThreadViewContent({
   view,
   threadRef,
   host,
+  libraryTab,
+  onLibraryTabChange,
 }: {
   view: ThreadViewId;
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
+  libraryTab: LibraryTab | undefined;
+  onLibraryTabChange: ((tab: LibraryTab) => void) | undefined;
 }) {
   switch (view) {
     case "checklist":
       return <ThreadTodosView threadRef={threadRef} />;
-    case "artifacts":
-      return (
-        <div className="px-2.5 py-2.5">
-          <ThreadArtifacts threadRef={threadRef} />
-        </div>
-      );
     case "links":
       return (
-        <ThreadLinks
-          key={`${threadRef.environmentId}:${threadRef.threadId}`}
+        <LibraryView
           threadRef={threadRef}
-          followsPanelReveal={host === "panel"}
+          host={host}
+          tab={libraryTab}
+          onTabChange={onLibraryTabChange}
         />
       );
     case "details":

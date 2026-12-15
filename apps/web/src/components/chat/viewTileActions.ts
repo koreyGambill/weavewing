@@ -6,10 +6,10 @@ import { useViewDragStore, type ViewDrag } from "../../views/viewDragStore";
 import {
   viewSurface,
   viewTileThread,
-  workTileTab,
+  viewTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
-import type { ViewId } from "../ToolSidebar.logic";
+import { sideAreaTab, type ViewId } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
@@ -59,14 +59,14 @@ function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
   focusTileContent(surfaceId, motion);
 }
 
-/** Opens the side panel's view as a tab beside the chat of `owner`'s tiles; Work keeps its tab. */
+/** Opens the side panel's view as a tab beside the chat of `owner`'s tiles; it keeps its tab. */
 export function promoteViewToTile(
   owner: ScopedThreadRef,
   viewId: ViewId,
   thread: ScopedThreadRef | null,
   motion?: PromotionMotion,
 ) {
-  const tab = viewId === "work-map" ? useToolSidebarStore.getState().workTab : undefined;
+  const tab = sideAreaTab(useToolSidebarStore.getState(), viewId);
   const surfaceId = viewSurface(viewId, owner, thread, tab).id;
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
   finishPromotion(surfaceId, motion);
@@ -81,8 +81,8 @@ export function placeDroppedView(
   drag: ViewDrag,
   place: (surfaceId: string) => void,
 ) {
-  const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.workTab).id;
-  useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.workTab);
+  const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.tab).id;
+  useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);
@@ -94,7 +94,7 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
   if (viewTileThread(surface, owner) !== null) {
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
-  const tab = workTileTab(surface);
+  const tab = viewTileTab(surface);
   side.dispatch({
     type: "show",
     view: surface.viewId,

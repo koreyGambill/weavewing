@@ -27,6 +27,10 @@ export const Route = createFileRoute("/_chat/view/$viewId")({
         replace: true,
       });
     }
+    // Artifacts became a tab of Library, which keeps the Links view's id.
+    if (params.viewId === "artifacts") {
+      throw redirect({ to: "/view/$viewId", params: { viewId: "links" }, replace: true });
+    }
     // Workmap became Work's first tab; its links keep their initiative target.
     if (params.viewId === "thread-map") {
       throw redirect({

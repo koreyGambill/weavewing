@@ -13,7 +13,7 @@ import {
   viewTabTitle,
   viewTileThread,
   viewTileTitle,
-  workTileTab,
+  viewTileTab,
 } from "./viewTiles.logic";
 
 const owner = scopeThreadRef("env" as EnvironmentId, ThreadId.make("owner"));
@@ -61,13 +61,64 @@ describe("view tiles", () => {
 
   it("names a Work tile's tab by its id, with a thread suffix when it shows another thread", () => {
     for (const tab of WORK_TABS) {
-      expect(workTileTab(viewSurface("work-map", owner, owner, tab))).toBe(tab);
-      expect(workTileTab(viewSurface("work-map", owner, other, tab))).toBe(tab);
+      expect(viewTileTab(viewSurface("work-map", owner, owner, tab))).toBe(tab);
+      expect(viewTileTab(viewSurface("work-map", owner, other, tab))).toBe(tab);
     }
     expect(viewSurface("work-map", owner, other, "work-map:activity").id).toBe(
       "view:timeline:env:other",
     );
-    expect(workTileTab(viewSurface("links", owner, owner))).toBeUndefined();
+    expect(viewTileTab(viewSurface("checklist", owner, owner))).toBeUndefined();
+  });
+
+  it("opens Library's Links and Artifacts as separate tiles, each keeping its thread lock", () => {
+    const links = viewSurface("links", owner, other, "links:links");
+    const artifacts = viewSurface("links", owner, other, "links:artifacts");
+    expect(links).toEqual({
+      id: "view:links:env:other",
+      kind: "view",
+      viewId: "links",
+      threadRef: other,
+    });
+    expect(artifacts).toEqual({
+      id: "view:artifacts:env:other",
+      kind: "view",
+      viewId: "links",
+      threadRef: other,
+    });
+    expect(viewTileTab(links)).toBe("links:links");
+    expect(viewTileTab(artifacts)).toBe("links:artifacts");
+    expect(viewTileThread(artifacts, owner)).toEqual(other);
+    expect(viewTileTitle("links", "links:artifacts")).toBe("Artifacts");
+    expect(viewAreaTitle("view:artifacts")).toBe("Artifacts");
+    expect(viewAreaTitle("view:links")).toBe("Links");
+    // A tab that is not Library's leaves the tile's id alone.
+    expect(viewSurface("links", owner, owner, "work-map:activity").id).toBe("view:links");
+  });
+
+  it("reopens an Artifacts tile as Library on Artifacts, stored so older builds still read it", () => {
+    const stored = {
+      id: "view:artifacts:env:other",
+      kind: "view",
+      viewId: "artifacts",
+      threadRef: other,
+    };
+    const restored = restoreViewSurface(stored, new Set(["view:links:env:other"]));
+    expect(restored).toEqual({
+      id: "view:artifacts:env:other",
+      kind: "view",
+      viewId: "links",
+      threadRef: other,
+    });
+    expect(restored && viewTileTab(restored)).toBe("links:artifacts");
+    expect(restored && persistViewSurface(restored)).toEqual(stored);
+    expect(normalizeStoredViewTabId("view:artifacts")).toBe("view:artifacts");
+    expect(viewIdFromArea("view:artifacts")).toBe("links");
+    const links = restoreViewSurface({ id: "view:links", kind: "view", viewId: "links" });
+    expect(links && persistViewSurface(links)).toEqual({
+      id: "view:links",
+      kind: "view",
+      viewId: "links",
+    });
   });
 
   it("restores a Work tile whose stored tab disagrees with its id under its id", () => {
@@ -119,7 +170,7 @@ describe("view tiles", () => {
     const stored = { id: "view:thread-map", kind: "view", viewId: "thread-map" };
     const restored = restoreViewSurface(stored);
     expect(restored).toEqual({ id: "view:thread-map", kind: "view", viewId: "work-map" });
-    expect(restored && workTileTab(restored)).toBe("work-map:workmap");
+    expect(restored && viewTileTab(restored)).toBe("work-map:workmap");
     expect(restored && persistViewSurface(restored)).toEqual(stored);
     expect(viewSurface("work-map", owner, owner, "work-map:workmap")).toEqual(restored);
     expect(viewTileTitle("work-map", "work-map:workmap")).toBe("Workmap");
@@ -143,7 +194,7 @@ it.each([
   const restored = restoreViewSurface({ id: `view:${viewId}`, kind: "view", viewId });
   expect(restored).toEqual({ id, kind: "view", viewId: "work-map" });
   if (!restored) throw new Error("Missing migrated tile");
-  expect(workTileTab(restored)).toBe(tab);
+  expect(viewTileTab(restored)).toBe(tab);
   expect(restoreViewSurface(persistViewSurface(restored))).toEqual(restored);
 });
 

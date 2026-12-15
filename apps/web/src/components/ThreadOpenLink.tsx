@@ -9,6 +9,15 @@ import { environmentThreadDetails } from "~/state/threads";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "~/threadRoutes";
 
 /**
+ * What a link knows of its thread for a shell that may leave it out, such as the delegate it is
+ * of a thread other than the route's.
+ */
+export interface ThreadOpenHint {
+  readonly subagent?: boolean;
+  readonly title?: string;
+}
+
+/**
  * Opens a thread in the current workspace's tiles: through the enclosing chat's opener, or in the
  * route thread's tiles from the side area, labelled by the route thread's delegated tasks. Returns
  * false where no thread workspace is showing.
@@ -16,9 +25,14 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "~/threadRoutes";
 function useOpenThreadInWorkspace() {
   const chatOpener = use(ThreadOpenerContext);
   const router = useRouter();
-  return (thread: ScopedThreadRef) => {
+  return (thread: ScopedThreadRef, hint: ThreadOpenHint = {}) => {
     if (chatOpener) {
-      void chatOpener(thread.threadId, thread.environmentId);
+      void chatOpener(
+        thread.threadId,
+        thread.environmentId,
+        hint.subagent ? "subagent" : undefined,
+        hint.title,
+      );
       return true;
     }
     const host = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
@@ -29,6 +43,8 @@ function useOpenThreadInWorkspace() {
         environmentId: host.environmentId,
         projection: appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(host))?.projection,
       },
+      ...(hint.subagent ? { subagent: true } : {}),
+      ...(hint.title ? { title: hint.title } : {}),
       isCurrent: () => router.latestLocation === location,
     });
     return true;
@@ -44,8 +60,8 @@ function useOpenThreadInWorkspace() {
 export function useOpenThread() {
   const openInWorkspace = useOpenThreadInWorkspace();
   const navigate = useNavigate();
-  return (thread: ScopedThreadRef) => {
-    if (openInWorkspace(thread)) return;
+  return (thread: ScopedThreadRef, hint?: ThreadOpenHint) => {
+    if (openInWorkspace(thread, hint)) return;
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
   };
 }
@@ -60,10 +76,12 @@ function isPlainClick(event: MouseEvent) {
  */
 export function ThreadOpenLink({
   thread,
+  hint,
   onClick,
   ...props
 }: Omit<ComponentProps<typeof Link>, "to" | "params" | "search" | "hash"> & {
   readonly thread: ScopedThreadRef;
+  readonly hint?: ThreadOpenHint;
 }) {
   const openInWorkspace = useOpenThreadInWorkspace();
   return (
@@ -74,7 +92,7 @@ export function ThreadOpenLink({
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented || !isPlainClick(event)) return;
-        if (openInWorkspace(thread)) event.preventDefault();
+        if (openInWorkspace(thread, hint)) event.preventDefault();
       }}
     />
   );

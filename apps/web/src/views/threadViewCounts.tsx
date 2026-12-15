@@ -3,6 +3,7 @@ import { useOpenFollowUpCount } from "../components/reviews/FollowUps";
 import { useThreadShell } from "../state/entities";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
+import { useSideAreaThreadRef } from "../components/threadToolsHost";
 import { ViewCount, type ViewCountProps } from "./ViewCount";
 import { waitingToolListsAtom } from "../components/questions/waitingToolState";
 import { waitingBadge } from "../components/questions/waitingTool.logic";
@@ -39,14 +40,26 @@ export function WaitingCountHint() {
   return label ? <span className="block text-muted-foreground">{label}</span> : null;
 }
 
-/** Questions agents asked in this thread's artifacts that still wait for an answer. */
-export function ArtifactsCount({ target, mark }: ViewCountProps) {
-  const { questionCount } = useThreadToolSignals(target.threadRef);
-  return questionCount === 0 ? null : <ViewCount mark={mark}>{questionCount}</ViewCount>;
+/**
+ * Questions agents asked in this thread's artifacts that still wait for an answer, else a mark when
+ * the thread's ticket needs review.
+ */
+export function LibraryCount({ target, mark }: ViewCountProps) {
+  const { questionCount, ticketState } = useThreadToolSignals(target.threadRef);
+  if (questionCount > 0) return <ViewCount mark={mark}>{questionCount}</ViewCount>;
+  return ticketState === "needs_review" ? <ViewCount mark={mark}>Needs review</ViewCount> : null;
 }
 
-/** Marks Links when the thread's ticket needs review. */
-export function LinksCount({ target, mark }: ViewCountProps) {
-  const { ticketState } = useThreadToolSignals(target.threadRef);
-  return ticketState === "needs_review" ? <ViewCount mark={mark}>Needs review</ViewCount> : null;
+/** What the Library mark stands for, for the rail's tooltip. */
+export function LibraryCountHint() {
+  const { questionCount, ticketState } = useThreadToolSignals(useSideAreaThreadRef());
+  const parts = [
+    questionCount > 0
+      ? `${questionCount} artifact ${questionCount === 1 ? "question" : "questions"} to answer`
+      : null,
+    ticketState === "needs_review" ? "Ticket needs review" : null,
+  ].filter((part) => part !== null);
+  return parts.length ? (
+    <span className="block text-muted-foreground">{parts.join(" · ")}</span>
+  ) : null;
 }

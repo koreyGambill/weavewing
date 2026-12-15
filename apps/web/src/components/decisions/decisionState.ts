@@ -78,7 +78,7 @@ export const decisionsConfirm = createEnvironmentRpcCommand(connectionAtomRuntim
 });
 
 export const decisionsCorrect = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "Correct decision",
+  label: "Edit decision",
   tag: WS_METHODS.decisionsCorrect,
   onSuccess: changed,
 });

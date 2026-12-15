@@ -116,9 +116,12 @@ const make = Effect.gen(function* () {
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
   >();
-  const get = Effect.fn("ThreadMarks.get")(function* ({ threadId }: ThreadMarksGetInput) {
+  const get = Effect.fn("ThreadMarks.get")(function* ({
+    threadId,
+    supplementalOnly,
+  }: ThreadMarksGetInput) {
     const records = yield* orchestrator
-      .getThreadRecords(threadId, ["messages"])
+      .getThreadRecords(threadId, supplementalOnly ? [] : ["messages"])
       .pipe(
         Effect.mapError(
           (cause) =>
@@ -127,6 +130,8 @@ const make = Effect.gen(function* () {
       );
     if (records.thread.deletedAt !== null)
       return yield* new ThreadMarksError({ message: "This thread was deleted." });
+    // Supplemental reads skip the message scan, so `messages` is absent.
+    const { messages = [] }: Partial<Pick<typeof records, "messages">> = records;
     const usage = yield* projections
       .listDevelopmentEnvironmentUsage({ threadId })
       .pipe(
@@ -155,12 +160,14 @@ const make = Effect.gen(function* () {
       ),
     );
     const derived = [
-      ...collectWorkspaceMarks(
-        records.messages.map((message) => ({
-          text: message.text,
-          createdAt: DateTime.formatIso(message.createdAt),
-        })),
-      ),
+      ...(supplementalOnly
+        ? []
+        : collectWorkspaceMarks(
+            messages.map((message) => ({
+              text: message.text,
+              createdAt: DateTime.formatIso(message.createdAt),
+            })),
+          )),
       ...environments,
     ];
     const marks = derived.map((mark) => ({

@@ -11,7 +11,7 @@ import { threadContextRecord } from "@weave/shared/composerContextReferences";
 import { getClientSettings } from "../hooks/useSettings";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
-import { makeRoomBesideSideArea } from "../toolSidebarStore";
+import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { requestWorkspaceFocus } from "./workspaceFocus";
 import type { ToolCallDiffTarget } from "../diffPanelStore";
 import {
@@ -48,7 +48,13 @@ export const RelatedThreadWorkspaceContext = createContext<ScopedThreadRef | nul
  * in the tile the link setting names. Outside a chat, chips navigate.
  */
 export const ThreadOpenerContext = createContext<
-  ((threadId: ThreadId, environmentId: EnvironmentId) => void) | null
+  | ((
+      threadId: ThreadId,
+      environmentId: EnvironmentId,
+      relation?: "subagent",
+      title?: string,
+    ) => void)
+  | null
 >(null);
 
 /**
@@ -100,16 +106,10 @@ export function focusThreadDraft(ref: ScopedThreadRef, reveal?: "center") {
   });
 }
 
-/**
- * Reveals a thread already in the workspace, as a related thread tab or a side chat tab, so its
- * draft can be focused.
- */
-export function revealWorkspaceThread(host: ScopedThreadRef, target: ScopedThreadRef): boolean {
+/** The tab in `host`'s tiles already showing `target`, as a related thread or its side chat. */
+function workspaceTabOf(host: ScopedThreadRef, target: ScopedThreadRef): string | null {
   const targetKey = scopedThreadKey(target);
-  if (scopedThreadKey(host) === targetKey) {
-    showThreadConversation(host);
-    return true;
-  }
+  if (scopedThreadKey(host) === targetKey) return CONVERSATION_TAB_ID;
   const panels = useRightPanelStore.getState();
   const tab = selectThreadRightPanelState(panels.byThreadKey, host).surfaces.find((surface) =>
     surface.kind === "related-thread"
@@ -117,15 +117,25 @@ export function revealWorkspaceThread(host: ScopedThreadRef, target: ScopedThrea
       : surface.kind === "side-chat" &&
         scopedThreadKey(scopeThreadRef(host.environmentId, surface.threadId)) === targetKey,
   );
-  if (!tab) return false;
-  panels.activateSurface(host, tab.id);
+  return tab?.id ?? null;
+}
+
+/**
+ * Reveals a thread already in the workspace, as a related thread tab or a side chat tab, so its
+ * draft can be focused.
+ */
+export function revealWorkspaceThread(host: ScopedThreadRef, target: ScopedThreadRef): boolean {
+  const tabId = workspaceTabOf(host, target);
+  if (tabId === null) return false;
+  if (tabId === CONVERSATION_TAB_ID) showThreadConversation(host);
+  else useRightPanelStore.getState().activateSurface(host, tabId);
   return true;
 }
 
 /**
- * Opens a thread in the host's tiles where the link setting places them, so the host's own chat
- * stays put. A thread already there is revealed, and the host's own tab-based side chat opens as
- * its side chat tab. A side area covering the tiles makes room for it.
+ * Opens a thread in the host's tiles where the link setting places them, keeping the host's chat.
+ * A thread already there is revealed, and the host's tab-based side chat opens as its side chat
+ * tab. A side area covering the tiles makes room, leaving focus on the opened tile.
  *
  * @example openThreadInWorkspace(routeThreadRef, delegateRef, readThreadShell(delegateRef))
  */
@@ -133,36 +143,52 @@ export function openThreadInWorkspace(
   host: ScopedThreadRef,
   target: ScopedThreadRef,
   shell: Pick<OrchestrationV2ThreadShell, "lineage" | "title"> | null,
-  hint: { readonly subagent?: boolean; readonly title?: string } = {},
+  hint: WorkspaceThreadHint = {},
 ) {
   openThreadTile(host, target, shell, hint);
+  const coveredBefore = useToolSidebarStore.getState().open;
   makeRoomBesideSideArea();
+  // A closing sheet hands focus back to what opened it, which the new tile now covers.
+  const tabId = workspaceTabOf(host, target);
+  if (coveredBefore && !useToolSidebarStore.getState().open && tabId !== null)
+    requestWorkspaceFocus({
+      area: "document",
+      selector: `[data-tile-content="${CSS.escape(tabId)}"]`,
+    });
+}
+
+/** What the opener knows of a thread its shell may not show, such as an omitted delegate's task. */
+export interface WorkspaceThreadHint {
+  /** `side-chat` opens a side chat of the host's, however nested, as its side chat tab. */
+  readonly relation?: "fork" | "side-chat" | "subagent";
+  readonly title?: string;
 }
 
 function openThreadTile(
   host: ScopedThreadRef,
   target: ScopedThreadRef,
   shell: Pick<OrchestrationV2ThreadShell, "lineage" | "title"> | null,
-  hint: { readonly subagent?: boolean; readonly title?: string },
+  hint: WorkspaceThreadHint,
 ) {
   if (revealWorkspaceThread(host, target)) return;
   const panels = useRightPanelStore.getState();
   const destination = getClientSettings().linkTileDestination;
   const lineage = shell?.lineage;
   if (
-    lineage?.sideChat === true &&
-    lineage.sideChatAnchor === undefined &&
     target.environmentId === host.environmentId &&
-    lineage.parentThreadId === host.threadId
+    (hint.relation === "side-chat" ||
+      (lineage?.sideChat === true &&
+        lineage.sideChatAnchor === undefined &&
+        lineage.parentThreadId === host.threadId))
   ) {
     panels.openSideChat(host, target.threadId, destination);
     return;
   }
   const relation =
-    hint.subagent === true || lineage?.relationshipToParent === "subagent"
-      ? "subagent"
-      : lineage?.relationshipToParent === "fork"
-        ? "fork"
+    hint.relation === "subagent" || hint.relation === "fork"
+      ? hint.relation
+      : lineage?.relationshipToParent === "subagent" || lineage?.relationshipToParent === "fork"
+        ? lineage.relationshipToParent
         : "thread";
   panels.openRelatedThread(
     host,

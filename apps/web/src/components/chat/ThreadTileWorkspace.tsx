@@ -191,7 +191,7 @@ import {
   tileThemesKey,
 } from "./tileTabPreferences";
 import { useViewDragStore } from "../../views/viewDragStore";
-import { migrateViewTarget, workTab } from "../ToolSidebar.logic";
+import { migrateViewTarget, viewTabOf } from "../ToolSidebar.logic";
 import { isViewArea, viewSurface } from "../../views/viewTiles.logic";
 import { useSavedTileLayouts } from "./useSavedTileLayouts";
 
@@ -515,13 +515,13 @@ export function ThreadTileWorkspace(props: {
       );
     };
     update();
-    let frame = 0;
+    const pending = { frame: 0 };
     const stop = observeResize([viewport, navigation, controls], () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(update);
+      cancelAnimationFrame(pending.frame);
+      pending.frame = requestAnimationFrame(update);
     });
     return () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(pending.frame);
       stop();
     };
   }, [sharedTitlebarEnabled]);
@@ -545,7 +545,7 @@ export function ThreadTileWorkspace(props: {
     (viewDrag
       ? {
           kind: "tab",
-          id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.workTab).id,
+          id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.tab).id,
         }
       : null);
   const [dropTarget, setDropTarget] = useState<TileDrop | null>(null);
@@ -1018,9 +1018,11 @@ export function ThreadTileWorkspace(props: {
   // Side chats are this thread's children, so its relationship shells name their tabs.
   const relationshipShells = useThreadRelationshipShells(props.threadRef);
   const sideChatTitles = new Map(relationshipShells.map((shell) => [shell.id, shell.title]));
-  const lockedViewTitles = useThreadTitles(
+  const surfaceThreadTitles = useThreadTitles(
     props.panels.surfaces.flatMap((surface) =>
-      surface.kind === "view" && surface.threadRef ? [surface.threadRef] : [],
+      (surface.kind === "view" || surface.kind === "related-thread") && surface.threadRef
+        ? [surface.threadRef]
+        : [],
     ),
   );
   const defaultTitle = (id: string) => {
@@ -1037,7 +1039,7 @@ export function ThreadTileWorkspace(props: {
           props.panels.previewSessions,
           props.panels.terminalLabelsById,
           sideChatTitles,
-          lockedViewTitles,
+          surfaceThreadTitles,
         )
       : "Choose an area";
   };
@@ -1282,7 +1284,13 @@ export function ThreadTileWorkspace(props: {
         ? () =>
             useRightPanelStore
               .getState()
-              .openView(props.threadRef, target.view, null, undefined, workTab(target.section))
+              .openView(
+                props.threadRef,
+                target.view,
+                null,
+                undefined,
+                viewTabOf(target.view, target.section),
+              )
         : () => apply({ type: "close-tab", tabId }),
     ];
   };
@@ -3505,7 +3513,7 @@ function FittedTileBar(props: {
     const activeIndex = tabIds.indexOf(activeTabId);
     const activeButton = tabs[activeIndex]?.querySelector("[role=tab]");
     const activeGlyph = activeButton?.querySelector("[data-tile-tab-glyph]");
-    let tabWidths: number[] = [];
+    const measured: { tabWidths: number[] } = { tabWidths: [] };
     const update = (entries: readonly ResizeObserverEntry[] = []) => {
       const width = (element: Element | null | undefined) =>
         element instanceof HTMLElement ? element.offsetWidth : 0;
@@ -3530,8 +3538,8 @@ function FittedTileBar(props: {
         (Number.parseFloat(listStyle.paddingRight) || 0);
       const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       const minTab = 2.5 * rootFontSize;
-      if (tabWidths.length === 0 || entries.some(({ target }) => target !== bar)) {
-        tabWidths = tabs.map((tab, index) =>
+      if (measured.tabWidths.length === 0 || entries.some(({ target }) => target !== bar)) {
+        measured.tabWidths = tabs.map((tab, index) =>
           Math.min(
             maxTab,
             Math.max(
@@ -3551,14 +3559,14 @@ function FittedTileBar(props: {
             .filter((element) => element.dataset.fitControl === key)
             .reduce((total, element) => total + width(element) + gap, 0),
         ),
-        tabs: tabWidths,
+        tabs: measured.tabWidths,
         tabChrome,
         tabAreaGap: gap,
         activeIndex,
         overflow: width(overflow) + gap,
         grip: grip?.offsetWidth ? width(grip) + gap : 0,
         activeIcon,
-        activeLabel: Math.min(tabWidths[activeIndex] ?? 0, activeIcon + tabGap + 8),
+        activeLabel: Math.min(measured.tabWidths[activeIndex] ?? 0, activeIcon + tabGap + 8),
         scrollViewport:
           2 * tabOverflowEdgeRem(tabIds.length) * rootFontSize +
           2 * minTab +
@@ -3610,19 +3618,21 @@ function FittedTileBar(props: {
     const track = viewport.firstElementChild;
     if (!track) return;
     const tabs = [...track.querySelectorAll<HTMLElement>(":scope > [data-fit-tab]")];
-    let bounds: { start: number; end: number }[] = [];
-    let width = 0;
-    let pendingReveal: string | null = null;
+    const geometry: {
+      bounds: { start: number; end: number }[];
+      width: number;
+      pendingReveal: string | null;
+    } = { bounds: [], width: 0, pendingReveal: null };
     const update = () => {
-      const next = countHiddenTileTabs(bounds, viewport.scrollLeft, width);
+      const next = countHiddenTileTabs(geometry.bounds, viewport.scrollLeft, geometry.width);
       setCounts((current) =>
         current.before === next.before && current.after === next.after ? current : next,
       );
     };
     const measure = (entries: readonly ResizeObserverEntry[] = []) => {
-      if (bounds.length === 0 || entries.some(({ target }) => target !== viewport)) {
+      if (geometry.bounds.length === 0 || entries.some(({ target }) => target !== viewport)) {
         const origin = viewport.getBoundingClientRect().left - viewport.scrollLeft;
-        bounds = tabs.map((tab) => {
+        geometry.bounds = tabs.map((tab) => {
           const rect = tab.getBoundingClientRect();
           return { start: rect.left - origin, end: rect.right - origin };
         });
@@ -3630,11 +3640,11 @@ function FittedTileBar(props: {
       const nextWidth =
         entries.find(({ target }) => target === viewport)?.contentRect.width ??
         viewport.getBoundingClientRect().width;
-      const narrowed = nextWidth < width;
-      width = nextWidth;
-      if (narrowed && pendingReveal) {
-        const tabId = pendingReveal;
-        pendingReveal = null;
+      const narrowed = nextWidth < geometry.width;
+      geometry.width = nextWidth;
+      if (narrowed && geometry.pendingReveal) {
+        const tabId = geometry.pendingReveal;
+        geometry.pendingReveal = null;
         tabScroll.current?.reveal(tabId);
       }
       update();
@@ -3645,28 +3655,29 @@ function FittedTileBar(props: {
     };
     tabScroll.current = {
       step: (direction) => {
-        pendingReveal = null;
-        scrollTo(viewport.scrollLeft + (direction === "left" ? -0.8 : 0.8) * width);
+        geometry.pendingReveal = null;
+        scrollTo(viewport.scrollLeft + (direction === "left" ? -0.8 : 0.8) * geometry.width);
       },
       reveal: (tabId) => {
         const index = tabs.findIndex((tab) => tab.dataset.fitTab === tabId);
         const tab = tabs[index];
-        const position = bounds[index];
+        const position = geometry.bounds[index];
         if (!tab || !position) return null;
         const left = viewport.scrollLeft;
         if (index === 0) {
           scrollTo(0);
         } else if (index === tabs.length - 1) {
           scrollTo(viewport.scrollWidth);
-        } else if (position.start < left || position.end - position.start > width) {
+        } else if (position.start < left || position.end - position.start > geometry.width) {
           scrollTo(Math.floor(position.start));
-        } else if (position.end > left + width) {
-          scrollTo(Math.ceil(position.end - width));
+        } else if (position.end > left + geometry.width) {
+          scrollTo(Math.ceil(position.end - geometry.width));
         }
         // Revealing a tab from the start can make the leading controls narrow the viewport.
-        pendingReveal =
-          pendingReveal === tabId ||
-          (left <= bounds[0]!.start + 0.5 && viewport.scrollLeft > bounds[0]!.start + 0.5)
+        geometry.pendingReveal =
+          geometry.pendingReveal === tabId ||
+          (left <= geometry.bounds[0]!.start + 0.5 &&
+            viewport.scrollLeft > geometry.bounds[0]!.start + 0.5)
             ? tabId
             : null;
         return tab.querySelector<HTMLElement>('[role="tab"]');

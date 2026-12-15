@@ -1,4 +1,3 @@
-import { getClientSettings } from "../../hooks/useSettings";
 import { DelegateRoleChip } from "./DelegateRoleChip";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@weave/client-runtime/state/entities";
@@ -65,6 +64,7 @@ import { useContext, useId, useRef, useState, type ReactNode } from "react";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import {
+  readThreadShell,
   sideChatDescendantDepths,
   useProjects,
   useQuietThreadProjection,
@@ -89,12 +89,12 @@ import { AgentElapsed } from "./AgentElapsed";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
-import { useRightPanelStore } from "../../rightPanelStore";
 import {
   bringThreadToDraft,
   focusThreadDraft,
   openThreadInWorkspace,
   RelatedThreadWorkspaceContext,
+  type WorkspaceThreadHint,
 } from "../../lib/sideChatPane";
 import { useOpenThread } from "../ThreadOpenLink";
 
@@ -306,15 +306,11 @@ function RemoteSubagentRow(props: {
               aria-disabled={environment === null || undefined}
               onClick={() => {
                 if (environment === null) return;
-                useRightPanelStore
-                  .getState()
-                  .openRelatedThread(
-                    props.workspaceThreadRef,
-                    scopeThreadRef(remoteChild.environmentId, remoteChild.threadId),
-                    "subagent",
-                    title,
-                    getClientSettings().linkTileDestination,
-                  );
+                const target = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
+                openThreadInWorkspace(props.workspaceThreadRef, target, readThreadShell(target), {
+                  relation: "subagent",
+                  title,
+                });
               }}
             />
           }
@@ -433,11 +429,12 @@ function DelegatedFromRow(props: {
       return;
     }
     // Deleted and unknown threads are absent from the titles.
-    if (result.value[delegatedFrom.threadId] === undefined) {
+    const storedTitle = result.value[delegatedFrom.threadId];
+    if (storedTitle === undefined) {
       toastManager.add({ type: "info", title: "The parent thread was deleted" });
       return;
     }
-    openThread(parentRef);
+    openThread(parentRef, { title: storedTitle });
   };
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
@@ -746,9 +743,14 @@ export function ThreadRelationshipsPanel(props: {
   }
 
   // Idle children can be omitted from the shell; opening one loads its own detail.
-  const openThread = (threadId: ThreadId) => {
+  const openThread = (threadId: ThreadId, hint?: WorkspaceThreadHint) => {
     const target = scopeThreadRef(props.environmentId, threadId);
-    openThreadInWorkspace(workspaceThreadRef, target, graph.nodes.get(threadId)?.thread ?? null);
+    openThreadInWorkspace(
+      workspaceThreadRef,
+      target,
+      graph.nodes.get(threadId)?.thread ?? null,
+      hint,
+    );
   };
 
   const merge = async () => {
@@ -981,25 +983,18 @@ export function ThreadRelationshipsPanel(props: {
               size="sm"
               variant="ghost"
               part={workflowGroup ? "primary" : "row"}
-              onClick={() => {
-                if (!isParent && descendants.has(threadId)) {
-                  useRightPanelStore
-                    .getState()
-                    .openSideChat(ref, threadId, getClientSettings().linkTileDestination);
-                } else if (!isParent && (edge.kind === "subagent" || edge.kind === "fork")) {
-                  useRightPanelStore
-                    .getState()
-                    .openRelatedThread(
-                      workspaceThreadRef,
-                      scopeThreadRef(props.environmentId, threadId),
-                      edge.kind,
-                      threadTitle,
-                      getClientSettings().linkTileDestination,
-                    );
-                } else {
-                  openThread(threadId);
-                }
-              }}
+              onClick={() =>
+                openThread(threadId, {
+                  ...(isParent
+                    ? {}
+                    : descendants.has(threadId)
+                      ? { relation: "side-chat" }
+                      : edge.kind === "subagent" || edge.kind === "fork"
+                        ? { relation: edge.kind }
+                        : {}),
+                  title: threadTitle,
+                })
+              }
             />
           }
         >

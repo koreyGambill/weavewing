@@ -58,9 +58,9 @@ describe("incremental Markdown parsing", () => {
     const next = source + " more";
     expect(render(next, incremental, parsedSources)).toEqual(render(next));
     expect(parsedSources).not.toContain(next);
-    expect(parsedSources.some((text) => text.startsWith("weave-markdown-inline-prefix:"))).toBe(
-      true,
-    );
+    expect(parsedSources[0]).toBe(next.slice(prefix.length));
+    // The list recovery pass must still parse the nested fence after the cached prefix.
+    expect(parsedSources.slice(1)).toContainEqual(expect.stringContaining("const nested = 1;"));
   });
 
   it.each([

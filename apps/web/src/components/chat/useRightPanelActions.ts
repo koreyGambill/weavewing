@@ -200,17 +200,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
     if (isServerThread) {
-      const inPlace = (["inline", "popover"] as const).filter((presentation) =>
-        selectThreadPanelOpen(
-          store.threadPanelVisibilityByThreadKey,
-          activeThreadRef,
-          presentation,
-        ),
-      );
-      for (const presentation of inPlace) {
-        store.setThreadPanelOpen(activeThreadRef, presentation, false);
-      }
-      if (inPlace.length > 0) return;
       useToolSidebarStore
         .getState()
         .dispatch({ type: "toggleView", view: "details", thread: activeThreadRef });

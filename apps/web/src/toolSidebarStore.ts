@@ -204,11 +204,16 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         threadSection,
         revealSection,
         workTab,
+        libraryTab,
       }) => ({
         open,
         stripVisible,
         stripExpanded,
-        ...storedSideAreaView(view, revealSection),
+        // Older builds open Artifacts for the Library showing it.
+        ...storedSideAreaView(
+          view,
+          view === "links" && libraryTab === "links:artifacts" ? libraryTab : revealSection,
+        ),
         width,
         pinned,
         takesRoom,
@@ -218,6 +223,7 @@ export const useToolSidebarStore = create<SideAreaStore>()(
         toolOrder: toolOrderOf(toolGroups),
         locked,
         workTab,
+        libraryTab,
         threadView: storedViewId(threadView, threadSection),
       }),
       // Before version 1 no handoff had happened; the shape is read by `restoreSideArea`.

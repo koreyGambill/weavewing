@@ -2296,10 +2296,10 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:reviews",
       title: "Open artifacts",
-      searchTerms: ["artifacts", "workspace", "reviews", "questions", "reminders"],
+      searchTerms: ["artifacts", "library", "workspace", "reviews", "questions", "reminders"],
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useThreadContextSidebarStore.getState().show("artifacts");
+        useThreadContextSidebarStore.getState().show("links", { section: "links:artifacts" });
       },
     });
     actionItems.push({
@@ -2392,6 +2392,26 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (activeThread !== null) {
+    const library = viewDefinition("links");
+    actionItems.push({
+      kind: "action",
+      value: "action:library",
+      title: "Open Library",
+      searchTerms: [
+        "library",
+        "links",
+        "artifacts",
+        "tickets",
+        "pull requests",
+        "files",
+        "documents",
+        "related threads",
+      ],
+      icon: <library.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useThreadContextSidebarStore.getState().show("links");
+      },
+    });
     actionItems.push({
       kind: "action",
       value: "action:thread-context",
@@ -2400,6 +2420,7 @@ function OpenCommandPaletteDialog(props: {
         "thread tools",
         "side panel",
         "list",
+        "library",
         "artifacts",
         "marks",
         "related threads",

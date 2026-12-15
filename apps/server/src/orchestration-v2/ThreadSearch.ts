@@ -39,6 +39,7 @@ import {
   indexedMessageCondition,
   messageSearchText,
   nonPlaceholderMessageCondition,
+  unreachableRunMessageCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 
@@ -281,26 +282,7 @@ export const messageHitsQuery = (
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
-      -- Nor can they reach a rolled-back turn, or a message of a stopped turn
-      -- that no shown item carries, such as a queued prompt that never ran.
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs AS runs
-        WHERE runs.run_id = messages.run_id
-          AND (
-            runs.status = 'rolled_back'
-            OR (
-              runs.status = 'cancelled'
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items AS items
-                WHERE items.run_id = runs.run_id
-                  AND json_valid(items.payload_json)
-                  -- The TEXT cast lets SQLite seek by message ID with the same affinity as the column.
-                  AND CAST(json_extract(items.payload_json, '$.messageId') AS TEXT) = messages.message_id
-                  AND json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
-              )
-            )
-          )
-      )
+      AND NOT ${unreachableRunMessageCondition(sql)}
       AND NOT EXISTS (
         -- The text read once, not once per check.
         SELECT 1 FROM (SELECT ${foldedMessageSearchText(sql)} AS text) AS message,

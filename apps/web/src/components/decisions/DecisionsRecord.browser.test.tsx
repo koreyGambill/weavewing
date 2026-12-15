@@ -225,7 +225,7 @@ it("leaves a record proposal awaiting until the user confirms it, then sends its
   expect(writes[0]?.entry.text).toBe(proposal.text);
 });
 
-it("returns from History to pending proposals when Waiting opens the same panel", async () => {
+it("returns from History to pending proposals when the composer's Decisions list opens the same panel", async () => {
   const { thread, proposal, overview } = fixture("review-again");
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
     Effect.succeed(overview({ inForce: [], proposed: [proposal] })),
@@ -248,7 +248,7 @@ it("returns from History to pending proposals when Waiting opens the same panel"
   await panel.getByRole("button", { name: /^Decisions views:/ }).click();
   await page.getByRole("menuitemradio", { name: "History" }).click();
   await expect.element(card).not.toBeInTheDocument();
-  await page.getByRole("button", { name: /^Show Waiting in this thread/ }).click();
+  await page.getByRole("button", { name: /^Decisions:/ }).click();
   await page.getByRole("button", { name: "1 record proposal to review in Decisions" }).click();
   await expect.element(card).toBeVisible();
 });

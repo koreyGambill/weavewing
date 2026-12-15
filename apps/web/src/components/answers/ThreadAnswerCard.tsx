@@ -94,7 +94,8 @@ export function TrackedAnswerBody({
                   size="xs"
                   variant="link"
                   onClick={() =>
-                    useThreadContextSidebarStore.getState().show("artifacts", {
+                    useThreadContextSidebarStore.getState().show("links", {
+                      section: "links:artifacts",
                       thread: threadRef,
                       artifactId,
                     })

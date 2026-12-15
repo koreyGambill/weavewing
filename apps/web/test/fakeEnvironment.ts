@@ -235,6 +235,11 @@ export interface FakeThread {
       | "recordDraftCount"
       | "pendingDecisionCount"
       | "waiting"
+      | "latestUserAuthoredMessageAt"
+      | "status"
+      | "activeRunId"
+      | "hasQueuedRun"
+      | "visibleItemCount"
       | "waitingCounts"
       | "waitingAnswers"
       | "tags"
@@ -659,6 +664,8 @@ export function installFakeEnvironment(
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
+    /** Advertise the links index, so Links reads `links.search`. */
+    readonly linksIndex?: boolean;
     readonly vcsStatus?: typeof vcsStatusSnapshot;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
@@ -686,6 +693,7 @@ export function installFakeEnvironment(
     options?.messageBookmarks ||
     options?.contextCarry ||
     options?.contextCarrySummary ||
+    options?.linksIndex ||
     options?.fileAttachmentMaxBytes !== undefined
   ) {
     baseServerConfig = {
@@ -703,6 +711,7 @@ export function installFakeEnvironment(
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
           ...(options.contextCarry ? { contextCarry: true } : {}),
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
+          ...(options.linksIndex ? { linksIndex: true } : {}),
         },
       },
     };

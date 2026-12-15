@@ -262,6 +262,7 @@ export const make = Effect.gen(function* () {
       storageCleanup: true,
       storageCleanupRun: true,
       databaseStorage: true,
+      linksIndex: true,
       wingTools: true,
       wingToolInstall: true,
       otlpEndpointCheck: true,

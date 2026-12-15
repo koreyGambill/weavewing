@@ -63,7 +63,8 @@ it("runs the Track Answer keybinding only in the composer and honors a custom bi
 
 describe("terminal word navigation", () => {
   it.each([
-    ["Backspace", "ctrlKey", "Win32", "\x15"],
+    ["Backspace", "ctrlKey", "Win32", null],
+    ["Backspace", "ctrlKey", "Linux", null],
     ["Backspace", "altKey", "Linux", "\x1b\x7f"],
     ["Delete", "ctrlKey", "Linux", "\x0b"],
     ["Delete", "altKey", "Win32", "\x1bd"],

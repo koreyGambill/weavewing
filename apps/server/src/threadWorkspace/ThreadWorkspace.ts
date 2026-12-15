@@ -37,6 +37,8 @@ import {
   type TrackedAnswerWaitingRow,
   type TrackedAnswersPage,
   type TrackedAnswersReadInput,
+  type ThreadUserTurnAges,
+  type ThreadUserTurnAgesInput,
   type ThreadTrackMessageInput,
   type ThreadUpdateAskInput,
   type ArtifactAnswerContextRecord,
@@ -172,6 +174,13 @@ export class ThreadWorkspace extends Context.Service<
     readonly asksRead: (
       input: TrackedAnswersReadInput,
     ) => Effect.Effect<TrackedAnswersPage, ThreadWorkspaceError>;
+    /**
+     * How many prompts the user typed in each thread after each of its times, such as when a
+     * question was asked. A thread that is gone, or a time that does not parse, reads as null.
+     */
+    readonly userTurnAges: (
+      input: ThreadUserTurnAgesInput,
+    ) => Effect.Effect<ThreadUserTurnAges, ThreadWorkspaceError>;
     readonly answerAsk: (input: {
       readonly threadId: ThreadId;
       readonly id: string;
@@ -1519,6 +1528,36 @@ const make = Effect.gen(function* () {
         yield* saveAsks(current, { ...current, asks: next });
       }
     }, lock.withPermit),
+    userTurnAges: Effect.fn("ThreadWorkspace.userTurnAges")(function* (input) {
+      const threads = yield* Effect.forEach(input.threads, ({ threadId, at }) =>
+        Effect.gen(function* () {
+          // Stored message times are UTC ISO strings with milliseconds, so they compare as text.
+          const times = at.map((time) =>
+            Option.getOrNull(Option.map(DateTime.make(time), DateTime.formatIso)),
+          );
+          const exists = yield* requireThread(threadId).pipe(
+            Effect.as(true),
+            Effect.catchIf(
+              (error) => error.code === "not_found",
+              () => Effect.succeed(false),
+            ),
+          );
+          if (!exists) return { threadId, turns: times.map(() => null) };
+          const counts = yield* orchestrator
+            .countUserPromptsAfter(
+              threadId,
+              times.filter((time) => time !== null),
+            )
+            .pipe(Effect.mapError(storage));
+          let next = 0;
+          return {
+            threadId,
+            turns: times.map((time) => (time === null ? null : (counts[next++] ?? null))),
+          };
+        }),
+      );
+      return { threads };
+    }),
     asksRead: Effect.fn("ThreadWorkspace.asksRead")(function* (input) {
       const all = "all" in input;
       // The history scan reads atomic file snapshots. Checklist repairs belong to the regular load.

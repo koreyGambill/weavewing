@@ -1,6 +1,7 @@
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
+import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
@@ -1565,6 +1566,7 @@ export const layerWsRpc = (
       const agentSessionProgress = yield* AgentSessionProgress.AgentSessionProgress;
       const threadWorkspace = yield* ThreadWorkspace.ThreadWorkspace;
       const threadMarks = yield* ThreadMarks.ThreadMarks;
+      const linkIndex = yield* LinkIndex.LinkIndex;
       const contextRecords = yield* ContextRecords.ContextRecords;
       const threadInsights = yield* ThreadInsights.ThreadInsights;
       const defaultContext = yield* DefaultContext.DefaultContext;
@@ -3282,6 +3284,8 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.threadMarksGet]: (input) => threadMarks.get(input),
+        [WS_METHODS.linksSearch]: (input) => linkIndex.search(input),
+        [WS_METHODS.linksOccurrences]: (input) => linkIndex.occurrences(input),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),
@@ -3317,6 +3321,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadTrackMessage]: (input) => threadWorkspace.trackMessage(input),
         [WS_METHODS.threadUpdateAsk]: (input) => threadWorkspace.updateAsk(input),
         [WS_METHODS.threadAsksRead]: (input) => threadWorkspace.asksRead(input),
+        [WS_METHODS.threadUserTurnAges]: (input) => threadWorkspace.userTurnAges(input),
         [WS_METHODS.threadListRead]: (input) => threadWorkspace.listRead(input),
         [WS_METHODS.threadArtifactRead]: (input) => threadWorkspace.artifactRead(input),
         [WS_METHODS.threadArtifactList]: (input) => threadWorkspace.artifactList(input),

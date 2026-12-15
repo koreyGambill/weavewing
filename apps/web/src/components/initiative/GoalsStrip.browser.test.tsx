@@ -564,6 +564,37 @@ it.effect(
     }),
 );
 
+it.effect("opens a revealed goal without taking focus, and keeps it closed once dismissed", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}&source=workmap`,
+      );
+      const strip = page.getByRole("region", { name: "Initiative goals" });
+      await expect.element(goalLine("First goal")).toHaveAttribute("aria-expanded", "true");
+      expect(strip.element().contains(document.activeElement)).toBe(false);
+
+      await strip.getByRole("button", { name: "Close Goals" }).click();
+      await expect.element(strip).not.toBeInTheDocument();
+      await vi.waitFor(() =>
+        expect(app.appRouter.state.location.search).not.toHaveProperty("focusGoal"),
+      );
+      expect(app.appRouter.state.location.search).toMatchObject({ source: "workmap" });
+      // Leaving and coming back mounts the row again from the URL.
+      await act(() =>
+        app.appRouter.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: ENVIRONMENT_ID, threadId: fixture.helper.id },
+        }),
+      );
+      await act(() => app.appRouter.history.back());
+      await expect.element(goalsButton()).toHaveAttribute("aria-expanded", "false");
+      await expect.element(strip).not.toBeInTheDocument();
+    });
+  }),
+);
+
 it.effect("lists each led initiative's goals one line each and opens a goal's notes in place", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ secondLead: true, active: true });

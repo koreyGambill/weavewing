@@ -17,6 +17,33 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
 `);
 
 /**
+ * A message no view can reach through its run: one of a rolled-back turn, or of a stopped turn
+ * that no shown item carries, such as a queued prompt that never ran. `row` names a table
+ * with `run_id` and `message_id` columns.
+ */
+export const unreachableRunMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  sql.literal(`
+  EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_runs AS runs
+    WHERE runs.run_id = ${row}.run_id
+      AND (
+        runs.status = 'rolled_back'
+        OR (
+          runs.status = 'cancelled'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+            WHERE items.run_id = runs.run_id
+              AND json_valid(items.payload_json)
+              -- The TEXT cast lets SQLite seek by message ID with the same affinity as the column.
+              AND CAST(json_extract(items.payload_json, '$.messageId') AS TEXT) = ${row}.message_id
+              AND json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+          )
+        )
+      )
+  )
+`);
+
+/**
  * Exclude attachment placeholders, generated notices and subagent threads. ACP subagents
  * rewrite their finished answer while it streams.
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.

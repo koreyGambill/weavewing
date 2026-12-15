@@ -96,7 +96,8 @@ describe("upgrading from the left rail", () => {
   it("hands the selection over once, not again on the next load", async () => {
     const storage = memoryStorage({ [RAIL_KEY]: rail("artifacts", "artifacts") });
     const first = await load(storage);
-    expect(first.panel).toMatchObject({ open: true, view: "artifacts" });
+    expect(first.panel).toMatchObject({ open: true, view: "links" });
+    expect(useToolSidebarStore.getState().libraryTab).toBe("links:artifacts");
     vi.stubGlobal("document", { activeElement: null });
     vi.stubGlobal("HTMLElement", Object);
     useToolSidebarStore.getState().dispatch({ type: "close" });
@@ -105,7 +106,8 @@ describe("upgrading from the left rail", () => {
     // The rail's old snapshot coming back, as from an older build in another tab, does not reopen it.
     storage.values.set(RAIL_KEY, rail("links", "links"));
     const second = await load(storage);
-    expect(second.panel).toMatchObject({ open: false, view: "artifacts", threadView: "artifacts" });
+    expect(second.panel).toMatchObject({ open: false, view: "links", threadView: "links" });
+    expect(useToolSidebarStore.getState().libraryTab).toBe("links:artifacts");
   });
 
   it("remembers the Work tab and reads back the older Checklist id", async () => {
@@ -152,12 +154,14 @@ it.each([
   [[], []],
   [["links"], []],
   [["related"], []],
-  [["links", "related"], ["links"]],
+  [["links", "related"], []],
+  [["links", "related", "artifacts"], ["links"]],
   [["timeline"], []],
   [["evidence"], []],
   [["timeline", "evidence"], []],
   [["environments", "inspect"], []],
-  [["details", "inspect"], []],
+  [["details", "inspect"], ["details"]],
+  [["details", "context"], ["details"]],
   [["details", "environments"], []],
   [["details", "environments", "inspect"], ["details"]],
   [["details", "environments", "context"], ["details"]],
@@ -167,7 +171,7 @@ it.each([
   ],
   [
     ["todos", "artifacts", "links", "related", "timeline", "details", "environments", "inspect"],
-    ["checklist", "artifacts", "links", "details"],
+    ["checklist", "links", "details"],
   ],
   [
     [
@@ -183,14 +187,16 @@ it.each([
     ],
     // The old rail predates Questions, so it stays visible as the thread view here, and the
     // migration keeps Checklist hidden instead of forcing it back to hold the last thread view.
-    ["checklist", "artifacts", "links", "details"],
+    ["checklist", "links", "details"],
   ],
 ])("migrates and reloads picker visibility from the old rail list %j", async (hidden, expected) => {
   const storage = memoryStorage({
     [RAIL_KEY]: stored({ view: "threads", lastTool: "todos", hidden }, 2),
   });
   await load(storage);
-  expect(read(storage.values.get(SIDE_KEY))?.state.hidden).toEqual(expected);
+  // A hidden Library is stored with Artifacts too, for builds before the merge.
+  const storedHidden = expected.includes("links") ? [...expected, "artifacts"] : expected;
+  expect(read(storage.values.get(SIDE_KEY))?.state.hidden).toEqual(storedHidden);
   await load(storage);
   expect(useToolSidebarStore.getState().hidden).toEqual(expected);
 });

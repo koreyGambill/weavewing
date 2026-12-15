@@ -69,22 +69,26 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
 
 /**
  * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks, or on
- * `row` when the caller names one. The tool lists that thread: as `current` when it will be
- * attached to it, else as a picked thread. A named row the list does not show falls back to the
- * thread's first question.
+ * `row` when the caller names one, or on `tab` with no row open. The tool lists that thread: as
+ * `current` when it will be attached to it, else as a picked thread. A named row the list does not
+ * show falls back to the thread's first question.
  */
 export function focusWaitingThread(
   thread: ScopedThreadRef,
   attachedTo: ScopedThreadRef | null,
-  row?: { readonly tab: WaitingRowTab; readonly key: string; readonly questionId?: string },
+  target:
+    | { readonly tab: WaitingRowTab; readonly key: string; readonly questionId?: string }
+    | { readonly tab: WaitingRowTab; readonly key?: undefined } = { tab: "questions" },
 ) {
   setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
+  const row = target.key === undefined ? null : target;
   useWaitingToolStore.setState({
-    tab: row?.tab ?? "questions",
+    tab: target.tab,
     openKey: row?.key ?? null,
     openChoice:
       row?.questionId === undefined ? null : { rowKey: row.key, questionId: row.questionId },
-    focusThreadKey: scopedThreadKey(thread),
+    // Only Questions opens a thread's first row by itself; another tab would hold it open unseen.
+    focusThreadKey: target.tab === "questions" ? scopedThreadKey(thread) : null,
   });
 }
 

@@ -19,7 +19,7 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
 } from "@weave/contracts";
-import { waitingDisplayRows } from "@weave/contracts";
+import { USER_TURN_AGE_LIMIT, waitingDisplayRows } from "@weave/contracts";
 import {
   latestRootProviderFailure,
   latestUnheldRun,
@@ -567,6 +567,15 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options?: CurrentUserMessageOptions,
   ) => Effect.Effect<MessageId | null, ProjectionStoreV2Error>;
+  /**
+   * For each ISO time in `after`, how many prompts the user typed in the thread later, counting
+   * no further than `USER_TURN_AGE_LIMIT + 1`. Agent, system, resume, compaction and scheduled
+   * messages are not prompts.
+   */
+  readonly countUserPromptsAfter: (
+    threadId: ThreadId,
+    after: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<number>, ProjectionStoreV2Error>;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -6972,6 +6981,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.mapError(controlReadError(threadId)),
       );
+    // Reads only the newest prompts after the earliest time, through the thread's creation index,
+    // so a long history costs no more than a short one.
+    const countUserPromptsAfter: ProjectionStoreV2Shape["countUserPromptsAfter"] = (
+      threadId,
+      after,
+    ) => {
+      if (after.length === 0) return Effect.succeed([]);
+      const earliest = after.reduce((least, at) => (at < least ? at : least));
+      return sql<{ readonly created_at: string }>`
+        SELECT message.created_at
+        FROM orchestration_v2_projection_messages message
+          INDEXED BY orchestration_v2_projection_messages_thread_created_idx
+        WHERE message.thread_id = ${threadId}
+          AND message.created_at > ${earliest}
+          AND message.role = 'user'
+          AND json_extract(message.payload_json, '$.createdBy') = 'user'
+          AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+          AND coalesce(json_extract(message.payload_json, '$.origin.kind'), 'user') = 'user'
+          AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+          AND json_extract(message.payload_json, '$.senderThreadId') IS NULL
+          AND json_extract(message.payload_json, '$.linkedSender') IS NULL
+          AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+          AND json_extract(message.payload_json, '$.context.guest') IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE run.run_id = message.run_id
+              AND (run.status IN ('rolled_back', 'queued') OR
+                (run.status = 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL))
+          )
+          AND NOT ${isIdleCompactionMessageSql(sql, "message")}
+        ORDER BY message.created_at DESC, message.message_id DESC
+        LIMIT ${USER_TURN_AGE_LIMIT + 1}
+      `.pipe(
+        Effect.map((rows) => after.map((at) => rows.filter((row) => row.created_at > at).length)),
+        Effect.mapError(controlReadError(threadId)),
+      );
+    };
     const getMessageCount: ProjectionStoreV2Shape["getMessageCount"] = (threadId) =>
       sql<{
         count: number;
@@ -10384,6 +10430,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       getCurrentUserMessageId: readOnReader(getCurrentUserMessageId),
+      countUserPromptsAfter: readOnReader(countUserPromptsAfter),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),

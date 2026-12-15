@@ -126,6 +126,19 @@ vi.mock(import("~/hooks/useScratchProject"), async (original) => {
   };
 });
 
+// Counts the renders a parent causes; Links' own state and data updates do not reach the wrapper.
+const linksRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("./ThreadToolViews"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    ThreadLinks: (props: Parameters<typeof actual.ThreadLinks>[0]) => {
+      linksRenders.count += 1;
+      return <actual.ThreadLinks {...props} />;
+    },
+  };
+});
+
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
@@ -226,6 +239,63 @@ it("shows the menu's thread in Checklist, locked, while a side chat of it is foc
     view: "checklist",
     locked: mainRef,
   });
+});
+
+it("keeps the chat's details in Context locked to it while a side chat tile has focus", async () => {
+  const main = threadWithHistory("locked-details-main", 1);
+  const side = {
+    ...threadWithHistory("locked-details-side", 1),
+    sideChatOf: main.id,
+    olderSettled: true as const,
+  };
+  const { stack, screen } = await mountApp([main, side], 1280);
+  await using _app = stack;
+  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  await act(() => useRightPanelStore.getState().openSideChat(mainRef, side.id));
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true }))
+    .toBeVisible();
+  expect(readSelectedThreadRef(mainRef)).toEqual(scopeThreadRef(ENVIRONMENT_ID, side.id));
+  await act(() => {
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "details" });
+    useToolSidebarStore.getState().dispatch({ type: "lock", thread: mainRef });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await vi.waitFor(() =>
+    expect(panel.element().querySelector('[data-context-thread-details="context"]')).not.toBeNull(),
+  );
+  await expect.element(panel.getByText("Open conversation details")).not.toBeVisible();
+});
+
+it("offers the chooser in Work's Environments when every workspace item is turned off", async () => {
+  const thread = threadWithHistory("chooser-environments", 1);
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      threadDetailsItems: {
+        environment: false,
+        openIn: false,
+        scripts: false,
+        branch: false,
+        gitActions: false,
+        changes: false,
+        servers: false,
+      },
+    }),
+  );
+  await act(() => {
+    useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" });
+    useToolSidebarStore.getState().dispatch({ type: "selectWorkTab", tab: "work-map:map" });
+  });
+  const thisThread = screen
+    .getByRole("complementary", { name: "Side panel" })
+    .getByRole("region", { name: "This thread", exact: true });
+  await expect
+    .element(thisThread.getByRole("button", { name: "Choose what to show" }))
+    .toBeVisible();
 });
 
 it("covers the chat without changing the chat's or the thread list's width", async () => {
@@ -350,11 +420,11 @@ it("moves focus into the side panel, tabs through it and out while pinned, and r
   await using _app = stack;
   const icon = screen
     .getByRole("toolbar", { name: "Side panel views" })
-    .getByRole("button", { name: "Links", exact: true });
+    .getByRole("button", { name: "Library", exact: true });
   icon.element().focus();
   await userEvent.keyboard("{Enter}");
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Links", level: 2 })).toHaveFocus();
+  await expect.element(panel.getByRole("heading", { name: "Library", level: 2 })).toHaveFocus();
   await expect.element(icon).toHaveAttribute("aria-pressed", "true");
 
   const reached: string[] = [];
@@ -461,6 +531,73 @@ it("restores a maximized side panel when the drop-down terminal opens beside it"
   await expect.element(terminal).not.toBeInTheDocument();
   await userEvent.click(panel.getByRole("button", { name: "Close side panel" }));
   await expect.element(toggle).toBeVisible();
+});
+
+it("stops the drop-down terminal at the side panel in either opening order and clears the header controls", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("edges", 1)], 1280);
+  await using _app = stack;
+  const root = document.documentElement;
+  const terminal = page.getByRole("region", { name: "Drop-down terminal" });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const terminalRight = () => terminal.element().getBoundingClientRect().right;
+  const panelLeft = () => panel.element().getBoundingClientRect().left;
+
+  await act(() => useDropdownTerminalStore.getState().toggle());
+  await expect.element(terminal).toBeVisible();
+  expect(terminalRight()).toBe(root.clientWidth);
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "links" }));
+  await expect.element(panel).toBeVisible();
+  await vi.waitFor(() => expect(terminalRight()).toBe(panelLeft()));
+  // Set on the document or the panel, these would restyle every element under them.
+  expect(root.style.getPropertyValue("--side-area-cover-right")).toBe("");
+  expect((panel.element() as HTMLElement).style.getPropertyValue("--side-area-header-right")).toBe(
+    "",
+  );
+  const globalControls = document.querySelector("[data-workspace-global-controls]")!;
+  const headerControls = panel.getByRole("group", { name: "Side panel controls" }).element();
+  expect(headerControls.getBoundingClientRect().right).toBeLessThanOrEqual(
+    globalControls.getBoundingClientRect().left,
+  );
+
+  const beforeLabels = panelLeft();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "toggleStripLabels" }));
+  await vi.waitFor(() => expect(panelLeft()).toBeLessThan(beforeLabels));
+  await vi.waitFor(() => expect(terminalRight()).toBe(panelLeft()));
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "toggleStripLabels" }));
+  await vi.waitFor(() => expect(terminalRight()).toBe(beforeLabels));
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 640 }));
+  await vi.waitFor(() => expect(panel.element().getBoundingClientRect().width).toBe(640));
+  await vi.waitFor(() => expect(terminalRight()).toBe(panelLeft()));
+  expect(headerControls.getBoundingClientRect().right).toBeLessThanOrEqual(
+    globalControls.getBoundingClientRect().left,
+  );
+
+  await act(() => useDropdownTerminalStore.getState().close());
+  await expect.element(terminal).not.toBeInTheDocument();
+  await act(() => useDropdownTerminalStore.getState().toggle());
+  await expect.element(terminal).toBeVisible();
+  await vi.waitFor(() => expect(terminalRight()).toBe(panelLeft()));
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  await expect.element(panel).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(terminalRight()).toBe(root.clientWidth));
+});
+
+it("renders Links once when the panel opens and not again when it resizes", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("links-renders", 2)], 1280);
+  await using _app = stack;
+  linksRenders.count = 0;
+  await userEvent.click(
+    screen
+      .getByRole("toolbar", { name: "Side panel views" })
+      .getByRole("button", { name: "Library", exact: true }),
+  );
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("region", { name: "Library" })).toBeVisible();
+  expect(linksRenders.count).toBe(1);
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 420 }));
+  await vi.waitFor(() => expect(panel.element().getBoundingClientRect().width).toBe(420));
+  expect(linksRenders.count).toBe(1);
 });
 
 it("closes an unpinned side panel on a click outside it", async () => {
@@ -597,7 +734,8 @@ it("moves each part of the thread's details card into the view that holds it", a
   expect(partShown("environment")).toBe(false);
 
   await show({ type: "show", view: "automations" });
-  await vi.waitFor(() => expect(partShown("automations")).toBe(true));
+  await expect.element(panel.getByRole("heading", { name: "Automations", level: 2 })).toBeVisible();
+  expect(DETAILS_PARTS.filter(partShown)).toEqual([]);
 
   await show({ type: "show", view: "details" });
   await expect.element(panel.getByRole("heading", { name: "Context", level: 2 })).toBeVisible();
@@ -754,16 +892,20 @@ it("shows the thread a view was opened for when its destination focuses another 
   // Beta's tiles focus a side chat of Alpha, so arriving there selects Alpha.
   await act(() => useRightPanelStore.getState().openSideChat(betaRef, alpha.id));
   await act(async () => {
-    useThreadContextSidebarStore
-      .getState()
-      .show("artifacts", { thread: betaRef, artifactId: "review", arriving: true });
+    useThreadContextSidebarStore.getState().show("links", {
+      thread: betaRef,
+      section: "links:artifacts",
+      artifactId: "review",
+      arriving: true,
+    });
     await router.navigate({ to: `/${ENVIRONMENT_ID}/${beta.id}` });
   });
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await expect.element(panel.getByText(beta.title, { exact: true })).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
-    view: "artifacts",
+    view: "links",
+    libraryTab: "links:artifacts",
     locked: betaRef,
     arrival: null,
   });
@@ -776,15 +918,19 @@ it("keeps a view opened for another thread open when the navigation to it arrive
   const thereRef = scopeThreadRef(ENVIRONMENT_ID, there.id);
   // What a review reminder does from another thread: open the view, then navigate there.
   await act(async () => {
-    useThreadContextSidebarStore
-      .getState()
-      .show("artifacts", { thread: thereRef, artifactId: "review", arriving: true });
+    useThreadContextSidebarStore.getState().show("links", {
+      thread: thereRef,
+      section: "links:artifacts",
+      artifactId: "review",
+      arriving: true,
+    });
     await router.navigate({ to: `/${ENVIRONMENT_ID}/${there.id}` });
   });
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
-    view: "artifacts",
+    view: "links",
+    libraryTab: "links:artifacts",
     arrival: null,
   });
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${here.id}` }));
@@ -810,7 +956,7 @@ const emptyWorkspace: ThreadWorkspace = {
 
 it.each([
   ["a waiting task", { name: "T1: Rotate the webhook secret" }, "checklist"],
-  ["the composer's Artifacts button", { name: "Artifacts", exact: true }, "artifacts"],
+  ["the composer's Artifacts button", { name: "Artifacts", exact: true }, "links"],
 ] as const)(
   "keeps an unpinned panel open when %s outside it opens a view",
   async (_caller, button, view) => {
@@ -838,8 +984,8 @@ it.each([
   },
 );
 
-function viewTitle(view: "checklist" | "artifacts") {
-  return view === "checklist" ? "Checklist" : "Artifacts";
+function viewTitle(view: "checklist" | "links") {
+  return view === "checklist" ? "Checklist" : "Library";
 }
 
 it("closes the thread drawer and focuses the panel when the shortcut opens it on a phone", async () => {
@@ -917,7 +1063,7 @@ it("counts Checklist and flags Links on the strip from held data only", async ()
   await vi.waitFor(() => expect(requested).toContain(held.id));
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const checklist = toolbar.getByRole("button", { name: "Checklist", exact: true });
-  const links = toolbar.getByRole("button", { name: "Links", exact: true });
+  const links = toolbar.getByRole("button", { name: "Library", exact: true });
   await expect.element(checklist.getByText("2")).toBeVisible();
   await expect.element(links.getByText("Needs review")).toBeInTheDocument();
   await act(() =>
@@ -936,6 +1082,106 @@ it("counts Checklist and flags Links on the strip from held data only", async ()
   );
   await expect.element(checklist.getByText("2")).not.toBeInTheDocument();
   expect(requested).not.toContain(other.id);
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "setHidden", view: "links", hidden: false, strip: true }),
+  );
+  await expect.element(links).toBeVisible();
+  expect(requested).not.toContain(other.id);
+});
+
+it("searches and sorts a thread's artifacts in Library, naming a way out of an empty filter", async () => {
+  const thread = threadWithHistory("library-artifacts", 1);
+  const artifact = (id: string, title: string, createdAt: string, questions = 0) => ({
+    id,
+    title,
+    format: "markdown" as const,
+    versions: [
+      {
+        version: 1,
+        title,
+        format: "markdown" as const,
+        content: `${title} body\n\n`.repeat(id === "review" ? 100 : 1),
+        createdAt,
+        answers: {},
+        questions: Array.from({ length: questions }, (_, index) => ({
+          id: `q${index}`,
+          prompt: "Which?",
+          options: [],
+          recommendedOptionIds: [],
+          multiSelect: false,
+        })),
+      },
+    ],
+  });
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.succeed({
+      ...emptyWorkspace,
+      threadId: input.threadId,
+      artifacts: [
+        artifact("plan", "Rollout plan", "2026-12-01T00:00:00.000Z"),
+        artifact("review", "API review", "2026-12-03T00:00:00.000Z"),
+        artifact("asks", "Open questions", "2026-11-20T00:00:00.000Z", 1),
+      ],
+    } satisfies ThreadWorkspace),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() =>
+    useToolSidebarStore
+      .getState()
+      .dispatch({ type: "show", view: "links", section: "links:artifacts" }),
+  );
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect
+    .element(panel.getByRole("tab", { name: /^Artifacts/ }))
+    .toHaveAttribute("aria-selected", "true");
+  const list = panel.getByRole("list", { name: "Thread artifacts" });
+  const titles = () =>
+    [...list.element().querySelectorAll("li > button > span:first-child")].map(
+      (node) => node.textContent,
+    );
+  await vi.waitFor(() =>
+    expect(titles()).toEqual(["Open questions", "API review", "Rollout plan"]),
+  );
+  await expect.element(panel.getByText("3 artifacts")).toBeVisible();
+
+  // A side panel this narrow tucks the search field behind its button.
+  await userEvent.click(panel.getByRole("button", { name: "Search artifacts" }));
+  const search = panel.getByRole("searchbox", { name: "Search artifacts" });
+  await userEvent.fill(search, "roll");
+  await vi.waitFor(() => expect(titles()).toEqual(["Rollout plan"]));
+  // The search reads each artifact's latest body too.
+  await userEvent.fill(search, "review body");
+  await vi.waitFor(() => expect(titles()).toEqual(["API review"]));
+  await userEvent.fill(search, "nothing here");
+  await expect.element(panel.getByText("No artifacts match “nothing here”.")).toBeVisible();
+  await userEvent.click(panel.getByRole("button", { name: "Show all artifacts" }));
+  await vi.waitFor(() => expect(titles()).toHaveLength(3));
+
+  await userEvent.click(panel.getByRole("button", { name: "Artifact filters" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "By title" }));
+  stack.defer(() => useSideToolPreferences.getState().setArtifactSort("attention"));
+  await vi.waitFor(() =>
+    expect(titles()).toEqual(["API review", "Open questions", "Rollout plan"]),
+  );
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "By title" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(list.getByText("API review", { exact: true }));
+  const back = panel.getByRole("button", { name: "All artifacts" });
+  await expect.element(back).toBeVisible();
+  const picker = panel.getByRole("combobox", { name: "Artifact", exact: true });
+  await expect.element(picker).toBeVisible();
+  const documentArea = picker.element().closest("header")!.parentElement!;
+  expect(documentArea.scrollHeight).toBeGreaterThan(documentArea.clientHeight);
+  const top = picker.element().getBoundingClientRect().top;
+  documentArea.scrollTop = documentArea.scrollHeight;
+  expect(documentArea.scrollTop).toBeGreaterThan(0);
+  expect(picker.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
+  await expect.element(back).toBeInViewport();
 });
 
 it.each(["panel", "rail", "shortcut"] as const)(
@@ -1121,13 +1367,13 @@ it("hides any view, opens a hidden view explicitly, and restores it by keyboard"
   await expect.element(hideMenu).toBeVisible();
   hideMenu.element().focus();
   await userEvent.keyboard("{ArrowRight}");
-  const hideLinks = page.getByRole("menuitem", { name: "Hide Links" });
+  const hideLinks = page.getByRole("menuitem", { name: "Hide Library" });
   await expect.element(hideLinks).toBeVisible();
   hideLinks.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  expect(page.getByRole("menuitemradio", { name: /^Links/ }).query()).toBeNull();
+  expect(page.getByRole("menuitemradio", { name: /^Library/ }).query()).toBeNull();
   hideMenu.element().focus();
   await userEvent.keyboard("{ArrowRight}");
   const hide = page.getByRole("menuitem", { name: "Hide Feed" });
@@ -1446,7 +1692,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    for (const view of ["checklist", "questions", "initiative", "artifacts", "links"] as const) {
+    for (const view of ["checklist", "questions", "initiative", "links"] as const) {
       panel.dispatch({ type: "setHidden", view, hidden: true });
     }
     openInbox();
@@ -1523,7 +1769,7 @@ it.each([
       .toHaveAttribute("aria-checked", "true");
     await userEvent.keyboard("{Escape}");
 
-    const scroller = panel.getByRole("region", { name: "Links", exact: true }).element();
+    const scroller = panel.getByRole("region", { name: "Library", exact: true }).element();
     if (userScroll) {
       await act(() => {
         scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -100 }));
@@ -1549,12 +1795,12 @@ it("toggles the strip separately from the floating panel", async () => {
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const toggle = screen.getByRole("button", { name: "Toggle side panel", exact: true });
-  const links = toolbar.getByRole("button", { name: "Links", exact: true });
+  const links = toolbar.getByRole("button", { name: "Library", exact: true });
   await expect.element(toolbar).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
   const narrowWidth = widthOf("[data-thread-tiling]");
   await userEvent.click(links);
-  await expect.element(panel.getByRole("heading", { name: "Links", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Library", level: 2 })).toBeVisible();
   await userEvent.click(links);
   await expect.element(panel).not.toBeInTheDocument();
   await userEvent.click(links);

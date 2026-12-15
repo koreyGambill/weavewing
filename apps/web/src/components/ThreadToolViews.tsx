@@ -16,14 +16,17 @@ import {
   LinkIcon,
   MoreHorizontalIcon,
   RefreshCwIcon,
+  SearchIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { use, useLayoutEffect, useState, type ReactNode } from "react";
-import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
+import {
+  ThreadDetailsConversations,
+  useThreadDetailsDestinations,
+} from "./chat/ThreadDetailsDestination";
 import type { DetailsHostKind, DetailsPart } from "./ToolSidebar.logic";
 import { configuredHostedAppUrl } from "../hostedPairing";
-import { SidebarSearchField } from "./sidebar/SidebarSearchField";
 import { CheckedLabel, ToolFilterMenuTrigger } from "./ToolFilterMenuTrigger";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { getClientSettings } from "../hooks/useSettings";
@@ -34,7 +37,13 @@ import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { formatElapsedDurationLabel } from "../timestampFormat";
-import { matchesToolFilter, selectLinks, type LinksTab } from "./threadToolFilters.logic";
+import {
+  selectArtifacts,
+  selectLinks,
+  type ArtifactShow,
+  type ArtifactSort,
+  type LinksTab,
+} from "./threadToolFilters.logic";
 import { threadTickets } from "../threadTickets";
 import { Tabs } from "@base-ui/react/tabs";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -82,6 +91,7 @@ import { ThreadInspectPanel, type ThreadInspectSection } from "./insights/Thread
 import { ToolHeaderButton, useRegisterDetails } from "./threadToolsHost";
 import { ArtifactsPanel } from "./reviews/ThreadWorkspacePanel";
 import { Badge } from "./ui/badge";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Empty, EmptyDescription, EmptyMedia } from "./ui/empty";
@@ -101,10 +111,6 @@ import { useThreadEnvironmentUsage } from "./xwing/ThreadEnvironments";
 import { XwingEnvironmentsPanel } from "./xwing/XwingEnvironmentsPanel";
 import { FileRemoteMenuSection } from "./files/FileRemoteActions";
 
-/**
- * Where the conversation's details card moves while the Details view shows its thread, with the
- * thread's summary in its place otherwise.
- */
 /**
  * Where a part of the conversation's details card moves into a view. It shows `fallback` while
  * the card is not here, such as for a thread whose conversation is not on screen, and points to
@@ -145,8 +151,7 @@ const DETAILS_HOST_NAMES: Record<DetailsHostKind, string> = {
 const DETAILS_PART_NAMES: Record<DetailsPart, string> = {
   environment: "workspace, branch and changes",
   lineage: "related threads",
-  automations: "thread's automations",
-  context: "full details",
+  context: "thread's usage and history",
 };
 
 /** A part's fallback, or a pointer to the host that shows the same thread's part of the card. */
@@ -161,17 +166,16 @@ function DetailsElsewhere({
   host: DetailsHostKind;
   fallback: ReactNode;
 }) {
-  const destination = use(ThreadDetailsDestination)[part];
-  const elsewhere =
-    destination &&
-    destination.host !== host &&
-    destination.threadRef.environmentId === threadRef.environmentId &&
-    destination.threadRef.threadId === threadRef.threadId
-      ? destination
-      : null;
+  const destination = useThreadDetailsDestinations(threadRef)[part];
+  const onScreen = use(ThreadDetailsConversations).some(
+    (conversation) =>
+      conversation.environmentId === threadRef.environmentId &&
+      conversation.threadId === threadRef.threadId,
+  );
+  const elsewhere = onScreen && destination && destination.host !== host ? destination : null;
   if (!elsewhere && !fallback) return null;
   return (
-    <div className="px-2.5 py-1 text-xs [:where([class~='group/details-destination']):has([data-context-thread-details])_&]:hidden">
+    <div className="px-2.5 py-1 text-xs [:where([class~='group/details-destination']):has([data-context-thread-details]:not(:empty))_&]:hidden">
       {fallback}
       {elsewhere ? (
         <Button
@@ -195,31 +199,6 @@ function DetailsElsewhere({
 
 export function SectionHeading({ children }: { children: ReactNode }) {
   return <h3 className="text-xs font-medium text-muted-foreground">{children}</h3>;
-}
-
-function ToolFilterInput({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <SidebarSearchField
-      aria-label={label}
-      value={value}
-      onValueChange={onChange}
-      onClear={() => onChange("")}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && value) {
-          event.stopPropagation();
-          onChange("");
-        }
-      }}
-    />
-  );
 }
 
 /** A row's copy button and ⋯ menu, shown on hover, focus or while the menu is open. */
@@ -268,7 +247,7 @@ function RowActions({
 const rowClass =
   "group/row flex min-w-0 items-start gap-1 rounded-md px-1.5 py-1 hover:bg-muted/40 focus-within:bg-muted/40";
 
-type LinkRow = Parameters<typeof selectLinks>[0][number] & {
+export type LinkRow = Parameters<typeof selectLinks>[0][number] & {
   key: string;
   link: ReactNode;
   title: ReactNode;
@@ -278,6 +257,8 @@ type LinkRow = Parameters<typeof selectLinks>[0][number] & {
   copyValue?: string;
   onCopy?: () => void;
   menu: ReactNode;
+  /** Shown in a full-width row beneath, such as the sources of an indexed link. */
+  detail?: ReactNode;
 };
 
 const linkTabs = [
@@ -287,7 +268,7 @@ const linkTabs = [
   { value: "file", label: "Files" },
 ] as const;
 
-const linkClass =
+export const linkClass =
   "block min-w-0 max-w-full whitespace-nowrap font-mono text-primary hover:underline";
 
 const emptyLinkTab: Record<LinksTab, string> = {
@@ -297,14 +278,17 @@ const emptyLinkTab: Record<LinksTab, string> = {
   file: "No files linked in this thread yet.",
 };
 
-/** Links, files, and related threads for the current tool target. */
-export function ThreadLinks({
-  threadRef,
-  followsPanelReveal,
-}: {
-  threadRef: ScopedThreadRef;
-  followsPanelReveal: boolean;
-}) {
+/**
+ * What Links lists for one thread. With `conversation` false it leaves out what the links index
+ * serves, the conversation's files, web links and ticket mentions, so it reads no messages, and
+ * reads only the thread's supplemental marks: its Xwing environments and link annotations, which
+ * the caller matches against the indexed links.
+ */
+export function useThreadLinkRows(
+  threadRef: ScopedThreadRef,
+  conversation: boolean,
+  copy: (value: string, key?: string) => void,
+) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const shell = useThreadShell(threadRef);
   const workspace = useEnvironmentQuery(
@@ -319,7 +303,9 @@ export function ThreadLinks({
     canRead
       ? threadMarksGet({
           environmentId: threadRef.environmentId,
-          input: { threadId: threadRef.threadId },
+          input: conversation
+            ? { threadId: threadRef.threadId }
+            : { threadId: threadRef.threadId, supplementalOnly: true },
         })
       : null,
   );
@@ -334,36 +320,16 @@ export function ThreadLinks({
   const project = useProject(
     shell ? { environmentId: threadRef.environmentId, projectId: shell.projectId } : null,
   );
-  const linkableMessages = useThreadLinkableMessages(threadRef);
-  const history = useThreadHistory(threadRef);
+  const linkableMessages = useThreadLinkableMessages(conversation ? threadRef : null);
+  const history = useThreadHistory(conversation ? threadRef : null);
   const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     label: "load earlier thread history",
     reportFailure: false,
   });
   const theme = useRenderedAppearance();
   const preferences = useSideToolPreferences();
-  const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<LinksTab>("all");
-  const [service, setService] = useState("all");
-  const requestedSection = useToolSidebarStore((state) =>
-    followsPanelReveal ? state.revealSection : null,
-  );
-  const [seenReveal, setSeenReveal] = useState<typeof requestedSection>(null);
-  if (requestedSection !== seenReveal) {
-    setSeenReveal(requestedSection);
-    if (requestedSection === "links:threads" || requestedSection === "links:links") {
-      setTab("all");
-      setService(requestedSection === "links:threads" ? "Thread" : "all");
-    }
-  }
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Acknowledge the sidebar store's reveal once this thread's selection has committed.
-  useLayoutEffect(() => {
-    if (requestedSection === "links:threads" || requestedSection === "links:links")
-      useToolSidebarStore.getState().consumeRevealSection(requestedSection);
-  }, [requestedSection]);
-  const { copy, isCopied } = useSideToolCopy();
   const fileLinkRoot = shell?.worktreePath ?? project?.workspaceRoot;
-  const files = conversationFileLinks(linkableMessages, fileLinkRoot);
+  const files = conversation ? conversationFileLinks(linkableMessages, fileLinkRoot) : [];
   const openFileLink = (file: ConversationFileLink, range?: FileLinkRange) =>
     useRightPanelStore
       .getState()
@@ -403,7 +369,7 @@ export function ThreadLinks({
     projection?.subagents ?? [],
   );
   const ticketStates = workspace.data?.items.flatMap((item) => item.linkStates ?? []) ?? [];
-  const tickets = threadTickets(workspace.data?.items ?? [], linkableMessages);
+  const tickets = threadTickets(workspace.data?.items ?? [], conversation ? linkableMessages : []);
   const pullRequests = shell?.pullRequests ?? [];
   const directPrKeys = new Set(
     pullRequests.flatMap((pr) => [
@@ -453,18 +419,12 @@ export function ThreadLinks({
   })();
   const markedLinks: ThreadMark[] = [...(marks.data ?? [])];
   const seenPullRequests = new Set(directPrKeys);
-  const pullRequestKey = (url: string) => {
-    const link = githubPullRequest(url);
-    return link
-      ? `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`
-      : null;
-  };
   for (const { url } of [...markedLinks, ...touchedEnvironmentPullRequests]) {
     const key = pullRequestKey(url);
     if (key !== null) seenPullRequests.add(key);
   }
   for (const mark of collectWorkspaceMarks(
-    linkableMessages.map((message) => ({
+    (conversation ? linkableMessages : []).map((message) => ({
       text: message.text,
       createdAt: message.startedAt ? DateTime.formatIso(message.startedAt) : "",
     })),
@@ -658,7 +618,7 @@ export function ThreadLinks({
               <MenuItem onClick={() => copy(mark.description)}>Copy description</MenuItem>
             ) : null}
             {openEnvironment ? (
-              <MenuItem onClick={openEnvironment}>Open in Details</MenuItem>
+              <MenuItem onClick={openEnvironment}>Open in Work</MenuItem>
             ) : mark.contextSource ? null : (
               <MenuItem render={<a href={mark.url} target="_blank" rel="noreferrer" />}>
                 Open link
@@ -750,7 +710,13 @@ export function ThreadLinks({
         service: "Thread",
         label: entry.title,
         link: (
-          <ThreadOpenLink thread={ref} className={linkClass} aria-label={entry.title}>
+          <ThreadOpenLink
+            thread={ref}
+            // Delegated here, so it opens as this thread's task even beside another thread.
+            hint={{ subagent: entry.relation === "Delegated to", title: entry.title }}
+            className={linkClass}
+            aria-label={entry.title}
+          >
             <MiddleTruncate value={entry.title} />
           </ThreadOpenLink>
         ),
@@ -776,6 +742,71 @@ export function ThreadLinks({
       };
     }),
   ];
+  return {
+    canRead,
+    rows: linkRows,
+    annotations: marks.data ?? [],
+    workspace,
+    marks,
+    threadWorkMap,
+    history,
+    loadEarlierHistory,
+  };
+}
+
+/** A GitHub pull request URL as `host/owner/repo#number`, so spellings of one pull request match. */
+export function pullRequestKey(url: string): string | null {
+  const link = githubPullRequest(url);
+  return link ? `${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}` : null;
+}
+
+/** Which Links filter a side panel reveal asks for, once, as it arrives. */
+export function useLinksReveal(followsPanelReveal: boolean, onReveal: (threads: boolean) => void) {
+  const requestedSection = useToolSidebarStore((state) =>
+    followsPanelReveal ? state.revealSection : null,
+  );
+  const [seenReveal, setSeenReveal] = useState<typeof requestedSection>(null);
+  if (requestedSection !== seenReveal) {
+    setSeenReveal(requestedSection);
+    if (requestedSection === "links:threads" || requestedSection === "links:links")
+      onReveal(requestedSection === "links:threads");
+  }
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Acknowledge the sidebar store's reveal once this thread's selection has committed.
+  useLayoutEffect(() => {
+    if (requestedSection === "links:threads" || requestedSection === "links:links")
+      useToolSidebarStore.getState().consumeRevealSection(requestedSection);
+  }, [requestedSection]);
+}
+
+/**
+ * Links, files, and related threads for the current tool target, read from the loaded
+ * conversation, for servers without a links index.
+ */
+export function ThreadLinks({
+  threadRef,
+  followsPanelReveal,
+}: {
+  threadRef: ScopedThreadRef;
+  followsPanelReveal: boolean;
+}) {
+  const preferences = useSideToolPreferences();
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<LinksTab>("all");
+  const [service, setService] = useState("all");
+  useLinksReveal(followsPanelReveal, (threads) => {
+    setTab("all");
+    setService(threads ? "Thread" : "all");
+  });
+  const { copy, isCopied } = useSideToolCopy();
+  const {
+    canRead,
+    rows: linkRows,
+    workspace,
+    marks,
+    threadWorkMap,
+    history,
+    loadEarlierHistory,
+  } = useThreadLinkRows(threadRef, true, copy);
   const services = [
     "Thread",
     ...new Set(linkRows.map((row) => row.service).filter((value) => value !== "Thread")),
@@ -913,55 +944,17 @@ export function ThreadLinks({
       />
       <Tabs.Panel value={tab}>
         {shown.length ? (
-          <SideToolTable
-            label="Thread links"
-            className="@max-[500px]/side-tool:table-fixed [&_[data-column=state]]:hidden [&_[data-column=added]]:hidden [&_[data-column=title]]:hidden @min-[500px]/side-tool:[&_[data-column=state]]:table-cell @min-[500px]/side-tool:[&_[data-column=added]]:table-cell @min-[500px]/side-tool:[&_[data-column=title]]:table-cell @min-[500px]/side-tool:[&_[data-column=link]]:w-px [&_[data-column=state]]:w-px [&_[data-column=added]]:w-px [&_[data-column=actions]]:w-20"
-            headings={{
-              link: "Link",
-              title: "Title",
-              state: "State",
-              added: preferences.utc ? "Added (UTC)" : "Added",
-              actions: <span className="sr-only">Actions</span>,
-            }}
-          >
+          <LinkRowsTable label="Thread links" utc={preferences.utc}>
             {shown.map((row) => (
-              <tr key={row.key}>
-                <td data-column="link">
-                  <div className="@min-[500px]/side-tool:w-max @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
-                    {row.link}
-                  </div>
-                  <div className="flex min-w-0 items-center gap-1 @min-[500px]/side-tool:hidden">
-                    <div className="min-w-0 flex-1 truncate text-muted-foreground">{row.title}</div>
-                    <div className="max-w-24 shrink-0 truncate">{row.state}</div>
-                  </div>
-                </td>
-                <td data-column="title" className="text-muted-foreground">
-                  <div className="truncate [contain:inline-size]">{row.title}</div>
-                </td>
-                <td data-column="state">
-                  <div className="max-w-24 truncate">{row.state ?? "–"}</div>
-                </td>
-                <td data-column="added" className="text-muted-foreground">
-                  <div className="max-w-24 truncate">
-                    {row.added ? <SideToolTime value={row.added} utc={preferences.utc} /> : "–"}
-                  </div>
-                </td>
-                <td>
-                  <RowActions
-                    visible
-                    label={row.label}
-                    copyLabel={row.copyLabel ?? "Copy link"}
-                    copied={isCopied(row.key)}
-                    onCopy={() =>
-                      row.onCopy ? row.onCopy() : copy(row.copyValue ?? row.copyText, row.key)
-                    }
-                  >
-                    {row.menu}
-                  </RowActions>
-                </td>
-              </tr>
+              <LinkTableRow
+                key={row.key}
+                row={row}
+                utc={preferences.utc}
+                copied={isCopied(row.key)}
+                copy={copy}
+              />
             ))}
-          </SideToolTable>
+          </LinkRowsTable>
         ) : (
           <SideToolEmpty icon={<LinkIcon />}>
             {loading
@@ -1004,7 +997,94 @@ export function ThreadLinks({
   );
 }
 
-function ExternalToolLink({ href, children }: { href: string; children: string }) {
+/** The Links table: each row's link, title, state, when it was added, and its actions. */
+export function LinkRowsTable({
+  label,
+  utc,
+  children,
+}: {
+  label: string;
+  utc: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <SideToolTable
+      label={label}
+      className="@max-[500px]/side-tool:table-fixed [&_[data-column=state]]:hidden [&_[data-column=added]]:hidden [&_[data-column=title]]:hidden @min-[500px]/side-tool:[&_[data-column=state]]:table-cell @min-[500px]/side-tool:[&_[data-column=added]]:table-cell @min-[500px]/side-tool:[&_[data-column=title]]:table-cell @min-[500px]/side-tool:[&_[data-column=link]]:w-px [&_[data-column=state]]:w-px [&_[data-column=added]]:w-px [&_[data-column=actions]]:w-20"
+      headings={{
+        link: "Link",
+        title: "Title",
+        state: "State",
+        added: utc ? "Added (UTC)" : "Added",
+        actions: <span className="sr-only">Actions</span>,
+      }}
+    >
+      {children}
+    </SideToolTable>
+  );
+}
+
+/** One row of the Links table, with its detail beneath it while open. */
+export function LinkTableRow({
+  row,
+  utc,
+  copied,
+  copy,
+}: {
+  row: LinkRow;
+  utc: boolean;
+  copied: boolean;
+  copy: (value: string, key?: string) => void;
+}) {
+  return (
+    <>
+      <tr>
+        <td data-column="link">
+          <div className="@min-[500px]/side-tool:w-max @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
+            {row.link}
+          </div>
+          <div className="flex min-w-0 items-center gap-1 @min-[500px]/side-tool:hidden">
+            <div className="min-w-0 flex-1 truncate text-muted-foreground">{row.title}</div>
+            <div className="max-w-24 shrink-0 truncate">{row.state}</div>
+          </div>
+        </td>
+        <td data-column="title" className="text-muted-foreground">
+          <div className="truncate [contain:inline-size]">{row.title}</div>
+        </td>
+        <td data-column="state">
+          <div className="max-w-24 truncate">{row.state ?? "–"}</div>
+        </td>
+        <td data-column="added" className="text-muted-foreground">
+          <div className="max-w-24 truncate">
+            {row.added ? <SideToolTime value={row.added} utc={utc} /> : "–"}
+          </div>
+        </td>
+        <td>
+          <RowActions
+            visible
+            label={row.label}
+            copyLabel={row.copyLabel ?? "Copy link"}
+            copied={copied}
+            onCopy={() =>
+              row.onCopy ? row.onCopy() : copy(row.copyValue ?? row.copyText, row.key)
+            }
+          >
+            {row.menu}
+          </RowActions>
+        </td>
+      </tr>
+      {row.detail ? (
+        <tr className="hover:bg-transparent">
+          <td colSpan={5} className="bg-muted/20">
+            {row.detail}
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+export function ExternalToolLink({ href, children }: { href: string; children: string }) {
   return (
     <a href={href} target="_blank" rel="noreferrer" className={linkClass} aria-label={children}>
       <MiddleTruncate value={children} />
@@ -1044,6 +1124,14 @@ function fileLinkCopyText(file: ConversationFileLink): string {
     : file.panelPath;
 }
 
+const artifactSorts: ReadonlyArray<{ readonly value: ArtifactSort; readonly label: string }> = [
+  { value: "attention", label: "Questions first" },
+  { value: "updated", label: "Recently updated" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "title", label: "By title" },
+];
+
+/** The documents and pages agents publish for one thread, with their questions for you. */
 export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const workspace = useEnvironmentQuery(
@@ -1064,12 +1152,18 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
       : null;
   const setOpen = (id: string | null) =>
     useThreadContextSidebarStore.getState().selectArtifact(threadRef, id);
-  const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [show, setShow] = useState<ArtifactShow>("all");
+  const preferences = useSideToolPreferences();
   const { copy, isCopied } = useSideToolCopy();
   const nowMinute = useNowMinute();
+  if (!canRead)
+    return (
+      <SideToolEmpty icon={<FilesIcon />}>This connection cannot read artifacts.</SideToolEmpty>
+    );
   if (open !== null)
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 px-2.5 py-2">
         <Button variant="ghost" size="xs" className="self-start" onClick={() => setOpen(null)}>
           <ChevronLeftIcon />
           All artifacts
@@ -1084,94 +1178,172 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
         />
       </div>
     );
-  const artifacts = (workspace.data?.artifacts ?? [])
-    .map((artifact) => {
-      const latest = artifact.versions.at(-1);
-      return {
-        artifact,
-        latest,
-        unanswered:
-          latest?.questions.filter((question) => !latest.answers[question.id]?.submittedAt)
-            .length ?? 0,
-      };
-    })
-    .filter(({ artifact, latest }) =>
-      matchesToolFilter([artifact.title, artifact.id, latest?.content], filter),
-    )
-    .toSorted(
-      (left, right) =>
-        right.unanswered - left.unanswered ||
-        (right.latest?.createdAt ?? "").localeCompare(left.latest?.createdAt ?? ""),
-    );
-  const total = workspace.data?.artifacts.length ?? 0;
-  if (!canRead)
-    return <p className="text-xs text-muted-foreground">This connection cannot read artifacts.</p>;
-  if (!workspace.data)
-    return (
-      <p className="text-xs text-muted-foreground">{workspace.error ?? "Loading artifacts…"}</p>
-    );
+  const rows = (workspace.data?.artifacts ?? []).map((artifact) => {
+    const latest = artifact.versions.at(-1);
+    return {
+      id: artifact.id,
+      title: artifact.title,
+      format: artifact.format,
+      content: latest?.content,
+      latest,
+      updatedAt: latest?.createdAt,
+      unanswered:
+        latest?.questions.filter((question) => !latest.answers[question.id]?.submittedAt).length ??
+        0,
+    };
+  });
+  const shown = selectArtifacts(rows, { search, show, sort: preferences.artifactSort });
+  const filtered = show !== "all" || search.trim() !== "";
+  const clearFilters = () => {
+    setSearch("");
+    setShow("all");
+  };
   return (
-    <div className="space-y-2 text-xs">
-      {total ? (
-        <ToolFilterInput label="Filter artifacts" value={filter} onChange={setFilter} />
-      ) : null}
-      {artifacts.map(({ artifact, latest, unanswered }) => (
-        <div key={artifact.id} className={rowClass}>
-          <button
-            type="button"
-            className="min-w-0 flex-1 text-left"
-            onClick={() => setOpen(artifact.id)}
-          >
-            <span className="block break-words font-medium leading-5">{artifact.title}</span>
-            <span className="flex flex-wrap items-center gap-x-1.5 text-3xs text-muted-foreground">
-              <span>
-                v{latest?.version ?? 1} · {artifact.format === "html" ? "HTML" : "Markdown"}
-                {latest
-                  ? ` · ${formatElapsedDurationLabel(latest.createdAt, minuteTickMs(nowMinute))}`
-                  : ""}
-              </span>
-              {unanswered ? (
-                <Badge size="sm" variant="warning">
-                  {unanswered} unanswered
-                </Badge>
-              ) : null}
+    <div className="@container/side-tool min-w-0">
+      <SideToolStrip
+        name="Artifacts"
+        summary={
+          workspace.data ? (
+            <span className="text-muted-foreground tabular-nums">
+              {filtered
+                ? `${shown.length} of ${rows.length}`
+                : `${rows.length} ${rows.length === 1 ? "artifact" : "artifacts"}`}
             </span>
-          </button>
-          <RowActions
-            label={artifact.title}
-            copyLabel="Copy content"
-            copied={isCopied(`content:${artifact.id}`)}
-            onCopy={() => latest && copy(latest.content, `content:${artifact.id}`)}
-          >
-            <MenuItem onClick={() => setOpen(artifact.id)}>Open</MenuItem>
-            <MenuSeparator />
-            <MenuItem
-              disabled={!latest}
-              onClick={() => latest && copy(latest.content, `content:${artifact.id}`)}
-            >
-              Copy content
-            </MenuItem>
-            <MenuItem onClick={() => copy(artifact.title, `title:${artifact.id}`)}>
-              Copy title
-            </MenuItem>
-            <MenuItem onClick={() => copy(artifact.id, `id:${artifact.id}`)}>Copy ID</MenuItem>
-          </RowActions>
-        </div>
-      ))}
-      {!artifacts.length ? (
-        total ? (
-          <p className="px-1.5 text-muted-foreground">No artifacts match.</p>
+          ) : null
+        }
+        search={{ label: "Search artifacts", value: search, onChange: setSearch }}
+        filter={
+          <Menu>
+            <ToolFilterMenuTrigger
+              label="Artifact filters"
+              tooltip="Questions and sort"
+              active={show !== "all"}
+            />
+            <MenuPopup align="end">
+              <MenuGroup>
+                <MenuGroupLabel>Show</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={show}
+                  onValueChange={(value) => setShow(value === "unanswered" ? value : "all")}
+                >
+                  <MenuRadioItem value="all">
+                    <CheckedLabel>All artifacts</CheckedLabel>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="unanswered">
+                    <CheckedLabel>With questions to answer</CheckedLabel>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>Sort artifacts</MenuGroupLabel>
+                <MenuRadioGroup
+                  value={preferences.artifactSort}
+                  onValueChange={(next) => {
+                    const sort = artifactSorts.find((entry) => entry.value === next);
+                    if (sort) preferences.setArtifactSort(sort.value);
+                  }}
+                >
+                  {artifactSorts.map((entry) => (
+                    <MenuRadioItem key={entry.value} value={entry.value}>
+                      <CheckedLabel>{entry.label}</CheckedLabel>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
+        }
+        actions={
+          <ToolHeaderButton label="Refresh artifacts" onClick={() => workspace.refresh()}>
+            <RefreshCwIcon />
+          </ToolHeaderButton>
+        }
+        overflowActions={<MenuItem onClick={() => workspace.refresh()}>Refresh artifacts</MenuItem>}
+      />
+      {!workspace.data ? (
+        workspace.error ? (
+          <p role="alert" className="px-3 py-2 text-xs">
+            Could not load artifacts: {workspace.error}
+          </p>
         ) : (
-          <Empty size="compact">
-            <EmptyMedia variant="icon">
-              <FilesIcon />
-            </EmptyMedia>
-            <EmptyDescription>
-              Documents agents publish for this thread appear here.
-            </EmptyDescription>
-          </Empty>
+          <SideToolEmpty icon={<FilesIcon />}>Loading artifacts…</SideToolEmpty>
         )
-      ) : null}
+      ) : shown.length ? (
+        <ul aria-label="Thread artifacts" className="space-y-px px-1 py-1 text-xs">
+          {shown.map(({ id, title, format, latest, unanswered }) => (
+            <li key={id} className={rowClass}>
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left"
+                onClick={() => setOpen(id)}
+              >
+                <span className="block break-words font-medium leading-5">{title}</span>
+                <span className="flex flex-wrap items-center gap-x-1.5 text-3xs text-muted-foreground">
+                  <span>
+                    v{latest?.version ?? 1} · {format === "html" ? "HTML" : "Markdown"}
+                    {latest ? (
+                      <>
+                        {" · "}
+                        <Tooltip>
+                          <TooltipTrigger render={<time dateTime={latest.createdAt} />}>
+                            {formatElapsedDurationLabel(latest.createdAt, minuteTickMs(nowMinute))}
+                          </TooltipTrigger>
+                          <TooltipPopup>
+                            {formatSideToolTime(latest.createdAt, preferences.utc)}
+                            {preferences.utc ? " UTC" : ""}
+                          </TooltipPopup>
+                        </Tooltip>
+                      </>
+                    ) : null}
+                  </span>
+                  {unanswered ? (
+                    <Badge size="sm" variant="warning">
+                      {unanswered} unanswered
+                    </Badge>
+                  ) : null}
+                </span>
+              </button>
+              <RowActions
+                label={title}
+                copyLabel="Copy content"
+                copied={isCopied(`content:${id}`)}
+                onCopy={() => latest && copy(latest.content, `content:${id}`)}
+              >
+                <MenuItem onClick={() => setOpen(id)}>Open</MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  disabled={!latest}
+                  onClick={() => latest && copy(latest.content, `content:${id}`)}
+                >
+                  Copy content
+                </MenuItem>
+                <MenuItem onClick={() => copy(title, `title:${id}`)}>Copy title</MenuItem>
+                <MenuItem onClick={() => copy(id, `id:${id}`)}>Copy ID</MenuItem>
+              </RowActions>
+            </li>
+          ))}
+        </ul>
+      ) : rows.length ? (
+        <Empty size="compact">
+          <EmptyMedia variant="icon">
+            <SearchIcon />
+          </EmptyMedia>
+          <EmptyDescription>
+            {search.trim()
+              ? `No artifacts match “${search.trim()}”.`
+              : "No artifacts have questions waiting for you."}
+          </EmptyDescription>
+          <Button size="xs" variant="outline" onClick={clearFilters}>
+            Show all artifacts
+          </Button>
+        </Empty>
+      ) : (
+        <SideToolEmpty icon={<FilesIcon />}>
+          Documents and pages agents publish for this thread appear here, with any questions they
+          ask you.
+        </SideToolEmpty>
+      )}
     </div>
   );
 }

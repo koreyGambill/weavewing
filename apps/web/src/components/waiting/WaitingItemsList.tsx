@@ -14,6 +14,7 @@ import {
   type WaitingItemSummary,
 } from "@weave/contracts";
 import { useState } from "react";
+import { openTrackedAnswersSection } from "../answers/AnswersSection";
 import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
 import { WaitingDecisionRows, WaitingProposalRow } from "./WaitingDecisionRows";
 
@@ -21,6 +22,8 @@ import { cn } from "~/lib/utils";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { useUserTurnAges } from "../../state/userTurnAges";
+import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { TaskStatusBadge } from "../tasks/TaskStatusBadge";
 import {
   addDraftedAnswersToComposer,
@@ -34,24 +37,12 @@ import { QuestionStatusBadge } from "../questions/QuestionStatusBadge";
 import { HelpButton } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
 import { removeWaitingItemDiscuss, useWaitingItemsInComposer } from "./waitingItemComposer";
+import { keepFocusInList } from "./keepFocusInList";
 import { WAITING_KIND_ICON } from "./waitingKindIcon";
+import { TurnAgeLabel, TURN_AGE_ROW_SLOT } from "./TurnAgeLabel";
 import type { WaitingDisplayItem } from "@weave/client-runtime/design-groups";
 import { WAITING_KIND_HEADING } from "./waitingStrip.logic";
 import { openWaitingTile } from "../questions/openThreadQuestions";
-
-/**
- * Moves focus from a row the user just settled to the next row's title, or the previous one's,
- * or the list itself, so the keyboard stays in the list when the row leaves it.
- */
-function keepFocusInList(from: HTMLElement | null) {
-  const row = from?.closest<HTMLElement>("[data-waiting-row]");
-  const list = row?.closest<HTMLElement>('[role="group"]');
-  if (!row || !list) return;
-  const rows = [...list.querySelectorAll<HTMLElement>("[data-waiting-row]")];
-  const index = rows.indexOf(row);
-  const neighbour = rows[index + 1] ?? rows[index - 1];
-  (neighbour?.querySelector<HTMLElement>("button") ?? list).focus({ preventScroll: true });
-}
 
 // Module-level, so React calls it once as the list opens and never refocuses it on a render.
 // Opening the list hands it the keyboard, so Tab walks its rows.
@@ -100,6 +91,13 @@ export function WaitingItemsList({
 }) {
   const sidebar = useThreadContextSidebarStore.getState;
   const seeQuestions = seeMoreIn === undefined ? hasQuestions : seeMoreIn === "questions";
+  const turnAges = useUserTurnAges(
+    [
+      ...groups.flatMap((group) => group.items.map((item) => item.since)),
+      ...(answerRows ?? []).map((row) => row.since),
+      ...decisions.map((decision) => decision.createdAt),
+    ].map((at) => ({ thread: threadRef, at })),
+  );
   return (
     <div
       role="group"
@@ -122,6 +120,7 @@ export function WaitingItemsList({
                 threadRef={threadRef}
                 item={item}
                 workspace={workspace}
+                turns={turnAgeOf(turnAges, threadRef, item.since)}
               />
             ))}
           </ul>
@@ -132,10 +131,16 @@ export function WaitingItemsList({
         decisions={decisions}
         count={decisionCount ?? decisions.length}
         heading={headings}
+        turnAges={turnAges}
       />
       <WaitingProposalRow threadRef={threadRef} count={proposals} />
       {answerRows?.length ? (
-        <WaitingAnswerRows threadRef={threadRef} rows={answerRows} heading={headings} />
+        <WaitingAnswerRows
+          threadRef={threadRef}
+          rows={answerRows}
+          heading={headings}
+          turnAges={turnAges}
+        />
       ) : null}
       {unlisted > 0 ? (
         <p className="flex flex-wrap items-center gap-x-1 px-2 pb-1 text-xs text-muted-foreground">
@@ -146,10 +151,11 @@ export function WaitingItemsList({
             </Button>
           ) : null}
           {seeMoreIn === "answers" ? (
+            // Checklist lists every tracked answer, owed ones too; Waiting lists only those to read.
             <Button
               variant="link"
               size="micro"
-              onClick={() => openWaitingTile(threadRef, "answers")}
+              onClick={() => openTrackedAnswersSection(threadRef)}
             >
               Answers
             </Button>
@@ -173,10 +179,13 @@ function WaitingItemRow({
   threadRef,
   item,
   workspace,
+  turns,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly item: WaitingDisplayItem;
   readonly workspace: ThreadWorkspace | null;
+  /** How many of the user's turns ago it was asked, or null while unknown. */
+  readonly turns: number | null;
 }) {
   const Icon = WAITING_KIND_ICON[item.kind];
   // A design group's row is named by the group, once the workspace says what it is.
@@ -215,6 +224,7 @@ function WaitingItemRow({
         </span>
         <span className="min-w-0 flex-1 truncate">{title}</span>
       </button>
+      <TurnAgeLabel turns={turns} className={TURN_AGE_ROW_SLOT} />
       {item.members !== undefined ? (
         <DesignGroupRowControls threadRef={threadRef} item={item} workspace={workspace} />
       ) : item.kind === "question" ? (
@@ -363,6 +373,7 @@ function TaskRowControls({
   const [busy, setBusy] = useState(false);
   const done = async (from: HTMLElement) => {
     if (workspace === null) return;
+    const restoreFocus = keepFocusInList(from);
     setBusy(true);
     const result = await update({
       environmentId: threadRef.environmentId,
@@ -375,7 +386,7 @@ function TaskRowControls({
     setBusy(false);
     if (result._tag !== "Success") return;
     removeWaitingItemDiscuss(threadRef, "task", item.key);
-    keepFocusInList(from);
+    restoreFocus?.();
   };
   const usable = canAct && !busy && workspace !== null;
   return (

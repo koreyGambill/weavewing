@@ -40,6 +40,8 @@ export function ComposerLocalArea({
       detached
       density="comfortable"
       data-composer-local-area
+      tabIndex={-1}
+      className="outline-none"
       onKeyDown={onKeyDown}
     >
       <ComposerBanner.Row layout="wrap-actions">

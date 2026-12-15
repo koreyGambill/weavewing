@@ -112,7 +112,7 @@ export const useThreadContextSidebarStore = create<ThreadContextSidebarState>()(
                 collapsedSections: state.collapsedSections.filter((entry) => entry !== section),
               }
             : {}),
-          ...(view === "artifacts"
+          ...(view === "links" && section === "links:artifacts"
             ? {
                 artifactSelection: target.artifactId
                   ? {

@@ -24,7 +24,7 @@ export const CARD_ID_HELP: Record<
   decision: {
     what: "A decision the agent recorded from what you said, numbered D. It applies only once you confirm it.",
     answering:
-      "Confirm it, correct its wording, or discard it. Confirmed decisions reach later turns within their scope.",
+      "Confirm it, edit its wording, or discard it. Confirmed decisions reach later turns within their scope.",
     asked: "Recorded",
   },
   answer: {

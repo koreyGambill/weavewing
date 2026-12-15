@@ -117,16 +117,18 @@ The thread's views open in the side panel on the right:
   threads with decisions or standing instructions to confirm; choose one, or a
   thread in the filter, to review, edit or withdraw what is in force there, see
   its history and its thread record.
-- **Artifacts**: documents agents publish, with their questions.
-- **Links**: the ticket, pull requests, web links, files and the threads this
-  one delegated to, forked, messaged or heard from.
+- **Library** has two tabs. **Links** collects files, web links, tickets, pull
+  requests and related threads. **Artifacts** holds documents agents publish
+  and the questions attached to them.
 - **Context**: the checklist summary, history and handoff controls, usage and the
   context window, then the thread brief, then context and token use with file reads.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
-**Environments** tab, its related threads in Work's **Activity** tab, and the automations
-bound to it in **Automations**. Each of these shows the thread on screen, or the thread
-the view is locked to.
+**Environments** tab, and its related threads in Work's **Activity** tab. Both show the
+thread on screen, or the thread Work is locked to, even when a side chat beside it has
+focus. A connection that cannot read the work map still opens both tabs for the thread's
+own workspace and related threads. **Automations** beside a thread lists the rules that
+reach it and offers it an idle work check-in at the top of **Rules**.
 
 Inbox, Automations, Calendar, Throughput and Work span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
@@ -308,7 +310,7 @@ feature branches when Xwing is not installed). Stages (**Briefed**, **Implementi
 derived deterministically on each server from Xwing state and events, Git status, command
 executions, and active or finished delegates, and refresh every 30 seconds while visible.
 Pull requests and tickets attached to touched Xwing environments also appear on each
-piece and in a thread's **Links** view.
+piece and in the **Links** tab of the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
 delegated to, forked from or opened as side chats. While Environments or Activity is
@@ -326,9 +328,13 @@ zoom in. Activity covers child threads in the same environment.
 The **Pull requests** tab lists open pull requests across your projects with their checks
 and reviews.
 
-Links and Artifacts have filter boxes, and each row can copy its link,
-ticket ID or thread link. Links also filters by service, sorts, and copies every
-shown link at once. On web and desktop, select **Thread** in the service filter
+### Library
+
+On web and desktop, open **Library** from the toolbar or the command palette.
+You can open **Links** and **Artifacts** in separate tiles and search each one.
+In **Artifacts**, choose **With questions to answer** to find documents awaiting
+your input. In **Links**, copy one link, ticket ID or thread link, or copy all
+the results that match your filters. Select **Thread** in the service filter
 to find related threads, or use the **UTC** toggle to switch the list's time zone.
 A web or desktop link's **Copy with details** uses the selected time zone.
 On mobile, **Tickets** in the service menu shows only checklist tickets.
@@ -336,6 +342,8 @@ An artifact opens on its latest version. Use **Older**, **Newer** and **Latest**
 to navigate its versions. Answer the questions in a Markdown artifact's latest
 version, tap **Save answers**, then **Add to composer** and send your message.
 Earlier versions are read only.
+
+### Checklist
 
 **Checklist** holds the commitments you and agents track for a thread. New items are
 yours; give one to the agent before adding it, or change who is responsible from
@@ -606,7 +614,7 @@ For a message you already sent, choose **Track the answer** from its actions.
 
 When the agent answers, read the card in chat. Choose **Discuss** to write a
 follow-up or **Got it** to close the answer. You can also close it from
-**Questions** above the composer. An unanswered question stays tracked
+**Answers** above the composer. An unanswered question stays tracked
 until you withdraw it.
 
 Open **Checklist** and expand **Answers** to find earlier answers. **Show
@@ -668,7 +676,7 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-**Open thread details** under the composer, or `Cmd+Shift+B` on macOS and
+**Open Context** under the composer, or `Cmd+Shift+B` on macOS and
 `Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
 **Tools** and **Automations** sit in the same row; Automations counts the active
 automations that reach the thread. When the row is too narrow, wakes, the pull request,

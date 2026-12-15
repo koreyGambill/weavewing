@@ -9,7 +9,9 @@ export function ThreadReviewsButton({ threadRef }: { threadRef: ScopedThreadRef 
       size="icon-sm"
       aria-label="Artifacts"
       onClick={() =>
-        useThreadContextSidebarStore.getState().show("artifacts", { thread: threadRef })
+        useThreadContextSidebarStore
+          .getState()
+          .show("links", { thread: threadRef, section: "links:artifacts" })
       }
     >
       <FilesIcon />

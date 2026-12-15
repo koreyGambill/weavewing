@@ -211,6 +211,10 @@
       "types": "./src/weaveToolSummary.ts",
       "default": "./src/weaveToolSummary.ts"
     },
+    "./state/links": {
+      "types": "./src/state/links.ts",
+      "default": "./src/state/links.ts"
+    },
     "./state/notifications": {
       "types": "./src/state/notifications.ts",
       "default": "./src/state/notifications.ts"

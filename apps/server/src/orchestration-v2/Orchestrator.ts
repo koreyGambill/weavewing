@@ -615,6 +615,11 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
     options?: CurrentUserMessageOptions,
   ) => Effect.Effect<MessageId | null, OrchestratorV2Error>;
+  /** How many prompts the user typed in the thread after each ISO time in `after`, capped. */
+  readonly countUserPromptsAfter: (
+    threadId: ThreadId,
+    after: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<number>, OrchestratorV2Error>;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -20208,6 +20213,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       function (threadId, options) {
         return projectionStore
           .getCurrentUserMessageId(threadId, options)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
+    countUserPromptsAfter: Effect.fn("OrchestratorV2.countUserPromptsAfter")(
+      function (threadId, after) {
+        return projectionStore
+          .countUserPromptsAfter(threadId, after)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),

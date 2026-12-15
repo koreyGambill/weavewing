@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   relatedShells: [] as unknown[],
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
+  environment: null as unknown,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -44,7 +45,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: (() => null) as never,
+  useEnvironment: (() => state.environment) as never,
   useEnvironmentProviders: (() => new Map()) as never,
 }));
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
@@ -59,7 +60,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
       : AsyncResult.failure(Cause.fail(new Error("Connection lost")))) as never,
 }));
 
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import {
   selectActiveRightPanelSurface,
@@ -70,12 +71,17 @@ import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ScrollArea } from "../ui/scroll-area";
 import { ToastProvider } from "../ui/toast";
+import { RelatedThreadWorkspaceContext } from "../../lib/sideChatPane";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
 
 function setup() {
+  useRightPanelStore.setState({ byThreadKey: {} });
+  useToolSidebarStore.setState({ open: false, maximized: false });
+  state.environment = null;
   state.commandSucceeds = false;
   state.relatedShells = [];
   state.threadTitles = { source: "Source" };
@@ -318,6 +324,91 @@ it("opens a nested drill in the viewing thread's side-chat tab", async () => {
   } finally {
     useRightPanelStore.getState().closeSurface(viewingRef, `side-chat:${drillId}`);
   }
+});
+
+it("opens Activity rows in the workspace thread's tiles, uncovering them, once per thread", async () => {
+  setup();
+  await using viewport = new AsyncDisposableStack();
+  const initialSize = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+  await page.viewport(1280, 800);
+  const sideId = ThreadId.make("side");
+  const drillId = ThreadId.make("drill");
+  const remoteRef = scopeThreadRef(EnvironmentId.make("remote-env"), ThreadId.make("remote"));
+  state.environment = { label: "Remote" };
+  state.relatedShells = [
+    { id: sideId, title: "Side", lineage: { sideChat: true, parentThreadId: threadId } },
+    { id: drillId, title: "Nested drill", lineage: { sideChat: true, parentThreadId: sideId } },
+  ];
+  state.projection = {
+    ...(state.projection as Record<string, unknown>),
+    subagents: [
+      {
+        id: NodeId.make("remote-agent"),
+        threadId,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "codex",
+        providerInstanceId: "provider",
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Run remote task",
+        title: "Remote task",
+        model: null,
+        status: "completed",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-10-31T20:00:00.000Z"),
+        remoteChild: { ...remoteRef, label: "Remote" },
+      },
+    ],
+  };
+  // Work's Activity shows the panel in the side area, over the route thread's tiles.
+  const hostRef = scopeThreadRef(environmentId, ThreadId.make("route-thread"));
+  const surfaces = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, hostRef).surfaces;
+  const drillRelated = `related-thread:${scopedThreadKey(scopeThreadRef(environmentId, drillId))}`;
+  useRightPanelStore
+    .getState()
+    .openRelatedThread(hostRef, scopeThreadRef(environmentId, drillId), "thread", "Drill");
+  await using screen = await render(
+    <RelatedThreadWorkspaceContext value={hostRef}>
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={threadId}
+        showLineage
+        showSideChats
+      />
+    </RelatedThreadWorkspaceContext>,
+  );
+
+  useToolSidebarStore.setState({ open: true, maximized: true });
+  await screen.getByRole("button", { name: /Nested drill/ }).click();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, maximized: false });
+  expect(surfaces().map((surface) => surface.id)).toEqual([drillRelated]);
+
+  useToolSidebarStore.setState({ maximized: true });
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await screen.getByRole("button", { name: /Remote task/ }).click();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, maximized: false });
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
+  ).toMatchObject({
+    kind: "related-thread",
+    relation: "subagent",
+    title: "Remote task",
+    threadRef: remoteRef,
+  });
+  expect(
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(environmentId, threadId),
+    ).surfaces,
+  ).toEqual([]);
 });
 
 it("shows a remote subagent's full title in its tooltip even when its environment is unavailable", async () => {

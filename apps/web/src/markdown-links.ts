@@ -8,18 +8,18 @@ import {
   extractMarkdownLinkHrefs,
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
-  normalizeMarkdownLinkDestination,
-  parseMarkdownFileLink,
+  normalizeMarkdownLinkHrefKey,
   resolveMarkdownFileLink,
 } from "@weave/shared/markdownLinks";
-import {
-  formatFilePathPosition,
-  parseFileUrlHref,
-  splitFilePathPosition,
-} from "@weave/shared/fileLinks";
+import { formatFilePathPosition, splitFilePathPosition } from "@weave/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";
+
+export {
+  normalizeMarkdownLinkHrefKey,
+  rewriteMarkdownFileUriHref,
+} from "@weave/shared/markdownLinks";
 
 export interface MarkdownFileLinkMeta {
   filePath: string;
@@ -38,28 +38,6 @@ export function shouldOpenMarkdownFileLinkInEditor(
   platform?: string,
 ): boolean {
   return isTerminalLinkActivation(event, platform);
-}
-
-export function rewriteMarkdownFileUriHref(href: string | undefined): string | null {
-  if (!href) return null;
-  const normalized = normalizeMarkdownLinkDestination(href);
-  const target = parseFileUrlHref(normalized);
-  if (!target) return null;
-  const rewritten = `${target.path}${target.hash}`;
-  // Only the scheme marks some host paths, like `/nix/store/x/bin/tool`, as files.
-  return parseMarkdownFileLink(rewritten) || !parseMarkdownFileLink(normalized)
-    ? rewritten
-    : normalized;
-}
-
-const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
-
-export function normalizeMarkdownLinkHrefKey(href: string): string {
-  const normalizedHref = normalizeMarkdownLinkDestination(href);
-  const rewrittenHref = rewriteMarkdownFileUriHref(normalizedHref) ?? normalizedHref;
-  return WINDOWS_DRIVE_PATH_REGEX.test(rewrittenHref)
-    ? rewrittenHref.replaceAll("\\", "/")
-    : rewrittenHref;
 }
 
 interface MarkdownFileLinkSource {

@@ -26,6 +26,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { toastManager } from "../ui/toast";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { WaitingTool } from "./WaitingTool";
+import { turnAgeKey } from "../../state/userTurnAges.logic";
 import { focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
 import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 
@@ -68,6 +69,17 @@ const question = (id: string, prompt: string): ThreadQuestion => ({
 });
 
 const workspaces = vi.hoisted(() => new Map<string, unknown>());
+// Turn ages as the server would answer them, by `turnAgeKey`; empty unless a test sets some.
+const turnAges = vi.hoisted(() => ({
+  ages: new Map<string, number>(),
+  requests: [] as Array<ReadonlyArray<{ readonly at: string | null | undefined }>>,
+}));
+vi.mock(import("../../state/userTurnAges"), () => ({
+  useUserTurnAges: (requests) => {
+    turnAges.requests.push(requests);
+    return turnAges.ages;
+  },
+}));
 
 vi.mock(import("../waiting/waitingKindIcon"), async (original) => {
   const actual = await original();
@@ -175,8 +187,8 @@ vi.mock(import("./waitingToolState"), async (original) => {
   const lists: WaitingToolLists = {
     questions: [
       { ...row(designing, "G1", "Settings page layout"), itemKey: "Q6", group: "G1" },
-      row(here, "Q1", "Keep the retry cap?"),
-      row(here, "Q2", "Toast on every retry?"),
+      { ...row(here, "Q1", "Keep the retry cap?"), since: "2026-12-09T10:00:00.000Z" },
+      { ...row(here, "Q2", "Toast on every retry?"), since: "2026-12-09T11:00:00.000Z" },
       row(elsewhere, "Q3", "Back off exponentially?"),
       row(elsewhere, "Q4", "Cap the delay?"),
     ],
@@ -285,6 +297,44 @@ it("shows an open row's age once, in its question card's header", async () => {
   );
   expect(ages).toHaveLength(1);
   expect(card.element().contains(ages[0] ?? null)).toBe(true);
+});
+
+it("shows each row's turn age in wide and narrow tools", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  turnAges.ages = new Map([
+    [turnAgeKey(here, "2026-12-09T10:00:00.000Z"), 0],
+    [turnAgeKey(here, "2026-12-09T11:00:00.000Z"), 3],
+  ]);
+  const Host = ({ width }: { width: number }) => (
+    <div style={{ width, height: 600 }}>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </div>
+  );
+  await using screen = await render(<Host width={480} />, { router: "/env-1/thread-a" });
+  const first = screen.getByRole("button", {
+    name: /^Q1 Keep the retry cap\?, in Retry toast, this turn/,
+  });
+  await expect.element(first).toBeVisible();
+  await expect.element(first.getByText("· This turn")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^Q2 / }).getByText("· 3 turns ago"))
+    .toBeVisible();
+  // Q3 has no time, so nothing says how many turns ago it was.
+  expect(
+    screen
+      .getByRole("button", { name: /^Q3 Back off/ })
+      .element()
+      .querySelector("[data-turn-age]"),
+  ).toBeNull();
+  // Every listed row's time goes in one read.
+  expect(turnAges.requests.at(-1)?.map((request) => request.at)).toContain(
+    "2026-12-09T11:00:00.000Z",
+  );
+
+  await screen.rerender(<Host width={320} />);
+  await expect.element(first.getByText("This turn", { exact: true })).toBeVisible();
+  turnAges.ages = new Map();
 });
 
 it("answers another thread's question into that thread's composer and opens it there", async () => {
@@ -531,11 +581,17 @@ it("follows the attached thread, and keeps a picked thread or All threads", asyn
 it("keeps the thread an opener named through a StrictMode mount", async () => {
   setup();
   focusWaitingThread(elsewhere, here);
-  await using screen = await render(<StrictMode>{tool(here)}</StrictMode>, {
+  const onClose = vi.fn();
+  await using screen = await render(<StrictMode>{tool(here, onClose)}</StrictMode>, {
     router: "/env-1/thread-a",
   });
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
   expect(document.body.textContent).not.toContain("Keep the retry cap");
+  await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
+  await page.getByRole("menuitemradio", { name: /^Answers/ }).click();
+  screen.container.querySelector<HTMLElement>('[aria-label="Collaboration"]')!.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 it("keeps All threads when the tool moves from the side area to a tile", async () => {

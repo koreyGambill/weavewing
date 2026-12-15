@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   ThreadId,
   WS_METHODS,
@@ -20,6 +21,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   answerRpc,
@@ -108,6 +110,7 @@ async function mountFeed(
   channels: readonly Channel[],
   posts: readonly ChannelPost[],
   thread = threadWithHistory("feed-host", 1),
+  others: ReadonlyArray<ReturnType<typeof threadWithHistory>> = [],
 ) {
   const stack = new AsyncDisposableStack();
   try {
@@ -169,7 +172,7 @@ async function mountFeed(
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useChannelSelection.setState(useChannelSelection.getInitialState());
-    stack.use(installFakeEnvironment([thread]));
+    stack.use(installFakeEnvironment([thread, ...others]));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -813,7 +816,7 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
 });
 
-it("opens an event post's thread inside the app, never outside", async () => {
+it("opens an event post's thread in a tile beside the main chat, never outside", async () => {
   const goal = post(1, {
     title: "Benchmark baseline recorded",
     event: {
@@ -823,7 +826,9 @@ it("opens an event post's thread inside the app, never outside", async () => {
       groupId: null,
     },
   });
-  const mounted = await mountFeed([feed], [goal]);
+  const mounted = await mountFeed([feed], [goal], undefined, [
+    { ...threadWithHistory("performance-lead", 1), title: "Performance lead" },
+  ]);
   await using _app = mounted.stack;
   using opened = vi.spyOn(window, "open").mockReturnValue(null);
   const subject = mounted.feed.getByRole("button", { name: "Performance lead" });
@@ -831,9 +836,18 @@ it("opens an event post's thread inside the app, never outside", async () => {
   expect(subject.element().closest("a[href]")).toBeNull();
   expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/feed-host`);
   await subject.click();
+  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("feed-host"));
   await vi.waitFor(() =>
-    expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/performance-lead`),
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
+    ).toMatchObject({
+      kind: "related-thread",
+      threadRef: scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("performance-lead")),
+    }),
   );
+  await expect.element(page.getByRole("tab", { name: "Performance lead" })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
+  expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/feed-host`);
   expect(opened).not.toHaveBeenCalled();
   expect(page.getByRole("dialog").query()).toBeNull();
 });

@@ -1,7 +1,9 @@
 import { withoutInvisibleCharacters, type Decision, type ScopedThreadRef } from "@weave/contracts";
 
+import { turnAgeOf } from "../../state/userTurnAges.logic";
 import { openDecisionInPanel, openPendingDecisions } from "../decisions/decisionReveal";
 import { Button } from "../ui/button";
+import { TurnAgeLabel, TURN_AGE_ROW_SLOT } from "./TurnAgeLabel";
 import { WaitingDecisionIcon, WaitingProposalIcon } from "./waitingKindIcon";
 import { decisionCountLabel, proposalCountLabel } from "./waitingStrip.logic";
 
@@ -15,11 +17,14 @@ export function WaitingDecisionRows({
   decisions,
   count,
   heading = true,
+  turnAges,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly decisions: ReadonlyArray<Decision>;
   readonly count: number;
   readonly heading?: boolean;
+  /** From `useUserTurnAges`, for when each decision was proposed. */
+  readonly turnAges: ReadonlyMap<string, number>;
 }) {
   const unlisted = count - decisions.length;
   if (count === 0) return null;
@@ -32,8 +37,8 @@ export function WaitingDecisionRows({
         {decisions.map((decision) => {
           const text = withoutInvisibleCharacters(decision.text);
           return (
-            <li key={decision.id} data-waiting-row className="min-w-0">
-              <div className="min-w-0 [&>button]:max-w-full">
+            <li key={decision.id} data-waiting-row className="flex min-w-0 items-center gap-1.5">
+              <div className="min-w-0 flex-1 [&>button]:max-w-full">
                 <Button
                   size="xs"
                   variant="ghost-muted"
@@ -46,6 +51,10 @@ export function WaitingDecisionRows({
                   <span className="min-w-0 truncate text-left">{text}</span>
                 </Button>
               </div>
+              <TurnAgeLabel
+                turns={turnAgeOf(turnAges, threadRef, decision.createdAt)}
+                className={TURN_AGE_ROW_SLOT}
+              />
             </li>
           );
         })}

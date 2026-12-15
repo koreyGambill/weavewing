@@ -233,7 +233,7 @@ it("refuses a day already over and accepts today, which runs to tomorrow's local
     ]);
 });
 
-it("holds Correct and Save and confirm while a wider scope waits for the user", async () => {
+it("holds Edit and Save and confirm while a wider scope waits for the user", async () => {
   server.list = {
     decisions: [decision({ id: "D-7", text: "Use pnpm." })],
     scopes,
@@ -244,13 +244,13 @@ it("holds Correct and Save and confirm while a wider scope waits for the user", 
     // The card never navigates, so it needs no router.
     { router: false },
   );
-  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("button", { name: "Edit" }).click();
   await screen.getByRole("combobox", { name: "Applies to" }).click();
   await page.getByRole("option", { name: /^Project app/ }).click();
   await expect.element(screen.getByRole("alert")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Save and confirm" })).toBeDisabled();
   await screen.getByRole("button", { name: "Cancel" }).click();
-  await expect.element(screen.getByRole("button", { name: "Correct" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
 });
 
 it("corrects the condition with the wording, so a cleared one is not kept", async () => {
@@ -271,7 +271,7 @@ it("corrects the condition with the wording, so a cleared one is not kept", asyn
     // The card never navigates, so it needs no router.
     { router: false },
   );
-  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("button", { name: "Edit" }).click();
   await expect
     .element(screen.getByLabelText("Decision", { exact: true }))
     .toHaveValue("Move the snapshot suite to nightly.");
@@ -292,7 +292,7 @@ it("corrects the condition with the wording, so a cleared one is not kept", asyn
     ]);
 });
 
-it("reopens Correct with the decision's own condition after a cancelled edit", async () => {
+it("reopens Edit with the decision's own condition after a cancelled edit", async () => {
   server.list = {
     decisions: [decision({ id: "D-9", text: "Use pnpm.", condition: "only in apps/" })],
     scopes,
@@ -304,10 +304,10 @@ it("reopens Correct with the decision's own condition after a cancelled edit", a
     { router: false },
   );
   const field = screen.getByLabelText("Condition", { exact: true });
-  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("button", { name: "Edit" }).click();
   await field.fill("everywhere");
   await screen.getByRole("button", { name: "Cancel" }).click();
-  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("button", { name: "Edit" }).click();
   await expect.element(field).toHaveValue("only in apps/");
 });
 
@@ -323,7 +323,7 @@ it("drops invisible characters from the user's own wording and condition before 
     // The card never navigates, so it needs no router.
     { router: false },
   );
-  await screen.getByRole("button", { name: "Correct" }).click();
+  await screen.getByRole("button", { name: "Edit" }).click();
   await screen.getByLabelText("Decision", { exact: true }).fill("Use\u200b pnpm\u00ad here.");
   await screen.getByLabelText("Condition", { exact: true }).fill("\u{1F468}\u200d\u{1F4BB} only");
   await screen.getByRole("button", { name: "Save and confirm" }).click();

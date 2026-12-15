@@ -4,6 +4,7 @@ import * as NotificationService from "./notifications/NotificationService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as MonitoringDialogue from "./monitoring/MonitoringDialogue.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
+import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
@@ -983,6 +984,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentSessionProgress.AgentSessionProgress)({}),
   Layer.mock(ThreadWorkspace.ThreadWorkspace)({}),
   Layer.mock(ThreadMarks.ThreadMarks)({}),
+  Layer.mock(LinkIndex.LinkIndex)({}),
   Layer.mock(ThreadInsights.ThreadInsights)({}),
   Layer.mock(DefaultContext.DefaultContext)({}),
   Layer.mock(AgentContext.AgentContext)({}),

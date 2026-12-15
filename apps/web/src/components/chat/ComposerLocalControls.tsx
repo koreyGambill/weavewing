@@ -1,7 +1,9 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
 import { FlagIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
@@ -40,29 +42,23 @@ const TAB_ICON: Record<LocalControlKind, ReactNode> = {
  * only that kind's content; another button switches it in place. With nothing to show, no row.
  */
 export function ComposerLocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
-  const goals = useThreadGoals(waiting.threadRef);
-  const focusedGoal = goals?.kind === "lead" ? goals.focusedGoal : undefined;
-  // A goal revealed from elsewhere, such as the Workmap, opens Goals on that goal.
-  return (
-    <LocalControls
-      key={`${scopedThreadKey(waiting.threadRef)}:${focusedGoal ?? ""}`}
-      waiting={waiting}
-      goals={goals}
-      initial={focusedGoal === undefined ? null : "goals"}
-    />
-  );
+  return <LocalControls key={scopedThreadKey(waiting.threadRef)} waiting={waiting} />;
 }
 
-function LocalControls({
-  waiting,
-  goals,
-  initial,
-}: {
-  readonly waiting: ThreadWaiting;
-  readonly goals: ThreadGoals | null;
-  readonly initial: LocalControlKind | null;
-}) {
-  const [selected, setSelected] = useState(initial);
+function LocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
+  const goals = useThreadGoals(waiting.threadRef);
+  const focusedGoal = goals?.kind === "lead" ? goals.focusedGoal : undefined;
+  const navigate = useNavigate();
+  // A goal revealed from elsewhere, such as the Workmap, opens Goals on that goal, also when the
+  // row mounts again, until the user leaves Goals and so drops the reveal from the URL.
+  const [selected, setSelected] = useState<LocalControlKind | null>(
+    focusedGoal === undefined ? null : "goals",
+  );
+  const [revealed, setRevealed] = useState(focusedGoal);
+  if (revealed !== focusedGoal) {
+    setRevealed(focusedGoal);
+    if (focusedGoal !== undefined) setSelected("goals");
+  }
   const buttons = useRef(new Map<LocalControlKind, HTMLButtonElement>());
   const areaId = useId();
   const tabs = localControlTabs({
@@ -79,10 +75,27 @@ function LocalControls({
   // Four or more buttons in a narrow composer keep only icon and count, so the row stays one line.
   const compact = tabs.length > 3;
   const open = tabs.find((tab) => tab.kind === selected) ?? null;
+  const select = (kind: LocalControlKind | null) => {
+    if (open?.kind === "goals" && kind !== "goals" && focusedGoal !== undefined)
+      void navigate({
+        to: ".",
+        search: ({ focusGoal: _dismissed, ...search }) => search,
+        replace: true,
+      });
+    if (kind === null) {
+      setSelected(null);
+      return;
+    }
+    // Opening hands the area the keyboard, unless its list already took it.
+    flushSync(() => setSelected(kind));
+    const area = document.getElementById(areaId);
+    if (area !== null && !area.contains(document.activeElement))
+      area.focus({ preventScroll: true });
+  };
   // Closing hands focus back to the button, so the same key reopens it.
   const close = () => {
     if (open !== null) buttons.current.get(open.kind)?.focus();
-    setSelected(null);
+    select(null);
   };
   return (
     // Escape from a button closes the open area too, as from inside it; the area's own handler runs
@@ -98,9 +111,10 @@ function LocalControls({
       }}
     >
       {open === null ? null : (
-        // Keyed by kind, so each kind's list takes focus as it opens, as the first one did.
+        // Keyed by kind, so each kind's list takes focus as it opens, and Goals by its revealed goal,
+        // so a new reveal opens on that goal.
         <LocalArea
-          key={open.kind}
+          key={open.kind === "goals" ? `goals:${focusedGoal ?? ""}` : open.kind}
           id={areaId}
           kind={open.kind}
           waiting={waiting}
@@ -123,7 +137,7 @@ function LocalControls({
             aria-label={tab.spoken === "" ? tab.label : `${tab.label}: ${tab.spoken}`}
             data-selected={open?.kind === tab.kind || undefined}
             title={compact ? tab.label : undefined}
-            onClick={() => setSelected(open?.kind === tab.kind ? null : tab.kind)}
+            onClick={() => select(open?.kind === tab.kind ? null : tab.kind)}
           >
             {TAB_ICON[tab.kind]}
             <span className={cn(compact && "hidden @min-[30rem]:inline")}>{tab.label}</span>

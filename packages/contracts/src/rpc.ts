@@ -42,6 +42,13 @@ import {
 } from "./messageFollowUp.ts";
 import { ThreadMark, ThreadMarksGetInput, ThreadMarksError } from "./threadMarks.ts";
 import {
+  LinksError,
+  LinksOccurrencesInput,
+  LinksOccurrencesResult,
+  LinksSearchInput,
+  LinksSearchResult,
+} from "./links.ts";
+import {
   ThreadInsights,
   ThreadInsightsGetInput,
   ThreadInsightsError,
@@ -131,6 +138,7 @@ import {
   TrackedAnswersPage,
   TrackedAnswersReadInput,
 } from "./trackedAnswers.ts";
+import { ThreadUserTurnAges, ThreadUserTurnAgesInput } from "./userTurnAges.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -659,6 +667,8 @@ export const WS_METHODS = {
   filesystemBrowse: "filesystem.browse",
   filesystemGetMetadata: "filesystem.getMetadata",
   threadMarksGet: "threadMarks.get",
+  linksSearch: "links.search",
+  linksOccurrences: "links.occurrences",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -694,6 +704,7 @@ export const WS_METHODS = {
   threadTrackMessage: "threadWorkspace.trackMessage",
   threadUpdateAsk: "threadWorkspace.updateAsk",
   threadAsksRead: "threadWorkspace.asksRead",
+  threadUserTurnAges: "threadWorkspace.userTurnAges",
   threadListRead: "threadWorkspace.listRead",
   threadArtifactRead: "threadWorkspace.artifactRead",
   threadArtifactList: "threadWorkspace.artifactList",
@@ -1862,6 +1873,18 @@ const WsThreadMarksGetRpc = Rpc.make(WS_METHODS.threadMarksGet, {
   error: Schema.Union([ThreadMarksError, EnvironmentAuthorizationError]),
 });
 
+const WsLinksSearchRpc = Rpc.make(WS_METHODS.linksSearch, {
+  payload: LinksSearchInput,
+  success: LinksSearchResult,
+  error: Schema.Union([LinksError, EnvironmentAuthorizationError]),
+});
+
+const WsLinksOccurrencesRpc = Rpc.make(WS_METHODS.linksOccurrences, {
+  payload: LinksOccurrencesInput,
+  success: LinksOccurrencesResult,
+  error: Schema.Union([LinksError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
   payload: ThreadContextGetInput,
   success: ThreadContextResult,
@@ -2130,6 +2153,11 @@ const WsThreadUpdateAskRpc = Rpc.make(WS_METHODS.threadUpdateAsk, {
 const WsThreadAsksReadRpc = Rpc.make(WS_METHODS.threadAsksRead, {
   payload: TrackedAnswersReadInput,
   success: TrackedAnswersPage,
+  error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
+});
+const WsThreadUserTurnAgesRpc = Rpc.make(WS_METHODS.threadUserTurnAges, {
+  payload: ThreadUserTurnAgesInput,
+  success: ThreadUserTurnAges,
   error: Schema.Union([ThreadWorkspaceError, EnvironmentAuthorizationError]),
 });
 const WsThreadBriefUpdateRpc = Rpc.make(WS_METHODS.threadBriefUpdate, {
@@ -3266,6 +3294,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemBrowseRpc,
   WsFilesystemGetMetadataRpc,
   WsThreadMarksGetRpc,
+  WsLinksSearchRpc,
+  WsLinksOccurrencesRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,
@@ -3301,6 +3331,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadTrackMessageRpc,
   WsThreadUpdateAskRpc,
   WsThreadAsksReadRpc,
+  WsThreadUserTurnAgesRpc,
   WsChannelsSubscribeRpc,
   WsChannelsPostsRpc,
   WsChannelsPostRpc,

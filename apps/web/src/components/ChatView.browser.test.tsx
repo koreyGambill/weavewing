@@ -12,10 +12,12 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type OrchestrationV2Subagent,
+  type ScopedThreadRef,
   type ThreadQuestion,
   type ThreadWorkspace,
   type VcsStatusResult,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -426,11 +428,19 @@ it.each([
     using cleanup = new DisposableStack();
     const { app, router, leadRef, showLinks } = await renderLinksInSideArea(lead, cleanup);
     await using _app = app;
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
     const pinned = width < 981;
     const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
 
+    // Stands in for the control that opened the sheet, which closing it hands focus back to.
+    const opener = document.body.appendChild(document.createElement("button"));
+    cleanup.defer(() => opener.remove());
     for (let click = 0; click < 2; click++) {
-      if (click > 0 && !staysOpen) await showLinks();
+      if (!staysOpen) {
+        await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+        opener.focus();
+        await showLinks();
+      }
       await act(() =>
         useToolSidebarStore.setState({
           pinned,
@@ -448,49 +458,76 @@ it.each([
           selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, leadRef),
         ).flatMap((group) => group.tabs);
         expect(tabs.filter((tab) => tab === tabId)).toHaveLength(1);
+        // A closed sheet leaves focus on the tile it uncovered, not on what opened the sheet.
+        if (!staysOpen)
+          expect(
+            document.activeElement?.closest(`[data-tile-content="${CSS.escape(tabId)}"]`),
+          ).toBeTruthy();
       });
     }
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
   },
 );
 
-it("a deleted delegate in the side area's Links tool says it is gone instead of opening", async () => {
-  const lead = threadWithHistory("gone-lead", 1);
-  using _environment = installFakeEnvironment([lead]);
-  using cleanup = new DisposableStack();
-  const { app, leadRef } = await renderLinksInSideArea(lead, cleanup);
-  await using _app = app;
-  await act(() =>
-    emitThreadEvent(lead.id, {
-      type: "subagent.updated",
-      payload: delegatedTask(lead, ThreadId.make("gone-child"), "Deleted delegate"),
-    }),
+/** Answers stored-title lookups from `titles`, which, like the database, lacks deleted threads. */
+function answerThreadTitles(titles: Readonly<Record<string, string>>) {
+  return answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadTitles,
+    (input: { readonly threadIds: ReadonlyArray<string> }) =>
+      Effect.succeed(
+        Object.fromEntries(input.threadIds.flatMap((id) => (titles[id] ? [[id, titles[id]]] : []))),
+      ),
   );
+}
 
-  await page
-    .elementLocator(document.querySelector("[data-side-area]")!)
-    .getByRole("link", { name: "Deleted delegate", exact: true })
-    .click();
+/** A thread whose presence makes the fake server serve thread families and omit idle children. */
+const settledThread = () =>
+  ({ ...threadWithHistory("families-settled", 1), olderSettled: true }) as const;
 
-  await expect.element(page.getByText("This thread is no longer available")).toBeVisible();
-  expect(
-    useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(leadRef)]?.surfaces.some(
-        (surface) => surface.kind === "related-thread",
-      ) ?? false,
-  ).toBe(false);
-});
+const relatedThreadSurfaces = (leadRef: ScopedThreadRef) =>
+  useRightPanelStore
+    .getState()
+    .byThreadKey[scopedThreadKey(leadRef)]?.surfaces.filter(
+      (surface) => surface.kind === "related-thread",
+    ) ?? [];
+
+it.each([
+  ["omits idle children from its shell", true],
+  ["lists every live thread", false],
+] as const)(
+  "a deleted delegate in the side area's Links tool says it is gone on a server that %s",
+  async (_label, families) => {
+    const lead = threadWithHistory("gone-lead", 1);
+    using _environment = installFakeEnvironment(families ? [lead, settledThread()] : [lead]);
+    using _titles = answerThreadTitles({});
+    using cleanup = new DisposableStack();
+    const { app, leadRef } = await renderLinksInSideArea(lead, cleanup);
+    await using _app = app;
+    await act(() =>
+      emitThreadEvent(lead.id, {
+        type: "subagent.updated",
+        payload: delegatedTask(lead, ThreadId.make("gone-child"), "Deleted delegate"),
+      }),
+    );
+
+    await page
+      .elementLocator(document.querySelector("[data-side-area]")!)
+      .getByRole("link", { name: "Deleted delegate", exact: true })
+      .click();
+
+    await expect.element(page.getByText("This thread is no longer available")).toBeVisible();
+    expect(relatedThreadSurfaces(leadRef)).toEqual([]);
+  },
+);
 
 it("an idle delegate the shell leaves out opens from the side area as its subagent task", async () => {
   const lead = threadWithHistory("omitted-lead", 1);
-  // A settled thread makes the server serve thread families, so the shell may leave children out.
-  const settled = { ...threadWithHistory("omitted-settled", 1), olderSettled: true } as const;
-  using _environment = installFakeEnvironment([lead, settled]);
+  using _environment = installFakeEnvironment([lead, settledThread()]);
+  const childRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("omitted-child"));
+  using _titles = answerThreadTitles({ [childRef.threadId]: "Child's own title" });
   using cleanup = new DisposableStack();
   const { app, leadRef } = await renderLinksInSideArea(lead, cleanup);
   await using _app = app;
-  const childRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("omitted-child"));
   await act(() =>
     emitThreadEvent(lead.id, {
       type: "subagent.updated",
@@ -514,6 +551,93 @@ it("an idle delegate the shell leaves out opens from the side area as its subage
   await expect
     .element(page.getByText("This thread is no longer available"))
     .not.toBeInTheDocument();
+});
+
+it.each([
+  ["stores it", true],
+  ["cannot be asked", false],
+] as const)(
+  "a delegate missing from the live shell opens in a tile when its environment %s",
+  async (_label, answers) => {
+    const lead = threadWithHistory("archived-lead", 1);
+    using _environment = installFakeEnvironment([lead]);
+    const childRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("archived-child"));
+    using _titles = answers
+      ? answerThreadTitles({ [childRef.threadId]: "Archived parser work" })
+      : answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, () =>
+          Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Connection lost" })),
+        );
+    using cleanup = new DisposableStack();
+    const { app, leadRef } = await renderLinksInSideArea(lead, cleanup);
+    await using _app = app;
+    // A task without a title leaves the thread's stored title to name its tab.
+    await act(() =>
+      emitThreadEvent(lead.id, {
+        type: "subagent.updated",
+        payload: { ...delegatedTask(lead, childRef.threadId, "unused"), title: null },
+      }),
+    );
+
+    await page
+      .elementLocator(document.querySelector("[data-side-area]")!)
+      .getByRole("link", { name: "Delegated task", exact: true })
+      .click();
+
+    // This server lists every live thread, so the opener first waits a second for a late shell.
+    await vi.waitFor(
+      () =>
+        expect(relatedThreadSurfaces(leadRef)).toEqual([
+          expect.objectContaining({
+            threadRef: childRef,
+            relation: "subagent",
+            title: answers ? "Archived parser work" : "Delegated task",
+          }),
+        ]),
+      { timeout: 3_000 },
+    );
+    expect(document.body.textContent).not.toContain("This thread is no longer available");
+  },
+);
+
+it("a stored-title lookup answering after the user leaves the thread opens nothing", async () => {
+  const lead = threadWithHistory("late-lead", 1);
+  const other = threadWithHistory("late-other", 1);
+  using _environment = installFakeEnvironment([lead, other, settledThread()]);
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  using _titles = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, () =>
+    Effect.promise(() => answered).pipe(Effect.as({ "late-child": "Late child" })),
+  );
+  using cleanup = new DisposableStack();
+  const { app, router, leadRef } = await renderLinksInSideArea(lead, cleanup);
+  await using _app = app;
+  await act(() =>
+    emitThreadEvent(lead.id, {
+      type: "subagent.updated",
+      payload: delegatedTask(lead, ThreadId.make("late-child"), "Late delegate"),
+    }),
+  );
+
+  await page
+    .elementLocator(document.querySelector("[data-side-area]")!)
+    .getByRole("link", { name: "Late delegate", exact: true })
+    .click();
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: other.id },
+    }),
+  );
+  await expect.element(page.getByText("Answer 0 for late-other.", { exact: false })).toBeVisible();
+  await act(async () => {
+    answer();
+    await answered;
+  });
+
+  expect(relatedThreadSurfaces(leadRef)).toEqual([]);
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${other.id}`);
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
@@ -1867,17 +1991,16 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
 
-it("preserves chat width, details visibility and focus as the tile resizes", async () => {
+it("shows no card left open in a saved thread's chat, and opens its Context on the first shortcut", async () => {
   await import("~/index.css");
   await using viewport = new AsyncDisposableStack();
   const initial = { width: window.innerWidth, height: window.innerHeight };
   viewport.defer(() => page.viewport(initial.width, initial.height));
   await page.viewport(1560, 860);
-  const thread = threadWithHistory("responsive-details", 3);
+  const thread = threadWithHistory("legacy-inline-details", 3);
   using _environment = installFakeEnvironment([thread]);
-  useRightPanelStore
-    .getState()
-    .setThreadPanelOpen(scopeThreadRef(ENVIRONMENT_ID, thread.id), "inline", true);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1890,37 +2013,24 @@ it("preserves chat width, details visibility and focus as the tile resizes", asy
     // AppRoot brings its own router.
     router: false,
   });
-  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
-  await expect.element(answer).toBeVisible();
-  const tile = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
-  const composer = document.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
-  const resize = async (width: number, composerWidth: number) => {
-    tile.style.width = `${width}px`;
-    tile.style.flex = "none";
-    await vi.waitFor(() => {
-      expect(tile.clientWidth).toBe(width);
-      expect(tile.querySelector("[data-thread-details-panel=inline]")).not.toBeNull();
-      expect(composer.clientWidth).toBe(composerWidth);
-    });
+  await using _panel = {
+    [Symbol.asyncDispose]: () =>
+      act(() => useToolSidebarStore.getState().dispatch({ type: "close" })),
   };
-  await resize(1300, 736);
-  const control = tile.querySelector<HTMLButtonElement>(
-    "[data-thread-details-card] button:not(:disabled)",
-  )!;
-  control.focus();
-  await resize(1050, 736);
-  expect(document.activeElement).toBe(control);
-  await resize(500, 476);
-  expect(document.activeElement).toBe(control);
-  await resize(1300, 736);
-  // The details shortcut closes a card left open in the chat before it opens the side panel.
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const tile = document.querySelector<HTMLElement>("[data-chat-canvas]")!;
+  expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Open Context" }));
+  const sidePanel = page.getByRole("complementary", { name: "Side panel" });
+  await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
+  expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
-  expect(useToolSidebarStore.getState().open).toBe(false);
-  tile.style.width = "1050px";
-  await vi.waitFor(() => {
-    expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
-    expect(composer.clientWidth).toBe(736);
-  });
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().open).toBe(false));
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}b{/Shift}{/ControlOrMeta}");
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "details" }),
+  );
+  expect(tile.querySelector("[data-thread-details-panel]")).toBeNull();
 });
 
 it("shows agent counts in the row under the composer and agents in Thread Details", async () => {
@@ -2006,7 +2116,7 @@ it("shows agent counts in the row under the composer and agents in Thread Detail
   await expect.element(sidePanel.getByRole("region", { name: "Context" })).toBeVisible();
   await expect.element(card).not.toBeInTheDocument();
   await expect
-    .element(page.getByRole("button", { name: "Close thread details" }))
+    .element(page.getByRole("button", { name: "Close Context" }))
     .toHaveAttribute("aria-pressed", "true");
   await expect
     .element(page.getByRole("button", { name: "Toggle thread details panel" }))

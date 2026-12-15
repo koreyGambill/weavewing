@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   remove: vi.fn(),
   other: vi.fn(),
   navigate: vi.fn(),
+  environment: null as unknown,
+  shell: null as unknown,
 }));
 
 vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
@@ -34,13 +36,13 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
   useConnectedEnvironmentIds: () => state.connected,
   useEnvironments: (() => ({ environments: [] })) as never,
-  useEnvironment: () => null,
+  useEnvironment: (() => state.environment) as never,
 }));
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useProjects: () => [],
   useProject: () => null,
-  useThreadShell: () => null,
+  useThreadShell: (() => state.shell) as never,
   useQuietThreadShell: ((ref: unknown) =>
     ref === null || (ref as { threadId: string }).threadId === "thread:gone"
       ? null
@@ -164,6 +166,8 @@ function setup() {
   for (const spy of [state.toggle, state.run, state.remove, state.other]) {
     spy.mockReset().mockResolvedValue({ _tag: "Success" });
   }
+  state.environment = null;
+  state.shell = null;
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   useThreadContextSidebarStore.setState({
     automationSelection: null,
@@ -319,6 +323,65 @@ it("opens on the rules that reach the attached thread, and on every rule with no
   await click(screen.getByRole("button", { name: "Show automations for every thread" }));
   await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toBeInTheDocument();
   expect(screen.getByText(/^This thread/).elements()).toHaveLength(0);
+});
+
+it("offers the attached thread an idle check-in once, inside its rules list only", async () => {
+  using _now = setup();
+  state.environment = {
+    serverConfig: { environment: { capabilities: { idleWorkCheckins: true } } },
+  };
+  state.shell = { projectId: "project", lineage: {} };
+  state.tasks = [task("Thread review", { threadId: "thread:x" })];
+  const attached = {
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("thread:x"),
+  };
+  await using screen = await render(
+    <div data-side-area>
+      <AutomationsTool threadRef={attached} />
+    </div>,
+  );
+  const offer = screen.getByRole("button", { name: /^Enable idle work check-in/ });
+  await expect.element(offer).toBeVisible();
+  const list = offer.element().closest(".overflow-y-auto");
+  expect(list?.querySelector("[data-automation-row]")).not.toBeNull();
+  expect(titles()).toEqual(["Thread review"]);
+  await click(offer);
+  expect(state.other).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ threadId: "thread:x", title: "Idle work check-in" }),
+    }),
+  );
+  await click(screen.getByRole("tab", { name: "Runs" }));
+  expect(
+    screen.getByRole("button", { name: /^Enable idle work check-in/ }).elements(),
+  ).toHaveLength(0);
+});
+
+it("offers no idle check-in to a thread that has one", async () => {
+  using _now = setup();
+  state.environment = {
+    serverConfig: { environment: { capabilities: { idleWorkCheckins: true } } },
+  };
+  state.shell = { projectId: "project", lineage: {} };
+  state.tasks = [
+    task("Idle work check-in", {
+      threadId: "thread:x",
+      schedule: { type: "interval", everyMs: 1_800_000, idleCheckin: true },
+    }),
+  ];
+  await using screen = await render(
+    <AutomationsTool
+      threadRef={{
+        environmentId: EnvironmentId.make("local"),
+        threadId: ThreadId.make("thread:x"),
+      }}
+    />,
+  );
+  await expect.element(screen.getByRole("cell", { name: "This thread" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: /^Enable idle work check-in/ }).elements(),
+  ).toHaveLength(0);
 });
 
 it("shows no This thread badge while it lists every rule for an archived thread", async () => {

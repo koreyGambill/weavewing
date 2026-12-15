@@ -35,6 +35,17 @@ it("opens Waiting as a tile on the thread's first question", () => {
   expect(groups.some((group) => group.activeTabId === "questions")).toBe(true);
 });
 
+it("opens Waiting as a tile on Answers with no question held open", () => {
+  const ref = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
+  useWaitingToolStore.setState({ tab: "questions", openKey: "other", focusThreadKey: null });
+  openWaitingTile(ref, "answers");
+  expect(useWaitingToolStore.getState()).toMatchObject({
+    tab: "answers",
+    openKey: null,
+    focusThreadKey: null,
+  });
+});
+
 const ref = (id: string) => scopeThreadRef("env-1" as EnvironmentId, ThreadId.make(id));
 
 // The side area remembers what had focus when it opened.

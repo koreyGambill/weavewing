@@ -80,7 +80,9 @@ Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
 beside the chat. The hourglass on the right opens the same tool.
 Its four tabs show **Questions**, **Answers** to read, **Tasks** and **Decisions**
-to confirm. Each row names its thread and project. Questions whose thread has
+to confirm. Rows with a timestamp show how many messages you sent in that thread
+since the question, task or answer appeared. **This turn** means you have not sent
+another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
 and switches to **All threads** or to another thread. Click a row
@@ -120,16 +122,19 @@ own. An agent's request for work only you can do is a
 task question, so it is listed and answered with the questions.
 
 A row of buttons above the composer covers the thread you are in: **Questions**,
-**Tasks**, **Decisions** (including record proposals to review) and, in a thread
-that leads an initiative, **Goals**. Each button counts what waits on you in this
-thread only, and shows only when its kind has something to list. Click one to open
-its list above the row; click another to switch the list in place, without
-touching your draft. Questions also lists answers to read and owed, and each list
-names how many you are discussing with the agent. Each row's title shows its card in the chat, or Checklist for a task, and
+**Answers** (tracked answers to read and owed), **Tasks**, **Decisions** (including
+record proposals to review) and, in a thread that leads an initiative, **Goals**.
+Each button counts what waits on you in this thread only, and shows only when its
+kind has something to list. Click one to open its list above the row; click another
+to switch the list in place, without touching your draft. Questions and Tasks name
+how many you are discussing with the agent or snoozed, and Answers names how many
+are to read and owed.
+When a list is capped, its link to the rest opens the full list: Answers opens
+**Answers** in Checklist, which also shows owed answers. Each row's title shows its card in the chat, or Checklist for a task, and
 its button is the one-click answer: **Add to message** puts a question's draft
-in your message box, as an answer or a discussion as on its card, and **Done** finishes a Checklist task. Done starts no turn. Escape or the selected button closes the list. On a narrow
-window each row keeps only its title and button. Other threads' items are in
-**Waiting** beside the chat.
+in your message box, as an answer or a discussion as on its card, and **Done** finishes a Checklist task. Done starts no turn. Escape or the selected button closes the list. Each row
+also says how many of your turns ago it was asked, answered or proposed, such as **This
+turn** or **2 turns ago**. For other threads, open **Collaboration** beside the chat.
 
 Snoozed questions and items you are discussing leave the count. A Checklist
 task card has **Discuss**, which puts a reference to the task in your message

@@ -188,7 +188,7 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     store.openView(refA, "work-map", null);
     store.openView(refA, "work-map", null, undefined, "work-map:activity");
-    store.selectWorkTab(refA, "view:work-map", "work-map:pull-requests");
+    store.selectViewTab(refA, "view:work-map", "work-map:pull-requests");
     useToolSidebarStore.setState({ workTab: "work-map:activity" });
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
@@ -203,13 +203,13 @@ describe("rightPanelStore", () => {
       "view:timeline",
     ]);
     // The Activity tile is already open, so it takes focus and the other tile keeps its tab.
-    store.selectWorkTab(refA, "view:pull-requests", "work-map:activity");
+    store.selectViewTab(refA, "view:pull-requests", "work-map:activity");
     expect(state().surfaces.map((surface) => surface.id)).toEqual([
       "view:pull-requests",
       "view:timeline",
     ]);
     expect(state().activeSurfaceId).toBe("view:timeline");
-    store.selectWorkTab(refA, "view:timeline", "work-map:map");
+    store.selectViewTab(refA, "view:timeline", "work-map:map");
     expect(state().surfaces.map((surface) => surface.id)).toEqual([
       "view:pull-requests",
       "view:work-map",
@@ -220,7 +220,7 @@ describe("rightPanelStore", () => {
   it("places a saved Activity area in a Map tile switched to Activity, leaving no placeholder", () => {
     const store = useRightPanelStore.getState();
     store.openView(refA, "work-map", null, "tile-2");
-    store.selectWorkTab(refA, "view:work-map", "work-map:activity");
+    store.selectViewTab(refA, "view:work-map", "work-map:activity");
     store.applySavedTileLayout(refA, {
       kind: "split",
       axis: "horizontal",
@@ -236,7 +236,7 @@ describe("rightPanelStore", () => {
   it("reopens a closed Activity tile beside a Map tile opened since", async () => {
     const store = useRightPanelStore.getState();
     store.openView(refA, "work-map", null, "tile-2");
-    store.selectWorkTab(refA, "view:work-map", "work-map:activity");
+    store.selectViewTab(refA, "view:work-map", "work-map:activity");
     store.closeSurface(refA, "view:timeline");
     store.openView(refA, "work-map", null, "tile-2");
     const panel = () =>
@@ -309,14 +309,39 @@ describe("rightPanelStore", () => {
     // Passing a link destination places related threads and side chats in that tile (e.g. tile-2).
     const freshStore = useRightPanelStore.getState();
     freshStore.openRelatedThread(refA, refB, "subagent", "Subagent", "tile-2");
-    freshStore.openSideChat(refA, agentRef.threadId, "tile-2");
+    freshStore.openSideChat(refA, ThreadId.make("thread-C"), "tile-2");
     const groups = getTileGroups(
       selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA),
     );
     expect(groups).toHaveLength(2);
     expect(groups[0]?.tabs).toContain(CONVERSATION_TAB_ID);
     expect(groups[1]?.tabs).toContain(`related-thread:${scopedThreadKey(refB)}`);
-    expect(groups[1]?.tabs).toContain(`side-chat:${agentRef.threadId}`);
+    expect(groups[1]?.tabs).toContain("side-chat:thread-C");
+  });
+
+  it("keeps one tab per thread whether it opens as a related thread or a side chat", () => {
+    const store = useRightPanelStore.getState();
+    const sideChatRef = scopeThreadRef(refA.environmentId, ThreadId.make("thread-C"));
+    const elsewhereRef = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-D"));
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+
+    store.openRelatedThread(refA, refB, "thread", "Thread B");
+    store.openSideChat(refA, sideChatRef.threadId);
+    store.openSideChat(refA, refB.threadId);
+    expect(panel().activeSurfaceId).toBe(`related-thread:${scopedThreadKey(refB)}`);
+    store.openRelatedThread(refA, sideChatRef, "thread", "Thread C");
+    expect(panel().activeSurfaceId).toBe("side-chat:thread-C");
+    // A side chat is the host environment's thread, so another environment's namesake is not it.
+    store.openRelatedThread(refA, elsewhereRef, "thread", "Thread D");
+    store.openSideChat(refA, elsewhereRef.threadId);
+
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      `related-thread:${scopedThreadKey(refB)}`,
+      "side-chat:thread-C",
+      `related-thread:${scopedThreadKey(elsewhereRef)}`,
+      "side-chat:thread-D",
+    ]);
   });
 
   it("adds independent area instances, retains their placement, and restores closed instances", async () => {

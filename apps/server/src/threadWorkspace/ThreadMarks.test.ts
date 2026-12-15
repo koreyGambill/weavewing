@@ -69,10 +69,16 @@ const message = (id: string, text: string, date: string): OrchestrationV2Convers
   createdAt: DateTime.makeUnsafe(date),
   updatedAt: DateTime.makeUnsafe(date),
 });
-const getMarksWithConfig = (deleted: boolean, annotation?: ThreadMarkAnnotation) =>
+const getMarksWithConfig = (
+  deleted: boolean,
+  annotation?: ThreadMarkAnnotation,
+  supplementalOnly?: boolean,
+) =>
   ThreadMarks.ThreadMarks.pipe(
     Effect.flatMap((service) =>
-      annotation ? service.annotate({ threadId, annotation }) : service.get({ threadId }),
+      annotation
+        ? service.annotate({ threadId, annotation })
+        : service.get({ threadId, ...(supplementalOnly ? { supplementalOnly } : {}) }),
     ),
     Effect.provide(
       ThreadMarks.layer.pipe(
@@ -100,7 +106,7 @@ const getMarksWithConfig = (deleted: boolean, annotation?: ThreadMarkAnnotation)
         ),
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
-            getThreadRecords: () =>
+            getThreadRecords: (_threadId, fields) =>
               Effect.succeed({
                 ...projection,
                 runs: [
@@ -123,18 +129,20 @@ const getMarksWithConfig = (deleted: boolean, annotation?: ThreadMarkAnnotation)
                   },
                 ],
                 thread: { ...projection.thread, deletedAt: deleted ? at : null },
-                messages: [
-                  message(
-                    "latest",
-                    "https://notion.so/repeated https://github.com/new",
-                    "2026-11-06T12:00:00Z",
-                  ),
-                  message(
-                    "old",
-                    "https://notion.so/old https://notion.so/repeated",
-                    "2026-10-01T12:00:00Z",
-                  ),
-                ],
+                messages: !fields.some((field) => field === "messages")
+                  ? []
+                  : [
+                      message(
+                        "latest",
+                        "https://notion.so/repeated https://github.com/new",
+                        "2026-11-06T12:00:00Z",
+                      ),
+                      message(
+                        "old",
+                        "https://notion.so/old https://notion.so/repeated",
+                        "2026-10-01T12:00:00Z",
+                      ),
+                    ],
               }),
           }),
         ),
@@ -142,11 +150,11 @@ const getMarksWithConfig = (deleted: boolean, annotation?: ThreadMarkAnnotation)
     ),
   );
 
-const getMarks = (deleted: boolean) =>
+const getMarks = (deleted: boolean, supplementalOnly?: boolean) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "thread-marks-test-" });
-    return yield* getMarksWithConfig(deleted).pipe(
+    return yield* getMarksWithConfig(deleted, undefined, supplementalOnly).pipe(
       Effect.provide(ServerConfig.layerTest(root, root)),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
@@ -170,6 +178,13 @@ it.effect(
       expect(marks[1]?.timestamp).toBe("2026-10-01T12:00:00.000Z");
       expect(marks[0]?.description).toBe("");
     }),
+);
+it.effect("skips the conversation's links when only supplemental marks are asked for", () =>
+  Effect.gen(function* () {
+    expect((yield* getMarks(false, true)).map((mark) => mark.url)).toEqual([
+      "xwing-environment:0123abcd",
+    ]);
+  }),
 );
 it.effect("refuses deleted thread data", () =>
   Effect.gen(function* () {

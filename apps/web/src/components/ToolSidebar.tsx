@@ -1,4 +1,5 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
+import { publishSideAreaCover } from "./sideAreaCover";
 import {
   DndContext,
   KeyboardSensor,
@@ -138,6 +139,7 @@ import {
   type RailItem,
   resolveSideAreaWidth,
   resolveViewLayout,
+  sideAreaTab,
   viewFollowsThread,
   WORK_LOCK_SUBJECT,
   workTabFollowsThread,
@@ -182,7 +184,6 @@ import {
 
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
-const SIDE_AREA_COVER_VARIABLE = "--side-area-cover-right";
 const DOCKED_TOOL_CLEARANCE = "--docked-tool-clearance";
 /** The strip's width with icons only, and with each view's name beside its icon. */
 const STRIP_WIDTH_PX = 34;
@@ -590,6 +591,7 @@ function SideArea({
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const bindPanel = useStableCallback((node: HTMLElement | null) => {
     panelRef.current = node;
     setPanel(node);
@@ -640,14 +642,19 @@ function SideArea({
     };
   }, [pinned, floating, panel, open]);
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The drop-down terminal portals to the body and stops at the side area's left edge, so the edge is published there.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- The drop-down terminal portals to the body and stops at the side area's left edge, so the edge is published to it.
   useEffect(() => {
-    if (!panel || !wide || !open || floating) return;
+    // Showing labels moves the panel without resizing it. Wait for the available width.
+    if (!panel || !wide || !open || floating || fullWidth <= 0) return;
     const root = document.documentElement;
     const publish = () =>
-      root.style.setProperty(
-        SIDE_AREA_COVER_VARIABLE,
-        `${Math.max(0, root.clientWidth - (panel.offsetParent?.getBoundingClientRect().left ?? 0) - panel.offsetLeft)}px`,
+      publishSideAreaCover(
+        Math.max(
+          0,
+          root.clientWidth -
+            (panel.offsetParent?.getBoundingClientRect().left ?? 0) -
+            panel.offsetLeft,
+        ),
       );
     publish();
     const stopObserving = observeResize(panel, publish);
@@ -655,9 +662,9 @@ function SideArea({
     return () => {
       stopObserving();
       window.removeEventListener("resize", publish);
-      root.style.removeProperty(SIDE_AREA_COVER_VARIABLE);
+      publishSideAreaCover(null);
     };
-  }, [panel, wide, open, floating]);
+  }, [panel, wide, open, floating, fullWidth]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- keep marked controls clear of the docked panel without reflowing the underlying workspace
   useLayoutEffect(() => {
@@ -712,31 +719,34 @@ function SideArea({
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel
   useLayoutEffect(() => {
-    if (!panel || !wide || floating) return;
+    const header = headerRef.current;
+    if (!panel || !header || !wide || floating || fullWidth <= 0) return;
     const navigation = panel
       .closest("[data-sidebar-state]")
       ?.querySelector("[data-sidebar-control]");
     const controls = panel.parentElement?.querySelector("[data-workspace-global-controls]");
+    // Set on the header, which alone reads them: on the panel they would restyle the whole view.
+    const setInsets = (left: number, right: number) => {
+      for (const [name, value] of [
+        ["--side-area-header-left", `${Math.max(0, left)}px`],
+        ["--side-area-header-right", `${Math.max(0, right)}px`],
+      ] as const) {
+        if (header.style.getPropertyValue(name) !== value) header.style.setProperty(name, value);
+      }
+    };
     const update = () => {
       const panelRect = panel.getBoundingClientRect();
       const navigationRect = navigation?.getBoundingClientRect();
       const controlsRect = controls?.getBoundingClientRect();
       const topbarBottom = Math.max(navigationRect?.bottom ?? 0, controlsRect?.bottom ?? 0);
-      if (panelRect.top >= topbarBottom) {
-        panel.style.setProperty("--side-area-header-left", "0px");
-        panel.style.setProperty("--side-area-header-right", "0px");
-        return;
-      }
+      if (panelRect.top >= topbarBottom) return setInsets(0, 0);
       const start = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
       const end = start + panel.offsetWidth;
-      const left = (navigationRect?.right ?? start) - start;
-      const right = end - (controlsRect?.left ?? end);
-      panel.style.setProperty("--side-area-header-left", `${Math.max(0, left)}px`);
-      panel.style.setProperty("--side-area-header-right", `${Math.max(0, right)}px`);
+      setInsets((navigationRect?.right ?? start) - start, end - (controlsRect?.left ?? end));
     };
     update();
     return observeResize([panel, ...[navigation, controls].filter((node) => node != null)], update);
-  }, [panel, wide, floating]);
+  }, [panel, wide, floating, fullWidth]);
 
   const {
     cancel: _cancelResize,
@@ -840,6 +850,7 @@ function SideArea({
         <FloatingWindowResizeHandles label={definition.title} resizeHandle={resizeHandle} />
       ) : null}
       <header
+        ref={headerRef}
         className={cn(
           "flex shrink-0 items-center gap-1",
           wide && !floating
@@ -1190,10 +1201,11 @@ function toolTileDragProps(
     onDragStart: (event: DragEvent<HTMLElement>) => {
       event.dataTransfer.setData(VIEW_DRAG_TYPE, entry.id);
       event.dataTransfer.effectAllowed = "move";
-      const { workTab, locked } = useToolSidebarStore.getState();
-      const target = viewFollowsThread(entry.id, workTab, locked) ? thread : null;
+      const state = useToolSidebarStore.getState();
+      const target = viewFollowsThread(entry.id, state.workTab, state.locked) ? thread : null;
+      const tab = sideAreaTab(state, entry.id);
       useViewDragStore.setState({
-        drag: { viewId: entry.id, thread: target, ...(entry.id === "work-map" ? { workTab } : {}) },
+        drag: { viewId: entry.id, thread: target, ...(tab ? { tab } : {}) },
       });
     },
     onDragEnd: () => useViewDragStore.setState({ drag: null }),
@@ -1281,7 +1293,12 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
             return <RailBreak key={`break:${item.group.id}`} item={item} expanded={expanded} />;
           }
           const entry = viewDefinition(item.id);
-          const hintId = entry.CountHint ? `side-area-strip-hint-${entry.id}` : undefined;
+          const hint = entry.CountHint ? (
+            <DeferEnvironmentQueries value>
+              <entry.CountHint />
+            </DeferEnvironmentQueries>
+          ) : null;
+          const hintId = hint ? `side-area-strip-hint-${entry.id}` : undefined;
           return (
             <div key={entry.id} className="contents">
               <div
@@ -1317,12 +1334,12 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                   </TooltipTrigger>
                   <TooltipPopup side="left">
                     {entry.title}
-                    {entry.CountHint ? <entry.CountHint /> : null}
+                    {hint}
                   </TooltipPopup>
                 </Tooltip>
-                {entry.CountHint ? (
+                {hint ? (
                   <span id={hintId} className="sr-only">
-                    <entry.CountHint />
+                    {hint}
                   </span>
                 ) : null}
                 {entry.id === "inbox" && expanded ? <ChannelRailToggle /> : null}

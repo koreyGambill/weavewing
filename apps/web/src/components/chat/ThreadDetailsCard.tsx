@@ -80,7 +80,7 @@ export function ThreadDetailsCard({
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
       // Extra sections scroll inside the card without squeezing out the workspace controls.
       const lists = element.querySelectorAll<HTMLElement>(
-        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-environments], [data-thread-details-history]",
+        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-server-overflow], [data-thread-details-environments], [data-thread-details-history]",
       );
       const fittingHeight =
         next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);

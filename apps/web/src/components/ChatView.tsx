@@ -3846,7 +3846,7 @@ export default function ChatView(props: ChatViewProps) {
             enabled: threadFindEnabled,
           }}
           store={chatCanvasStore}
-          threadRef={embedded || detailsAllInViews ? null : activeThreadRef}
+          threadRef={embedded || isServerThread || detailsAllInViews ? null : activeThreadRef}
           preview={canvasPreview}
           detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
           composerOverlayElement={
@@ -3941,7 +3941,7 @@ export default function ChatView(props: ChatViewProps) {
                   contextWindow: activeContextWindow,
                   cost: activeThreadApiCost,
                 }}
-                cardless={embedded}
+                cardless={embedded || isServerThread}
               />
 
               <PullRequestThreadDialogHost

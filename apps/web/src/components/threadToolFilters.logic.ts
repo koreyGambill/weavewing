@@ -50,3 +50,46 @@ export function selectLinks<Row extends LinkFields>(
       }
     });
 }
+
+export type ArtifactSort = "attention" | "updated" | "oldest" | "title";
+export type ArtifactShow = "all" | "unanswered";
+
+interface ArtifactFields {
+  readonly id: string;
+  readonly title: string;
+  /** The latest version's body. */
+  readonly content: string | undefined;
+  /** When the latest version was written. */
+  readonly updatedAt: string | undefined;
+  readonly unanswered: number;
+}
+
+/**
+ * The artifacts whose title, ID or latest body holds every word of the search, narrowed to those
+ * with questions to answer when `show` asks, in the chosen order.
+ */
+export function selectArtifacts<Row extends ArtifactFields>(
+  rows: ReadonlyArray<Row>,
+  options: { search: string; show: ArtifactShow; sort: ArtifactSort },
+): Row[] {
+  const newestFirst = (left: Row, right: Row) =>
+    (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "");
+  return rows
+    .filter(
+      (row) =>
+        (options.show === "all" || row.unanswered > 0) &&
+        matchesToolFilter([row.title, row.id, row.content], options.search),
+    )
+    .toSorted((left, right) => {
+      switch (options.sort) {
+        case "attention":
+          return right.unanswered - left.unanswered || newestFirst(left, right);
+        case "updated":
+          return newestFirst(left, right);
+        case "oldest":
+          return newestFirst(right, left);
+        case "title":
+          return left.title.localeCompare(right.title) || left.id.localeCompare(right.id);
+      }
+    });
+}

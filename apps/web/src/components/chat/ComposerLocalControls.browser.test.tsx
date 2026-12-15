@@ -1,9 +1,19 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { type DecisionList, WS_METHODS } from "@weave/contracts";
+import {
+  type DecisionList,
+  NodeId,
+  ProviderSessionId,
+  RuntimeRequestId,
+  TurnItemId,
+  WS_METHODS,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -13,7 +23,9 @@ import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { useWaitingToolStore } from "../questions/waitingToolState";
 import type { ThreadGoals } from "../initiative/GoalsStrip";
 import {
   ENVIRONMENT_ID,
@@ -48,6 +60,18 @@ vi.mock(import("../initiative/GoalsStrip"), async (original) => {
       const real = actual.useThreadGoals(ref);
       return goalsFixture.value ?? real;
     },
+  };
+});
+
+// A subagent's approval comes from its own thread; a test that needs one sets it here.
+const childApprovals = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock(import("~/state/threads"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    childThreadApprovalsAtom: (ref) =>
+      (childApprovals.value as ReturnType<typeof actual.childThreadApprovalsAtom> | null) ??
+      actual.childThreadApprovalsAtom(ref),
   };
 });
 
@@ -94,6 +118,7 @@ async function mountApp() {
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   useToolSidebarStore.setState({ open: false, pinned: false, locked: null, maximized: false });
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
   await page.viewport(1280, 800);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${current.id}`] }),
@@ -106,6 +131,48 @@ const questions = () => page.getByRole("button", { name: /^Questions:/ });
 const tasks = () => page.getByRole("button", { name: /^Tasks:/ });
 const decisions = () => page.getByRole("button", { name: /^Decisions:/ });
 const area = (name: string) => page.getByRole("region", { name });
+
+it("updates an open question’s turn age when the next user prompt arrives", async () => {
+  const dated = {
+    ...current,
+    shell: {
+      ...current.shell,
+      waiting: [{ ...item("question", "Q1"), since: "2026-03-17T19:12:29.000Z" }],
+    },
+  };
+  using _environment = installFakeEnvironment([dated, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  let turns = 0;
+  using _ages = answerRpc(WS_METHODS.threadUserTurnAges, () =>
+    Effect.sync(() => ({ threads: [{ threadId: dated.id, turns: [turns] }] })),
+  );
+  await using _app = await mountApp();
+  await questions().click();
+  const popup = area("Questions in this thread");
+  await expect.element(popup.getByText("This turn")).toBeVisible();
+  const shell = {
+    ...dated.shell,
+    latestUserAuthoredMessageAt: DateTime.makeUnsafe("2026-03-17T19:13:00.000Z"),
+    hasQueuedRun: true,
+  };
+  turns = 1;
+  await emitThreadShell({ ...dated, shell });
+  await expect.element(popup.getByText("1 turn ago")).toBeVisible();
+
+  // The next queued run starts while a later prompt still owns the latest timestamp.
+  turns = 2;
+  await emitThreadShell({ ...dated, shell: { ...shell, activeRunId: dated.runs[0]!.id } });
+  await expect.element(popup.getByText("2 turns ago")).toBeVisible();
+
+  // A rewind retains the last run. Another rewind can change only the visible item count.
+  turns = 1;
+  const rewound = { ...shell, status: "rolled_back" as const, hasQueuedRun: false };
+  await emitThreadShell({ ...dated, shell: rewound });
+  await expect.element(popup.getByText("1 turn ago")).toBeVisible();
+  turns = 0;
+  await emitThreadShell({ ...dated, shell: { ...rewound, visibleItemCount: 0 } });
+  await expect.element(popup.getByText("This turn")).toBeVisible();
+});
 
 it("counts only this thread's items, one compact button per kind", async () => {
   using _environment = installFakeEnvironment([current, busy]);
@@ -357,10 +424,10 @@ it("moves focus into each kind's list and closes on Escape from the list or the 
     await expect.element(area("Decisions in this thread")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(decisions().element());
 
-    // Goals has no list to focus, so focus stays on its button, and Escape there closes it.
-    await goalsButton().click();
-    await expect.element(area("Initiative goals")).toBeVisible();
-    expect(document.activeElement).toBe(goalsButton().element());
+    // Goals has no list, so opening it from the keyboard hands the area itself the keyboard.
+    goalsButton().element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(area("Initiative goals")).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(area("Initiative goals")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(goalsButton().element());
@@ -421,4 +488,163 @@ it("steps aside while the composer asks the agent's question", async () => {
   await expect.element(page.getByText("Which branch?").first()).toBeVisible();
   await expect.element(questions()).not.toBeInTheDocument();
   expect(document.querySelector("[data-composer-local-controls]")).toBeNull();
+});
+
+it("opens Collaboration on Answers with no question held open, so Escape closes it", async () => {
+  using _environment = installFakeEnvironment([everything, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await answers().click();
+  await area("Answers in this thread").getByRole("button", { name: "Open panel" }).click();
+  const waiting = () =>
+    document.querySelector<HTMLElement>('[aria-label="Collaboration"][tabindex]');
+  await vi.waitFor(() => expect(waiting()).not.toBeNull());
+  expect(useWaitingToolStore.getState().tab).toBe("answers");
+  waiting()!.focus();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(waiting()).toBeNull());
+});
+
+it("points the answers it leaves out to Checklist, which lists owed ones too", async () => {
+  // One answer to read and three owed, but only two rows listed.
+  const capped: FakeThread = {
+    ...everything,
+    shell: {
+      ...everything.shell,
+      waitingCounts: { ...everything.shell!.waitingCounts!, owed: 3 },
+    },
+  };
+  using _environment = installFakeEnvironment([capped, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  await answers().click();
+  const answerArea = area("Answers in this thread");
+  await expect.element(answerArea.getByText("2 more not listed here. See them in")).toBeVisible();
+  await answerArea.getByRole("button", { name: "Answers", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "checklist" }),
+  );
+  // No Waiting tile, which would list only answers to read.
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+});
+
+it("keeps the keyboard in the list after Got it closes an answer", async () => {
+  const twoReady: FakeThread = {
+    ...current,
+    shell: {
+      ...current.shell,
+      waitingCounts: { ...current.shell!.waitingCounts!, answer: 2 },
+      waitingAnswers: [
+        { ref: "A1", title: "First answer", state: "answered" },
+        { ref: "A3", title: "Second answer", state: "answered" },
+      ],
+    },
+  };
+  using _environment = installFakeEnvironment([twoReady, busy]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  const reply = Deferred.makeUnsafe<void>();
+  using _update = answerRpc(WS_METHODS.threadUpdateAsk, () =>
+    Deferred.await(reply).pipe(
+      Effect.as({
+        id: "A1",
+        question: "First answer?",
+        askedInMessageId: "message-1",
+        state: "closed",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        closedAt: "2026-01-01T00:00:00.000Z",
+        answers: [],
+        followUps: [],
+      }),
+    ),
+  );
+  await using _app = await mountApp();
+
+  await answers().click();
+  await page.getByRole("button", { name: "Got it A1" }).click();
+  // The shell may remove the settled row before the command reply arrives.
+  await emitThreadShell({
+    ...twoReady,
+    shell: {
+      ...twoReady.shell,
+      waitingCounts: { ...twoReady.shell!.waitingCounts!, answer: 1 },
+      waitingAnswers: twoReady.shell!.waitingAnswers!.slice(1),
+    },
+  });
+  await expect.element(page.getByRole("button", { name: "Got it A1" })).not.toBeInTheDocument();
+  Deferred.doneUnsafe(reply, Effect.void);
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-waiting-row]")?.textContent).toContain(
+      "Second answer",
+    ),
+  );
+});
+
+it("steps aside for this thread's approval but not for a subagent's", async () => {
+  const requestId = RuntimeRequestId.make("local-current-approval");
+  const last = current.items.at(-1)!;
+  const approving: FakeThread = {
+    ...current,
+    items: [
+      ...current.items,
+      {
+        ...last,
+        id: TurnItemId.make("local-current-approval-item"),
+        ordinal: last.ordinal + 1,
+        status: "waiting",
+        type: "approval_request",
+        requestId,
+        requestKind: "command",
+        prompt: "Allow pwd?",
+      } as FakeThread["items"][number],
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId: NodeId.make("local-current-node"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: {
+          type: "live",
+          providerSessionId: ProviderSessionId.make("local-current-session"),
+        },
+        createdAt: last.startedAt!,
+        resolvedAt: null,
+      },
+    ],
+  };
+  {
+    using _environment = installFakeEnvironment([approving, busy]);
+    using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+    await using _app = await mountApp();
+    await expect.element(page.getByText("Allow pwd?").first()).toBeVisible();
+    await expect.element(questions()).not.toBeInTheDocument();
+  }
+
+  childApprovals.value = Atom.make([
+    {
+      thread: { environmentId: ENVIRONMENT_ID, threadId: busy.id },
+      title: "Busy thread",
+      approval: {
+        requestId: RuntimeRequestId.make("child-approval"),
+        requestKind: "command",
+        detail: "Run the compiler",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        responseCapability: "live",
+      },
+      status: "waiting",
+    },
+  ]);
+  try {
+    using _environment = installFakeEnvironment([current, busy]);
+    using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+    await using _app = await mountApp();
+    await expect.element(page.getByText("Run the compiler")).toBeVisible();
+    await expect.element(questions()).toBeVisible();
+  } finally {
+    childApprovals.value = null;
+  }
 });

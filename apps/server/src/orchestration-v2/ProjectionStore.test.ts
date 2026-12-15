@@ -14,6 +14,7 @@ import {
   MessageId,
   ScheduledTaskId,
   type ModelSelection,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
@@ -34,6 +35,7 @@ import {
   type ThreadPullRequestLink,
   isLiveSubagentShell,
   isListedThreadLineage,
+  USER_TURN_AGE_LIMIT,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12492,5 +12494,139 @@ it.effect("shells carry a delegated child's role and show none for older childre
         threadId,
       );
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("counts only prompts the user typed in the thread after each time", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:turn-ages");
+    const otherThreadId = ThreadId.make("thread:turn-ages:other");
+    const start = DateTime.makeUnsafe("2026-03-01T10:00:00.000Z");
+    const minute = (n: number) => DateTime.add(start, { minutes: n });
+    const iso = (n: number) => DateTime.formatIso(minute(n));
+    const message = (
+      id: string,
+      at: number,
+      fields: Partial<OrchestrationV2ConversationMessage> = {},
+      thread = threadId,
+    ) =>
+      store.apply({
+        id: EventId.make(`event:turn-ages:${id}`),
+        type: "message.updated",
+        threadId: thread,
+        occurredAt: minute(at),
+        payload: {
+          id: MessageId.make(`message:turn-ages:${id}`),
+          threadId: thread,
+          runId: null,
+          nodeId: null,
+          createdBy: "user",
+          creationSource: "web",
+          origin: { kind: "user" },
+          role: "user",
+          text: id,
+          attachments: [],
+          streaming: false,
+          createdAt: minute(at),
+          updatedAt: minute(at),
+          ...fields,
+        },
+      });
+
+    yield* message("before", 0);
+    yield* message("typed", 2);
+    yield* message("answer", 3, { role: "assistant", createdBy: "agent", origin: undefined });
+    yield* message("resume", 4, {
+      text: "",
+      origin: { kind: "system", event: "manual continuation" },
+    });
+    yield* message("restart", 5, {
+      creationSource: "server",
+      origin: { kind: "system", event: "access level change" },
+    });
+    yield* message("thread-send", 6, {
+      createdBy: "agent",
+      creationSource: "mcp",
+      origin: {
+        kind: "thread",
+        event: "message",
+        title: "Lead",
+        threadId: otherThreadId,
+        environmentId: EnvironmentId.make("environment:turn-ages"),
+      },
+    });
+    yield* message("scheduled", 7, {
+      origin: { kind: "scheduled-task", title: "Nightly" },
+      scheduledTaskId: ScheduledTaskId.make("scheduled:turn-ages"),
+    });
+    yield* message("compact", 8, {
+      text: "/compact",
+      origin: { kind: "system", event: "idle compaction" },
+      idleCompaction: "onReturn",
+    });
+    yield* message("from-phone", 9, { creationSource: "mobile" });
+    yield* message("before-origins", 10, { origin: undefined });
+    yield* message("elsewhere", 11, {}, otherThreadId);
+    yield* message("legacy-forward", 12, { origin: undefined, senderThreadId: otherThreadId });
+    const sql = yield* SqlClient.SqlClient;
+    const runId = RunId.make("run:turn-ages:queued");
+    yield* message("follow-up", 13, { runId });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      ) VALUES (${runId}, ${threadId}, 1, 'codex', 'queued', ${iso(13)}, '{}')
+    `;
+    const age = () => store.countUserPromptsAfter(threadId, [iso(10)]);
+    assert.deepEqual(yield* age(), [0]);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = ${runId}`;
+    assert.deepEqual(yield* age(), [0]);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = json_object('startedAt', ${iso(14)}) WHERE run_id = ${runId}`;
+    assert.deepEqual(yield* age(), [1]);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = ${runId}`;
+    assert.deepEqual(yield* age(), [0]);
+
+    assert.deepEqual(
+      yield* store.countUserPromptsAfter(threadId, [iso(1), iso(9), iso(10)]),
+      [3, 1, 0],
+    );
+    assert.deepEqual(yield* store.countUserPromptsAfter(threadId, []), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stops counting prompts one past the turn age limit", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:turn-ages:long");
+    const start = DateTime.makeUnsafe("2026-03-01T10:00:00.000Z");
+    for (let index = 1; index <= USER_TURN_AGE_LIMIT + 20; index += 1) {
+      const at = DateTime.add(start, { seconds: index });
+      yield* store.apply({
+        id: EventId.make(`event:turn-ages:long:${index}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id: MessageId.make(`message:turn-ages:long:${index}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          createdBy: "user",
+          creationSource: "web",
+          origin: { kind: "user" },
+          role: "user",
+          text: `prompt ${index}`,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+    }
+    const counts = yield* store.countUserPromptsAfter(threadId, [
+      DateTime.formatIso(start),
+      DateTime.formatIso(DateTime.add(start, { seconds: USER_TURN_AGE_LIMIT + 15 })),
+    ]);
+    assert.deepEqual(counts, [USER_TURN_AGE_LIMIT + 1, 5]);
   }).pipe(Effect.provide(layerTest)),
 );

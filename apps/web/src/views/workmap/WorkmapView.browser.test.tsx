@@ -178,7 +178,11 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.element(screen.getByText("Answer 7 for shared.", { exact: false })).toBeVisible();
-  const openWorkmap = screen.getByRole("button", { name: "Open in Workmap" });
+  // Open in Workmap sits in the Goals area above the composer.
+  const goalsButton = screen.getByRole("button", { name: "Goals", exact: true });
+  const openWorkmap = screen
+    .getByRole("region", { name: "Initiative goals" })
+    .getByRole("button", { name: "Open in Workmap" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const canvas = panel.getByRole("group", { name: "Workmap canvas" });
   const getTimeline = () =>
@@ -186,6 +190,8 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   const timeline = getTimeline();
   const editor = screen.getByTestId("composer-editor");
   await editor.fill("Draft for the release");
+  await goalsButton.click();
+  await expect.element(openWorkmap).toBeVisible();
   const scrollTop = await restingAtEnd(timeline);
   expect(scrollTop).toBeGreaterThan(0);
   await openWorkmap.click();
@@ -260,6 +266,7 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       params: { environmentId: ENVIRONMENT_ID, threadId: helper.id },
     }),
   );
+  await goalsButton.click();
   await expect.element(screen.getByRole("link", { name: "Restore windows" })).toBeVisible();
   await page.viewport(690, 600);
   await openWorkmap.click();
@@ -361,6 +368,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.element(screen.getByText("Answer 7 for loose.", { exact: false })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Goals", exact: true }).elements()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Open in Workmap" }).elements()).toHaveLength(0);
   const timeline = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const editor = screen.getByTestId("composer-editor");

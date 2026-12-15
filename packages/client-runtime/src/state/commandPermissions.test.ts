@@ -735,5 +735,7 @@ it.effect("rejects protected unary and streamed RPCs outside a guarded command",
 it("limits guarded queries to RPCs with declared client scopes", () => {
   type GuardedQueryTag = Parameters<typeof createEnvironmentGuardedRpcQueryAtomFamily>[1]["tag"];
   expectTypeOf<typeof WS_METHODS.channelsPosts>().toExtend<GuardedQueryTag>();
+  expectTypeOf<typeof WS_METHODS.linksSearch>().toExtend<GuardedQueryTag>();
+  expectTypeOf<typeof WS_METHODS.linksOccurrences>().toExtend<GuardedQueryTag>();
   expectTypeOf<typeof WS_METHODS.serverGetConfig>().not.toExtend<GuardedQueryTag>();
 });

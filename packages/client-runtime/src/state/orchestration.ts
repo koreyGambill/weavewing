@@ -1,5 +1,6 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
   type EnvironmentId,
   type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
@@ -207,6 +208,20 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     threadMcpServers: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-mcp-servers",
       tag: ORCHESTRATION_V2_WS_METHODS.listThreadMcpServers,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    // Deduped links in a thread or the whole environment. Gate on `capabilities.linksIndex`;
+    // keep the filter fixed while paging, since a cursor belongs to the filter it came from.
+    linksSearch: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:links-search",
+      tag: WS_METHODS.linksSearch,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    linksOccurrences: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:links-occurrences",
+      tag: WS_METHODS.linksOccurrences,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),

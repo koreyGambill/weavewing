@@ -167,7 +167,7 @@ function ConditionQuote(props: { readonly condition: string }) {
   );
 }
 
-/** A decision awaiting the user, with Confirm, Correct and Discard and its scope and expiry. */
+/** A decision awaiting the user, with Confirm, Edit and Discard and its scope and expiry. */
 export function AwaitingDecisionCard(props: {
   readonly decision: Decision;
   readonly scopes: ReadonlyArray<DecisionScopeOption>;
@@ -366,8 +366,8 @@ export function AwaitingDecisionCard(props: {
             }
           />
           <Button
-            label="Correct"
-            accessibilityLabel={`Correct ${decision.id}`}
+            label="Edit"
+            accessibilityLabel={`Edit ${decision.id}`}
             accessibilityHint="Rewrite it in your own words; your wording takes effect when you save."
             disabled={!canCorrect || busy}
             onPress={() => {
@@ -396,7 +396,7 @@ export function AwaitingDecisionCard(props: {
             tone="primary"
             disabled={!canCorrect || busy || wording === ""}
             onPress={() =>
-              void run("Could not correct decision", () =>
+              void run("Could not edit decision", () =>
                 correct({
                   environmentId,
                   input: {

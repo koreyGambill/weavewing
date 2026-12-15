@@ -13,7 +13,7 @@ import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { LinkSort } from "./threadToolFilters.logic";
+import type { ArtifactSort, LinkSort } from "./threadToolFilters.logic";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Button } from "./ui/button";
@@ -22,19 +22,23 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
-/** Time zone shared by side tools, with the saved Links sorting preference. */
+/** Time zone shared by side tools, with the saved Links and Artifacts sorting preferences. */
 export const useSideToolPreferences = create(
   persist<{
     utc: boolean;
     sort: LinkSort;
+    artifactSort: ArtifactSort;
     setUtc: (utc: boolean) => void;
     setSort: (sort: LinkSort) => void;
+    setArtifactSort: (artifactSort: ArtifactSort) => void;
   }>(
     (set) => ({
       utc: false,
       sort: "newest",
+      artifactSort: "attention",
       setUtc: (utc) => set({ utc }),
       setSort: (sort) => set({ sort }),
+      setArtifactSort: (artifactSort) => set({ artifactSort }),
     }),
     // Preserve the time zone and sort choices from the Marks panel.
     { name: "weave-workspace-mark-columns" },
@@ -320,11 +324,21 @@ export function SideToolTable({
 }
 
 /** The compact message for an empty, loading, or unavailable tool list. */
-export function SideToolEmpty({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+export function SideToolEmpty({
+  icon,
+  action,
+  children,
+}: {
+  icon?: ReactNode;
+  /** A next step, such as clearing filters, shown beneath the message. */
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <Empty size="compact">
       {icon ? <EmptyMedia variant="icon">{icon}</EmptyMedia> : null}
       <EmptyDescription>{children}</EmptyDescription>
+      {action}
     </Empty>
   );
 }

@@ -666,9 +666,12 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await expect.element(page.getByRole("menuitem", { name: "Also here" })).toBeVisible();
 
   await userEvent.keyboard("{Escape}");
-  const goals = page.getByRole("button", { name: "Goals 1 open", exact: true });
+  const goals = page.getByRole("button", { name: "Goals", exact: true });
   await goals.click();
   await expect.element(goals).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(page.getByRole("region", { name: "Initiative goals" }).getByText("1 open"))
+    .toBeVisible();
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
 
   await act(() => router.navigate({ to: "/settings/labs" }));

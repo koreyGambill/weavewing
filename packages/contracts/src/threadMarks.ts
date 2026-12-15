@@ -43,7 +43,14 @@ export const ThreadMark = Schema.Struct({
   ),
 });
 export type ThreadMark = typeof ThreadMark.Type;
-export const ThreadMarksGetInput = Schema.Struct({ threadId: ThreadId });
+export const ThreadMarksGetInput = Schema.Struct({
+  threadId: ThreadId,
+  /**
+   * Skip the conversation's links, which `links.search` serves: return the thread's Xwing
+   * environments and every annotation, so a client can apply names to indexed links by `url`.
+   */
+  supplementalOnly: Schema.optional(Schema.Boolean),
+});
 export type ThreadMarksGetInput = typeof ThreadMarksGetInput.Type;
 export class ThreadMarksError extends Schema.TaggedError<ThreadMarksError>()("ThreadMarksError", {
   message: Schema.String,

@@ -182,6 +182,21 @@ it.each([
   expect(textWithMark(editor, "code")).toEqual(code);
 });
 
+it("lets the editor handle Ctrl+Backspace as a word deletion", async () => {
+  await using screen = await mountEditor("ship it");
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform)
+      ? "{Alt>}{Backspace}{/Alt}"
+      : "{Control>}{Backspace}{/Control}",
+  );
+  await vi.waitFor(() => expect(editor.getText()).toBe("ship "));
+});
+
 it.each([
   { mark: "bold", key: "b", marker: "**" },
   { mark: "italic", key: "i", marker: "*" },

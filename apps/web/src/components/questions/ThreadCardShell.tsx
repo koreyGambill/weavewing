@@ -4,7 +4,7 @@ import {
   referencedItemKey,
   type ReferencedItem,
 } from "@weave/client-runtime/state/waiting-item-references";
-import type { MessageId } from "@weave/contracts";
+import { userTurnAgeLabel, type MessageId } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
 import { use, useId, useState, type ReactNode, type Ref } from "react";
 
@@ -59,16 +59,19 @@ export function HelpButton({
 /**
  * How long ago an item was raised, such as "5m ago", with `verb` and the exact time on hover. It
  * ticks on its own, so the card around it never re-renders for the clock. `compact` drops "ago".
+ * The hover names `turns` too, how many of the user's turns ago that was, where it is known.
  */
 export function CardAge({
   since,
   verb,
   compact = false,
+  turns = null,
 }: {
   readonly since: string;
   /** What happened at `since`, such as "Asked". */
   readonly verb: string;
   readonly compact?: boolean;
+  readonly turns?: number | null;
 }) {
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const relative = useRelativeTimeState(since);
@@ -87,6 +90,7 @@ export function CardAge({
       </TooltipTrigger>
       <TooltipPopup side="top">
         {verb} {formatFullTimestamp(since, timestampFormat)}
+        {turns === null ? null : ` · ${userTurnAgeLabel(turns)}`}
       </TooltipPopup>
     </Tooltip>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { matchesToolFilter, selectLinks } from "./threadToolFilters.logic";
+import { matchesToolFilter, selectArtifacts, selectLinks } from "./threadToolFilters.logic";
 
 const links = [
   {
@@ -66,5 +66,76 @@ describe("thread tool filters", () => {
       "repo#7",
       "T-42",
     ]);
+  });
+});
+
+describe("selectArtifacts", () => {
+  const artifacts = [
+    {
+      id: "plan",
+      title: "Rollout plan",
+      content: "Ship the canary first",
+      updatedAt: "2026-12-01T10:00:00Z",
+      unanswered: 0,
+    },
+    {
+      id: "review",
+      title: "API review",
+      content: "Pagination looks right",
+      updatedAt: "2026-12-03T10:00:00Z",
+      unanswered: 0,
+    },
+    {
+      id: "qs",
+      title: "Open questions",
+      content: "Which region?",
+      updatedAt: "2026-11-20T10:00:00Z",
+      unanswered: 2,
+    },
+    { id: "draft", title: "Draft notes", content: undefined, updatedAt: undefined, unanswered: 0 },
+  ];
+  const ids = (options: Parameters<typeof selectArtifacts>[1]) =>
+    selectArtifacts(artifacts, options).map((artifact) => artifact.id);
+
+  it("puts artifacts with questions first, then the most recently updated", () => {
+    expect(ids({ search: "", show: "all", sort: "attention" })).toEqual([
+      "qs",
+      "review",
+      "plan",
+      "draft",
+    ]);
+  });
+
+  it("sorts by update time either way, or by title", () => {
+    expect(ids({ search: "", show: "all", sort: "updated" })).toEqual([
+      "review",
+      "plan",
+      "qs",
+      "draft",
+    ]);
+    expect(ids({ search: "", show: "all", sort: "oldest" })).toEqual([
+      "draft",
+      "qs",
+      "plan",
+      "review",
+    ]);
+    expect(ids({ search: "", show: "all", sort: "title" })).toEqual([
+      "review",
+      "draft",
+      "qs",
+      "plan",
+    ]);
+  });
+
+  it("matches every search word against the title, ID or latest body", () => {
+    expect(ids({ search: "PLAN roll", show: "all", sort: "title" })).toEqual(["plan"]);
+    expect(ids({ search: "review", show: "all", sort: "title" })).toEqual(["review"]);
+    expect(ids({ search: "canary ship", show: "all", sort: "title" })).toEqual(["plan"]);
+    expect(ids({ search: "canary pagination", show: "all", sort: "title" })).toEqual([]);
+  });
+
+  it("narrows to artifacts with questions to answer", () => {
+    expect(ids({ search: "", show: "unanswered", sort: "updated" })).toEqual(["qs"]);
+    expect(ids({ search: "plan", show: "unanswered", sort: "updated" })).toEqual([]);
   });
 });

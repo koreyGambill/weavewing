@@ -495,12 +495,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     threadId: ThreadId,
     threadEnvironmentId: EnvironmentId = environmentId,
     relation?: "subagent",
+    title?: string,
   ) => {
     const generation = ++openRelatedThreadGenerationRef.current;
     const location = router.latestLocation;
     await openRelatedThread(workspaceThreadRef, scopeThreadRef(threadEnvironmentId, threadId), {
       delegator: { environmentId, projection: input.projection },
       subagent: relation === "subagent",
+      ...(title ? { title } : {}),
       isCurrent: () =>
         generation === openRelatedThreadGenerationRef.current &&
         currentRouteThreadKeyRef.current === routeThreadKey &&

@@ -180,6 +180,11 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   storageCleanup: Schema.optionalKey(Schema.Boolean),
   storageCleanupRun: Schema.optionalKey(Schema.Boolean),
   databaseStorage: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Serves `links.search` and `links.occurrences`, and honors `supplementalOnly` on
+   * `threadMarks.get`; older servers ignore that flag and return every mark.
+   */
+  linksIndex: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */

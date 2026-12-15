@@ -61,6 +61,7 @@ import {
 import type { AutomationStatusFilter } from "./automationsView.logic";
 import { useAutomationInventory, useCreatableEnvironments } from "./useAutomationInventory";
 import { AutomationsFirstRun, AutomationsThreadEmpty } from "./AutomationsEmpty";
+import { IdleCheckinOffer } from "./IdleCheckinOffer";
 import type { ScheduledTaskDraftPreset } from "../settings/scheduledTasksSettings.logic";
 import { automationRowKey, useAutomationActions, useThreadContext } from "./useAutomations";
 
@@ -230,6 +231,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       />
     ) : (
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+        {threadRef ? <IdleCheckinOffer threadRef={threadRef} /> : null}
         {scopeRef !== null ? (
           <div className="flex min-w-0 px-2 pt-2">
             <Badge variant="outline" size="control" className="min-w-0">

@@ -33,7 +33,7 @@ import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
-import type { ViewId, WorkTab } from "./components/ToolSidebar.logic";
+import type { ViewId, ViewTab } from "./components/ToolSidebar.logic";
 import {
   normalizeStoredViewTabId,
   persistViewSurface,
@@ -211,13 +211,14 @@ interface RightPanelStoreState {
     destination?: LinkTileDestination,
   ) => void;
   /** Opens a view as a tab in `ref`'s tiles, showing `thread`; `destination` places a new tab. */
-  selectWorkTab: (ref: ScopedThreadRef, id: string, tab: WorkTab) => void;
+  /** Shows `tab` in the Work or Library tile `id`, which takes the tab's id unless its tile is open. */
+  selectViewTab: (ref: ScopedThreadRef, id: string, tab: ViewTab) => void;
   openView: (
     ref: ScopedThreadRef,
     viewId: ViewId,
     thread: ScopedThreadRef | null,
     destination?: LinkTileDestination,
-    workTab?: WorkTab,
+    tab?: ViewTab,
   ) => void;
   openRelatedThread: (
     host: ScopedThreadRef,
@@ -1119,6 +1120,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openSideChat: (ref, threadId, destination) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
+            // One tab per thread: a side chat already open as a related thread stays there.
+            const related = `related-thread:${scopedThreadKey(scopeThreadRef(rightPanelHostRef(ref).environmentId, threadId))}`;
+            if (current.surfaces.some((surface) => surface.id === related))
+              return activated(current, related);
             const surface: RightPanelSurface = {
               id: `side-chat:${threadId}`,
               kind: "side-chat",
@@ -1128,12 +1133,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return placeLinkedSurface(current, next, surface.id, destination);
           }),
         ),
-      selectWorkTab: (ref, id, workTab) =>
+      selectViewTab: (ref, id, tab) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const surface = current.surfaces.find((entry) => entry.id === id);
-            if (surface?.kind !== "view" || surface.viewId !== "work-map") return current;
-            const next = viewSurface("work-map", ref, surface.threadRef ?? null, workTab);
+            if (surface?.kind !== "view") return current;
+            const next = viewSurface(surface.viewId, ref, surface.threadRef ?? null, tab);
             if (next.id === id) return current;
             // The tab's own tile is already open, so it takes focus and this tile keeps its tab.
             if (current.surfaces.some((entry) => entry.id === next.id))
@@ -1148,10 +1153,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
-      openView: (ref, viewId, thread, destination, workTab) =>
+      openView: (ref, viewId, thread, destination, tab) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = viewSurface(viewId, ref, thread, workTab);
+            const surface = viewSurface(viewId, ref, thread, tab);
             const next = upsertSurface(current, surface, true, !destination);
             return placeLinkedSurface(current, next, surface.id, destination);
           }),
@@ -1159,6 +1164,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openRelatedThread: (host, threadRef, relation, title, destination) =>
         set((state) =>
           userAction(state, scopedThreadKey(host), (current) => {
+            const sideChat = `side-chat:${threadRef.threadId}`;
+            if (
+              threadRef.environmentId === rightPanelHostRef(host).environmentId &&
+              current.surfaces.some((surface) => surface.id === sideChat)
+            )
+              return activated(current, sideChat);
             const id = `related-thread:${scopedThreadKey(threadRef)}` as const;
             const existing = current.surfaces.some((surface) => surface.id === id);
             const next = upsertSurface(

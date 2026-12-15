@@ -11,13 +11,8 @@ export function deletionForKey(
       ? "lineStart"
       : null;
   if (event.metaKey || event.ctrlKey === event.altKey) return null;
-  return event.ctrlKey
-    ? event.key === "Backspace"
-      ? "lineStart"
-      : "lineEnd"
-    : event.key === "Backspace"
-      ? "wordBack"
-      : "wordForward";
+  if (event.ctrlKey) return event.key === "Delete" ? "lineEnd" : null;
+  return event.key === "Backspace" ? "wordBack" : "wordForward";
 }
 
 export function deletionRange(

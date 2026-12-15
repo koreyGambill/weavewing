@@ -322,8 +322,9 @@ titlebar button to hide it. To open or focus the thread's own terminal with a
 shortcut, assign **Terminal: Toggle** in Settings.
 
 On Windows and Linux, Ctrl+Left and Ctrl+Right jump to the start or end of the
-line in text fields and at a shell prompt, and Ctrl+Backspace deletes back to the
-line's start. Full-screen terminal apps such as vim still receive Ctrl+arrows.
+line in text fields and at a shell prompt. Ctrl+Backspace deletes the previous
+word in text fields and the composer. The terminal passes Ctrl+Backspace to
+your shell. Full-screen terminal apps such as vim still receive Ctrl+arrows.
 
 `mod+shift+t` reopens the last closed tab across the app, including files,
 diffs, pull requests, browsers, and devices, in the order you closed them.

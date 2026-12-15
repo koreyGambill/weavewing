@@ -109,6 +109,7 @@ import { CONNECT_COMPUTER_HASH } from "./settings/environments/connectWizardStor
 import { SidebarComputerLocalityIcon } from "./sidebar/SidebarComputerLocalityIcon";
 import { ThreadTileWorkspace } from "./chat/ThreadTileWorkspace";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "./ToolSidebar.logic";
+import { bindSideAreaCover } from "./sideAreaCover";
 import type { TileSurfaceActions } from "./SurfaceTabContent";
 import { useMoveToThreadMenu } from "./terminal/useTerminalMoveMenus";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
@@ -1215,7 +1216,7 @@ function DropdownTerminalPanel() {
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- session shortcuts apply while focus is in the open panel
   useEffect(() => registerCommands({}, { capture: true, onKeyDown: onSessionShortcut }), []);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the portaled header reserves the space occupied by the fixed window controls
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the portaled header reserves the space occupied by the fixed window controls, and the panel stops at the docked side panel
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
@@ -1232,12 +1233,17 @@ function DropdownTerminalPanel() {
       panel.style.setProperty("--dropdown-terminal-left", `${Math.max(0, left)}px`);
       panel.style.setProperty("--dropdown-terminal-right", `${Math.max(0, right)}px`);
     };
+    const unbindCover = bindSideAreaCover(panel);
     update();
     if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
-    return observeResize(
+    const stopObserving = observeResize(
       [panel, ...[navigation, global, toggle].filter((node) => node !== null)],
       update,
     );
+    return () => {
+      stopObserving();
+      unbindCover();
+    };
   }, []);
   const hasActiveTab = activeTab !== null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Closing the last terminal unmounts the focused element (or a closing confirm dialog/menu drops focus to body); keep focus on the drop-down panel so further Ctrl/Cmd+W keys stay here.

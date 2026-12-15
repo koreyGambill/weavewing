@@ -38,6 +38,7 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { WorkActivitySummary, WorkMapView } from "./WorkMapView";
 import { WorkmapView } from "./workmap/WorkmapView";
 import type { ViewHost, ViewTarget } from "./viewRegistry";
+import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
 const PullRequestsTool = lazy(async () => ({
   default: (await import("../components/pullRequest/PullRequestsPage")).PullRequestsTool,
@@ -51,11 +52,15 @@ const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?:
 };
 
 /**
- * Which Work tabs this connection may read. Workmap draws only threads this client already holds.
+ * Which Work tabs this connection may open. Workmap draws only threads this client already holds.
  * Pull requests needs a server that has sent its config and grants orchestration reads, which the
- * server requires to list them.
+ * server requires to list them. Beside a thread, Environments and Activity always open for the
+ * thread's own workspace and related threads, and each part checks its own access.
  */
-function useWorkTabAccess(thread: ScopedThreadRef | null): Record<WorkTab, boolean> {
+export function useWorkTabAccess(
+  thread: ScopedThreadRef | null,
+  besideThread: boolean,
+): Record<WorkTab, boolean> {
   const environmentId = useGlobalViewEnvironmentId(thread);
   const { environments } = useEnvironments();
   const mapEnvironments = useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom);
@@ -66,8 +71,8 @@ function useWorkTabAccess(thread: ScopedThreadRef | null): Record<WorkTab, boole
   );
   return {
     "work-map:workmap": true,
-    "work-map:map": mapEnvironments.size > 0,
-    "work-map:activity": canReadActivity,
+    "work-map:map": besideThread || mapEnvironments.size > 0,
+    "work-map:activity": besideThread || canReadActivity,
     "work-map:pull-requests": pullRequestEnvironments.size > 0,
   };
 }
@@ -78,19 +83,18 @@ function useWorkTabAccess(thread: ScopedThreadRef | null): Record<WorkTab, boole
  */
 export function WorkTabs({
   tab,
-  thread,
+  allowed,
   onSelect,
   fill,
   children,
 }: {
   /** The selected tab; the page that shows it keeps it enabled while access is still loading. */
   tab: WorkTab;
-  thread: ScopedThreadRef | null;
+  allowed: Record<WorkTab, boolean>;
   onSelect: (tab: WorkTab) => void;
   fill: boolean;
   children: ReactNode;
 }) {
-  const allowed = useWorkTabAccess(thread);
   return (
     <Tabs.Root
       value={tab}
@@ -104,18 +108,16 @@ export function WorkTabs({
         <Tabs.List
           aria-label="Work tabs"
           data-work-tabs={fill ? "fill" : "page"}
-          className={cn(
-            "flex gap-0.5 rounded-lg bg-input/40 p-0.5",
-            fill ? "w-full *:flex-auto" : "w-fit",
-          )}
+          className={cn(VIEW_TAB_LIST_CLASS, fill ? "w-full *:flex-auto" : "w-fit")}
         >
           {WORK_TABS.map((id) => (
             <Tabs.Tab
               key={id}
               value={id}
               data-work-tab={id}
+              data-view-tab={id}
               disabled={id !== tab && !allowed[id]}
-              className="inline-flex h-6 min-w-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md px-2 font-medium text-muted-foreground text-xs outline-none transition-colors hover:bg-background/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-background data-active:text-foreground data-active:shadow-xs/10 data-disabled:pointer-events-none data-disabled:opacity-64 dark:hover:bg-input/32 dark:data-active:bg-input pointer-coarse:min-h-8"
+              className={VIEW_TAB_CLASS}
             >
               <WorkTabLabel {...WORK_TAB_LABELS[id]} />
             </Tabs.Tab>
@@ -182,7 +184,7 @@ export function WorkView({
   const panelTab = useToolSidebarStore((state) => state.workTab);
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
   const thread = target.threadRef;
-  const allowed = useWorkTabAccess(thread);
+  const allowed = useWorkTabAccess(thread, thread !== null && host !== "page");
   const tab = allowed[preferredTab] ? preferredTab : "work-map:workmap";
 
   function selectTab(value: WorkTab) {
@@ -193,7 +195,7 @@ export function WorkView({
 
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkTabs tab={tab} thread={thread} onSelect={selectTab} fill={host !== "page"}>
+      <WorkTabs tab={tab} allowed={allowed} onSelect={selectTab} fill={host !== "page"}>
         {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
         {tab === "work-map:map" ? (
           <WorkEnvironments
@@ -220,7 +222,10 @@ export function WorkView({
   );
 }
 
-/** The thread's own workspace and environments, above the work in flight across environments. */
+/**
+ * The thread's own workspace and environments, above the work in flight across environments where
+ * this connection may read it.
+ */
 function WorkEnvironments({
   thread,
   host,
@@ -230,10 +235,13 @@ function WorkEnvironments({
   host: "tile" | "panel";
   width: number;
 }) {
+  const { environments } = useEnvironments();
+  const canReadMap =
+    useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom).size > 0;
   if (!thread) return <WorkMapView width={width} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <section aria-label="This thread" className="shrink-0 border-b pb-2">
+      <section aria-label="This thread" className={cn("shrink-0 pb-2", canReadMap && "border-b")}>
         <ThreadDetailsSlot
           threadRef={thread}
           part="environment"
@@ -247,9 +255,11 @@ function WorkEnvironments({
           />
         </div>
       </section>
-      <div className="flex shrink-0 flex-col">
-        <WorkMapView width={width} />
-      </div>
+      {canReadMap ? (
+        <div className="flex shrink-0 flex-col">
+          <WorkMapView width={width} />
+        </div>
+      ) : null}
     </div>
   );
 }

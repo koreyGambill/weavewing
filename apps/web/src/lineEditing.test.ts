@@ -1,7 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
-import { deletionRange, lineBoundary, lineMoveForKey } from "./lineEditing";
+import { deletionForKey, deletionRange, lineBoundary, lineMoveForKey } from "./lineEditing";
 
 describe("line editing", () => {
+  it.each([
+    ["Backspace", "ctrlKey", false, null],
+    ["Delete", "ctrlKey", false, "lineEnd"],
+    ["Backspace", "altKey", false, "wordBack"],
+    ["Delete", "altKey", false, "wordForward"],
+    ["Backspace", "metaKey", true, "lineStart"],
+  ] as const)("handles %s with %s on macOS=%s", (key, modifier, mac, expected) => {
+    const event = {
+      key,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      isComposing: false,
+      [modifier]: true,
+    };
+    expect(deletionForKey(event, mac)).toBe(expected);
+  });
+
   it.each([
     ["lineStart", 9, 9, 6, 9],
     ["lineEnd", 9, 9, 9, 16],

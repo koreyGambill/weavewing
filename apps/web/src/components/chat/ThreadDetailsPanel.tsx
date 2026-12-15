@@ -1,5 +1,8 @@
 import { ThreadListSummary } from "../reviews/ThreadListView";
-import { useThreadDetailsDestinations } from "./ThreadDetailsDestination";
+import {
+  useThreadDetailsConversation,
+  useThreadDetailsDestinations,
+} from "./ThreadDetailsDestination";
 import type {
   EditorId,
   EnvironmentId,
@@ -26,7 +29,6 @@ import { createPortal } from "react-dom";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadHistoryControls } from "./ThreadHistoryControls";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadServersPanel } from "./ThreadServersPanel";
@@ -114,6 +116,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const destinations = useThreadDetailsDestinations(activeThreadRef);
+  useThreadDetailsConversation(activeThreadRef);
   const cardParts = props.cardless ? [] : DETAILS_PARTS.filter((part) => !destinations[part]);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
@@ -282,10 +285,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ) : null}
         </>
       ),
-      automations:
-        density === "full" && !props.draftId && visible.automations ? (
-          <ThreadAutomationsPanel environmentId={props.environmentId} threadId={props.threadId} />
-        ) : null,
       lineage:
         !props.draftId && (visible.lineage || visible.sideChats) ? (
           <ThreadRelationshipsPanel
@@ -313,20 +312,35 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       ),
     };
     const summary = <ThreadListSummary threadRef={activeThreadRef} />;
-    if (part !== null) {
+    if (part === "context") {
       return (
         <div className="group/details-items">
-          {part === "context" ? summary : null}
-          {parts[part]}
-          {part === "context" ? chooser : null}
+          {summary}
+          {parts.context}
+          {chooser}
         </div>
       );
+    }
+    // A view's part with every item turned off offers the chooser; one with nothing to show stays
+    // empty, so the view shows its own summary instead.
+    if (part === "environment") {
+      const chosen =
+        visible.environment ||
+        visible.openIn ||
+        visible.scripts ||
+        visible.branch ||
+        visible.gitActions ||
+        visible.changes ||
+        visible.servers;
+      return chosen ? parts.environment : chooser;
+    }
+    if (part === "lineage") {
+      return visible.lineage || visible.sideChats ? parts.lineage : chooser;
     }
     return (
       <div className="group/details-items">
         {cardParts.includes("context") ? summary : null}
         {cardParts.includes("environment") ? parts.environment : null}
-        {cardParts.includes("automations") ? parts.automations : null}
         {cardParts.includes("lineage") ? parts.lineage : null}
         {cardParts.includes("context") ? parts.context : null}
         {chooser}
@@ -359,7 +373,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         const destination = destinations[part];
         return destination
           ? createPortal(
-              <div data-context-thread-details={part} onContextMenu={openItemsMenu}>
+              <div
+                data-context-thread-details={part}
+                className="empty:hidden"
+                onContextMenu={openItemsMenu}
+              >
                 {renderItems("full", part)}
               </div>,
               destination.element,

@@ -62,7 +62,7 @@ const basePanel = {
   pinned: true,
   locked: threadA,
   threadView: "details",
-  hidden: ["artifacts", "usage"],
+  hidden: ["calendar", "usage"],
 };
 
 describe("side area", () => {
@@ -254,7 +254,7 @@ describe("side area", () => {
   });
 
   it("keeps one thread view in the strip without counting Waiting as one", () => {
-    const others = ["checklist", "initiative", "artifacts", "links"] as const;
+    const others = ["checklist", "initiative", "links"] as const;
     expect(canHideView("details", others)).toBe(false);
     expect(canHideView("questions", [...others, "details"])).toBe(true);
   });
@@ -262,7 +262,6 @@ describe("side area", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
       "initiative",
-      "artifacts",
       "links",
       "details",
       "inbox",
@@ -356,7 +355,8 @@ describe("side area", () => {
   it("settles a view opened while navigating on arrival, against the thread followed there", () => {
     const opened = run(INITIAL_SIDE_AREA, {
       type: "show",
-      view: "artifacts",
+      view: "links",
+      section: "links:artifacts",
       thread: threadB,
       arriving: true,
       context: { route: threadA, selected: threadA },
@@ -366,7 +366,13 @@ describe("side area", () => {
       type: "routeChanged",
       context: { route: threadB, selected: threadB },
     });
-    expect(arrived).toMatchObject({ open: true, view: "artifacts", arrival: null, locked: null });
+    expect(arrived).toMatchObject({
+      open: true,
+      view: "links",
+      libraryTab: "links:artifacts",
+      arrival: null,
+      locked: null,
+    });
     const intoSideChat = run(opened, {
       type: "routeChanged",
       context: { route: threadB, selected: threadA },
@@ -381,7 +387,8 @@ describe("side area", () => {
     // Already there: nothing to wait for, so it settles at once.
     const here = run(INITIAL_SIDE_AREA, {
       type: "show",
-      view: "artifacts",
+      view: "links",
+      section: "links:artifacts",
       thread: threadB,
       arriving: true,
       context: { route: threadB, selected: threadA },
@@ -450,6 +457,7 @@ describe("side area", () => {
       revealSection: null,
       arrival: null,
       workTab: "work-map:map",
+      libraryTab: "links:links",
     });
     expect(restoreSideArea({ ...stored, view: "usage", threadView: "timeline" })).toMatchObject({
       view: "usage",
@@ -507,12 +515,12 @@ describe("side area", () => {
     );
   });
 
-  it("gives each part of the selected thread's details card to its first host, tiles first", () => {
+  it("gives each part of a thread's details card to that thread's first host, tiles first", () => {
     const tile = { threadRef: threadA, element: "tile", part: "context", host: "tile" } as const;
     const otherTile = { ...tile, threadRef: threadB, element: "other" } as const;
     const panel = { ...tile, element: "panel", host: "panel" } as const;
     const work = { ...panel, element: "work", part: "environment" } as const;
-    const automations = { ...tile, element: "automations", part: "automations" } as const;
+    const lineage = { ...tile, element: "lineage", part: "lineage" } as const;
     expect(resolveDetailsDestinations([tile, otherTile, panel], threadA)).toEqual({
       context: tile,
     });
@@ -522,10 +530,10 @@ describe("side area", () => {
     expect(resolveDetailsDestinations([tile, otherTile, panel], threadB)).toEqual({
       context: otherTile,
     });
-    expect(resolveDetailsDestinations([otherTile, panel, work, automations], threadA)).toEqual({
+    expect(resolveDetailsDestinations([otherTile, panel, work, lineage], threadA)).toEqual({
       context: panel,
       environment: work,
-      automations,
+      lineage,
     });
     expect(resolveDetailsDestinations([otherTile], threadA)).toEqual({});
     expect(resolveDetailsDestinations([tile, panel], null)).toEqual({});
@@ -535,7 +543,7 @@ describe("side area", () => {
   it.each([
     ["todos", { view: "checklist" }],
     ["evidence", null],
-    ["artifacts", { view: "artifacts" }],
+    ["artifacts", { view: "links", section: "links:artifacts" }],
     ["links", { view: "links" }],
     ["related", { view: "links", section: "links:threads" }],
     ["timeline", { view: "work-map", section: "work-map:activity" }],
@@ -737,6 +745,90 @@ describe("Workmap inside Work", () => {
   });
 });
 
+describe("Artifacts inside Library", () => {
+  const stored = { open: true, width: 300, pinned: true, locked: threadA };
+
+  it("opens a stored Artifacts panel as Library on its Artifacts tab, keeping the lock", () => {
+    const panel = restoreSideArea({
+      ...stored,
+      view: "artifacts",
+      threadView: "artifacts",
+      toolOrder: ["calendar", "artifacts", "usage", "links"],
+    });
+    expect(panel).toMatchObject({
+      open: true,
+      view: "links",
+      libraryTab: "links:artifacts",
+      threadView: "links",
+      locked: threadA,
+    });
+    expect(toolOrderOf(panel.toolGroups).slice(0, 3)).toEqual(["calendar", "links", "usage"]);
+  });
+
+  it("opens Links on its tab, and keeps the remembered tab through other views", () => {
+    const artifacts = run(INITIAL_SIDE_AREA, {
+      type: "show",
+      view: "links",
+      section: "links:artifacts",
+    });
+    expect(artifacts).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
+    const elsewhere = run(
+      artifacts,
+      { type: "show", view: "calendar" },
+      { type: "show", view: "links" },
+    );
+    expect(elsewhere.libraryTab).toBe("links:artifacts");
+    expect(
+      run(elsewhere, { type: "show", view: "links", section: "links:threads" }).libraryTab,
+    ).toBe("links:links");
+    const picked = run(artifacts, { type: "selectLibraryTab", tab: "links:links" });
+    expect(picked).toMatchObject({ libraryTab: "links:links", revealSection: null });
+    expect(
+      restoreSideArea({ ...stored, view: "links", libraryTab: "links:artifacts" }),
+    ).toMatchObject({ view: "links", libraryTab: "links:artifacts" });
+  });
+
+  it("stores a Library on Artifacts as Artifacts for builds before the merge", () => {
+    expect(storedSideAreaView("links", "links:artifacts")).toEqual({ view: "artifacts" });
+  });
+
+  it.each([
+    [
+      ["checklist", "initiative", "links", "details"],
+      ["checklist", "initiative", "details"],
+    ],
+    [["links", "artifacts"], ["links"]],
+    [["links"], []],
+    [["artifacts"], []],
+  ])("keeps Library hidden only when both it and Artifacts were: %o", (hidden, expected) => {
+    const panel = restoreSideArea({ ...stored, view: "details", workTab: "work-map:map", hidden });
+    expect(panel.hidden).toEqual(expected);
+    const reloaded = restoreSideArea({
+      ...stored,
+      view: "details",
+      workTab: "work-map:map",
+      hidden: storedHiddenViews(panel.hidden),
+    });
+    expect(reloaded.hidden).toEqual(expected);
+  });
+
+  it("hides Library from a retired rail only when Links, related threads and Artifacts were", () => {
+    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["links", "related"] }).hidden).toEqual(
+      [],
+    );
+    expect(
+      adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["links", "related", "artifacts"] }).hidden,
+    ).toEqual(["links"]);
+  });
+
+  it("hides Context from a retired rail when Details and Inspect were, whatever became of Environments", () => {
+    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["details"] }).hidden).toEqual([]);
+    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden: ["details", "inspect"] }).hidden).toEqual([
+      "details",
+    ]);
+  });
+});
+
 it("offers lock controls for thread views, and for Work on Environments, Activity or under a lock", () => {
   expect(viewFollowsThread("questions", "work-map:activity", threadA)).toBe(false);
   expect(viewFollowsThread("links", "work-map:map", null)).toBe(true);
@@ -784,7 +876,7 @@ describe("tool groups", () => {
   const ids = (groups: ReadonlyArray<ToolGroup>) => groups.map((entry) => [...entry.tools]);
   const sample = [
     group("g1", ["inbox", "checklist"]),
-    group("g2", ["details", "artifacts"], "This thread", "thr"),
+    group("g2", ["details", "links"], "This thread", "thr"),
     group("g3", ["calendar"]),
   ];
 
@@ -796,7 +888,7 @@ describe("tool groups", () => {
     expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
     const previous = [
       group("g1", ["inbox"]),
-      group("g2", ["checklist", "initiative", "artifacts", "links", "details"]),
+      group("g2", ["checklist", "initiative", "links", "details"]),
       group("g3", [
         "questions",
         "automations",
@@ -833,14 +925,7 @@ describe("tool groups", () => {
       undefined,
     );
     expect(named[0]!.label).toBe("Feed");
-    expect(named[1]!.tools).toEqual([
-      "checklist",
-      "initiative",
-      "questions",
-      "artifacts",
-      "links",
-      "details",
-    ]);
+    expect(named[1]!.tools).toEqual(["checklist", "initiative", "questions", "links", "details"]);
     expect(named[2]!.tools).toEqual([
       "automations",
       "calendar",
@@ -861,7 +946,7 @@ describe("tool groups", () => {
     expect(restoreToolGroups(custom, undefined)).toEqual(custom);
     const reordered = [
       group("g1", ["inbox"]),
-      group("g2", ["initiative", "checklist", "artifacts", "links", "details"]),
+      group("g2", ["initiative", "checklist", "links", "details"]),
       previous[2]!,
     ];
     expect(restoreToolGroups(reordered, undefined)).toEqual(reordered);
@@ -891,18 +976,18 @@ describe("tool groups", () => {
   it("moves a tool past a heading into the next or previous group", () => {
     expect(ids(moveToolEntry(sample, "checklist", toolGroupEntryId(sample[1]!)))).toEqual([
       ["inbox"],
-      ["checklist", "details", "artifacts"],
+      ["checklist", "details", "links"],
       ["calendar"],
     ]);
     expect(ids(moveToolEntry(sample, "details", toolGroupEntryId(sample[1]!)))).toEqual([
       ["inbox", "checklist", "details"],
-      ["artifacts"],
+      ["links"],
       ["calendar"],
     ]);
     // Nothing goes above the first heading.
     expect(ids(moveToolEntry(sample, "checklist", toolGroupEntryId(sample[0]!)))).toEqual([
       ["checklist", "inbox"],
-      ["details", "artifacts"],
+      ["details", "links"],
       ["calendar"],
     ]);
   });
@@ -911,7 +996,7 @@ describe("tool groups", () => {
     const moved = moveToolEntry(sample, toolGroupEntryId(sample[2]!), "checklist");
     expect(moved.map((entry) => entry.id)).toEqual(["g3", "g1", "g2"]);
     expect(moved[0]!.tools).toEqual(["calendar"]);
-    expect(moveToolEntry(sample, toolGroupEntryId(sample[1]!), "artifacts")).toBe(sample);
+    expect(moveToolEntry(sample, toolGroupEntryId(sample[1]!), "links")).toBe(sample);
   });
 
   it("steps over only the tools the rail and settings list show", () => {
@@ -935,7 +1020,7 @@ describe("tool groups", () => {
   it("steps tools and groups by one place without drag", () => {
     expect(ids(stepTool(sample, "details", -1))).toEqual([
       ["inbox", "checklist", "details"],
-      ["artifacts"],
+      ["links"],
       ["calendar"],
     ]);
     expect(ids(stepTool(sample, "calendar", 1))).toEqual(ids(sample));
@@ -947,16 +1032,16 @@ describe("tool groups", () => {
   it("moves a tool to another group, or into a new group of its own", () => {
     expect(ids(moveToolToGroup(sample, "inbox", "g3"))).toEqual([
       ["checklist"],
-      ["details", "artifacts"],
+      ["details", "links"],
       ["calendar", "inbox"],
     ]);
-    const added = addToolGroup(sample, "artifacts");
+    const added = addToolGroup(sample, "links");
     expect(added.id).toBe("g4");
     expect(ids(added.groups)).toEqual([
       ["inbox", "checklist"],
       ["details"],
       ["calendar"],
-      ["artifacts"],
+      ["links"],
     ]);
   });
 
@@ -967,20 +1052,17 @@ describe("tool groups", () => {
 
   it("deletes a group into the one above, or the one below for the first, never the last one", () => {
     expect(ids(deleteToolGroup(sample, "g2")!.groups)).toEqual([
-      ["inbox", "checklist", "details", "artifacts"],
+      ["inbox", "checklist", "details", "links"],
       ["calendar"],
     ]);
     const first = deleteToolGroup(sample, "g1")!;
     expect(first.into.id).toBe("g2");
-    expect(ids(first.groups)).toEqual([
-      ["inbox", "checklist", "details", "artifacts"],
-      ["calendar"],
-    ]);
+    expect(ids(first.groups)).toEqual([["inbox", "checklist", "details", "links"], ["calendar"]]);
     expect(deleteToolGroup([group("g1", ["inbox"])], "g1")).toBeNull();
   });
 
   it("draws breaks between shown groups and nothing for a group with every tool hidden", () => {
-    const shown = (id: string) => id !== "details" && id !== "artifacts";
+    const shown = (id: string) => id !== "details" && id !== "links";
     expect(railItems(sample, shown, false)).toEqual([
       { kind: "tool", id: "inbox" },
       { kind: "tool", id: "checklist" },
@@ -1029,9 +1111,9 @@ describe("tool groups", () => {
   });
 
   it("keeps the order in the More menu, repeating the label of a group the rail cut", () => {
-    const sections = overflowSections(sample, ["artifacts", "calendar"]);
+    const sections = overflowSections(sample, ["links", "calendar"]);
     expect(sections).toEqual([
-      { group: sample[1], tools: ["artifacts"] },
+      { group: sample[1], tools: ["links"] },
       { group: sample[2], tools: ["calendar"] },
     ]);
   });

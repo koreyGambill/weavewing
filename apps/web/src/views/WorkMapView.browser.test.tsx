@@ -361,7 +361,7 @@ it("opens Work tabs from the palette and keeps focus when crossing pages", async
     .toHaveAttribute("aria-selected", "true");
 });
 
-it("leaves only Workmap enabled and reads no pull requests without orchestration reads", async () => {
+it("keeps a thread's Environments and Activity open without orchestration reads, reading no map or pull requests", async () => {
   const thread = threadWithHistory("restricted-work", 1);
   await page.viewport(1280, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
@@ -390,17 +390,14 @@ it("leaves only Workmap enabled and reads no pull requests without orchestration
   await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "work-map" }));
   const tabs = page.getByRole("tablist", { name: "Work tabs" });
   await expect
-    .element(tabs.getByRole("tab", { name: "Environments" }))
-    .toHaveAttribute("aria-disabled", "true");
-  await expect
-    .element(tabs.getByRole("tab", { name: "Activity" }))
-    .toHaveAttribute("aria-disabled", "true");
-  await expect
     .element(tabs.getByRole("tab", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-disabled", "true");
+  await userEvent.click(tabs.getByRole("tab", { name: "Environments" }));
   await expect
-    .element(tabs.getByRole("tab", { name: "Workmap" }))
-    .toHaveAttribute("aria-selected", "true");
+    .element(page.getByRole("region", { name: "This thread", exact: true }))
+    .toBeVisible();
+  await userEvent.click(tabs.getByRole("tab", { name: "Activity" }));
+  await expect.element(page.getByText("This connection cannot read runs.")).toBeVisible();
   expect(deniedRead).not.toHaveBeenCalled();
   expect(pullRequestReads.lists).not.toHaveBeenCalled();
   expect(pullRequestReads.refreshes).not.toHaveBeenCalled();

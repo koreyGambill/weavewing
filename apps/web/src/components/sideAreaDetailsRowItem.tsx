@@ -8,7 +8,7 @@ import { useSelectedThreadRef } from "./threadToolsHost";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 /**
- * The row item that opens or closes the side panel on this thread's Details. It stays in the row
+ * The row item that opens or closes the side panel on this thread's Context. It stays in the row
  * at every width.
  */
 export function sideAreaDetailsRowItem(threadRef: ScopedThreadRef | null): ComposerRowItem {
@@ -32,7 +32,7 @@ function DetailsToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
       shown.threadId === threadRef.threadId
     );
   });
-  const label = pressed ? "Close thread details" : "Open thread details";
+  const label = pressed ? "Close Context" : "Open Context";
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex" />}>

@@ -1,0 +1,117 @@
+import { parseComposerContextHref } from "./composerContextReferences.ts";
+import {
+  inlineCodeFilePathCandidate,
+  normalizeMarkdownLinkHrefKey,
+  resolveMarkdownFileLink,
+} from "./markdownLinks.ts";
+import { chatMarkdownLinkSources } from "./markdownPipeline.ts";
+import {
+  isHostPath,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
+  stripSlashPrefixedWindowsDrive,
+  workspaceRelativeFilePath,
+} from "./path.ts";
+import { messageWebLinks, type WebLinkService } from "./workspaceMarks.ts";
+
+export type MessageLinkKind = "file" | "github" | "linear" | "slack" | "notion" | "web" | "ticket";
+
+export interface MessageLinkMention {
+  readonly kind: MessageLinkKind;
+  /**
+   * The canonical URL, a file's workspace-relative path (its host path outside the workspace), or
+   * a Bitwing ticket key.
+   */
+  readonly target: string;
+  /**
+   * Identifies the link across spellings. A workspace-relative file's identity holds only within
+   * one workspace, so callers qualify it with that workspace.
+   */
+  readonly identity: string;
+  /** The target is a path relative to the thread's workspace, not a host path. */
+  readonly workspaceRelative: boolean;
+  readonly line?: number;
+  readonly endLine?: number;
+}
+
+const SERVICE_KINDS: Record<WebLinkService, MessageLinkKind> = {
+  GitHub: "github",
+  Linear: "linear",
+  Slack: "slack",
+  Notion: "notion",
+  Other: "web",
+};
+
+function fileMention(
+  resolved: ReturnType<typeof resolveMarkdownFileLink>,
+  cwd: string | undefined,
+): MessageLinkMention | null {
+  if (resolved === null) return null;
+  const { path, line, endLine } = resolved.position;
+  const relative = workspaceRelativeFilePath(path, cwd);
+  const target = relative ?? (isHostPath(path) ? path : null);
+  if (target === null) return null;
+  // A Windows workspace compares its paths case-insensitively, as its host paths compare.
+  const windowsWorkspace =
+    cwd !== undefined && isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(cwd));
+  return {
+    kind: "file",
+    target,
+    identity:
+      relative === null
+        ? normalizeProjectPathForComparison(stripSlashPrefixedWindowsDrive(target))
+        : windowsWorkspace
+          ? relative.toLowerCase()
+          : relative,
+    workspaceRelative: relative !== null,
+    ...(line === undefined ? {} : { line }),
+    ...(endLine === undefined ? {} : { endLine }),
+  };
+}
+
+/** The distinct Bitwing ticket keys, such as `BW-12`, a message's text names, in order. */
+export function messageTicketKeys(text: string): ReadonlyArray<string> {
+  return [...new Set(Array.from(text.matchAll(/\bBW-\d+\b/g), ([key]) => key))];
+}
+
+/**
+ * The links one message names, as Links lists them: web URLs found as the thread's marks find
+ * them, the file links its rendered markdown shows, resolved against `cwd`, then the Bitwing
+ * ticket keys its text names. Each link and cited range appears once, in order of appearance.
+ */
+export function messageLinkMentions(
+  text: string,
+  options: { readonly cwd: string | undefined; readonly userMessage: boolean },
+): ReadonlyArray<MessageLinkMention> {
+  const mentions: MessageLinkMention[] = [];
+  const seen = new Set<string>();
+  const add = (mention: MessageLinkMention | null) => {
+    if (mention === null) return;
+    const key = `${mention.kind}\u0000${mention.identity}\u0000${mention.line ?? ""}-${mention.endLine ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    mentions.push(mention);
+  };
+  for (const { url, service } of messageWebLinks(text)) {
+    add({ kind: SERVICE_KINDS[service], target: url, identity: url, workspaceRelative: false });
+  }
+  const { hrefs, inlineCode } = chatMarkdownLinkSources(text, { userMessage: options.userMessage });
+  for (const href of hrefs) {
+    if (parseComposerContextHref(href)) continue;
+    add(
+      fileMention(
+        resolveMarkdownFileLink(normalizeMarkdownLinkHrefKey(href), options.cwd),
+        options.cwd,
+      ),
+    );
+  }
+  for (const span of inlineCode) {
+    const candidate = inlineCodeFilePathCandidate(span);
+    if (candidate !== null)
+      add(fileMention(resolveMarkdownFileLink(candidate, options.cwd), options.cwd));
+  }
+  for (const key of messageTicketKeys(text)) {
+    add({ kind: "ticket", target: key, identity: key, workspaceRelative: false });
+  }
+  return mentions;
+}

@@ -19,7 +19,7 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
-import type { WorkTab } from "../components/ToolSidebar.logic";
+import type { LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -28,11 +28,10 @@ import { GlobalViewBody } from "./GlobalViewBody";
 import { VIEW_ICONS } from "./viewIcons";
 import { SettingsTileSlot } from "../components/settings/settingsTile";
 import { ThreadViewBody } from "./ThreadViewBody";
-import { ThreadDetailsSlot } from "../components/ThreadToolViews";
 import {
-  ArtifactsCount,
   ChecklistCount,
-  LinksCount,
+  LibraryCount,
+  LibraryCountHint,
   WaitingCount,
   WaitingCountHint,
 } from "./threadViewCounts";
@@ -141,6 +140,9 @@ export interface ViewDefinition {
     readonly slots: ViewSlots;
     readonly workTab?: WorkTab;
     readonly onWorkTabChange?: (tab: WorkTab) => void;
+    /** The Library tab a tile shows; the side panel keeps its own. */
+    readonly libraryTab?: LibraryTab;
+    readonly onLibraryTabChange?: (tab: LibraryTab) => void;
     /** Returns from a page to where it was opened, with the view in the side panel. */
     readonly onOpenInSidePanel?: () => void;
   }) => ReactNode;
@@ -150,6 +152,7 @@ function threadView<Id extends ThreadViewId>(
   id: Id,
   about: string,
   PickerCount?: ViewDefinition["PickerCount"],
+  CountHint?: ViewDefinition["CountHint"],
 ): ViewDefinition & { readonly id: Id } {
   const title = VIEW_TITLES[id];
   return {
@@ -158,14 +161,17 @@ function threadView<Id extends ThreadViewId>(
     icon: VIEW_ICONS[id],
     about,
     ...(PickerCount ? { PickerCount } : {}),
+    ...(CountHint ? { CountHint } : {}),
     scope: "thread",
     minWidthPx: 280,
-    render: ({ target, host }) =>
+    render: ({ target, host, libraryTab, onLibraryTabChange }) =>
       createElement(ThreadViewBody, {
         view: id,
         title,
         target,
         host: host === "tile" ? "tile" : "panel",
+        libraryTab,
+        onLibraryTabChange,
       }),
   };
 }
@@ -186,15 +192,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     "The agent's checklist for this thread and your follow-up flags. Agents update it with list_update; you can add and check items here.",
     ChecklistCount,
   ),
-  artifacts: threadView(
-    "artifacts",
-    "Documents and pages agents publish for this thread, with any questions they ask you. Agents write them with artifact_write; you answer here.",
-    ArtifactsCount,
-  ),
   links: threadView(
     "links",
-    "What this thread points to: its ticket and pull requests, web links and files from the conversation, then the threads it delegated to, forked, messaged or heard from.",
-    LinksCount,
+    "This thread's Library. Links lists what the thread points to: its ticket and pull requests, web links and files from the conversation, and the threads it delegated to, forked, messaged or heard from. Artifacts holds the documents and pages agents publish for it with artifact_write, with any questions they ask you to answer there.",
+    LibraryCount,
+    LibraryCountHint,
   ),
   details: threadView(
     "details",
@@ -241,21 +243,14 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.automations,
     icon: VIEW_ICONS.automations,
     about:
-      "Rules that act on their own: each runs an agent when its trigger fires, on a schedule, a webhook or an event such as a turn ending. See when each fires next and how its last run went, pause or edit it, run it now, and open its runs. Beside a thread, the automations bound to it and its idle work check-in come first.",
+      "Rules that act on their own: each runs an agent when its trigger fires, on a schedule, a webhook or an event such as a turn ending. See when each fires next and how its last run went, pause or edit it, run it now, and open its runs. Beside a thread, it offers that thread an idle work check-in.",
     scope: "global",
     minWidthPx: 280,
     page: "/view/$viewId",
-    render: ({ target, host }) =>
+    render: ({ target }) =>
       createElement(
         GlobalViewBody,
         { title: VIEW_TITLES.automations, flush: true },
-        target.threadRef && host !== "page"
-          ? createElement(ThreadDetailsSlot, {
-              threadRef: target.threadRef,
-              part: "automations",
-              host,
-            })
-          : null,
         createElement(AutomationsTool, { threadRef: target.threadRef }),
       ),
   },

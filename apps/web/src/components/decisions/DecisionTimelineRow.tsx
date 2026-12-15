@@ -170,7 +170,7 @@ function DecisionFields({ children }: { children: ReactNode }) {
   );
 }
 
-/** A decision awaiting the user, with Confirm, Correct and Discard and its scope and expiry. */
+/** A decision awaiting the user, with Confirm, Edit and Discard and its scope and expiry. */
 export function AwaitingDecisionCard({
   elementId,
   decision,
@@ -332,7 +332,7 @@ export function AwaitingDecisionCard({
               setConditionDraft(decision.condition ?? "");
             }}
           >
-            Correct
+            Edit
           </HelpButton>
           <span className="flex-1" />
           <HelpButton

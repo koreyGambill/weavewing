@@ -27,6 +27,10 @@
       "types": "./src/workspaceMarks.ts",
       "import": "./src/workspaceMarks.ts"
     },
+    "./messageLinks": {
+      "types": "./src/messageLinks.ts",
+      "import": "./src/messageLinks.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

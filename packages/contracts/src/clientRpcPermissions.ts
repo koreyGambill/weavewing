@@ -28,6 +28,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverPreviewCompactionReplacement]: AuthProvidersManageScope,
   [WS_METHODS.threadSetCompactionOverride]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.linksSearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.linksOccurrences]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,

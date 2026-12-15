@@ -47,6 +47,9 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddDecisionForm, RescopeDecisionForm } from "./DecisionEditors";
 import { AwaitingDecisionCard } from "./DecisionTimelineRow";
+import { useUserTurnAges } from "../../state/userTurnAges";
+import { turnAgeOf } from "../../state/userTurnAges.logic";
+import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import {
   AddInstructionForm,
   RecordHistory,
@@ -573,6 +576,10 @@ function AwaitingSection({
   readonly threadRef: ScopedThreadRef;
   readonly onChanged: () => void;
 }) {
+  const turnAges = useUserTurnAges([
+    ...decisions.map((decision) => ({ thread: threadRef, at: decision.createdAt })),
+    ...proposals.map((entry) => ({ thread: threadRef, at: entry.writtenAt })),
+  ]);
   return (
     <section aria-label="Awaiting you">
       <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
@@ -599,6 +606,11 @@ function AwaitingSection({
                 : undefined
             }
           >
+            <TurnAgeLabel
+              turns={turnAgeOf(turnAges, threadRef, decision.createdAt)}
+              verb="Proposed"
+              className="block px-1"
+            />
             <AwaitingDecisionCard
               elementId={`decisions-panel-${decision.id}`}
               decision={decision}
@@ -610,14 +622,20 @@ function AwaitingSection({
           </div>
         ))}
         {proposals.map((entry) => (
-          <RecordProposalCard
-            key={`${entry.id}:${entry.revision}`}
-            entry={entry}
-            threadRef={threadRef}
-            focused={entry.id === entryFocusId}
-            onFocused={onEntryFocused}
-            onChanged={onChanged}
-          />
+          <div key={`${entry.id}:${entry.revision}`}>
+            <TurnAgeLabel
+              turns={turnAgeOf(turnAges, threadRef, entry.writtenAt)}
+              verb="Proposed"
+              className="block px-1"
+            />
+            <RecordProposalCard
+              entry={entry}
+              threadRef={threadRef}
+              focused={entry.id === entryFocusId}
+              onFocused={onEntryFocused}
+              onChanged={onChanged}
+            />
+          </div>
         ))}
       </div>
     </section>
@@ -1281,7 +1299,7 @@ function HistoryRowAction({
     return (
       <div className="mt-1 flex">
         <HelpButton
-          help="Confirm, correct or discard it, and choose its scope and end date, in In force."
+          help="Open In force to confirm, edit or discard this decision and set its scope and end date."
           variant="outline"
           onClick={() => actions.onReview(decision)}
         >

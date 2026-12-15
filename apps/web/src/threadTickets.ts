@@ -1,4 +1,5 @@
 import type { ListItem } from "@weave/contracts";
+import { messageTicketKeys } from "@weave/shared/messageLinks";
 import * as DateTime from "effect/DateTime";
 
 import type { LinkableMessage } from "./conversationFileLinks";
@@ -19,7 +20,7 @@ export function threadTickets(
 ): ReadonlyArray<ThreadTicket> {
   const mentioned = new Map<string, string | undefined>();
   for (const message of messages) {
-    for (const [key] of message.text.matchAll(/\bBW-\d+\b/g)) {
+    for (const key of messageTicketKeys(message.text)) {
       if (!mentioned.get(key)) {
         mentioned.set(key, message.startedAt ? DateTime.formatIso(message.startedAt) : undefined);
       }

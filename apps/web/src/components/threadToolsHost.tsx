@@ -7,21 +7,27 @@ import { selectContextThread } from "../threadContextSidebar";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { useToolSidebarStore } from "../toolSidebarStore";
-import {
-  resolveDetailsDestinations,
-  resolveSideAreaThread,
-  type DetailsDestination,
-} from "./ToolSidebar.logic";
+import { resolveSideAreaThread, type DetailsDestination } from "./ToolSidebar.logic";
 import type { ViewDraft } from "../views/viewRegistry";
-import { ThreadDetailsDestination } from "./chat/ThreadDetailsDestination";
+import {
+  RegisterThreadDetailsConversation,
+  ThreadDetailsConversations,
+  ThreadDetailsDestination,
+} from "./chat/ThreadDetailsDestination";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 /** The selected thread: the route's, or the side chat in its focused tile. */
 export function useSelectedThreadRef(): ScopedThreadRef | null {
-  const owner = useRouterState({
-    select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {}),
+  // Selected as ids, which stay equal across renders, so the compiled hook keeps one ref object
+  // per thread; a fresh object would re-render every thread view that takes it as a prop.
+  const environmentId = useRouterState({
+    select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})?.environmentId,
   });
+  const threadId = useRouterState({
+    select: (state) => resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})?.threadId,
+  });
+  const owner = environmentId && threadId ? scopeThreadRef(environmentId, threadId) : null;
   const surfaces = useRightPanelStore((state) =>
     owner ? state.byThreadKey[`${owner.environmentId}:${owner.threadId}`]?.surfaces : undefined,
   );
@@ -41,29 +47,36 @@ export function useSideAreaThreadRef(): ScopedThreadRef | null {
 type DetailsEntry = DetailsDestination<HTMLElement>;
 const RegisterDetails = createContext<(entry: DetailsEntry) => () => void>(() => () => {});
 const NO_DETAILS: ReadonlyArray<DetailsEntry> = [];
+const NO_CONVERSATIONS: ReadonlyArray<ScopedThreadRef> = [];
 
 /**
- * Gives each part of the conversation's details card to the host whose view shows its thread:
- * a tile first, then the side panel while it is open.
+ * Lists the hosts that can show a part of a conversation's details card, in the order they get
+ * it: tiles first, then the side panel while it is open. Each conversation picks its own thread's.
  */
 export function ThreadToolsHost({ children }: { children: ReactNode }) {
-  const selected = useSelectedThreadRef();
   const sideOpen = useToolSidebarStore((state) => state.open);
   const [entries, setEntries] = useState(NO_DETAILS);
   const [register] = useState(() => (entry: DetailsEntry) => {
     setEntries((current) => [...current.filter((other) => other.element !== entry.element), entry]);
     return () => setEntries((current) => current.filter((other) => other !== entry));
   });
-  const destinations = resolveDetailsDestinations(
-    [
-      ...entries.filter((entry) => entry.host === "tile"),
-      ...(sideOpen ? entries.filter((entry) => entry.host === "panel") : []),
-    ],
-    selected,
-  );
+  const [conversations, setConversations] = useState(NO_CONVERSATIONS);
+  const [registerConversation] = useState(() => (threadRef: ScopedThreadRef) => {
+    const entry = { ...threadRef };
+    setConversations((current) => [...current, entry]);
+    return () => setConversations((current) => current.filter((other) => other !== entry));
+  });
+  const hosts = [
+    ...entries.filter((entry) => entry.host === "tile"),
+    ...(sideOpen ? entries.filter((entry) => entry.host === "panel") : []),
+  ];
   return (
     <RegisterDetails value={register}>
-      <ThreadDetailsDestination value={destinations}>{children}</ThreadDetailsDestination>
+      <RegisterThreadDetailsConversation value={registerConversation}>
+        <ThreadDetailsConversations value={conversations}>
+          <ThreadDetailsDestination value={hosts}>{children}</ThreadDetailsDestination>
+        </ThreadDetailsConversations>
+      </RegisterThreadDetailsConversation>
     </RegisterDetails>
   );
 }

@@ -1,3 +1,5 @@
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { WS_METHODS, type ThreadTimeline } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
@@ -14,6 +16,7 @@ import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   answerRpc,
+  emitThreadShell,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -31,14 +34,17 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-async function mountTools(threads: ReadonlyArray<FakeThread>) {
+async function mountTools(
+  threads: ReadonlyArray<FakeThread>,
+  options?: Parameters<typeof installFakeEnvironment>[1],
+) {
   const stack = new AsyncDisposableStack();
   try {
     const { innerWidth, innerHeight } = window;
     stack.defer(() => page.viewport(innerWidth, innerHeight));
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
-    stack.use(installFakeEnvironment(threads));
+    stack.use(installFakeEnvironment(threads, options));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -55,6 +61,131 @@ async function mountTools(threads: ReadonlyArray<FakeThread>) {
     await stack.disposeAsync();
   }
 }
+
+it("reads Links from the index a page at a time, with annotations, scope, kind and sources", async () => {
+  const thread = threadWithHistory("indexed-links", 1);
+  const source = threadWithHistory("link-source", 1);
+  const entry = (key: string, target: string, label: string, lastSeenAt: string) => ({
+    key,
+    kind: "web" as const,
+    target,
+    label,
+    firstSeenAt: lastSeenAt,
+    lastSeenAt,
+    occurrenceCount: 2,
+    threadCount: 1,
+    latest: {
+      threadId: thread.id,
+      threadTitle: thread.title,
+      messageId: `message-${key}`,
+      runId: null,
+      role: "assistant" as const,
+      occurredAt: lastSeenAt,
+    },
+  });
+  const searches: Array<{ readonly scope: { readonly _tag: string }; readonly kinds?: unknown }> =
+    [];
+  using _search = answerRpc(
+    WS_METHODS.linksSearch,
+    (input: { scope: { _tag: string }; kinds?: unknown; cursor?: string }) =>
+      Effect.sync(() => {
+        searches.push(input);
+        return input.cursor === "page-2"
+          ? {
+              entries: [
+                entry("c", "https://example.test/c", "example.test/c", "2026-12-01T00:00:00.000Z"),
+              ],
+              nextCursor: null,
+              indexing: false,
+            }
+          : {
+              entries: [
+                entry("a", "https://example.test/a", "example.test/a", "2026-12-08T00:00:00.000Z"),
+                entry("b", "https://example.test/b", "example.test/b", "2026-12-05T00:00:00.000Z"),
+              ],
+              nextCursor: "page-2",
+              indexing: true,
+            };
+      }),
+  );
+  const marks = vi.fn((_input: { threadId: string; supplementalOnly?: boolean }) =>
+    Effect.succeed([
+      {
+        url: "https://example.test/a",
+        name: "Design doc",
+        service: "Web",
+        description: "The agreed design",
+        timestamp: "2026-12-08T00:00:00.000Z",
+      },
+    ]),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, marks);
+  using _sources = answerRpc(WS_METHODS.linksOccurrences, () =>
+    Effect.succeed({
+      occurrences: [
+        {
+          source: {
+            threadId: source.id,
+            threadTitle: "Where it was said",
+            messageId: "message-a",
+            runId: null,
+            role: "user",
+            occurredAt: "2026-12-08T00:00:00.000Z",
+          },
+        },
+      ],
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  const { stack, router } = await mountTools([thread, source], { linksIndex: true });
+  await using _app = stack;
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "resize", width: 560 });
+  });
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  const table = panel.getByRole("table", { name: "Thread links" });
+  // The thread's annotation names the indexed link.
+  await expect.element(table.getByRole("link", { name: "Design doc" })).toBeVisible();
+  await expect.element(table.getByRole("cell", { name: "The agreed design" })).toBeVisible();
+  await expect
+    .element(panel.getByText("Still indexing older messages, so some links may be missing."))
+    .toBeVisible();
+  // The next page loads as the end of the list comes into view.
+  await expect.element(table.getByRole("link", { name: "example.test/c" })).toBeVisible();
+  expect(searches[0]).toMatchObject({ scope: { _tag: "thread" }, order: "newest" });
+  expect(marks.mock.calls.every(([input]) => input.supplementalOnly === true)).toBe(true);
+
+  await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
+  await vi.waitFor(() => expect(searches.at(-1)).toMatchObject({ scope: { _tag: "all" } }));
+  await userEvent.click(panel.getByRole("button", { name: "Link filters" }));
+  await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Files" }));
+  await vi.waitFor(() =>
+    expect(searches.at(-1)).toMatchObject({ scope: { _tag: "all" }, kinds: ["file"] }),
+  );
+  await userEvent.keyboard("{Escape}");
+  const everyThread = panel.getByRole("table", { name: "Links in all threads" });
+  await userEvent.click(
+    everyThread.getByRole("button", { name: "Show sources: 2 mentions" }).first(),
+  );
+  const link = everyThread
+    .getByRole("list", { name: "Sources" })
+    .getByRole("link", { name: "Where it was said" });
+  await expect.element(link).toBeVisible();
+  await userEvent.click(link);
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  expect(
+    selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(ENVIRONMENT_ID, thread.id),
+    ),
+  ).toMatchObject({
+    kind: "related-thread",
+    threadRef: scopeThreadRef(ENVIRONMENT_ID, source.id),
+  });
+});
 
 it("opens link tab results from the keyboard and switches the displayed time zone", async () => {
   const thread = threadWithHistory("links-frame", 1);
@@ -365,4 +496,275 @@ it("finds a delegated role and the model used in each run after the thread switc
   const linksUtc = panel.getByRole("button", { name: "Show times in UTC" });
   await expect.element(linksUtc).toHaveAttribute("aria-pressed", "true");
   await linksUtc.click();
+});
+
+function indexedEntry(
+  threadId: string,
+  key: string,
+  target: string,
+  options: {
+    readonly kind?: "web" | "github" | "file";
+    readonly label?: string;
+    readonly file?: { panelPath: string; basename: string };
+    readonly at?: string;
+  } = {},
+) {
+  const at = options.at ?? "2026-12-08T00:00:00.000Z";
+  return {
+    key,
+    kind: options.kind ?? ("web" as const),
+    target,
+    label: options.label ?? target.replace(/^https:\/\//u, ""),
+    ...(options.file ? { file: { ...options.file, ranges: [] } } : {}),
+    firstSeenAt: at,
+    lastSeenAt: at,
+    occurrenceCount: 1,
+    threadCount: 1,
+    latest: {
+      threadId,
+      threadTitle: `Thread ${threadId}`,
+      messageId: `message-${key}`,
+      runId: null,
+      role: "assistant" as const,
+      occurredAt: at,
+    },
+  };
+}
+
+async function showIndexedLinks() {
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links" });
+    panel.dispatch({ type: "resize", width: 560 });
+  });
+  return page.getByRole("complementary", { name: "Side panel" });
+}
+
+it("reads the next page of links only near the end, and restarts later pages after a refresh", async () => {
+  const thread = threadWithHistory("indexed-paging", 1);
+  let snapshot = 1;
+  const cursors: Array<string | undefined> = [];
+  using _search = answerRpc(WS_METHODS.linksSearch, (input: { cursor?: string }) =>
+    Effect.sync(() => {
+      cursors.push(input.cursor);
+      return input.cursor
+        ? {
+            entries: [indexedEntry(thread.id, "late", "https://example.test/late")],
+            nextCursor: null,
+            indexing: false,
+          }
+        : {
+            entries: Array.from({ length: 80 }, (_, index) =>
+              indexedEntry(thread.id, `e${index}`, `https://example.test/e${index}`),
+            ),
+            nextCursor: `page-2@${snapshot}`,
+            indexing: false,
+          };
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const table = panel.getByRole("table", { name: "Thread links" });
+  await expect.element(table.getByRole("link", { name: "example.test/e0" })).toBeVisible();
+  const more = table.getByRole("button", { name: "Load more links" });
+  await expect.element(more).toBeInTheDocument();
+  expect(cursors.filter(Boolean)).toEqual([]);
+
+  more.element().scrollIntoView();
+  await expect.element(table.getByRole("link", { name: "example.test/late" })).toBeVisible();
+  expect(new Set(cursors.filter(Boolean))).toEqual(new Set(["page-2@1"]));
+
+  snapshot = 2;
+  const beforeRefresh = cursors.length;
+  await userEvent.click(panel.getByRole("button", { name: "Refresh links" }));
+  // The end of the list is still in view, so the next page loads again under the new snapshot.
+  await vi.waitFor(() => expect(cursors.slice(beforeRefresh)).toContain("page-2@2"));
+  const afterRefresh = cursors.slice(beforeRefresh);
+  expect(afterRefresh.slice(afterRefresh.indexOf("page-2@2"))).not.toContain("page-2@1");
+  await expect.element(table.getByRole("link", { name: "example.test/late" })).toBeVisible();
+});
+
+it("searches links again while the index catches up and after the thread's next run", async () => {
+  const thread = threadWithHistory("indexed-refresh", 1);
+  let indexing = true;
+  let searches = 0;
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.sync(() => {
+      searches++;
+      return {
+        entries: [indexedEntry(thread.id, "a", "https://example.test/a")],
+        nextCursor: null,
+        indexing,
+      };
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const banner = panel.getByText("Still indexing older messages, so some links may be missing.");
+  await expect.element(banner).toBeVisible();
+  indexing = false;
+  await expect.element(banner, { timeout: 6_000 }).not.toBeInTheDocument();
+  const before = searches;
+  await emitThreadShell(threadWithHistory("indexed-refresh", 2));
+  await vi.waitFor(() => expect(searches).toBeGreaterThan(before));
+});
+
+it("lists a pull request once and keeps annotated links the index does not return", async () => {
+  const pr = "https://github.com/acme/render/pull/42";
+  const thread = {
+    ...threadWithHistory("indexed-dedupe", 1),
+    shell: {
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "acme/render",
+          number: 42,
+          url: pr,
+          source: "manual" as const,
+          linkedAt: "2026-12-01T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        },
+      ],
+    },
+  };
+  using _search = answerRpc(WS_METHODS.linksSearch, (input: { query?: string; cursor?: string }) =>
+    Effect.sync(() => {
+      const all = input.cursor
+        ? [indexedEntry(thread.id, "only", "https://example.test/only")]
+        : [
+            indexedEntry(thread.id, "pr", pr, { kind: "github", label: "acme/render#42" }),
+            indexedEntry(thread.id, "a", "https://example.test/a"),
+          ];
+      return {
+        entries: all.filter((entry) => !input.query || entry.target.includes(input.query)),
+        nextCursor: input.cursor || input.query ? null : "page-2",
+        indexing: false,
+      };
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () =>
+    Effect.succeed([
+      {
+        url: "https://example.test/a",
+        name: "Design doc",
+        service: "Web",
+        description: "",
+        timestamp: "",
+      },
+      {
+        url: "https://example.test/only",
+        name: "Runbook",
+        service: "Web",
+        description: "",
+        timestamp: "",
+      },
+    ]),
+  );
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const table = panel.getByRole("table", { name: "Thread links" });
+  await expect.element(table.getByRole("link", { name: "Design doc" })).toBeVisible();
+  await expect.element(table.getByRole("link", { name: "Runbook" })).toBeVisible();
+  // The short first page leaves the next one in view, so it loads without a click.
+  await expect
+    .element(table.getByRole("button", { name: "Load more links" }))
+    .not.toBeInTheDocument();
+  await expect.element(table.getByText("Loading more links…")).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(table.element().querySelectorAll('a[href="https://example.test/only"]')).toHaveLength(1),
+  );
+  expect(table.element().querySelectorAll(`a[href="${pr}"]`)).toHaveLength(1);
+
+  await userEvent.fill(panel.getByRole("searchbox", { name: "Search links" }), "Design doc");
+  await expect.element(table.getByRole("link", { name: "Design doc" })).toBeVisible();
+  await expect.element(table.getByRole("link", { name: "Runbook" })).not.toBeInTheDocument();
+});
+
+it("starts a link's sources again when the filter changes", async () => {
+  const thread = threadWithHistory("indexed-sources", 1);
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({
+      entries: [indexedEntry(thread.id, "a", "https://example.test/a")],
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const requests: Array<{ scope: { _tag: string }; cursor?: string }> = [];
+  using _sources = answerRpc(
+    WS_METHODS.linksOccurrences,
+    (input: { scope: { _tag: string }; cursor?: string }) =>
+      Effect.sync(() => {
+        requests.push(input);
+        return {
+          occurrences: [
+            {
+              source: {
+                threadId: thread.id,
+                threadTitle: input.cursor ? "Second page" : "First page",
+                messageId: input.cursor ? "message-2" : "message-1",
+                runId: null,
+                role: "user",
+                occurredAt: "2026-12-08T00:00:00.000Z",
+              },
+            },
+          ],
+          nextCursor: input.cursor ? null : `sources-2:${input.scope._tag}`,
+          indexing: false,
+        };
+      }),
+  );
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  await userEvent.click(panel.getByRole("button", { name: /^Show sources/ }));
+  await userEvent.click(panel.getByRole("button", { name: "More sources" }));
+  await expect.element(panel.getByRole("link", { name: "Second page" })).toBeVisible();
+  await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
+  await vi.waitFor(() => expect(requests.at(-1)?.scope._tag).toBe("all"));
+  expect(
+    new Set(requests.filter((input) => input.scope._tag === "all").map((input) => input.cursor)),
+  ).toEqual(new Set([undefined]));
+});
+
+it("opens another thread's file through its source thread", async () => {
+  const thread = threadWithHistory("indexed-files", 1);
+  const source = threadWithHistory("file-source", 1);
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({
+      entries: [
+        indexedEntry(source.id, "file", "src/other.ts", {
+          kind: "file",
+          label: "other.ts",
+          file: { panelPath: "src/other.ts", basename: "other.ts" },
+        }),
+      ],
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread, source], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
+  const table = panel.getByRole("table", { name: "Links in all threads" });
+  await vi.waitFor(() =>
+    expect(table.getByRole("row", { name: /other\.ts/ }).element().textContent).toContain(
+      "src/other.ts",
+    ),
+  );
+  await userEvent.click(table.getByRole("link", { name: "other.ts" }));
+  expect(
+    selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(ENVIRONMENT_ID, thread.id),
+    ),
+  ).toMatchObject({ kind: "related-thread", threadRef: scopeThreadRef(ENVIRONMENT_ID, source.id) });
 });
