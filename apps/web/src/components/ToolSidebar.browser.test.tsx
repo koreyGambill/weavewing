@@ -774,11 +774,8 @@ it.each([1280, 390])("opens a legacy view link's tool in the side panel at %i px
     "/view/calendar",
   );
   await using _app = stack;
-  // The start page hands over to the default place's thread, and the tool stays open beside it.
-  await expect
-    .element(screen.getByRole("tab", { name: "Main chat", includeHidden: true }))
-    .toBeInTheDocument();
-  expect(router.state.location.pathname).toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`));
+  // The start page hands over to the default place, and the tool stays open beside it.
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
   expect(screen.getByRole("heading", { name: "Calendar", level: 1 }).query()).toBeNull();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect
@@ -798,17 +795,17 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     "/view/work-map?tab=work-map%3Aactivity",
   );
   await using _app = stack;
-  // The start page hands over to the default place's thread, and the tool stays open beside it.
-  await vi.waitFor(() =>
-    expect(router.state.location.pathname).toMatch(new RegExp(`^/${ENVIRONMENT_ID}/`)),
-  );
-  const landed = router.state.location.pathname;
-  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
+  // The start page hands over to the default place, and the tool stays open beside it.
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
     view: "work-map",
     workTab: "work-map:activity",
   });
+
+  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  await act(() => router.navigate({ href: threadPath }));
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
 
   await act(() =>
     router.navigate({
@@ -816,7 +813,7 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     }),
   );
   // From a thread, the link opens beside it and stays there.
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(landed));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
     view: "work-map",
@@ -829,7 +826,7 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     ),
   ).toMatchObject({ kind: "pull-request", repository: "acme/web", number: 7 });
 
-  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
   await act(() =>
     router.navigate({
       href: `/initiatives/initiative-1?initiativeEnvironment=${ENVIRONMENT_ID}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${thread.id}`,
