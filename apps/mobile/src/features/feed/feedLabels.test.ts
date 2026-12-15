@@ -54,7 +54,7 @@ it("says a failing stream could not load instead of implying nothing is waiting"
 it("marks a post made through a Post to feeds grant as from outside", () => {
   const author = { kind: "system", id: "Sam's agents" } as const;
   expect(feedPostSender({ author })).toBe("Sam's agents");
-  expect(feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } })).toBe(
-    "Sam's agents · via feed grant, from outside",
-  );
+  expect(
+    feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } }),
+  ).toBe("Sam's agents · via feed grant, from outside");
 });

@@ -245,7 +245,8 @@ function LinkRequestSheet(props: {
   const useExisting = target.kind === "machine" && target.linked;
   const feedChannels = feedChannelsFromText(feeds);
   const ready = linkRequestReady({
-    machineReady: target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0),
+    machineReady:
+      target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0),
     useExisting,
     access,
     canMint,
