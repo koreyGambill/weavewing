@@ -19,6 +19,7 @@ import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
 import { viewDefinition } from "../views/viewRegistry";
+import { bitwingAvailable } from "../state/bitwing";
 import { channelsAtom } from "../state/channels";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
@@ -900,13 +901,12 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? null,
     AuthOrchestrationReadScope,
   );
-  // Work's Activity tab reads the thread beside it, else the primary environment.
-  const canReadWorkActivity = useEnvironmentScope(
-    useGlobalViewEnvironmentId(
-      activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
-    ),
-    AuthOrchestrationReadScope,
+  // Work's Activity and Bitwing tabs read the thread beside it, else the primary environment.
+  const workEnvironmentId = useGlobalViewEnvironmentId(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
+  const canReadWorkActivity = useEnvironmentScope(workEnvironmentId, AuthOrchestrationReadScope);
+  const canReadBitwing = useAtomValue(bitwingAvailable(workEnvironmentId));
   const canReadActiveFiles = useEnvironmentScope(
     activeThread?.environmentId ?? null,
     AuthFilesystemReadScope,
@@ -2145,6 +2145,23 @@ function OpenCommandPaletteDialog(props: {
           type: "show",
           view: "work-map",
           section: "work-map:activity",
+        });
+      },
+    });
+  }
+
+  if (canReadBitwing) {
+    actionItems.push({
+      kind: "action",
+      value: "action:work-bitwing",
+      title: "Bitwing",
+      searchTerms: ["tickets", "groups", "ledger", "work"],
+      icon: <work.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useToolSidebarStore.getState().dispatch({
+          type: "show",
+          view: "work-map",
+          section: "work-map:bitwing",
         });
       },
     });

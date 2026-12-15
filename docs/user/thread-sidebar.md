@@ -193,10 +193,11 @@ locked to another thread is left out.
 Tools open only beside the conversation, in the side panel or a tile, never as a page in its
 place. For more room, **Maximize side panel** expands any view below the title bar, and **Open as
 tile** moves it into the workspace. In the command palette, **Work** opens the side panel, and
-**Workmap**, **Activity** and **Pull requests** open their tabs there. A pull request link opened
+**Workmap**, **Activity**, **Pull requests** and, where it is on, **Bitwing** open their tabs there. A pull request link opened
 outside any thread opens in Work's **Pull requests** tab. Older links to a tool's page, such as
-`/view/calendar`, `/pull-requests` or an initiative's page, open that tool in the side panel and
-keep the thread you were on.
+`/view/calendar`, `/view/bitwing`, `/pull-requests` or an initiative's page, open that tool in the
+side panel and keep the thread you were on; Initiative and Bitwing links open their Work tab, and
+saved tiles and layouts of either reopen as that Work tab.
 
 While the left sidebar is hidden, its toggle shows when something needs you, such as
 an unanswered question or an unread alert.
@@ -296,13 +297,25 @@ restored tile says the view is not available.
 
 ### Work
 
-**Work** brings together **Workmap**, **Environments**, **Activity** and **Pull requests**. The side panel and
+**Work** brings together **Workmap**, **Initiative**, **Environments**, **Activity**, **Pull requests**
+and **Bitwing**. The side panel and
 each Work tile remember their own tab, and a Work tile is named for its tab. **Open as
 tile** opens the side panel's tab as its own tile beside any other Work tiles, or selects
-the tile already showing it. A tab this connection may not read is disabled.
+the tile already showing it. A tab this connection may not read is disabled. **Initiative**
+shows only while initiatives are turned on, and **Bitwing** only where this connection may
+read Bitwing and it is turned on under **Settings > Tools**. In a narrow panel the tabs use
+short names and wrap onto a second row.
 
 The **Workmap** tab groups threads by initiative and goal. Choose **Open in Workmap**
 from a thread to locate it on the canvas.
+
+The **Initiative** tab shows the initiative the thread belongs to: its objective, threads,
+goals and open questions, with a menu to switch when the thread belongs to several. An
+initiative chip, goal or command palette action opens its initiative here.
+
+The **Bitwing** tab shows the Bitwing tickets on the environment's computer: the tickets the
+thread links or mentions, the group tree, search across every ticket, and each ticket's
+description and comments. It is read-only; change tickets with the `bitwing` CLI.
 
 The **Environments** tab shows the current thread’s environment and
 folder, editor and project scripts, branch, pull requests, changes, running servers and
@@ -316,9 +329,10 @@ Pull requests and tickets attached to touched Xwing environments also appear on 
 piece and in the **Links** tab of the thread's **Library**.
 
 The **Activity** tab follows the thread beside the panel and starts with the threads it
-delegated to, forked from or opened as side chats. While Environments or Activity is
-selected, **Lock to thread** keeps them on one thread, as in the thread views; on the other
-tabs the panel says **Environments and Activity are locked to** that thread, and **Unlock
+delegated to, forked from or opened as side chats. While Initiative, Environments or Activity is
+selected, **Lock to thread** keeps them on one thread, as in the thread views.
+On the other tabs the panel says **Initiative, Environments and
+Activity are locked to** that thread, and **Unlock
 from thread** still works. When the
 thread has a piece on the map, the tab also shows its stage, gate status and pull
 requests. Select **Runs** on a map

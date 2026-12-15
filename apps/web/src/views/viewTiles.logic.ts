@@ -57,9 +57,11 @@ export function viewSurface(
  */
 const TAB_TILE_KEYS: { readonly [Tab in ViewTab]: string } = {
   "work-map:workmap": "thread-map",
+  "work-map:initiative": "initiative",
   "work-map:map": "work-map",
   "work-map:activity": "timeline",
   "work-map:pull-requests": "pull-requests",
+  "work-map:bitwing": "bitwing",
   "links:links": "links",
   "links:artifacts": "artifacts",
 };
@@ -147,7 +149,10 @@ export function restoreViewSurface(
 export function persistViewSurface(surface: ViewSurface) {
   const tab = viewTileTab(surface);
   const viewId =
-    tab === "work-map:workmap" || tab === "links:artifacts"
+    tab === "work-map:workmap" ||
+    tab === "work-map:initiative" ||
+    tab === "work-map:bitwing" ||
+    tab === "links:artifacts"
       ? TAB_TILE_KEYS[tab]
       : storedViewId(surface.viewId);
   return { ...surface, viewId };
@@ -178,9 +183,11 @@ export function normalizeStoredViewTabId(tabId: string): string {
 
 const TAB_TILE_TITLES: { readonly [Tab in ViewTab]: string } = {
   "work-map:workmap": "Workmap",
+  "work-map:initiative": "Initiative",
   "work-map:map": "Environments",
   "work-map:activity": "Activity",
   "work-map:pull-requests": "Pull requests",
+  "work-map:bitwing": "Bitwing",
   "links:links": "Links",
   "links:artifacts": "Artifacts",
 };

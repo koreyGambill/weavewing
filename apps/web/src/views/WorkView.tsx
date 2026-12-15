@@ -17,6 +17,8 @@ import {
   type WorkTab,
 } from "../components/ToolSidebar.logic";
 import { cn } from "../lib/utils";
+import { useInitiativesEnabled } from "../components/initiative/state";
+import { bitwingAvailable } from "../state/bitwing";
 import { useEnvironments } from "../state/environments";
 import {
   useEnvironmentScope,
@@ -34,24 +36,40 @@ import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 const PullRequestsTool = lazy(async () => ({
   default: (await import("../components/pullRequest/PullRequestsTool")).PullRequestsTool,
 }));
+const InitiativeTool = lazy(async () => ({
+  default: (await import("../components/initiative/InitiativePage")).InitiativeTool,
+}));
+const BitwingTool = lazy(async () => ({
+  default: (await import("../components/bitwing/BitwingTool")).BitwingTool,
+}));
+
+function TabLoading() {
+  return (
+    <p role="status" className="p-3 text-xs text-muted-foreground">
+      Loading…
+    </p>
+  );
+}
 
 const WORK_TAB_LABELS: Record<WorkTab, { readonly full: string; readonly short?: string }> = {
   "work-map:workmap": { full: "Workmap" },
+  "work-map:initiative": { full: "Initiative" },
   "work-map:map": { full: "Environments", short: "Envs" },
   "work-map:activity": { full: "Activity" },
   "work-map:pull-requests": { full: "Pull requests", short: "PRs" },
+  "work-map:bitwing": { full: "Bitwing" },
 };
 
 /**
- * Which Work tabs this connection may open. Workmap draws only threads this client already holds.
- * Pull requests needs a server that has sent its config and grants orchestration reads, which the
- * server requires to list them. Beside a thread, Environments and Activity always open for the
- * thread's own workspace and related threads, and each part checks its own access.
+ * Which Work tabs this connection may open, and which optional tabs stay out of the list unless
+ * selected. Pull requests needs a server config and orchestration reads; beside a thread,
+ * Environments and Activity always open and each part checks its own access. Initiative opens to
+ * say when initiatives are off, and Bitwing needs a connection that may read it.
  */
 function useWorkTabAccess(
   thread: ScopedThreadRef | null,
   besideThread: boolean,
-): Record<WorkTab, boolean> {
+): { readonly allowed: Record<WorkTab, boolean>; readonly off: ReadonlySet<WorkTab> } {
   const environmentId = useGlobalViewEnvironmentId(thread);
   const { environments } = useEnvironments();
   const mapEnvironments = useEnvironmentsPermittedBy(environments, workMapSnapshot.permissionAtom);
@@ -60,11 +78,21 @@ function useWorkTabAccess(
     environments.filter((environment) => environment.serverConfig !== null),
     AuthOrchestrationReadScope,
   );
+  const initiativesEnabled = useInitiativesEnabled();
+  const canReadBitwing = useAtomValue(bitwingAvailable(environmentId));
   return {
-    "work-map:workmap": true,
-    "work-map:map": besideThread || mapEnvironments.size > 0,
-    "work-map:activity": besideThread || canReadActivity,
-    "work-map:pull-requests": pullRequestEnvironments.size > 0,
+    allowed: {
+      "work-map:workmap": true,
+      "work-map:initiative": true,
+      "work-map:map": besideThread || mapEnvironments.size > 0,
+      "work-map:activity": besideThread || canReadActivity,
+      "work-map:pull-requests": pullRequestEnvironments.size > 0,
+      "work-map:bitwing": canReadBitwing,
+    },
+    off: new Set<WorkTab>([
+      ...(initiativesEnabled ? [] : ["work-map:initiative" as const]),
+      ...(canReadBitwing ? [] : ["work-map:bitwing" as const]),
+    ]),
   };
 }
 
@@ -72,12 +100,14 @@ function useWorkTabAccess(
 function WorkTabs({
   tab,
   allowed,
+  off,
   onSelect,
   children,
 }: {
   /** The selected tab, kept enabled while access is still loading. */
   tab: WorkTab;
   allowed: Record<WorkTab, boolean>;
+  off: ReadonlySet<WorkTab>;
   onSelect: (tab: WorkTab) => void;
   children: ReactNode;
 }) {
@@ -91,8 +121,11 @@ function WorkTabs({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div className="@container/work-tabs shrink-0 px-2.5 py-2">
-        <Tabs.List aria-label="Work tabs" className={cn(VIEW_TAB_LIST_CLASS, "w-full *:flex-auto")}>
-          {WORK_TABS.map((id) => (
+        <Tabs.List
+          aria-label="Work tabs"
+          className={cn(VIEW_TAB_LIST_CLASS, "w-full flex-wrap *:flex-auto")}
+        >
+          {WORK_TABS.filter((id) => id === tab || !off.has(id)).map((id) => (
             <Tabs.Tab
               key={id}
               value={id}
@@ -116,13 +149,16 @@ function WorkTabs({
   );
 }
 
-/** A tab's name, shortened where four full names would not fit; it keeps its full accessible name. */
+/**
+ * A tab's name, shortened where the full names would crowd the row; it keeps its full accessible
+ * name. Tabs that still do not fit wrap onto a second row.
+ */
 function WorkTabLabel({ full, short }: { full: string; short?: string }) {
   if (!short) return full;
   return (
     <>
-      <span className="@max-[23rem]/work-tabs:sr-only">{full}</span>
-      <span aria-hidden className="hidden @max-[23rem]/work-tabs:inline">
+      <span className="@max-[30rem]/work-tabs:sr-only">{full}</span>
+      <span aria-hidden className="hidden @max-[30rem]/work-tabs:inline">
         {short}
       </span>
     </>
@@ -143,9 +179,10 @@ export function WorkView({
   onWorkTabChange?: (tab: WorkTab) => void;
 }) {
   const panelTab = useToolSidebarStore((state) => state.workTab);
+  const panelSection = useToolSidebarStore((state) => state.revealSection);
   const preferredTab = host === "panel" ? panelTab : (selectedTab ?? DEFAULT_WORK_TAB);
   const thread = target.threadRef;
-  const allowed = useWorkTabAccess(thread, thread !== null);
+  const { allowed, off } = useWorkTabAccess(thread, thread !== null);
   const tab = allowed[preferredTab] ? preferredTab : "work-map:workmap";
 
   function selectTab(value: WorkTab) {
@@ -156,8 +193,13 @@ export function WorkView({
 
   return (
     <section aria-label="Work" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkTabs tab={tab} allowed={allowed} onSelect={selectTab}>
+      <WorkTabs tab={tab} allowed={allowed} off={off} onSelect={selectTab}>
         {tab === "work-map:workmap" ? <WorkmapView host={host} /> : null}
+        {tab === "work-map:initiative" ? (
+          <Suspense fallback={<TabLoading />}>
+            <InitiativeTool thread={thread} section={host === "panel" ? panelSection : null} />
+          </Suspense>
+        ) : null}
         {tab === "work-map:map" ? (
           <WorkEnvironments
             thread={thread}
@@ -175,6 +217,11 @@ export function WorkView({
         {tab === "work-map:pull-requests" ? (
           <Suspense fallback={<PullRequestListGhost rows={7} caption="Loading pull requests…" />}>
             <PullRequestsTool shared={host === "panel"} />
+          </Suspense>
+        ) : null}
+        {tab === "work-map:bitwing" ? (
+          <Suspense fallback={<TabLoading />}>
+            <BitwingTool threadRef={thread} width={width} />
           </Suspense>
         ) : null}
       </WorkTabs>

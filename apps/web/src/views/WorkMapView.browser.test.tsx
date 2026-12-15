@@ -12,6 +12,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -26,6 +27,7 @@ import { useToolSidebarStore } from "~/toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
+import { openInitiative } from "~/components/initiative/openInitiative";
 
 import {
   answerRpc,
@@ -44,6 +46,15 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+// Bitwing's availability needs a server with Bitwing installed; the test turns it on directly.
+const bitwing = vi.hoisted(() => ({ on: null as Atom.Writable<boolean> | null }));
+vi.mock("../state/bitwing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../state/bitwing")>();
+  const { Atom: AtomModule } = await import("effect/reactivity");
+  bitwing.on = AtomModule.make(false);
+  return { ...actual, bitwingAvailable: () => bitwing.on! };
 });
 
 const NOW = Date.parse("2026-12-03T20:00:00.000Z");
@@ -417,4 +428,74 @@ it("keeps the side panel's Work and its focus while switching tabs by click and 
     await expect.element(tab(name)).toHaveFocus();
     expect(tabs.element()).toBe(strip);
   }
+});
+
+it("holds Initiative and optional Bitwing as Work tabs, with no rail buttons of their own, at every panel width", async () => {
+  const lead = threadWithHistory("folded-tabs", 1);
+  await page.viewport(1280, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  using _environment = installFakeEnvironment([lead]);
+  using _workMap = answerRpc(WS_METHODS.workMapSnapshot, () =>
+    Effect.succeed(workMapWithOnePiece(lead)),
+  );
+  const sessionAtom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  if (appAtomRegistry.getNodes().has(sessionAtom)) {
+    await executeAtomQuery(appAtomRegistry, sessionAtom, { refresh: true });
+  }
+  using _pullRequests = watchPullRequestReads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${lead.id}`] }),
+  );
+  await router.load();
+  // AppRoot brings its own router.
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${lead.id}.`)).toBeVisible();
+
+  const rail = page.getByRole("toolbar", { name: "Side panel views" });
+  await expect.element(rail.getByRole("button", { name: "Work", exact: true })).toBeVisible();
+  expect(rail.getByRole("button", { name: "Work", exact: true }).elements()).toHaveLength(1);
+  expect(rail.getByRole("button", { name: /^Initiative/ }).elements()).toHaveLength(0);
+  expect(rail.getByRole("button", { name: /^Bitwing/ }).elements()).toHaveLength(0);
+
+  await act(() => openInitiative(ENVIRONMENT_ID, "missing-initiative"));
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  const tabs = side.getByRole("tablist", { name: "Work tabs" });
+  const tab = (name: string) => tabs.getByRole("tab", { name, exact: true });
+  await expect.element(tab("Initiative")).toHaveAttribute("aria-selected", "true");
+  await expect.element(side.getByText("Initiative not found.")).toBeVisible();
+  expect(tab("Bitwing").elements()).toHaveLength(0);
+
+  await act(() => appAtomRegistry.set(bitwing.on!, true));
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" }));
+  await page.getByRole("combobox").fill("tickets");
+  await userEvent.click(page.getByRole("option", { name: "Bitwing", exact: true }));
+  await expect.element(tab("Bitwing")).toHaveAttribute("aria-selected", "true");
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "pin" }));
+  const names = ["Workmap", "Initiative", "Environments", "Activity", "Pull requests", "Bitwing"];
+  for (const width of [280, 300, 390, 480, 640]) {
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width }));
+    expect(side.element().getBoundingClientRect().width).toBe(width);
+    const list = tabs.element().getBoundingClientRect();
+    expect(tabs.element().scrollWidth).toBeLessThanOrEqual(tabs.element().clientWidth);
+    for (const name of names) {
+      const box = tab(name).element().getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(list.left - 0.5);
+      expect(box.right).toBeLessThanOrEqual(list.right + 0.5);
+      const label = document.createRange();
+      const visible = Array.from(tab(name).element().children).find(
+        (child) => child.clientWidth > 1,
+      );
+      label.selectNodeContents(visible ?? tab(name).element());
+      expect(label.getBoundingClientRect().width).toBeLessThanOrEqual(box.width);
+    }
+  }
+
+  await act(() => appAtomRegistry.set(bitwing.on!, false));
+  await expect.element(tab("Workmap")).toHaveAttribute("aria-selected", "true");
+  expect(tab("Bitwing").elements()).toHaveLength(0);
 });

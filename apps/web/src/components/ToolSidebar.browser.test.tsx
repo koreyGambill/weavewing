@@ -838,7 +838,8 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
   expect(useToolSidebarStore.getState()).toMatchObject({
     open: true,
-    view: "initiative",
+    view: "work-map",
+    workTab: "work-map:initiative",
     revealSection: `initiative:${ENVIRONMENT_ID}:initiative-1:false`,
   });
 });
@@ -1475,7 +1476,7 @@ it("toggles tools and reorders them from the tool settings panel", async () => {
   await userEvent.keyboard("{Space}");
   await vi.waitFor(() => {
     const order = toolOrderOf(useToolSidebarStore.getState().toolGroups);
-    expect(order.indexOf("checklist")).toBe(order.indexOf("initiative") + 1);
+    expect(order.indexOf("checklist")).toBe(order.indexOf("links") + 1);
   });
 });
 
@@ -1492,9 +1493,9 @@ const railGroups = (): ReadonlyArray<ToolGroup> => {
       label: "",
       mark: "",
       tools: [
-        "initiative",
+        "links",
         ...order.filter(
-          (id) => !["inbox", "checklist", "details", "usage", "initiative", ...work].includes(id),
+          (id) => !["inbox", "checklist", "details", "usage", "links", ...work].includes(id),
         ),
       ],
     },
@@ -1572,7 +1573,7 @@ it("keeps groups in order in the More menu, with each label and break", async ()
     return label ? [`# ${label.textContent}`] : [];
   });
   // The cut falls inside Plans, so the menu repeats its label over Work.
-  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Initiative"]);
+  expect(rows.slice(0, 4)).toEqual(["# Plans", "Work", "|", "Library"]);
   expect(rows.filter((row) => row === "|")).toHaveLength(1);
 });
 
@@ -1703,7 +1704,7 @@ it("explains why the last visible thread view cannot be hidden", async () => {
   await using _app = stack;
   await act(() => {
     const panel = useToolSidebarStore.getState();
-    for (const view of ["checklist", "questions", "initiative", "links"] as const) {
+    for (const view of ["checklist", "questions", "links"] as const) {
       panel.dispatch({ type: "setHidden", view, hidden: true });
     }
     openInbox();
