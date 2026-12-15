@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
@@ -103,9 +104,21 @@ const feedFlag = Flag.String("feed").pipe(
   Flag.map((names) => [...new Set(names.map(channelSlugFor))]),
 );
 
+/** An expected refusal: one line on stderr and a failing exit, not a stack trace. */
 class FeedFlagError extends Schema.TaggedError<FeedFlagError>()("FeedFlagError", {
   message: Schema.String,
-}) {}
+}) {
+  override readonly [Runtime.errorReported] = false;
+}
+
+const isFeedFlagError = Schema.is(FeedFlagError);
+
+const reportFeedFlagErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.tapError((error) =>
+      isFeedFlagError(error) ? Console.error(error.message) : Effect.void,
+    ),
+  );
 
 const decodeFeeds = Schema.decodeUnknownEffect(FeedPostChannels);
 const decodeFeedGrantName = Schema.decodeUnknownEffect(FeedGrantName);
@@ -177,7 +190,7 @@ const pairingCreateCommand = Command.make("create", {
       {
         quietLogs: flags.json,
       },
-    ),
+    ).pipe(reportFeedFlagErrors),
   ),
 );
 
@@ -333,7 +346,7 @@ const sessionSetFeedsCommand = Command.make("set-feeds", {
         }
         yield* Console.log(`${flags.sessionId} may now post only to ${feeds.join(", ")}.\n`);
       }),
-    ),
+    ).pipe(reportFeedFlagErrors),
   ),
 );
 

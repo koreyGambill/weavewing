@@ -579,7 +579,11 @@ it.live("a FEEDS link that claims another machine's id leaves that machine's lin
         auth.authenticateMcpClient(
           HttpServerRequest.fromWeb(at("/mcp", { headers: { authorization: `Bearer ${token}` } })),
         );
-      const feedsLink = () =>
+      const peerLink = (
+        claim: string,
+        code: { readonly credential: string },
+        access: "post-to-feeds" | "read-only",
+      ) =>
         Effect.gen(function* () {
           // Environment ids are public, so a friend can claim the owner's laptop when linking.
           const registered = yield* handler(
@@ -587,18 +591,13 @@ it.live("a FEEDS link that claims another machine's id leaves that machine's lin
               client_name: "Linked environment · Laptop",
               redirect_uris: [REDIRECT],
               software_id: MCP_PEER_LINK_SOFTWARE_ID,
-              weave_environment_id: laptop,
+              weave_environment_id: claim,
             }),
           ).pipe(Effect.flatMap(json<{ client_id: string }>));
-          const code = yield* auth.issuePairingCredential({
-            label: "Sam's agents",
-            access: "post-to-feeds",
-            feedChannels: ["shared-work"],
-          });
           const params = authorizeParams(registered.client_id);
           const approved = yield* decide(handler, params, {
             _tag: "pairing-code",
-            access: "post-to-feeds",
+            access,
             code: code.credential,
           });
           return yield* handler(
@@ -614,8 +613,29 @@ it.live("a FEEDS link that claims another machine's id leaves that machine's lin
             ),
           ).pipe(Effect.flatMap(json<{ access_token: string }>));
         });
-      const first = yield* feedsLink();
+      const feedsCode = () =>
+        auth.issuePairingCredential({
+          label: "Sam's agents",
+          access: "post-to-feeds",
+          feedChannels: ["shared-work"],
+        });
+      const feedsLink = () =>
+        feedsCode().pipe(Effect.flatMap((code) => peerLink(laptop, code, "post-to-feeds")));
+      const firstCode = yield* feedsCode();
+      const first = yield* peerLink(laptop, firstCode, "post-to-feeds");
       const second = yield* feedsLink();
+      // A plain link cannot spell a grant's subject through the id it claims.
+      for (const claim of [
+        `feeds:${firstCode.id}:${laptop}`,
+        `${firstCode.id}:${laptop}`,
+        `mcp-feed-link:${firstCode.id}:${laptop}`,
+      ]) {
+        yield* peerLink(
+          claim,
+          yield* auth.issuePairingCredential({ scopes: [...mcpClientScopes("read-only")] }),
+          "read-only",
+        );
+      }
 
       expect(yield* signedIn(owners.token)).toMatchObject({
         access: "full-access",

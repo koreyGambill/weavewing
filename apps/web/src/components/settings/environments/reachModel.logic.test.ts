@@ -823,13 +823,14 @@ describe("renewOffer", () => {
 });
 
 describe("Post to feeds lines", () => {
-  const feedsSession = (feedChannels: ReadonlyArray<string>) =>
+  const feedsSession = (feedChannels: ReadonlyArray<string>, label: string) =>
     session({
-      subject: `mcp-peer-link:${WSL}`,
+      subject: `mcp-feed-link:${label}:${WSL}`,
       scopes: ["channels:post"],
       feedChannels,
-      client: { deviceType: "bot", label: "WSL", ipAddress: "127.0.0.1" },
+      client: { deviceType: "bot", label, ipAddress: "127.0.0.1" },
     });
+  // Two grants that both report WSL's id, which anyone can claim.
   const model = buildReachModel({
     servers: [
       server({
@@ -837,31 +838,53 @@ describe("Post to feeds lines", () => {
         label: "WSL",
         links: [link(MAC, "Mac mini", { access: "post-to-feeds" })],
       }),
-      server({ environmentId: MAC, label: "Mac mini", sessions: [feedsSession(["shared-work"])] }),
+      server({
+        environmentId: MAC,
+        label: "Mac mini",
+        sessions: [
+          feedsSession(["shared-work"], "WSL"),
+          feedsSession(["releases"], "Sam's agents"),
+        ],
+      }),
       server({ environmentId: VPS, label: "VPS" }),
     ],
   });
-  const feeds = state(model, serverPartyId(WSL), MAC);
+  const line = state(model, serverPartyId(WSL), MAC);
+  const grants = deviceParties(model).map((party) =>
+    model.squares.get(squareKey(party.id, serverPartyId(MAC)))!,
+  );
 
-  it("reads the level and its channels from the receiving server", () => {
-    expect(feeds.state).toMatchObject({ kind: "level", level: "post-to-feeds" });
-    expect(feeds.feedChannels).toEqual(["shared-work"]);
+  it("shows each grant on its own, never inside the machine its id names", () => {
+    expect(line.state).toMatchObject({ kind: "level", level: "post-to-feeds" });
+    expect(line.sessionIds).toEqual([]);
+    expect(line.feedChannels).toBeUndefined();
+    expect(
+      grants.map((square) => [square.from.label, square.feedChannels, square.sessionIds.length]),
+    ).toEqual([
+      ["Sam's agents", ["releases"], 1],
+      ["WSL", ["shared-work"], 1],
+    ]);
   });
 
-  it("changes a working line's channels in place, and refuses the same set", () => {
-    expect(planSquareChange(feeds, { feeds: ["shared-work", "releases"] })).toEqual({
+  it("changes one grant's channels without touching the other", () => {
+    const [sam] = grants;
+    expect(planSquareChange(sam!, { feeds: ["releases", "shared-work"] })).toEqual({
       kind: "apply",
       action: "set-feeds",
       target: "post-to-feeds",
-      feedChannels: ["shared-work", "releases"],
+      feedChannels: ["releases", "shared-work"],
       sentence: null,
     });
-    expect(planSquareChange(feeds, { feeds: ["shared-work"] })).toMatchObject({
-      kind: "blocked",
-    });
+    expect(sam!.sessionIds).toHaveLength(1);
+    expect(planSquareChange(sam!, "none")).toMatchObject({ action: "remove" });
   });
 
-  it("previews a new Post to feeds link with its channels, and renews one at them", () => {
+  it("changes a machine's Post to feeds line by linking again with the new channels", () => {
+    expect(planSquareChange(line, { feeds: ["releases"] })).toMatchObject({
+      action: "relink",
+      target: "post-to-feeds",
+      feedChannels: ["releases"],
+    });
     expect(
       planSquareChange(state(model, serverPartyId(WSL), VPS), { feeds: ["shared-work"] }),
     ).toEqual({
@@ -872,27 +895,9 @@ describe("Post to feeds lines", () => {
       sentence:
         "WSL may post to shared-work on VPS, and nothing else. VPS issues a new code and WSL links again with it.",
     });
-    expect(planSquareChange(feeds, "renew")).toMatchObject({
-      action: "relink",
-      target: "post-to-feeds",
-      feedChannels: ["shared-work"],
-    });
-  });
-
-  it("refuses to renew a Post to feeds link whose channels it cannot read", () => {
-    const unread = buildReachModel({
-      servers: [
-        server({
-          environmentId: WSL,
-          label: "WSL",
-          links: [link(MAC, "Mac mini", { access: "post-to-feeds", status: "expired" })],
-        }),
-        server({ environmentId: MAC, label: "Mac mini" }),
-      ],
-    });
-    expect(planSquareChange(state(unread, serverPartyId(WSL), MAC), "renew")).toMatchObject({
+    expect(planSquareChange(line, "renew")).toMatchObject({
       kind: "blocked",
-      reason: expect.stringContaining("Choose Post to feeds again"),
+      reason: expect.stringContaining("needs its channels"),
     });
   });
 });

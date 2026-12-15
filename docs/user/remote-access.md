@@ -411,10 +411,15 @@ an address you trust: the code is sent there.
 - **Post to feeds** lets agents from this machine post to the channels you name
   there, with `weave_channel_post` and its `environmentId`, and do nothing else.
   Use it to keep two machines apart, such as work and personal, while one tells
-  the other what happened. Change the channels on that line without linking
-  again; the next post uses them. Its posts carry this machine's name there, and
-  that machine's agents treat them as untrusted. A pasted code for this level
-  must be a `FEEDS-` code from the receiving machine.
+  the other what happened. Changing the channels on that line links again with a
+  new code. The receiving machine also lists each Post to feeds sign-in on its own
+  row, where its channels change in place and the next post uses them. Its posts
+  carry this machine's name there, and that machine's agents treat them as
+  untrusted. A pasted code for this level must be a `FEEDS-` code from the
+  receiving machine.
+- Linking again at another level, from any app, the command line or an agent's
+  link card, ends the earlier sign-in there first. If the other machine cannot
+  end it, nothing changes.
 - Threads a link starts are marked **From** and this machine's name there.
 - A full-access link works there like that machine's own agents. Below full
   access, the link's agents can change only threads it started, not that
@@ -424,6 +429,8 @@ an address you trust: the code is sent there.
   Environments**. Remove it there to end it. Linking again replaces this
   machine's previous session there.
 - **No access** on a square ends the link and forgets it on the linking side.
+  Forgetting a link also ends its sign-in on the other machine when that machine
+  answers.
   When a server on this computer gives up its own access to another machine, the
   app asks first, because getting it back needs approval on that machine, or SSH.
 - Once the other machine refuses the link, after a removal, its square shows it

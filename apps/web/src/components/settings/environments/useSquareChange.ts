@@ -169,20 +169,6 @@ export function useSquareChange(): SquareChangeState {
       // Read the source's links again so the page shows what it holds now, not the old level.
       registry.refresh(peerLinkEnvironment.list({ environmentId: fromId, input: {} }));
     }
-    // A Post to feeds link's session is tied to its code, so linking again into or out of that
-    // level leaves the previous session there; end it here.
-    const was = square.state.kind === "level" ? square.state.level : null;
-    if (outcome.kind === "done" && (target === "post-to-feeds" || was === "post-to-feeds")) {
-      for (const sessionId of square.sessionIds) {
-        const revoked = await revokeClient({ environmentId: toId, input: { sessionId } });
-        if (revoked._tag === "Failure" && !isAtomCommandInterrupted(revoked)) {
-          return {
-            kind: "uncertain",
-            message: `${square.from.label} linked again, but ${square.to.label} still lists its previous sign-in: ${failureText(revoked)} Remove it in ${square.to.label}'s access list.`,
-          };
-        }
-      }
-    }
     return outcome;
   };
 

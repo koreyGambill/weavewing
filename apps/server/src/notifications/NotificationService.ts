@@ -986,7 +986,7 @@ const make = Effect.gen(function* () {
       const severity =
         feedGrant === undefined && (input.importance === "urgent" || outcome === "fail")
           ? "critical"
-          : input.importance === "important" || outcome === "warn" || outcome === "fail"
+          : input.importance !== undefined || outcome === "warn" || outcome === "fail"
             ? "warning"
             : "info";
       const id = `notification:${yield* random.uuidV4()}`;
@@ -1016,6 +1016,17 @@ const make = Effect.gen(function* () {
                 allowedChannels: feedGrant.channels.toSorted(),
               });
             }
+          }
+          const isAlert = (existing?.slug ?? slug) === "alerts";
+          if (
+            isAlert !== (input.importance !== undefined) ||
+            (input.importance !== undefined && input.outcome !== undefined) ||
+            (!isAlert && input.dedupeKey !== undefined)
+          ) {
+            return yield* new ChannelError({ reason: "invalid-input" });
+          }
+          // Counted once the post is valid, so a refused one does not use up the grant's hour.
+          if (feedGrant !== undefined) {
             yield* reservePost(`grant:${feedGrant.key}`, FEED_GRANT_POSTS_PER_HOUR).pipe(
               Effect.mapError(
                 () =>
@@ -1025,14 +1036,6 @@ const make = Effect.gen(function* () {
                   }),
               ),
             );
-          }
-          const isAlert = (existing?.slug ?? slug) === "alerts";
-          if (
-            isAlert !== (input.importance !== undefined) ||
-            (input.importance !== undefined && input.outcome !== undefined) ||
-            (!isAlert && input.dedupeKey !== undefined)
-          ) {
-            return yield* new ChannelError({ reason: "invalid-input" });
           }
           const dedupeKey = isAlert ? `${identity}\n${input.dedupeKey ?? input.title}` : id;
           const [repeat] = isAlert

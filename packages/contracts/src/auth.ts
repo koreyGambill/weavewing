@@ -556,7 +556,11 @@ export const MCP_PEER_LINK_SOFTWARE_ID = "weave-peer-link";
 /** The `software_id` peers registered with before the Weave rename; still a peer link. */
 export const LEGACY_MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
 export const MCP_PEER_LINK_SUBJECT_PREFIX = "mcp-peer-link:";
-const FEED_GRANT_LINK_PREFIX = `${MCP_PEER_LINK_SUBJECT_PREFIX}feeds:`;
+/**
+ * Subjects of Post-to-feeds links. A prefix of their own, so no plain link, whatever environment id
+ * it claims, can ever hold the same subject as a grant's link.
+ */
+export const MCP_FEED_GRANT_LINK_SUBJECT_PREFIX = "mcp-feed-link:";
 
 /**
  * A peer link's session subject. A Post-to-feeds link's names the code that granted it, so
@@ -566,15 +570,16 @@ const FEED_GRANT_LINK_PREFIX = `${MCP_PEER_LINK_SUBJECT_PREFIX}feeds:`;
 export const peerLinkSubject = (environmentId: string, feedGrantCodeId?: string) =>
   feedGrantCodeId === undefined
     ? `${MCP_PEER_LINK_SUBJECT_PREFIX}${environmentId}`
-    : `${FEED_GRANT_LINK_PREFIX}${feedGrantCodeId}:${environmentId}`;
+    : `${MCP_FEED_GRANT_LINK_SUBJECT_PREFIX}${feedGrantCodeId}:${environmentId}`;
 
 /** The environment a peer link's subject says it speaks for, or undefined for any other subject. */
 export const peerLinkSubjectEnvironmentId = (subject: string): EnvironmentId | undefined => {
-  if (!subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX)) return undefined;
-  const rest = subject.startsWith(FEED_GRANT_LINK_PREFIX)
-    ? subject.slice(subject.indexOf(":", FEED_GRANT_LINK_PREFIX.length) + 1)
-    : subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length);
-  return rest.length > 0 && !subject.endsWith(":") ? EnvironmentId.make(rest) : undefined;
+  const claimed = subject.startsWith(MCP_FEED_GRANT_LINK_SUBJECT_PREFIX)
+    ? subject.slice(subject.indexOf(":", MCP_FEED_GRANT_LINK_SUBJECT_PREFIX.length) + 1)
+    : subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX)
+      ? subject.slice(MCP_PEER_LINK_SUBJECT_PREFIX.length)
+      : "";
+  return claimed.length > 0 && claimed !== subject ? EnvironmentId.make(claimed) : undefined;
 };
 
 export const AuthMcpClientRegistration = Schema.Struct({
@@ -679,6 +684,16 @@ export const AuthMcpTokenRequest = Schema.Struct({
   resource: Schema.optionalKey(Schema.String),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type AuthMcpTokenRequest = typeof AuthMcpTokenRequest.Type;
+
+/**
+ * RFC 7009 token revocation: whoever holds an agent's access token may end its session. A link
+ * that signs in again uses it to end the session its old token held.
+ */
+export const AuthMcpRevokeRequest = Schema.Struct({
+  token: Schema.RedactedFromValue(Schema.String),
+  token_type_hint: Schema.optionalKey(Schema.String),
+}).pipe(HttpApiSchema.asFormUrlEncoded());
+export type AuthMcpRevokeRequest = typeof AuthMcpRevokeRequest.Type;
 
 export const AuthMcpTokenResult = Schema.Struct({
   access_token: Schema.String,

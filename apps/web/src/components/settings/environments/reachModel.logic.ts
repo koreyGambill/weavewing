@@ -737,7 +737,9 @@ export function buildReachModel(input: {
     const byDevice = new Map<string, AuthClientSession[]>();
     for (const session of server.sessions ?? []) {
       if (session.current) continue;
-      if (isLinkSession(session)) {
+      // A Post to feeds grant is its own row, never part of a machine's line: the machine it
+      // names is its own claim, and each grant is edited and removed on its own.
+      if (isLinkSession(session) && !grants(session, AuthChannelsPostScope)) {
         const label = linkSessionLabel(session);
         const linkerId =
           linkSessionEnvironmentId(session) ??
@@ -754,7 +756,10 @@ export function buildReachModel(input: {
       const key = `device:${server.environmentId}:${session.sessionId}`;
       deviceEntries.push({
         key,
-        kind: session.subject === "mcp-client" ? "agent" : "device",
+        kind:
+          session.subject === "mcp-client" || grants(session, AuthChannelsPostScope)
+            ? "agent"
+            : "device",
         session,
         serverLabel: server.label,
       });
@@ -961,7 +966,7 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
     if (target === "post-to-feeds" && (feeds === undefined || feeds.length === 0)) {
       return {
         kind: "blocked",
-        reason: `${to.label} no longer says which feeds it allowed. Choose Post to feeds again.`,
+        reason: `Renewing Post to feeds needs its channels: enter them under Post to feeds.`,
       };
     }
     const renewed = {

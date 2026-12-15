@@ -24,6 +24,7 @@ import {
   DpopFailureReason,
   type DpopFailureReason as DpopFailureReasonType,
   mcpClientScopes,
+  MCP_FEED_GRANT_LINK_SUBJECT_PREFIX,
   MCP_PEER_LINK_SUBJECT_PREFIX,
   EnvironmentId,
   peerLinkSubject,
@@ -91,7 +92,8 @@ const MCP_CLIENT_IDENTITY_PREFIX = "mcp-client:";
 const isMcpClientSubject = (subject: string) =>
   subject === MCP_CLIENT_SUBJECT ||
   subject.startsWith(MCP_CLIENT_IDENTITY_PREFIX) ||
-  subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX);
+  subject.startsWith(MCP_PEER_LINK_SUBJECT_PREFIX) ||
+  subject.startsWith(MCP_FEED_GRANT_LINK_SUBJECT_PREFIX);
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 
 export interface McpClientSession {
@@ -496,6 +498,11 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeOtherClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<number, ServerAuthInternalError>;
+    /**
+     * Ends the agent or link session `token` holds, and nothing else. Possessing the token is the
+     * authority, so no other credential is needed; anything but a live MCP client token is ignored.
+     */
+    readonly revokeMcpClientToken: (token: string) => Effect.Effect<void>;
     /**
      * Replaces the feeds a Post-to-feeds sign-in or link may post to. Its next request sees them.
      * False when no active Post-to-feeds session has this id.
@@ -1489,6 +1496,17 @@ export const make = Effect.gen(function* () {
         Effect.withSpan("EnvironmentAuth.issueMcpClientSession"),
       );
 
+  const revokeMcpClientToken: EnvironmentAuth["Service"]["revokeMcpClientToken"] = (token) =>
+    sessions.verify(token).pipe(
+      Effect.flatMap((session) =>
+        isMcpClientSubject(session.subject) && session.method === "bearer-access-token"
+          ? sessions.revoke(session.sessionId)
+          : Effect.void,
+      ),
+      Effect.ignore,
+      Effect.withSpan("EnvironmentAuth.revokeMcpClientToken"),
+    );
+
   const setClientFeedChannels: EnvironmentAuth["Service"]["setClientFeedChannels"] = (
     sessionId,
     feedChannels,
@@ -1559,6 +1577,7 @@ export const make = Effect.gen(function* () {
     revokeClientSession,
     revokeOtherClientSessions,
     setClientFeedChannels,
+    revokeMcpClientToken,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,
     issueWebSocketTicket,

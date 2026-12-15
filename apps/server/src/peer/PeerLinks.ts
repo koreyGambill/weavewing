@@ -38,6 +38,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import {
@@ -353,7 +354,8 @@ const make = Effect.gen(function* () {
     ),
     TAILNET_MEMBERSHIP_TTL,
   );
-  // Relinking revokes the earlier peer credential, so exchange and local persistence must stay ordered.
+  // Relinking ends the earlier session on the peer with its own token before saving the new one, so
+  // the exchange, that revocation and local persistence must stay ordered.
   const linking = yield* Semaphore.make(1);
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
@@ -381,6 +383,24 @@ const make = Effect.gen(function* () {
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
   );
+
+  /**
+   * Ends the session `token` holds at `origin`, which answers as the peer that issued it. A peer
+   * from before revocation answers 404: it has no Post to feeds, so its relinks still replace the
+   * earlier session by subject. Any other answer, or none, leaves that session live.
+   */
+  const revokeAt = (origin: string, token: string) =>
+    peerHttpClient
+      .execute(
+        HttpClientRequest.post(new URL("/oauth/mcp/revoke", origin).toString()).pipe(
+          HttpClientRequest.bodyUrlParams({ token }),
+        ),
+      )
+      .pipe(
+        Effect.timeout(probeTimeout(origin)),
+        Effect.map((response) => response.status === 200 || response.status === 404),
+        Effect.orElseSucceed(() => false),
+      );
 
   const clientFor = (origin: string) =>
     HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
@@ -716,6 +736,23 @@ const make = Effect.gen(function* () {
       lastReachedAt: now,
       lastError: null,
     };
+    // The session the earlier token held there ends first, so a link moved to a lower level never
+    // leaves its higher one live. Its own token is the authority: the environment id it claimed
+    // could name someone else's link. Until that is done, nothing here changes.
+    const earlier = yield* readRow(peer.environmentId);
+    const earlierToken = Option.isNone(earlier)
+      ? Option.none<Uint8Array>()
+      : yield* secrets.get(earlier.value.secret_name).pipe(Effect.catch(failStorage));
+    if (
+      Option.isSome(earlierToken) &&
+      !(yield* revokeAt(primary, new TextDecoder().decode(earlierToken.value)))
+    ) {
+      yield* revokeAt(primary, issued.access_token);
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: `${peer.label} did not end this machine's earlier sign-in there, so nothing changed. Try again, or remove it in ${peer.label}'s access list first.`,
+      });
+    }
     // The token goes under a name of its own before the row points at it,
     // so the row and its token are replaced together.
     const secretName = yield* newSecretName;
@@ -844,8 +881,29 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const endSessionThere = Effect.fn("PeerLinks.endSessionThere")(
+    function* (environmentId: EnvironmentId) {
+      const row = yield* readRow(environmentId);
+      if (Option.isNone(row)) return;
+      const token = yield* secrets.get(row.value.secret_name);
+      if (Option.isNone(token)) return;
+      const link = yield* toLink(row.value);
+      const found = yield* firstAnswering(link.urls, environmentId).pipe(
+        Effect.timeoutOption(LIST_PROBE_TIMEOUT),
+        Effect.map(Option.flatten),
+      );
+      if (Option.isSome(found)) {
+        yield* revokeAt(found.value.url, new TextDecoder().decode(token.value));
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
+      // The peer ends the session too when it answers as itself, so forgetting a link leaves
+      // nothing live there. Forgetting never waits on it: a peer that is gone keeps no one out.
+      yield* endSessionThere(environmentId);
       const deleted = yield* sql<{ secret_name: string }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name

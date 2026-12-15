@@ -1914,19 +1914,26 @@ it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks it
       sam,
       { feedGrant: grant },
     );
-    const ownFailure = yield* service.postChannel(
+    yield* service.postChannel(
       { name: "shared-work", title: "Our build broke", outcome: "fail" },
       owner,
     );
-    const sql = yield* SqlClient.SqlClient;
-    const severities = yield* sql<{ channel_sequence: number; severity: string }>`
-      SELECT channel_sequence, severity FROM notifications
-      WHERE channel_sequence IN (${failed.id}, ${ownFailure.id}) AND channel_id = ${failed.channelId}
-      ORDER BY channel_sequence`;
-    assert.deepStrictEqual(
-      severities.map((row) => row.severity),
-      ["warning", "critical"],
+    // Nor does an urgent one; grants never name Alerts, but the service caps it regardless.
+    const urgent = yield* service.postChannel(
+      { name: "Alerts", title: "Wake the owner", importance: "urgent" },
+      sam,
+      { feedGrant: { key: "session-alerts", channels: ["alerts"] } },
     );
+    const sql = yield* SqlClient.SqlClient;
+    const severities = yield* sql<{ title: string; severity: string }>`
+      SELECT title, severity FROM notifications
+      WHERE (channel_id = ${failed.channelId} AND title IN ('Build broke', 'Our build broke'))
+        OR (channel_id = ${urgent.channelId} AND title = 'Wake the owner')`;
+    assert.deepStrictEqual(Object.fromEntries(severities.map((row) => [row.title, row.severity])), {
+      "Build broke": "warning",
+      "Our build broke": "critical",
+      "Wake the owner": "warning",
+    });
     assert.deepStrictEqual(posted.author, sam);
     const [read] = (yield* service.pageChannelByName("shared-work", { postId: posted.id })).posts;
     assert.deepStrictEqual(read?.postedThrough, { kind: "feed-grant", name: "Sam's agents" });

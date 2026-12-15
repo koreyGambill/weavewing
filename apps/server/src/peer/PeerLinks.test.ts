@@ -115,6 +115,7 @@ const makeA = (
       peer: Context.get(context, PeerMcpClient.PeerMcpClient),
       sql: Context.get(context, SqlClient.SqlClient),
       settings: Context.get(context, ServerSettings.ServerSettingsService),
+      secrets: Context.get(context, ServerSecretStore.ServerSecretStore),
     })),
   );
 
@@ -412,7 +413,7 @@ it.effect("links at Post to feeds only with a FEEDS code, under the name its iss
         .listSessions()
         .pipe(
           Effect.map((sessions) =>
-            sessions.filter((session) => session.subject.startsWith("mcp-peer-link:")),
+            sessions.filter((session) => session.subject.startsWith("mcp-feed-link:")),
           ),
         );
       const feeds = () =>
@@ -494,7 +495,7 @@ it.effect(
           postedThrough: { kind: "feed-grant", name: "Laptop" },
         });
         const [session] = (yield* b.auth.listSessions()).filter((candidate) =>
-          candidate.subject.startsWith("mcp-peer-link:"),
+          candidate.subject.startsWith("mcp-feed-link:"),
         );
         expect(yield* b.auth.setClientFeedChannels(session!.sessionId, ["releases"])).toBe(true);
 
@@ -503,6 +504,60 @@ it.effect(
         expect(yield* post("releases")).toMatchObject({ postedThrough: { name: "Laptop" } });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** The token A holds for its link to `environmentId`. */
+const linkToken = (a: Effect.Success<ReturnType<typeof makeA>>, environmentId: string) =>
+  Effect.gen(function* () {
+    const [row] = yield* a.sql<{ readonly secret_name: string }>`
+      SELECT secret_name FROM peer_environment_links WHERE environment_id = ${environmentId}`;
+    const stored = yield* a.secrets.get(row!.secret_name);
+    return new TextDecoder().decode(Option.getOrThrow(stored));
+  });
+
+it.effect("relinking at Post to feeds ends the full-access session the old token held there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const full = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: full.credential, access: "full-access" });
+      const fullToken = yield* linkToken(a, box.environmentId);
+      const signedIn = (token: string) =>
+        b.auth.authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            new Request(`${b.url}/mcp`, { headers: { authorization: `Bearer ${token}` } }),
+          ),
+        );
+      expect(yield* signedIn(fullToken)).toMatchObject({ access: "full-access" });
+
+      const feeds = yield* b.auth.issuePairingCredential({
+        label: "Laptop",
+        access: "post-to-feeds",
+        feedChannels: ["shared-work"],
+      });
+      yield* a.links.link({ url: b.url, pairingCode: feeds.credential, access: "post-to-feeds" });
+
+      expect((yield* signedIn(fullToken).pipe(Effect.flip))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+      expect(yield* signedIn(yield* linkToken(a, box.environmentId))).toMatchObject({
+        access: "post-to-feeds",
+      });
+      expect(
+        (yield* b.auth.listSessions())
+          .filter((session) => session.subject.startsWith("mcp-feed-link:"))
+          .map((session) => session.feedChannels),
+      ).toEqual([["shared-work"]]);
+
+      // Forgetting the link ends its session there too.
+      const feedsToken = yield* linkToken(a, box.environmentId);
+      expect(yield* a.links.unlink(box.environmentId)).toBe(true);
+      expect((yield* signedIn(feedsToken).pipe(Effect.flip))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a link whose row cannot be stored keeps none of its token", () =>
