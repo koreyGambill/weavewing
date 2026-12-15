@@ -179,6 +179,28 @@ describe("view tiles", () => {
     expect(restoreViewSurface(stored, new Set(["view:work-map"]))).toEqual(restored);
   });
 
+  it.each([
+    ["initiative", "work-map:initiative", "Initiative"],
+    ["bitwing", "work-map:bitwing", "Bitwing"],
+  ] as const)("reopens a saved %s tile and layout area as that Work tab", (key, tab, title) => {
+    const stored = { id: `view:${key}`, kind: "view", viewId: key };
+    const restored = restoreViewSurface(stored);
+    expect(restored).toEqual({ id: `view:${key}`, kind: "view", viewId: "work-map" });
+    if (!restored) throw new Error("Missing migrated tile");
+    expect(viewTileTab(restored)).toBe(tab);
+    expect(persistViewSurface(restored)).toEqual(stored);
+    expect(viewSurface("work-map", owner, owner, tab)).toEqual(restored);
+    expect(viewIdFromArea(`view:${key}`)).toBe("work-map");
+    expect(viewAreaTitle(`view:${key}`)).toBe(title);
+    const locked = restoreViewSurface({ ...stored, id: `view:${key}:env:other`, threadRef: other });
+    expect(locked).toEqual({
+      id: `view:${key}:env:other`,
+      kind: "view",
+      viewId: "work-map",
+      threadRef: other,
+    });
+  });
+
   it("keeps a migrated Checklist tab when the store reads it again", () => {
     const saved = { id: "view:todos", kind: "view", viewId: "todos" };
     const restored = restoreViewSurface(saved);

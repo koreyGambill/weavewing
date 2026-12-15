@@ -84,7 +84,7 @@ export function redirectLegacyPullRequestsLink(
 }
 
 /**
- * Opens a retired `/initiatives/<id>` link in the Initiative tool, beside the thread it named to
+ * Opens a retired `/initiatives/<id>` link in Work's Initiative tab, beside the thread it named to
  * return to when it named one.
  */
 export function redirectLegacyInitiativeLink(

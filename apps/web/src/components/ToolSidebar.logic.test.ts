@@ -254,14 +254,13 @@ describe("side area", () => {
   });
 
   it("keeps one thread view in the strip without counting Waiting as one", () => {
-    const others = ["checklist", "initiative", "links"] as const;
+    const others = ["checklist", "links"] as const;
     expect(canHideView("details", others)).toBe(false);
     expect(canHideView("questions", [...others, "details"])).toBe(true);
   });
   it("lists the thread views, then the views that span threads", () => {
     expect(VIEW_IDS).toEqual([
       "checklist",
-      "initiative",
       "links",
       "details",
       "inbox",
@@ -270,7 +269,6 @@ describe("side area", () => {
       "calendar",
       "throughput",
       "work-map",
-      "bitwing",
       "usage",
       "settings",
       "shortcut-reference",
@@ -832,7 +830,7 @@ describe("Artifacts inside Library", () => {
   it.each([
     [
       ["checklist", "initiative", "links", "details"],
-      ["checklist", "initiative", "details"],
+      ["checklist", "details"],
     ],
     [["links", "artifacts"], ["links"]],
     [["links"], []],
@@ -875,6 +873,59 @@ it("offers lock controls for thread views, and for Work on Environments, Activit
   expect(viewFollowsThread("work-map", "work-map:activity", null)).toBe(true);
   expect(viewFollowsThread("work-map", "work-map:pull-requests", threadA)).toBe(true);
   expect(viewFollowsThread("calendar", "work-map:activity", threadA)).toBe(false);
+});
+
+describe("Initiative and Bitwing inside Work", () => {
+  it("leaves both out of the rail, the picker and the default groups", () => {
+    expect(VIEW_IDS).not.toContain("initiative");
+    expect(VIEW_IDS).not.toContain("bitwing");
+    expect(toolOrderOf(defaultToolGroups())).not.toContain("initiative");
+    expect(toolOrderOf(defaultToolGroups())).not.toContain("bitwing");
+  });
+
+  it.each([
+    ["initiative", "work-map:initiative"],
+    ["bitwing", "work-map:bitwing"],
+  ] as const)("reopens a stored %s panel on its Work tab", (view, workTab) => {
+    expect(migrateViewTarget(view)).toEqual({ view: "work-map", section: workTab });
+    expect(
+      restoreSideArea({ open: true, view, width: 300, pinned: false, locked: threadA }),
+    ).toMatchObject({ open: true, view: "work-map", workTab, locked: threadA });
+  });
+
+  it("opens an initiative on Work's Initiative tab with its request still revealed", () => {
+    const section = "initiative:env:group-1:false" as const;
+    const shown = run(INITIAL_SIDE_AREA, { type: "show", view: "work-map", section });
+    expect(shown).toMatchObject({
+      open: true,
+      view: "work-map",
+      workTab: "work-map:initiative",
+      revealSection: section,
+    });
+    expect(viewFollowsThread(shown.view, shown.workTab, null)).toBe(true);
+  });
+
+  it("forgets a thread views shortcut that remembered Initiative, and keeps other hidden views", () => {
+    const restored = restoreSideArea({
+      open: false,
+      view: "links",
+      width: 300,
+      pinned: false,
+      locked: null,
+      threadView: "initiative",
+      workTab: "work-map:map",
+      hidden: ["initiative", "bitwing", "calendar"],
+    });
+    expect(restored).toMatchObject({ threadView: "details", hidden: ["calendar"] });
+  });
+
+  it("opens a retired rail's Initiative on Work's Initiative tab", () => {
+    expect(adoptRetiredRail(INITIAL_SIDE_AREA, { view: "initiative" })).toMatchObject({
+      open: true,
+      view: "work-map",
+      workTab: "work-map:initiative",
+    });
+  });
 });
 
 it("keeps a hidden Work hidden on reload, and restores Work without a stored tab on Map", () => {
@@ -923,10 +974,16 @@ describe("tool groups", () => {
     expect(groups[0]!.tools.slice(0, 3)).toEqual(["inbox", "questions", "work-map"]);
     expect(groups[1]!.tools).toEqual(["calendar", "automations", "throughput", "usage"]);
     expect(INITIAL_SIDE_AREA.toolGroups).toEqual(groups);
+    const stored = (id: string, tools: ReadonlyArray<string>) => ({
+      id,
+      label: "",
+      mark: "",
+      tools,
+    });
     const previous = [
-      group("g1", ["inbox"]),
-      group("g2", ["checklist", "initiative", "links", "details"]),
-      group("g3", [
+      stored("g1", ["inbox"]),
+      stored("g2", ["checklist", "initiative", "links", "details"]),
+      stored("g3", [
         "questions",
         "automations",
         "calendar",
@@ -935,6 +992,11 @@ describe("tool groups", () => {
         "bitwing",
         "usage",
       ]),
+    ];
+    const current = [
+      group("g1", ["inbox"]),
+      group("g2", ["checklist", "links", "details"]),
+      group("g3", ["questions", "automations", "calendar", "throughput", "work-map", "usage"]),
     ];
     const legacy = [
       previous[0]!,
@@ -962,31 +1024,61 @@ describe("tool groups", () => {
       undefined,
     );
     expect(named[0]!.label).toBe("Feed");
-    expect(named[1]!.tools).toEqual(["checklist", "initiative", "questions", "links", "details"]);
-    expect(named[2]!.tools).toEqual([
-      "automations",
-      "calendar",
-      "throughput",
-      "work-map",
-      "bitwing",
-      "usage",
-    ]);
-    const flat = [group("g1", toolOrderOf(previous))];
-    expect(restoreToolGroups(undefined, toolOrderOf(previous))).toEqual(flat);
-    for (const layout of [previous, flat]) {
+    expect(named[1]!.tools).toEqual(["checklist", "questions", "links", "details"]);
+    expect(named[2]!.tools).toEqual(["automations", "calendar", "throughput", "work-map", "usage"]);
+    const flat = [group("g1", toolOrderOf(current))];
+    expect(
+      restoreToolGroups(
+        undefined,
+        previous.flatMap((entry) => entry.tools),
+      ),
+    ).toEqual(flat);
+    expect(restoreToolGroups(previous, undefined)).toEqual(current);
+    for (const layout of [current, flat]) {
       expect(run(INITIAL_SIDE_AREA, { type: "arrangeTools", groups: layout }).toolGroups).toEqual(
         layout,
       );
       expect(restoreToolGroups(layout, undefined)).toEqual(layout);
     }
-    const custom = [group("g1", ["inbox"], "Feed"), ...previous.slice(1)];
+    const custom = [group("g1", ["inbox"], "Feed"), ...current.slice(1)];
     expect(restoreToolGroups(custom, undefined)).toEqual(custom);
     const reordered = [
       group("g1", ["inbox"]),
-      group("g2", ["initiative", "checklist", "links", "details"]),
-      previous[2]!,
+      group("g2", ["links", "checklist", "details"]),
+      current[2]!,
     ];
     expect(restoreToolGroups(reordered, undefined)).toEqual(reordered);
+  });
+
+  it("drops Initiative and Bitwing from stored groups and leaves Work where it was stored", () => {
+    const restored = restoreToolGroups(
+      [
+        { id: "g1", label: "Mine", mark: "MY", tools: ["bitwing", "inbox", "initiative"] },
+        { id: "g2", label: "", mark: "", tools: ["checklist", "work-map", "links", "details"] },
+        {
+          id: "g3",
+          label: "",
+          mark: "",
+          tools: ["questions", "automations", "calendar", "throughput", "usage"],
+        },
+      ],
+      undefined,
+    );
+    expect(ids(restored)).toEqual([
+      ["inbox"],
+      ["checklist", "work-map", "links", "details"],
+      ["questions", "automations", "calendar", "throughput", "usage"],
+    ]);
+    expect(restored[0]).toMatchObject({ label: "Mine", mark: "MY" });
+  });
+
+  it("puts Work in Initiative's stored place when Work itself was never stored", () => {
+    const restored = restoreToolGroups(
+      [{ id: "g1", label: "", mark: "", tools: ["inbox", "initiative", "checklist", "bitwing"] }],
+      undefined,
+    );
+    expect(toolOrderOf(restored).slice(0, 3)).toEqual(["inbox", "work-map", "checklist"]);
+    expect(toolOrderOf(restored).filter((id) => id === "work-map")).toHaveLength(1);
   });
 
   it("restores stored groups, upper-cases marks, drops unknown tools and adds new ones last", () => {

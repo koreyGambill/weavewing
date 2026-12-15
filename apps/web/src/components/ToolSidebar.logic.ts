@@ -2,7 +2,7 @@ import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
 /** The views that show one thread, in the picker's order. */
-const THREAD_VIEW_IDS = ["checklist", "initiative", "links", "details"] as const;
+const THREAD_VIEW_IDS = ["checklist", "links", "details"] as const;
 
 /** The views that span threads, in the picker's order. */
 const GLOBAL_VIEW_IDS = [
@@ -12,7 +12,6 @@ const GLOBAL_VIEW_IDS = [
   "calendar",
   "throughput",
   "work-map",
-  "bitwing",
   "usage",
   "settings",
   "shortcut-reference",
@@ -104,12 +103,17 @@ interface StoredToolGroup {
   readonly tools: ReadonlyArray<unknown>;
 }
 
+// Views that became Work tabs after Work had its own rail place, so they never move Work.
+const FOLDED_INTO_WORK: ReadonlyArray<unknown> = ["initiative", "bitwing"];
+
 /**
  * Keeps each known tool once, in its first stored place, and appends tools added since the
- * groups were stored to the last group. A merged view's place goes to the view that holds it now.
+ * groups were stored to the last group. A merged view's place goes to the view that holds it now,
+ * except that Initiative and Bitwing leave Work where it was stored.
  */
 function settleToolGroups(groups: ReadonlyArray<StoredToolGroup>): ReadonlyArray<ToolGroup> {
   const known = new Set<unknown>(DEFAULT_TOOL_ORDER);
+  const workStored = groups.some((group) => group.tools.includes("work-map"));
   const placed = new Set<ViewId>();
   const settled: ToolGroup[] = [];
   for (const group of groups) {
@@ -117,6 +121,7 @@ function settleToolGroups(groups: ReadonlyArray<StoredToolGroup>): ReadonlyArray
     for (const stored of group.tools) {
       const id = migrateViewId(stored);
       if (id === null || !known.has(id) || placed.has(id)) continue;
+      if (workStored && FOLDED_INTO_WORK.includes(stored)) continue;
       placed.add(id);
       tools.push(id);
     }
@@ -413,7 +418,6 @@ export function overflowSections(
 export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   checklist: "Marks",
   questions: "Collaboration",
-  initiative: "Initiative",
   links: "Library",
   details: "Context",
   inbox: "Feed",
@@ -421,7 +425,6 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   calendar: "Calendar",
   throughput: "Throughput",
   "work-map": "Work",
-  bitwing: "Bitwing",
   usage: "Usage",
   settings: "Settings",
   "shortcut-reference": "Shortcut reference",
@@ -457,12 +460,17 @@ export function resolveViewLayout(
     : "full";
 }
 
-/** Work's tabs in their order. `work-map:map` is Environments, named for when it was Work's map. */
+/**
+ * Work's tabs in their order. `work-map:map` is Environments, named for when it was Work's map.
+ * Initiative and Bitwing were views of their own before Work took them in.
+ */
 export const WORK_TABS = [
   "work-map:workmap",
+  "work-map:initiative",
   "work-map:map",
   "work-map:activity",
   "work-map:pull-requests",
+  "work-map:bitwing",
 ] as const;
 export type WorkTab = (typeof WORK_TABS)[number];
 
@@ -728,15 +736,23 @@ const RETIRED_VIEWS: Partial<
   // Decisions, which had taken in the thread record, became a tab of Waiting.
   decisions: { view: "questions", section: "questions:decisions" },
   "thread-record": { view: "questions", section: "questions:decisions" },
+  // Initiative and Bitwing became Work tabs.
+  initiative: { view: "work-map", section: "work-map:initiative" },
+  bitwing: { view: "work-map", section: "work-map:bitwing" },
 };
 
 export function workTab(value: unknown): WorkTab | undefined {
   return WORK_TABS.find((tab) => tab === value);
 }
 
-/** The Work tab a section belongs to: a tab itself, or Workmap for a target on the map. */
+/**
+ * The Work tab a section belongs to: a tab itself, Workmap for a target on the map, or Initiative
+ * for an initiative it opens.
+ */
 function workTabOfSection(section: ViewSectionId | null | undefined): WorkTab | undefined {
-  return section?.startsWith("thread-map:") ? "work-map:workmap" : workTab(section);
+  if (section?.startsWith("thread-map:")) return "work-map:workmap";
+  if (section?.startsWith("initiative:")) return "work-map:initiative";
+  return workTab(section);
 }
 
 export function libraryTab(value: unknown): LibraryTab | undefined {
@@ -1119,11 +1135,11 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
 }
 
 /** The Work tabs a lock holds, named where the lock bar shows on another tab. */
-export const WORK_LOCK_SUBJECT = "Environments and Activity";
+export const WORK_LOCK_SUBJECT = "Initiative, Environments and Activity";
 
 /** Work's tabs that show one thread beside their own content, so a lock holds them. */
 export function workTabFollowsThread(tab: WorkTab): boolean {
-  return tab === "work-map:map" || tab === "work-map:activity";
+  return tab === "work-map:initiative" || tab === "work-map:map" || tab === "work-map:activity";
 }
 
 /**

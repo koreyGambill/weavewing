@@ -13,7 +13,6 @@ import {
   type ViewLayout,
 } from "../components/ToolSidebar.logic";
 import { ChannelsMark, ChannelsView } from "../components/channels/ChannelsView";
-import { bitwingAvailable } from "../state/bitwing";
 import { throughputSummary } from "../state/throughput";
 import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
@@ -43,14 +42,6 @@ export type RegisteredViewId = ViewId;
 export type ViewScope = "thread" | "global";
 /** Where a view's body renders. Views live beside the conversation, never in place of it. */
 export type ViewHost = "panel" | "tile";
-
-const InitiativeTool = lazy(async () => ({
-  default: (await import("../components/initiative/InitiativePage")).InitiativeTool,
-}));
-
-const BitwingTool = lazy(async () => ({
-  default: (await import("../components/bitwing/BitwingTool")).BitwingTool,
-}));
 
 const UsageTool = lazy(async () => ({
   default: (await import("../components/usage/UsagePage")).UsageTool,
@@ -169,16 +160,6 @@ function threadView<Id extends ThreadViewId>(
 }
 
 const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { readonly id: Id } } = {
-  initiative: {
-    id: "initiative",
-    title: VIEW_TITLES.initiative,
-    icon: VIEW_ICONS.initiative,
-    about: "The initiative’s objective, threads, goals, and open questions.",
-    scope: "thread",
-    hosts: ["panel"],
-    minWidthPx: 280,
-    render: ({ target }) => lazyView(createElement(InitiativeTool, { thread: target.threadRef })),
-  },
   checklist: threadView(
     "checklist",
     "Your Marks, the messages and passages you flagged as to-dos, and the agent's checklist for this thread. Agents update the checklist with list_update and never see your Marks; you can add and check items here.",
@@ -277,29 +258,11 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES["work-map"],
     icon: VIEW_ICONS["work-map"],
     about:
-      "Workmap draws each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; and Pull requests checks reviews and checks.",
+      "Workmap draws each initiative as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Initiative shows this thread's initiative: its objective, threads, goals and open questions. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; Pull requests checks reviews and checks; and Bitwing, where this connection may read it, shows the tickets this thread links, the group tree, search across every ticket and each ticket's description and comments, read-only.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,
     render: (props) => createElement(WorkView, props),
-  },
-  bitwing: {
-    id: "bitwing",
-    title: VIEW_TITLES.bitwing,
-    icon: VIEW_ICONS.bitwing,
-    about:
-      "Bitwing tickets and groups on this environment's computer: the tickets this thread links in its checklist or mentions, the group tree, search across every ticket, and each ticket's description and comments. Read-only here; change tickets with the bitwing CLI.",
-    scope: "global",
-    minWidthPx: 280,
-    permission: (environmentId) => bitwingAvailable(environmentId),
-    render: ({ target, width }) =>
-      lazyView(
-        createElement(
-          GlobalViewBody,
-          { title: VIEW_TITLES.bitwing, flush: true },
-          createElement(BitwingTool, { threadRef: target.threadRef, width }),
-        ),
-      ),
   },
   settings: {
     id: "settings",

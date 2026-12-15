@@ -10,7 +10,6 @@ import {
 import * as Schema from "effect/Schema";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { openInitiative } from "./openInitiative";
-import { useToolSidebarStore } from "../../toolSidebarStore";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ChevronRightIcon,
@@ -85,10 +84,19 @@ const noConnections = Atom.make<never[]>([]);
 const isGroupId = Schema.is(GroupId);
 const isEnvironmentId = Schema.is(EnvironmentId);
 
-export function InitiativeTool({ thread }: { thread: ScopedThreadRef | null }) {
+/**
+ * The initiative `section` asks for, else the first one `thread` belongs to. Only the side panel
+ * passes a section, since `openInitiative` targets it.
+ */
+export function InitiativeTool({
+  thread,
+  section,
+}: {
+  thread: ScopedThreadRef | null;
+  section: string | null;
+}) {
   const projections = useAtomValue(groupProjectionsAtom);
   const enabled = useInitiativesEnabled();
-  const section = useToolSidebarStore((state) => state.revealSection);
   const [kind, encodedEnvironment, encodedGroup, add] = section?.split(":") ?? [];
   const choices = [...projections].flatMap(([environmentId, projection]) => {
     const memberships = new Set(

@@ -94,7 +94,7 @@ export function bitwingThreadTickets(
 }
 
 /**
- * Whether this connection may use the Bitwing panel on an environment: it may read Bitwing there
+ * Whether this connection may use Work's Bitwing tab on an environment: it may read Bitwing there
  * and Bitwing is on, or the panel can offer a retry after a failed status check.
  */
 export const bitwingAvailable = Atom.family((environmentId: EnvironmentId | null) =>

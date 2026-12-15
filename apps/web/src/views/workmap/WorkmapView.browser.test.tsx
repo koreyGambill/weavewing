@@ -292,12 +292,13 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
   await expect
     .element(workTabs.getByRole("tab", { name: "Workmap" }))
     .toHaveAttribute("aria-selected", "true");
+  // Bitwing is off on this server, so its tab stays out of the list.
   expect(
     workTabs
       .getByRole("tab")
       .elements()
       .map((tab) => tab.getAttribute("data-work-tab")),
-  ).toEqual(WORK_TABS);
+  ).toEqual(WORK_TABS.filter((tab) => tab !== "work-map:bitwing"));
   const target = screen.getByRole("region", { name: "Docs refresh" });
   await expect.element(target).toBeVisible();
   await vi.waitFor(() => {
