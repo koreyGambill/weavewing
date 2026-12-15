@@ -519,7 +519,7 @@ function DecisionThreads({
 /** Brings back the rows of snoozed threads an every-thread list left out. */
 function ShowSnoozedButton({ count }: { readonly count: number }) {
   return (
-    <Button size="xs" variant="link" className="block" onClick={() => setShowSnoozed(true)}>
+    <Button size="xs" variant="link" onClick={() => setShowSnoozed(true)}>
       Show {count} in snoozed threads
     </Button>
   );
