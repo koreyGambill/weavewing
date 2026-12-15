@@ -19,7 +19,7 @@ const sameStrings = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** Connected-or-not enabled environments whose server has waiting cards on. */
-const waitingCardsEnvironmentIdsAtom = Atom.make((get) => {
+export const waitingCardsEnvironmentIdsAtom = Atom.make((get) => {
   const next = get(workspaceConnections.environmentsAtom)
     .filter(
       ({ environmentId, isEnabled }) =>
