@@ -655,8 +655,8 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await page.getByRole("menuitem", { name: "Also here" }).click();
   const initiative = page.getByRole("region", { name: "Initiative", exact: true });
   await expect
-    .element(initiative.getByRole("combobox", { name: "Choose initiative" }))
-    .toHaveTextContent("Also here");
+    .element(initiative.getByRole("heading", { name: "Also here", exact: true }))
+    .toBeVisible();
   expect(initiative.getByRole("link", { name: "Open as page" }).query()).toBeNull();
   expect(router.state.location.pathname).toBe(threadPath);
   await chip.click();
