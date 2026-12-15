@@ -393,6 +393,52 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("links at Post to feeds only with a FEEDS code, under the name its issuer gave", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const peerSessions = b.auth
+        .listSessions()
+        .pipe(
+          Effect.map((sessions) =>
+            sessions.filter((session) => session.subject.startsWith("mcp-peer-link:")),
+          ),
+        );
+      const feeds = () =>
+        b.auth.issuePairingCredential({
+          label: "Laptop",
+          access: "post-to-feeds",
+          feedChannels: ["shared-work"],
+        });
+
+      // A plain code names no feeds, and a FEEDS code grants nothing else.
+      const plain = yield* b.auth.issuePairingCredential();
+      expect(
+        (yield* a.links
+          .link({ url: b.url, pairingCode: plain.credential, access: "post-to-feeds" })
+          .pipe(Effect.flip)).reason,
+      ).toBe("pairing_rejected");
+      expect(
+        (yield* a.links
+          .link({ url: b.url, pairingCode: (yield* feeds()).credential, access: "auto" })
+          .pipe(Effect.flip)).reason,
+      ).toBe("pairing_rejected");
+      expect(yield* peerSessions).toEqual([]);
+
+      const linked = yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* feeds()).credential,
+        access: "post-to-feeds",
+      });
+      expect(linked.access).toBe("post-to-feeds");
+      expect(
+        (yield* peerSessions).map((session) => [session.client.label, session.feedChannels]),
+      ).toEqual([["Laptop", ["shared-work"]]]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a link whose row cannot be stored keeps none of its token", () =>
   Effect.scoped(
     Effect.gen(function* () {
