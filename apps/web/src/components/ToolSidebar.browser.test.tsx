@@ -82,7 +82,12 @@ import { showWaitingDecisions } from "../../test/waitingDecisions";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import {
+  PULL_REQUESTS_PANEL_REF,
+  selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { readSelectedThreadRef } from "~/threadContextSidebar";
 import { ThreadReviewsButton } from "./reviews/ThreadReviewsButton";
 import { WaitingItemsList } from "./waiting/WaitingItemsList";
@@ -743,86 +748,102 @@ it("moves each part of the thread's details card into the view that holds it", a
   expect(DETAILS_PARTS.filter(partShown)).toEqual(["context"]);
 });
 
-it("opens a global view as a page from the side panel and hands it back", async () => {
-  const thread = threadWithHistory("page", 1);
+it("keeps a global view in the side panel, with tile and maximize controls but no page", async () => {
+  const thread = threadWithHistory("no-page", 1);
   const { stack, screen, router } = await mountApp([thread], 1280);
   await using _app = stack;
   const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
-  await act(() => {
-    const { dispatch } = useToolSidebarStore.getState();
-    dispatch({ type: "show", view: "details" });
-    dispatch({ type: "maximize" });
-    dispatch({ type: "show", view: "calendar" });
-  });
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" }));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Calendar", level: 2 })).toBeVisible();
+  expect(panel.getByRole("button", { name: /as a page/ }).query()).toBeNull();
+  await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await expect.element(panel).toHaveAttribute("data-side-area", "maximized");
-  await expect
-    .element(panel.getByRole("button", { name: "Restore side panel size" }))
-    .toBeVisible();
-  await userEvent.click(panel.getByRole("button", { name: "Open Calendar as a page" }));
-
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/calendar"));
-  await expect.element(screen.getByRole("heading", { name: "Calendar", level: 1 })).toHaveFocus();
-  await expect.element(panel).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("navigation", { name: "Threads" })).toBeVisible();
-
-  await userEvent.click(screen.getByRole("button", { name: "Open in side panel" }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
-  await expect.element(panel.getByRole("heading", { name: "Calendar", level: 2 })).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(panel).not.toBeInTheDocument();
-  await expect
-    .element(
-      screen
-        .getByRole("toolbar", { name: "Side panel views" })
-        .getByRole("button", { name: "Calendar", exact: true }),
-    )
-    .toHaveFocus();
-
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "throughput" } }));
-  await expect.element(screen.getByRole("heading", { name: "Throughput", level: 1 })).toHaveFocus();
-  await act(() => router.history.back());
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  expect(panel.getByRole("button", { name: /as a page/ }).query()).toBeNull();
+  await userEvent.click(panel.getByRole("button", { name: "Restore side panel size" }));
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(screen.getByRole("tab", { name: "Calendar", exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toBe(threadPath);
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
 });
 
 it.each([1280, 390])(
-  "hands a directly loaded page's view to the side panel on its default place at %i px",
+  "opens a legacy view link's tool in the side panel at %i px",
   async (width) => {
-    const thread = threadWithHistory("direct", 1);
-    const { stack, screen, router } = await mountApp([thread], width, "/view/calendar");
-    await using _app = stack;
-    await expect.element(screen.getByRole("heading", { name: "Calendar", level: 1 })).toHaveFocus();
-    expect(router.history.canGoBack()).toBe(false);
-    screen.getByRole("button", { name: "Open in side panel" }).element().focus();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() =>
-      expect(router.state.resolvedLocation?.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`),
+    const { stack, screen, router } = await mountApp(
+      [threadWithHistory("legacy-view", 1)],
+      width,
+      "/view/calendar",
     );
+    await using _app = stack;
+    // The start page hands over to the default place, and the tool stays open beside it.
+    await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
+    expect(screen.getByRole("heading", { name: "Calendar", level: 1 }).query()).toBeNull();
     const panel = screen.getByRole("complementary", { name: "Side panel" });
-    const picker =
-      width === 1280
-        ? panel.getByRole("heading", { name: "Calendar", level: 2 })
-        : panel.getByRole("button", { name: /^View: Calendar/ });
-    // The composer mounts and asks for focus; at 390 px it sits inert under the panel's sheet.
-    await expect
-      .element(screen.getByRole("textbox", { name: /^Message/, includeHidden: true }))
-      .toBeInTheDocument();
-    await expect.element(picker).toHaveFocus();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(panel).not.toBeInTheDocument();
     await expect
       .element(
         width === 1280
-          ? screen
-              .getByRole("toolbar", { name: "Side panel views" })
-              .getByRole("button", { name: "Calendar", exact: true })
-          : screen.getByRole("button", { name: "Toggle side panel", exact: true }),
+          ? panel.getByRole("heading", { name: "Calendar", level: 2 })
+          : panel.getByRole("button", { name: /^View: Calendar/ }),
       )
-      .toHaveFocus();
+      .toBeVisible();
   },
 );
 
-it("closes a page view's panel on the first Escape after a thread view was maximized", async () => {
+it("opens legacy Work, Pull requests and initiative links in the side panel", async () => {
+  const thread = threadWithHistory("legacy-work", 1);
+  const { stack, screen, router } = await mountApp(
+    [thread],
+    1280,
+    "/view/work-map?tab=work-map%3Aactivity",
+  );
+  await using _app = stack;
+  // The start page hands over to the default place, and the tool stays open beside it.
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/(view\/.*)?$/));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "work-map",
+    workTab: "work-map:activity",
+  });
+
+  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  await act(() => router.navigate({ href: threadPath }));
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
+
+  await act(() =>
+    router.navigate({
+      href: `/pull-requests?repository=acme%2Fweb&number=7&selectedProjectId=project-1&selectedEnvironmentId=${ENVIRONMENT_ID}`,
+    }),
+  );
+  // From a thread, the link opens beside it and stays there.
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "work-map",
+    workTab: "work-map:pull-requests",
+  });
+  expect(
+    selectSelectedRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      PULL_REQUESTS_PANEL_REF,
+    ),
+  ).toMatchObject({ kind: "pull-request", repository: "acme/web", number: 7 });
+
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  await act(() =>
+    router.navigate({
+      href: `/initiatives/initiative-1?initiativeEnvironment=${ENVIRONMENT_ID}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${thread.id}`,
+    }),
+  );
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "initiative",
+    revealSection: `initiative:${ENVIRONMENT_ID}:initiative-1:false`,
+  });
+});
+
+it("closes a global view's panel on the first Escape after a thread view was maximized", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("escape", 1)], 1280);
   await using _app = stack;
   await act(() => {
@@ -869,19 +890,19 @@ it("opens Shortcut reference with the keyboard from the named slash button", asy
   await expect.element(panel.getByRole("link", { name: "Weavewing user guides" })).toBeVisible();
 });
 
-it("shows a way back for a view id with no page", async () => {
-  const thread = threadWithHistory("missing", 1);
+it("keeps the thread on screen when a legacy view link opens its view beside it", async () => {
+  const thread = threadWithHistory("legacy-in-app", 1);
   const { stack, screen, router } = await mountApp([thread], 1280);
   await using _app = stack;
+  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
   await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "checklist" } }));
-  await expect.element(screen.getByRole("heading", { name: "View not found" })).toHaveFocus();
-  await expect.element(screen.getByText("Checklist has no page")).toBeVisible();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel.getByRole("heading", { name: "Checklist", level: 2 })).toBeVisible();
   await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "no-such-view" } }));
-  await expect.element(screen.getByText("There is no view here")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Return to previous page" }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/view/checklist"));
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId: "pull-requests" } }));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(threadPath));
+  await expect.element(panel.getByRole("heading", { name: "Checklist", level: 2 })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
 });
 
 it("shows the thread a view was opened for when its destination focuses another thread", async () => {

@@ -1,5 +1,3 @@
-import { navigateToWorkTab } from "../../views/WorkView";
-import type { WorkTab } from "../ToolSidebar.logic";
 import { heldPullRequestListEntriesAtom } from "@weave/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -22,11 +20,9 @@ import type {
   PullRequestListCursors,
   PullRequestListInput,
   PullRequestListResult,
-  PullRequestListState,
   PullRequestSummary,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon, X } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ComponentProps } from "react";
 
@@ -94,7 +90,6 @@ import { resolveShortcutCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { Button } from "../ui/button";
-import { SidebarInset } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOpenPanelPullRequestUrl } from "~/hooks/useOpenPanelPullRequestUrl";
@@ -179,58 +174,37 @@ function usePendingListEntries(
   );
 }
 
-export function PullRequestsPage() {
-  const search = useSearch({ from: "/_chat/pull-requests" });
-  const navigate = useNavigate({ from: "/pull-requests" });
-  const openWork = useNavigate();
-  return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <PullRequestsWorkspace
-        search={search}
-        replaceSearch={(update) => void navigate({ search: update, replace: true })}
-        panelRef={PULL_REQUESTS_PANEL_REF}
-        onWorkTab={(tab) => {
-          navigateToWorkTab(tab, "/view/work-map", () =>
-            openWork({
-              to: "/view/$viewId",
-              params: { viewId: "work-map" },
-              search: { tab },
-              replace: true,
-            }),
-          );
-        }}
-      />
-    </SidebarInset>
-  );
-}
-
-export function PullRequestsTool() {
+/**
+ * Work's Pull requests tab. The side panel's holds the pull requests opened from links outside any
+ * thread, so they stay open while it is closed; each tile's keeps its own until the tile closes.
+ */
+export function PullRequestsTool({ shared }: { shared: boolean }) {
   const id = useId();
   const [search, setSearch] = useState<PullRequestsSearch>(readPullRequestListPreferences);
-  const [panelRef] = useState(() => ({
-    ...PULL_REQUESTS_PANEL_REF,
-    environmentId: EnvironmentId.make(`pull-requests-tool-${id.replaceAll(":", "")}`),
-  }));
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the embedded board owns its temporary detail tabs
-  useEffect(() => () => useRightPanelStore.getState().closeAllSurfaces(panelRef), [panelRef]);
-  return (
-    <PullRequestsWorkspace search={search} replaceSearch={setSearch} panelRef={panelRef} embedded />
+  const [panelRef] = useState(() =>
+    shared
+      ? PULL_REQUESTS_PANEL_REF
+      : {
+          ...PULL_REQUESTS_PANEL_REF,
+          environmentId: EnvironmentId.make(`pull-requests-tool-${id.replaceAll(":", "")}`),
+        },
   );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a tile's board owns its temporary detail tabs
+  useEffect(() => {
+    if (shared) return;
+    return () => useRightPanelStore.getState().closeAllSurfaces(panelRef);
+  }, [shared, panelRef]);
+  return <PullRequestsWorkspace search={search} replaceSearch={setSearch} panelRef={panelRef} />;
 }
 
 function PullRequestsWorkspace({
   search,
   replaceSearch,
   panelRef,
-  embedded = false,
-  onWorkTab,
 }: {
   search: PullRequestsSearch;
   replaceSearch: (update: (previous: PullRequestsSearch) => PullRequestsSearch) => void;
   panelRef: ScopedThreadRef;
-  embedded?: boolean;
-  /** Shows the Work tabs under the page header, with the list as Pull requests' panel. */
-  onWorkTab?: (tab: WorkTab) => void;
 }) {
   const sort = search.sort ?? "ready";
   const statsPolicy: PullRequestStatsPolicy =
@@ -1207,7 +1181,7 @@ function PullRequestsWorkspace({
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
       onSubmit={submitQuery}
-      {...(embedded ? { placeholder: "Search" } : {})}
+      placeholder="Search"
     />
   );
   const listError = listQuery.error
@@ -1238,7 +1212,7 @@ function PullRequestsWorkspace({
         <PullRequestListGhost rows={7} />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
-          compact={embedded}
+          compact
           hasProjects={!projectsKnown || projects.length > 0}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
@@ -1334,7 +1308,7 @@ function PullRequestsWorkspace({
       triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
       triggerLabel="Sort"
       outlined
-      iconOnly={embedded}
+      iconOnly
       value={sort}
       options={SORT_OPTIONS}
       onChange={(next) => updateListScope({ sort: next })}
@@ -1342,7 +1316,7 @@ function PullRequestsWorkspace({
   );
   const filtersMenu = (
     <PullRequestFiltersMenuInSidebarOrder
-      iconOnly={embedded}
+      iconOnly
       onOpenChange={setFiltersOpen}
       state={search.state}
       stateOptions={STATE_TABS}
@@ -1391,23 +1365,10 @@ function PullRequestsWorkspace({
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
-    searchValue: search.q ?? "",
-    involvement: search.involvement,
-    state: search.state,
-    host: search.host,
-    hostMenuOptions,
-    onInvolvement: (involvement: PullRequestInvolvement) => updateListScope({ involvement }),
-    onState: (state: PullRequestListState) => updateListScope({ state }),
-    onHost: (host: string | undefined) => updateListScope({ host }),
     searchInput,
     sortMenu,
     filtersMenu,
-    rightPanelControl: null,
-    titlebarControls: null,
-    rightPanelOpen: rightPanelState.isOpen,
-    maximizedAway: embedded && rightPanelPresent,
-    embedded,
-    onWorkTab,
+    maximizedAway: rightPanelPresent,
     listBody,
     scrollRef,
   };
@@ -1443,30 +1404,19 @@ function PullRequestsWorkspace({
       });
     });
   });
-  const closeActiveTileFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!activePullRequestSurface) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) closeSurface(activePullRequestSurface);
-  });
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- document keydown listener for tile close and copy-reference shortcuts
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- document keydown listener for the copy-reference shortcut inside the board
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
-      if (
-        embedded &&
-        !(event.target instanceof Node && workspaceRef.current?.contains(event.target))
-      )
-        return;
+      if (!(event.target instanceof Node && workspaceRef.current?.contains(event.target))) return;
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
       if (command === "thread.copyReference") copyPullRequestFromShortcut(event);
-      if (!embedded && command === "workspace.tile.closeTab") closeActiveTileFromShortcut(event);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [embedded, keybindings]);
+  }, [keybindings]);
 
   return (
     <div ref={workspaceRef} className="relative flex min-h-0 flex-1 flex-col md:flex-row">
@@ -1474,11 +1424,7 @@ function PullRequestsWorkspace({
 
       {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
         <section
-          className={
-            embedded
-              ? "absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
-              : "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-border"
-          }
+          className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
           aria-label="Pull request tile"
         >
           <div

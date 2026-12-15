@@ -312,7 +312,7 @@ and so does an agent creating one with `gh pr create` or `glab mr create`. Agent
 pull requests with the `link_pull_request` tool.
 
 Use **Link pull request to thread** in the command palette to keep a pull request with the thread. From a review
-on the Pull requests page, **Link to thread** lets you search for an active thread. The review header
+in Work's **Pull requests** tab, **Link to thread** lets you search for an active thread. The review header
 also lists the threads that link to it, including archived threads, so you can return to their context.
 
 Thread badges show a stack's layer count or the current review number with a count of additional
@@ -352,7 +352,7 @@ out from the matching organization and repository.
 
 ## GitHub stacks
 
-The Pull requests page shows each PR's position in its GitHub stack. Open the stack badge in a
+Work's **Pull requests** tab shows each PR's position in its GitHub stack. Open the stack badge in a
 review to navigate its layers. **Merge stack** submits the selected pull request and every unmerged
 layer below it to GitHub together, respecting branch rules and merge queues. The confirmation shows
 the scope and merge strategy. GitHub rebases the remaining stack after merging.

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { WorkspaceStripControlsHost, WorkspaceTitlebarControlsHost } from "../WorkspaceTitlebar";
+import { WorkspaceStripControlsHost } from "../WorkspaceTitlebar";
 import { TitlebarControls } from "../sidebar/SidebarChrome";
 import { DropdownTerminalButton, DropdownTerminalOverflowItem } from "../DropdownTerminal";
 import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
@@ -152,7 +152,6 @@ async function setup(
   }
   const noop = () => {};
   function Harness() {
-    const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
     const [stripHost, setStripHost] = useState<HTMLDivElement | null>(null);
     const panel = useRightPanelStore((state) =>
       selectThreadRightPanelState(state.byThreadKey, threadRef),
@@ -231,22 +230,19 @@ async function setup(
       />
     );
     return (
-      <WorkspaceTitlebarControlsHost value={controlsHost}>
-        <WorkspaceStripControlsHost value={stripHost}>
-          <div
-            ref={setControlsHost}
-            aria-label="Title bar controls"
-            className={sharedTitlebar ? "absolute top-0 right-0" : undefined}
-            data-workspace-global-controls={sharedTitlebar || undefined}
-          />
-          <div
-            ref={setStripHost}
-            aria-label="Side panel strip"
-            className={sharedTitlebar ? "absolute right-0 bottom-0" : undefined}
-          />
-          {workspace}
-        </WorkspaceStripControlsHost>
-      </WorkspaceTitlebarControlsHost>
+      <WorkspaceStripControlsHost value={stripHost}>
+        <div
+          aria-label="Title bar controls"
+          className={sharedTitlebar ? "absolute top-0 right-0" : undefined}
+          data-workspace-global-controls={sharedTitlebar || undefined}
+        />
+        <div
+          ref={setStripHost}
+          aria-label="Side panel strip"
+          className={sharedTitlebar ? "absolute right-0 bottom-0" : undefined}
+        />
+        {workspace}
+      </WorkspaceStripControlsHost>
     );
   }
   const screen = resources.use(

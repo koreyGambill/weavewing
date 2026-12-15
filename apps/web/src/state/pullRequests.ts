@@ -762,7 +762,7 @@ export interface MergedPullRequestListView {
 }
 
 // Merge inside each hook: the React Compiler memoizes it on `query.values` only there, and
-// PullRequestsPage sets state when the merged list's identity changes.
+// PullRequestsTool sets state when the merged list's identity changes.
 export function usePullRequestList(
   targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>,
 ): MergedPullRequestListView {

@@ -583,8 +583,11 @@ export type SideAreaAction =
       /** The view keeps its thread scope: it moves here from a tile or its page, or stays open. */
       keepScope?: true;
     }
-  /** The route moved to another thread: closes unless pinned or this is an awaited arrival. */
-  | { type: "routeChanged"; context: SideAreaContext }
+  /**
+   * The route moved to another thread: closes unless pinned, an awaited arrival, or a move off the
+   * start page, which only hands over to the default place.
+   */
+  | { type: "routeChanged"; context: SideAreaContext; fromStartPage?: boolean }
   /** Opens on the last thread view, or closes when a thread view is showing. */
   | { type: "toggleThreadViews"; collapsedSections: ReadonlyArray<ViewSectionId> }
   /** Opens on `view` for `thread`, or closes when it already shows that. */
@@ -1012,7 +1015,7 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
           : { ...state, locked: targetFor(arrival, action.context.selected), arrival: null };
       }
       const left = { ...state, arrival: null };
-      return state.pinned || state.floating
+      return state.pinned || state.floating || action.fromStartPage
         ? left
         : { ...left, open: false, maximized: false, floating: false };
     }

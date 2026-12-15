@@ -470,6 +470,8 @@ const setup = Effect.fnUntraced(function* (
 
 async function openApp(url: string) {
   await page.viewport(1400, 900);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  useToolSidebarStore.persist.clearStorage();
   const router = getRouter(createMemoryHistory({ initialEntries: [url] }));
   await router.load();
   const screen = await render(<AppRoot router={router} />, { router: false });
@@ -779,7 +781,7 @@ it.effect("offers Cite in chat only once a thread is open", () =>
   }),
 );
 
-it.effect("opens initiatives beside the mounted timeline and returns from the page", () =>
+it.effect("opens initiatives beside the mounted timeline and keeps the thread on screen", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ secondLead: true, active: true });
     yield* Effect.promise(async () => {
@@ -800,12 +802,8 @@ it.effect("opens initiatives beside the mounted timeline and returns from the pa
       await picker.click();
       await page.getByRole("option", { name: "Related work", exact: true }).click();
       await expect.element(tool.getByText("Third goal", { exact: true })).toBeVisible();
-      await tool.getByRole("link", { name: "Open as page" }).click();
-      await expect
-        .element(page.getByRole("heading", { name: "Related work", level: 1 }))
-        .toBeVisible();
-      await page.getByRole("link", { name: "Back", exact: true }).click();
-      await expect.element(goalsButton()).toBeVisible();
+      expect(tool.getByRole("link", { name: "Open as page" }).query()).toBeNull();
+      expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
       expect(app.appRouter.state.location.pathname).toBe(threadUrl);
     });
   }),
@@ -827,7 +825,7 @@ it.effect("shows no goals strip for a lead whose initiatives have no goals", () 
 );
 
 it.effect(
-  "shows page loading and missing states and edits initiative status and metadata in the app shell",
+  "shows loading and missing states and edits initiative status and metadata in the side panel",
   () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.acquireDisposable(setup({ defer: true }));
@@ -839,9 +837,9 @@ it.effect(
       });
       yield* fixture.publish;
       yield* Effect.promise(async () => {
-        const heading = page.getByRole("heading", { name: "Improve navigation", level: 1 });
+        const heading = page.getByRole("heading", { name: "Improve navigation", level: 2 });
         await expect.element(heading, { timeout: 3500 }).toBeVisible();
-        expect(heading.element().closest("[data-sidebar-resize-width]")).not.toBeNull();
+        expect(heading.element().closest("[data-side-area]")).not.toBeNull();
         const addGoal = page.getByRole("button", { name: "Add goal" });
         await expect.element(addGoal).toBeVisible();
         expect(getComputedStyle(addGoal.element()).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
@@ -1043,39 +1041,17 @@ it.effect("shows threads, the lead, questions waiting on you and related initiat
   }),
 );
 
-it.effect(
-  "lays the initiative out in two columns when wide and one reading column when narrow",
-  () =>
-    Effect.gen(function* () {
-      using fixture = yield* setup({ wider: true, requests: true });
-      yield* Effect.promise(async () => {
-        await using _app = await openApp(fixture.pageUrl);
-        await expect
-          .element(
-            page.getByRole("region", { name: "Needs you" }).getByText("Q1 Which callback host?"),
-          )
-          .toBeVisible();
-        const box = (name: string) =>
-          page.getByRole("region", { name }).element().getBoundingClientRect();
-        expect(box("Lead").left).toBeGreaterThan(box("Objective").right - 1);
-        expect(box("Lead").top).toBeLessThan(box("Needs you").top);
-        await page.viewport(700, 900);
-        await expect.poll(() => Math.abs(box("Lead").left - box("Objective").left)).toBeLessThan(1);
-        expect(box("Objective").bottom).toBeLessThanOrEqual(box("Needs you").top + 1);
-        expect(box("Needs you").bottom).toBeLessThanOrEqual(box("Threads").top + 1);
-      });
-    }),
-);
-
-it.effect("starts New thread from the initiative page in the initiative", () =>
+it.effect("starts New thread from the initiative tool in the initiative", () =>
   Effect.gen(function* () {
     using fixture = yield* setup();
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.pageUrl);
-      const heading = page.getByRole("heading", { name: "Improve navigation", level: 1 });
-      await expect.element(heading).toBeVisible();
+      const tool = page.getByRole("region", { name: "Initiative", exact: true });
+      await expect
+        .element(tool.getByRole("heading", { name: "Improve navigation", level: 2 }))
+        .toBeVisible();
       await page
-        .elementLocator(heading.element().closest("header")!)
+        .elementLocator(tool.element().querySelector("header")!)
         .getByRole("button", { name: "New thread", exact: true })
         .click();
       expect(newThread).toHaveBeenLastCalledWith(
@@ -1528,7 +1504,7 @@ it.effect("names a tagged question on a blocked goal's page without the threads 
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.pageUrl);
       await expect
-        .element(page.getByRole("heading", { name: "Improve navigation", level: 1 }), {
+        .element(page.getByRole("heading", { name: "Improve navigation", level: 2 }), {
           timeout: 5000,
         })
         .toBeVisible();
@@ -1551,7 +1527,7 @@ it.effect("labels a halted goal on the initiative page apart from its helper act
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.pageUrl);
       await expect
-        .element(page.getByRole("heading", { name: "Improve navigation", level: 1 }), {
+        .element(page.getByRole("heading", { name: "Improve navigation", level: 2 }), {
           timeout: 5000,
         })
         .toBeVisible();

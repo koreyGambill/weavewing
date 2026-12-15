@@ -102,10 +102,13 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
 import {
+  PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
@@ -127,18 +130,28 @@ const project = {
   },
 } as EnvironmentProject;
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/9339";
-const pullRequestView = {
-  to: "/pull-requests",
-  search: {
-    involvement: "all",
-    state: "all",
+
+/** Work's Pull requests tab is open in the side panel, showing the linked pull request. */
+function expectPullRequestInWork() {
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "work-map",
+    workTab: "work-map:pull-requests",
+  });
+  expect(
+    selectSelectedRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      PULL_REQUESTS_PANEL_REF,
+    ),
+  ).toMatchObject({
+    kind: "pull-request",
     repository: "effect-ts/effect",
     number: 9339,
-    selectedHost: "github.com",
-    selectedProjectId: projectId,
-    selectedEnvironmentId: environmentId,
-  },
-};
+    host: "github.com",
+    projectId,
+    environmentId,
+  });
+}
 
 const pairingUrl = "https://vps.example.com/pair#token=ABC123";
 const pairLink = `weave://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`;
@@ -154,6 +167,7 @@ function setup() {
     .mockResolvedValue(AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }));
   useDiffPanelStore.setState({ byThreadKey: {}, branchBaseRefByThreadKey: {} });
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   appAtomRegistry.set(discoverySettled, false);
 }
 
@@ -188,18 +202,13 @@ async function mount(...urls: string[]) {
 it("holds a launch PR link until project discovery settles, then opens the PR view", async () => {
   setup();
   await using _coordinator = await mount(pullRequestUrl);
-  expect(state.navigate).not.toHaveBeenCalled();
+  expect(useToolSidebarStore.getState().open).toBe(false);
   expect(state.openScratchProject).not.toHaveBeenCalled();
 
   state.projects = [project];
-  const navigated = new Promise<void>((resolve) => {
-    state.navigate.mockImplementationOnce(async () => resolve());
-  });
-  await act(async () => {
-    appAtomRegistry.set(discoverySettled, true);
-    await navigated;
-  });
-  expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
+  await act(() => appAtomRegistry.set(discoverySettled, true));
+  await vi.waitFor(expectPullRequestInWork);
+  expect(state.navigate).not.toHaveBeenCalled();
   expect(state.openScratchProject).not.toHaveBeenCalled();
 });
 
@@ -333,17 +342,12 @@ it("holds a launch PR link with Local environment disabled until discovery settl
   setup();
   state.localEnvironmentDisabled = true;
   await using _coordinator = await mount(pullRequestUrl);
-  expect(state.navigate).not.toHaveBeenCalled();
+  expect(useToolSidebarStore.getState().open).toBe(false);
   expect(state.openScratchProject).not.toHaveBeenCalled();
 
   state.projects = [project];
-  const navigated = new Promise<void>((resolve) => {
-    state.navigate.mockImplementationOnce(async () => resolve());
-  });
-  await act(async () => {
-    appAtomRegistry.set(discoverySettled, true);
-    await navigated;
-  });
-  expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
+  await act(() => appAtomRegistry.set(discoverySettled, true));
+  await vi.waitFor(expectPullRequestInWork);
+  expect(state.navigate).not.toHaveBeenCalled();
   expect(state.openScratchProject).not.toHaveBeenCalled();
 });

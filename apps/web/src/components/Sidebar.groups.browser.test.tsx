@@ -484,13 +484,21 @@ it("reopens a done initiative from the palette and shows it on its threads again
 
 it("marks the current initiative done and reopens it from the palette", async () => {
   await using stack = new AsyncDisposableStack();
-  const { mutations, router, scopes, secondGroupId } = await mountGroupsFixture(stack);
+  const { grouped, mutations, router, scopes, secondGroupId } = await mountGroupsFixture(stack);
+  // An old initiative page link opens the initiative beside the thread it names.
   await act(() =>
     router.navigate({
       to: "/initiatives/$groupId",
       params: { groupId: secondGroupId },
-      search: { initiativeEnvironment: ENVIRONMENT_ID },
+      search: {
+        initiativeEnvironment: ENVIRONMENT_ID,
+        returnEnvironment: ENVIRONMENT_ID,
+        returnThread: grouped.id,
+      },
     }),
+  );
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`),
   );
   const palette = page.getByTestId("command-palette");
   await act(() => openCommandPalette());
@@ -584,8 +592,10 @@ it("shows one initiative row per membership with a keyboard-accessible remove ac
 
 it("opens the initiative chip over the tools panel and respects the setting and grant", async () => {
   await using stack = new AsyncDisposableStack();
-  const { grouped, imported, mutations, otherHeader, router, scopes, secondGroupId } =
-    await mountGroupsFixture(stack, { leadInitiative: true });
+  const { grouped, imported, mutations, otherHeader, router, scopes } = await mountGroupsFixture(
+    stack,
+    { leadInitiative: true },
+  );
   const rowChip = page.getByRole("button", { name: "Show only initiative Also here" });
   await expect.element(rowChip).toBeVisible();
   await expect.element(otherHeader).not.toBeInTheDocument();
@@ -647,8 +657,9 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await page.getByRole("menuitem", { name: "Also here" }).click();
   const initiative = page.getByRole("region", { name: "Initiative", exact: true });
   await expect
-    .element(initiative.getByRole("link", { name: "Open as page" }))
-    .toHaveAttribute("href", expect.stringContaining(`/initiatives/${secondGroupId}?`));
+    .element(initiative.getByRole("heading", { name: "Also here", exact: true }))
+    .toBeVisible();
+  expect(initiative.getByRole("link", { name: "Open as page" }).query()).toBeNull();
   expect(router.state.location.pathname).toBe(threadPath);
   await chip.click();
 

@@ -1,4 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 
@@ -434,19 +433,16 @@ export function createWorkspaceFocusController(doc: Document) {
 }
 
 let controller: ReturnType<typeof createWorkspaceFocusController> | undefined;
-let focusAfterNavigation: { target: WorkspaceFocusTarget; pathname: string } | undefined;
-let focusRouter: AnyRouter | undefined;
 let focusRequestVersion = 0;
 export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 
 /**
- * Starts workspace focus for the app: F6 area moves, focus requests, focus-loss recovery,
- * focus into a panel the user opens, and focus into the Pull Requests page on entry.
+ * Starts workspace focus for the app: F6 area moves, focus requests, focus-loss recovery, and
+ * focus into a panel the user opens.
  */
-export function startWorkspaceFocus(router: AnyRouter): () => void {
+export function startWorkspaceFocus(): () => void {
   const active = createWorkspaceFocusController(document);
   controller = active;
-  focusRouter = router;
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
     for (const [threadKey, revision] of Object.entries(state.userActionRevisionByThreadKey)) {
@@ -457,21 +453,8 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
         requestWorkspaceFocus({ area: "panel" });
     }
   });
-  const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    const pending = focusAfterNavigation;
-    focusAfterNavigation = undefined;
-    if (pending?.pathname === toLocation.pathname) requestWorkspaceFocus(pending.target);
-    else if (
-      toLocation.pathname === "/pull-requests" &&
-      fromLocation?.pathname !== "/pull-requests"
-    )
-      requestWorkspaceFocus({ area: "pull-requests" });
-  });
   return () => {
-    focusAfterNavigation = undefined;
-    if (focusRouter === router) focusRouter = undefined;
     stopPanels();
-    stopRoute();
     active.dispose();
     if (controller === active) controller = undefined;
   };
@@ -486,27 +469,6 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string): boolea
 export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
   focusRequestVersion++;
   controller?.request(target);
-}
-
-/**
- * Runs `navigate` and requests `target` when it lands on `pathname`, in place of the focus that
- * route would take on entry. A page heading that focuses itself on mount has already done so by
- * then, so the request wins. Landing anywhere else, or not landing, drops the request.
- */
-export function navigateAndFocus(
-  target: WorkspaceFocusTarget,
-  pathname: string,
-  navigate: () => Promise<unknown>,
-) {
-  const pending = { target, pathname };
-  focusAfterNavigation = pending;
-  // The navigation settles before its route reports it resolved, so only one that ended
-  // somewhere else drops the request here.
-  const settle = () => {
-    if (focusAfterNavigation === pending && focusRouter?.state.location.pathname !== pathname)
-      focusAfterNavigation = undefined;
-  };
-  void navigate().then(settle, settle);
 }
 
 export function requestWorkspaceContentFocus() {

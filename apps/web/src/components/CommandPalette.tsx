@@ -18,8 +18,7 @@ import { stepThreadBookmark, useThreadBookmarkCount } from "./chat/threadBookmar
 import { bookmarkInPlaceNavigation } from "./reviews/bookmarks.logic";
 import { toggleSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
-import { viewPagePaletteDefinitions } from "../views/viewPage.logic";
-import { VIEW_DEFINITIONS, useUnavailableViews, viewDefinition } from "../views/viewRegistry";
+import { viewDefinition } from "../views/viewRegistry";
 import { channelsAtom } from "../state/channels";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
@@ -82,7 +81,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
 } from "@weave/contracts";
-import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BellIcon,
@@ -233,7 +232,6 @@ import { openThreadDecisions, openWaitingTile } from "./questions/openThreadQues
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
-  PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   useRightPanelStore,
@@ -333,7 +331,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { pickableProjectGroups } from "@weave/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
@@ -546,7 +543,6 @@ function OpenCommandPaletteDialog(props: {
   readonly onCreateGroup: (target: GroupCreationTarget) => void;
 }) {
   const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -651,14 +647,9 @@ function OpenCommandPaletteDialog(props: {
   );
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
-  const referenceThreadRef =
-    pathname === "/pull-requests"
-      ? environments.some((environment) => environment.serverConfig !== null)
-        ? PULL_REQUESTS_PANEL_REF
-        : null
-      : activeThread
-        ? scopeThreadRef(activeThread.environmentId, activeThread.id)
-        : null;
+  const referenceThreadRef = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -693,7 +684,6 @@ function OpenCommandPaletteDialog(props: {
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : null;
   const queuedTrackTarget = useQueuedRunEditTarget(trackThreadRef);
-  const unavailableViews = useUnavailableViews(trackThreadRef);
   const trackDraftTarget =
     paletteRouteTarget?.kind === "draft"
       ? paletteRouteTarget.draftId
@@ -725,7 +715,7 @@ function OpenCommandPaletteDialog(props: {
       : canHandoffThreadAtom(activeThread.environmentId),
   );
   const activeThreadReferenceCopyTarget =
-    referenceThreadRef === null || (pathname === "/pull-requests" && !openPanelPullRequestUrl)
+    referenceThreadRef === null
       ? null
       : resolveThreadReferenceCopyTarget({
           threadRef: referenceThreadRef,
@@ -1421,7 +1411,6 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   };
-  const initiativeRoute = useMatch({ from: "/_chat/initiatives/$groupId", shouldThrow: false });
   const targetProject =
     currentProject ??
     projects.find((project) => writableGroupEnvironments.has(project.environmentId));
@@ -1516,23 +1505,10 @@ function OpenCommandPaletteDialog(props: {
       });
     }
   }
-  // The initiative page's initiative, or else the one the active thread belongs to.
-  const pageInitiative = initiativeRoute
-    ? [...groupProjections].flatMap(([environmentId, projection]) => {
-        const pageEnvironmentId = initiativeRoute.search.initiativeEnvironment;
-        if (pageEnvironmentId !== undefined && environmentId !== pageEnvironmentId) return [];
-        const group = projection.groups.find(
-          (candidate) =>
-            candidate.kind === "initiative" && candidate.id === initiativeRoute.params.groupId,
-        );
-        return group ? [{ environmentId, group }] : [];
-      })[0]
-    : undefined;
   const currentInitiative =
-    pageInitiative ??
-    (activeInitiative && initiativeEnvironmentId
+    activeInitiative && initiativeEnvironmentId
       ? { environmentId: initiativeEnvironmentId, group: activeInitiative }
-      : undefined);
+      : undefined;
   if (
     initiativesEnabled &&
     currentInitiative &&
@@ -2107,16 +2083,6 @@ function OpenCommandPaletteDialog(props: {
         });
       },
     });
-    actionItems.push({
-      kind: "action",
-      value: "action:pull-requests-page",
-      title: "Open Pull requests as a page",
-      searchTerms: ["pull requests", "prs", "page", "full", "expand"],
-      icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
-      },
-    });
   }
 
   actionItems.push({
@@ -2154,20 +2120,6 @@ function OpenCommandPaletteDialog(props: {
         .dispatch({ type: "show", view: "work-map", section: "work-map:workmap" });
     },
   });
-  actionItems.push({
-    kind: "action",
-    value: "action:workmap-page",
-    title: "Open Workmap as a page",
-    searchTerms: ["workmap", "initiatives", "canvas", "page", "full", "expand"],
-    icon: <work.icon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({
-        to: "/view/$viewId",
-        params: { viewId: "work-map" },
-        search: { tab: "work-map:workmap" },
-      });
-    },
-  });
   if (activeThread && canOpenThreadInWorkmap(activeThread)) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
@@ -2194,20 +2146,6 @@ function OpenCommandPaletteDialog(props: {
           view: "work-map",
           section: "work-map:activity",
         });
-      },
-    });
-  }
-
-  for (const definition of viewPagePaletteDefinitions(VIEW_DEFINITIONS)) {
-    if (unavailableViews.includes(definition.id)) continue;
-    actionItems.push({
-      kind: "action",
-      value: `action:view-page:${definition.id}`,
-      title: `Open ${definition.title} as a page`,
-      searchTerms: [definition.title.toLowerCase(), "page", "view", "full", "expand"],
-      icon: <definition.icon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/view/$viewId", params: { viewId: definition.id } });
       },
     });
   }
@@ -2512,11 +2450,7 @@ function OpenCommandPaletteDialog(props: {
         searchTerms: ["calendar", "agenda", "events", "schedule", "today", "meetings"],
         icon: <CalendarDaysIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          if (window.matchMedia("(min-width: 768px)").matches) {
-            useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" });
-          } else {
-            await navigate({ to: "/view/$viewId", params: { viewId: "calendar" } });
-          }
+          useToolSidebarStore.getState().dispatch({ type: "show", view: "calendar" });
         },
       },
       {

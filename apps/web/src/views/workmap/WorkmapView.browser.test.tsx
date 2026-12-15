@@ -284,17 +284,11 @@ it("maps shared initiative leads and goal memberships, with finished goals and p
       search: { initiative: `${ENVIRONMENT_ID}:${initiatives[3]!.id}` },
     }),
   );
-  // A link from before Workmap joined Work opens Work on its Workmap tab, on the same target.
+  // A link from before Workmap joined Work opens Work's Workmap tab beside the thread, on its target.
   await vi.waitFor(() =>
-    expect(router.state.location).toMatchObject({
-      pathname: "/view/work-map",
-      search: {
-        tab: "work-map:workmap",
-        initiative: `${ENVIRONMENT_ID}:${initiatives[3]!.id}`,
-      },
-    }),
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${helper.id}`),
   );
-  const workTabs = screen.getByRole("tablist", { name: "Work tabs" });
+  const workTabs = panel.getByRole("tablist", { name: "Work tabs" });
   await expect
     .element(workTabs.getByRole("tab", { name: "Workmap" }))
     .toHaveAttribute("aria-selected", "true");
