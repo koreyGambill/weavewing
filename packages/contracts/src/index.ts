@@ -78,6 +78,7 @@ export * from "./clientRpcPermissions.ts";
 
 export * from "./threadWorkspace.ts";
 export * from "./trackedAnswers.ts";
+export * from "./threadFlags.ts";
 export * from "./artifactQuestions.ts";
 
 export * from "./threadNotes.ts";

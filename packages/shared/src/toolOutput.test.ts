@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   compactDynamicToolOutput,
   decisionIdFromToolItem,
+  flagIdFromToolItem,
   filedTasksFromToolItem,
   MAX_TOOL_OUTPUT_IMAGES,
   mcpToolResultOutput,
@@ -121,6 +122,22 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput({ id: "Q1" }, toolName)).toBeUndefined();
     expect(
       decisionIdFromToolItem({ toolName, output: { isError: true, id: "D-14" } }),
+    ).toBeUndefined();
+  });
+
+  it("shows a flag_for_user passage like send_to_user and keeps the flag it made", () => {
+    const toolName = "mcp__weave__flag_for_user";
+    const output = [
+      { type: "text", text: JSON.stringify({ flagId: "F2", sentMessage: "Hi Sam,", message: "" }) },
+    ];
+    expect(sentMessageFromToolItem({ toolName, output })).toBe("Hi Sam,");
+    expect(flagIdFromToolItem({ toolName, output })).toBe("F2");
+    // A repeat shows nothing new; an earlier message's flag shows no passage.
+    const repeat = [{ type: "text", text: JSON.stringify({ flagId: "F2", message: "" }) }];
+    expect(sentMessageFromToolItem({ toolName, output: repeat })).toBeUndefined();
+    expect(flagIdFromToolItem({ toolName: "send_to_user", output })).toBeUndefined();
+    expect(
+      flagIdFromToolItem({ toolName, output: { isError: true, flagId: "F2" } }),
     ).toBeUndefined();
   });
 

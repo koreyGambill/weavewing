@@ -9,7 +9,7 @@ import {
   useSnoozedThreadsSplit,
   waitingToolListsAtom,
 } from "../components/questions/waitingToolState";
-import { waitingBadge } from "../components/questions/waitingTool.logic";
+import { flaggedLabel, waitingBadge } from "../components/questions/waitingTool.logic";
 
 /** The agent's open checklist items and your open follow-up flags. */
 export function ChecklistCount({ target, mark }: ViewCountProps) {
@@ -27,22 +27,36 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
 /**
  * Questions and tasks in every thread not snoozed, whether or not the tool shows snoozed threads;
  * answers to read are left out, since they hold up no agent. Amber while a question stops a thread.
+ * With nothing counted, open flagged passages show a quiet mark instead, never a number.
  */
 export function WaitingCount({ mark }: ViewCountProps) {
-  const { count, blocking } = waitingBadge(
+  const { count, blocking, flagged } = waitingBadge(
     useSnoozedThreadsSplit(useAtomValue(waitingToolListsAtom)).awake,
   );
-  return count === 0 ? null : (
-    <ViewCount mark={mark} warning={blocking}>
-      {count}
+  if (count > 0)
+    return (
+      <ViewCount mark={mark} warning={blocking}>
+        {count}
+      </ViewCount>
+    );
+  return flagged === 0 ? null : (
+    <ViewCount mark={mark} quiet>
+      {flaggedLabel(flagged)}
     </ViewCount>
   );
 }
 
-/** What the Collaboration badge counts, by kind, for the rail's tooltip and description. */
+/** What the Collaboration badge counts, by kind, and what is flagged, for the rail's tooltip. */
 export function WaitingCountHint() {
-  const { label } = waitingBadge(useSnoozedThreadsSplit(useAtomValue(waitingToolListsAtom)).awake);
-  return label ? <span className="block text-muted-foreground">{label}</span> : null;
+  const { label, flagged } = waitingBadge(
+    useSnoozedThreadsSplit(useAtomValue(waitingToolListsAtom)).awake,
+  );
+  const parts = [label || null, flagged > 0 ? flaggedLabel(flagged) : null].filter(
+    (part) => part !== null,
+  );
+  return parts.length > 0 ? (
+    <span className="block text-muted-foreground">{parts.join(" · ")}</span>
+  ) : null;
 }
 
 /**
