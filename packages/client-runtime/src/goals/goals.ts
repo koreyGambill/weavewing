@@ -450,7 +450,7 @@ export function goalStatusSentence(row: Pick<InitiativeGoalRow, "status" | "goal
 }
 
 /** Live session states that are work in progress, apart from waiting or stopped on the user. */
-const WORKING_STATES: ReadonlySet<string> = new Set(["running", "starting", "queued"]);
+const WORKING_STATES: ReadonlySet<string> = new Set(["running", "starting"]);
 
 export type GoalNowKind =
   | "note"
@@ -552,7 +552,7 @@ export function goalNow({
 /**
  * The strip's summary, workload apart from goals. `onYou` counts distinct tagged questions and may
  * be short when `incomplete`; `marked` counts needs-you marks with nothing tagged. `working` counts
- * distinct member sessions running, starting or queued. `open` counts open goals, and `recorded`
+ * distinct member sessions running or starting. `open` counts open goals, and `recorded`
  * names only statuses such as paused or blocked beside it.
  */
 export function goalStripCounts(
