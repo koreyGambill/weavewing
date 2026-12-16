@@ -51,6 +51,7 @@ import {
   renderCompactionRestore,
   renderRecordExceptions,
   renderRecordExpired,
+  renderRecordStanding,
   renderThreadRecord,
 } from "./renderThreadRecord.ts";
 
@@ -165,9 +166,9 @@ export class ThreadRecord extends Context.Service<
       fingerprint: string,
     ) => Effect.Effect<void, ThreadRecordError>;
     /**
-     * The record as a prompt carries it now, its exceptions alone, its fingerprint, and the
-     * notice for entries the `delivered` fingerprint names that have since reached their end date
-     * unchanged.
+     * The record as a prompt carries it now, split into its standing entries and its exceptions,
+     * its fingerprint, and the notice for entries the `delivered` fingerprint names that have since
+     * reached their end date unchanged.
      */
     readonly promptRecord: (
       threadId: ThreadId,
@@ -175,6 +176,7 @@ export class ThreadRecord extends Context.Service<
     ) => Effect.Effect<
       {
         readonly text: string;
+        readonly standing: string;
         readonly exceptions: string;
         readonly fingerprint: string;
         readonly expired: string;
@@ -568,6 +570,7 @@ const make = Effect.gen(function* () {
     }
     return {
       text: renderThreadRecord(inForce).text,
+      standing: renderRecordStanding(inForce),
       exceptions: renderRecordExceptions(inForce),
       fingerprint,
       expired: renderRecordExpired(ended),

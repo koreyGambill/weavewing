@@ -3732,7 +3732,6 @@ export const layer: Layer.Layer<
                 latest: recordLatest,
                 delivered: deliveryState.recordFingerprint,
               });
-        const record = recordDelivery?.text ?? "";
         // The agent starts without its earlier context: a new conversation, a compaction or a
         // handoff since the boundary prompt.
         const compactedAt = compactionTimes(input.target);
@@ -3792,7 +3791,7 @@ export const layer: Layer.Layer<
           upkeep === null ? "" : briefUpkeepNote(upkeep),
           orderStandingGuidance({
             guidance,
-            record,
+            record: recordDelivery,
             decisions: decisionsContext,
             exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
           }),

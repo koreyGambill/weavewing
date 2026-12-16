@@ -76,6 +76,24 @@ const morePointer = (left: number) =>
   `${left} more ${left === 1 ? "decision is" : "decisions are"} in force; call decision_list to read them all.`;
 
 /**
+ * Names the temporary decisions too long to show, so a decision they change never reads as
+ * settled. Past its own room it gives only their count.
+ */
+const tooLongNotice = (ids: ReadonlyArray<DecisionId>, canList: boolean, byCount = false) => {
+  const one = ids.length === 1;
+  const [them, they, says] = one ? ["it", "it", "says"] : ["them", "they", "say"];
+  const subject = byCount
+    ? `${ids.length} temporary decisions in force are`
+    : one
+      ? `${ids[0]} is a temporary decision in force that is`
+      : `${ids.join(", ")} are temporary decisions in force that are`;
+  const action = canList
+    ? `call decision_list to read ${them} before you act on anything ${they} could change.`
+    : `you cannot read ${them} here, so tell the user and ask what ${they} ${says} before you act on anything ${they} could change.`;
+  return `- ${subject} too long to show here. ${one ? "It" : "Each"} may change a decision or instruction given here; ${action}`;
+};
+
+/**
  * The decisions block, within its byte cap. Decisions that do not fit are left out, and the
  * block then ends by pointing to decision_list when the thread can call it. Empty when nothing
  * would show.
@@ -93,7 +111,7 @@ export function renderDecisionsBlock(
   { canList }: { readonly canList: boolean },
 ): { readonly text: string; readonly shown: ReadonlyArray<DecisionId> } {
   if (decisions.length === 0) return { text: "", shown: [] };
-  // Reserve space for temporary exceptions first, then read them last.
+  // Room goes to temporary exceptions first, and they read last.
   const rendered = decisions.map((decision) => ({
     id: decision.id,
     line: renderDecision(decision),
@@ -102,18 +120,43 @@ export function renderDecisionsBlock(
   const frame = bytes(heading) + bytes(closing);
   const total = rendered.reduce((sum, { line }) => sum + bytes(line) + 1, frame);
   const overflow = total > DECISIONS_PROMPT_MAX_BYTES;
-  let used = frame + (overflow && canList ? bytes(morePointer(decisions.length)) : 0);
-  const keep = (entry: (typeof rendered)[number]) => {
-    if (!overflow) return true;
-    const size = bytes(entry.line) + 1;
-    if (used + size > DECISIONS_PROMPT_MAX_BYTES) return false;
-    used += size;
-    return true;
+  const pointer = overflow && canList ? bytes(morePointer(decisions.length)) : 0;
+  const fit = (entries: typeof rendered, room: number) => {
+    let used = 0;
+    return entries.filter((entry) => {
+      const size = bytes(entry.line) + 1;
+      if (overflow && used + size > room) return false;
+      used += size;
+      return true;
+    });
   };
-  const dated = rendered.filter((entry) => entry.dated && keep(entry));
-  const standing = rendered.filter((entry) => !entry.dated && keep(entry));
+  const datedAll = rendered.filter((entry) => entry.dated);
+  let dated = fit(datedAll, DECISIONS_PROMPT_MAX_BYTES - frame - pointer);
+  let notice = "";
+  // Each notice is reserved before refitting; a longer one can only leave more out.
+  while (dated.length < datedAll.length) {
+    const left = datedAll.filter((entry) => !dated.includes(entry)).map(({ id }) => id);
+    const named = tooLongNotice(left, canList);
+    const next =
+      frame + pointer + bytes(named) + 1 <= DECISIONS_PROMPT_MAX_BYTES
+        ? named
+        : tooLongNotice(left, canList, true);
+    if (next === notice) break;
+    notice = next;
+    dated = fit(datedAll, DECISIONS_PROMPT_MAX_BYTES - frame - pointer - bytes(notice) - 1);
+  }
+  const datedBytes = dated.reduce((sum, { line }) => sum + bytes(line) + 1, 0);
+  const standing = fit(
+    rendered.filter((entry) => !entry.dated),
+    DECISIONS_PROMPT_MAX_BYTES -
+      frame -
+      pointer -
+      datedBytes -
+      (notice === "" ? 0 : bytes(notice) + 1),
+  );
   const kept = [...standing, ...dated];
   const lines = kept.map(({ line }) => line);
+  if (notice !== "") lines.push(notice);
   if (overflow && canList) lines.push(morePointer(decisions.length - kept.length));
   if (lines.length === 0) return { text: "", shown: [] };
   return { text: `${heading}${lines.join("\n")}${closing}`, shown: kept.map(({ id }) => id) };
