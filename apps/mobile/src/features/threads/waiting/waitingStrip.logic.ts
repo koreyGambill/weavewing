@@ -2,6 +2,7 @@ import {
   isWaitingItemState,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadFlagWaitingRow,
   waitingTotalWithAnswers,
   type WaitingCounts,
   type WaitingItemKind,
@@ -236,9 +237,9 @@ export function waitingAttentionPhrase(attention: ThreadWaitingAttention): strin
 }
 
 /**
- * The thread list's count of what waits on the user across every awake thread, or null while
- * nothing does in any thread. While only snoozed threads hold something, the entry stays, without
- * a number, so they remain reachable. An offline machine's threads count from their last known
+ * The thread list's count of what waits on the user in every awake thread, or null while nothing
+ * does and nothing is flagged. Flags and snoozed threads never count: while only they hold
+ * something the entry stays without a number. Offline machines count from their last known
  * numbers, which the label says.
  */
 export function waitingEverywhere(input: {
@@ -247,6 +248,8 @@ export function waitingEverywhere(input: {
   readonly threads: number;
   /** Snoozed threads with anything needing the user, which never count. */
   readonly snoozedThreads: number;
+  /** Open flagged passages in awake threads. */
+  readonly flagged: number;
   /** Enabled machines that are offline. */
   readonly offline: ReadonlyArray<string>;
 }): {
@@ -259,7 +262,10 @@ export function waitingEverywhere(input: {
       ? null
       : `Last known counts from ${input.offline.join(", ")}, offline now`;
   const staleNote = stale === null ? "" : `. ${stale}`;
+  const { flagged } = input;
+  const flaggedNote = flagged === 0 ? "" : `, ${flaggedPhrase(flagged)}`;
   if (input.allThreads === 0) {
+    if (flagged > 0) return { count: null, label: `${flaggedPhrase(flagged)}${staleNote}`, stale };
     if (input.snoozedThreads === 0) return null;
     return {
       count: null,
@@ -270,16 +276,25 @@ export function waitingEverywhere(input: {
   const threads = Math.max(input.threads, 1);
   return {
     count: `${input.allThreads}`,
-    label: `${input.allThreads} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${staleNote}`,
+    label: `${input.allThreads} waiting on you in ${threads} ${threads === 1 ? "thread" : "threads"}${flaggedNote}${staleNote}`,
     stale,
   };
 }
+
+/** Open flagged passages in words, such as "2 flagged for you". */
+export const flaggedPhrase = (flagged: number) => `${flagged} flagged for you`;
+
+/** A thread's open flagged passages, which its Collaboration lists without counting them. */
+export const openFlagCount = (flags: ReadonlyArray<ThreadFlagWaitingRow> | undefined) =>
+  (flags ?? []).filter((flag) => flag.state === "open").length;
 
 export interface WaitingThreadRow {
   readonly key: string;
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly attention: ThreadWaitingAttention;
+  /** Open flagged passages, never part of `attention`. */
+  readonly flagged: number;
   /**
    * When the thread's own snooze ends, unless it has raised its hand since; null while it is not
    * snoozed. Whether that time has passed is left to the reader's clock.
@@ -288,14 +303,16 @@ export interface WaitingThreadRow {
 }
 
 /**
- * The unarchived threads with something waiting on the user, the most recently changed first,
- * counted the way the shared totals count them. Snoozed threads stay in; readers split them out.
+ * The unarchived threads with something waiting on the user or flagged for them, the most
+ * recently changed first, counted the way the shared totals count them; flags count apart.
+ * Snoozed threads stay in; readers split them out.
  */
 export function waitingThreadRows(
   shells: Iterable<
     WaitingAttentionSource & {
       readonly title: string;
       readonly updatedAt: string;
+      readonly waitingFlags?: ReadonlyArray<ThreadFlagWaitingRow> | undefined;
       /** As {@link WaitingThreadRow.snoozedUntil}. */
       readonly snoozedUntil?: string | null | undefined;
     }
@@ -306,13 +323,17 @@ export function waitingThreadRows(
   const rows: Array<WaitingThreadRow & { readonly updatedAtMs: number }> = [];
   for (const shell of shells) {
     if (shell.archivedAt !== null) continue;
-    const attention = threadWaitingAttention(shell, enabled.has(shell.environmentId));
-    if (attention.total === 0) continue;
+    const cardsOn = enabled.has(shell.environmentId);
+    const attention = threadWaitingAttention(shell, cardsOn);
+    // Flags show where waiting cards do, as the thread's Collaboration lists them.
+    const flagged = cardsOn ? openFlagCount(shell.waitingFlags) : 0;
+    if (attention.total === 0 && flagged === 0) continue;
     rows.push({
       key: `${shell.environmentId}:${shell.id}`,
       ref: { environmentId: shell.environmentId, threadId: shell.id },
       title: shell.title,
       attention,
+      flagged,
       snoozedUntil: shell.snoozedUntil ?? null,
       updatedAtMs: Date.parse(shell.updatedAt),
     });
@@ -335,6 +356,7 @@ export const sameWaitingThreadRows = (
       row.key === other.key &&
       row.title === other.title &&
       row.snoozedUntil === other.snoozedUntil &&
+      row.flagged === other.flagged &&
       ATTENTION_KEYS.every((key) => row.attention[key] === other.attention[key])
     );
   });

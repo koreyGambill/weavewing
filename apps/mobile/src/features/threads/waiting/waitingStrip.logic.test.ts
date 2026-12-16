@@ -211,32 +211,40 @@ describe("waitingAttentionPhrase", () => {
 describe("waitingEverywhere", () => {
   it("hides when nothing in any thread needs the user, even with a machine offline", () => {
     expect(
-      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 0, offline: [] }),
+      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 0, flagged: 0, offline: [] }),
     ).toBeNull();
     expect(
-      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 0, offline: ["Desktop"] }),
+      waitingEverywhere({
+        allThreads: 0,
+        threads: 0,
+        snoozedThreads: 0,
+        flagged: 0,
+        offline: ["Desktop"],
+      }),
     ).toBeNull();
   });
 
   it("keeps an entry without a number while only snoozed threads hold something", () => {
     expect(
-      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 2, offline: [] }),
+      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 2, flagged: 0, offline: [] }),
     ).toEqual({ count: null, label: "2 snoozed threads, not counted", stale: null });
     expect(
-      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 2, offline: [] })?.count,
+      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 2, flagged: 0, offline: [] })
+        ?.count,
     ).toBe("1");
   });
 
   it("counts what waits across threads", () => {
     expect(
-      waitingEverywhere({ allThreads: 7, threads: 3, snoozedThreads: 0, offline: [] }),
+      waitingEverywhere({ allThreads: 7, threads: 3, snoozedThreads: 0, flagged: 0, offline: [] }),
     ).toEqual({
       count: "7",
       label: "7 waiting on you in 3 threads",
       stale: null,
     });
     expect(
-      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 0, offline: [] })?.label,
+      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 0, flagged: 0, offline: [] })
+        ?.label,
     ).toBe("1 waiting on you in 1 thread");
   });
 
@@ -246,12 +254,31 @@ describe("waitingEverywhere", () => {
         allThreads: 3,
         threads: 2,
         snoozedThreads: 0,
+        flagged: 0,
         offline: ["Desktop", "Laptop"],
       }),
     ).toEqual({
       count: "3",
       label: "3 waiting on you in 2 threads. Last known counts from Desktop, Laptop, offline now",
       stale: "Last known counts from Desktop, Laptop, offline now",
+    });
+  });
+});
+
+describe("waitingEverywhere with flagged passages", () => {
+  it("shows an entry without a number when only flags are there", () => {
+    expect(
+      waitingEverywhere({ allThreads: 0, threads: 0, snoozedThreads: 0, flagged: 2, offline: [] }),
+    ).toEqual({ count: null, label: "2 flagged for you", stale: null });
+  });
+
+  it("never adds flags to the count", () => {
+    expect(
+      waitingEverywhere({ allThreads: 1, threads: 1, snoozedThreads: 0, flagged: 3, offline: [] }),
+    ).toEqual({
+      count: "1",
+      label: "1 waiting on you in 1 thread, 3 flagged for you",
+      stale: null,
     });
   });
 });
@@ -387,6 +414,50 @@ describe("waitingThreadRows", () => {
     const later = splitSnoozedWaitingRows(rows, "2026-01-05T14:00:00.000Z");
     expect(later.awake).toBe(rows);
     expect(later.snoozed).toEqual([]);
+  });
+});
+
+describe("waitingThreadRows with flagged passages", () => {
+  const env = EnvironmentId.make("env");
+  const flag = (ref: string, state: "open" | "received" | "dismissed") => ({
+    ref,
+    reason: `${ref} reason`,
+    state,
+    since: "2026-01-01T00:00:00.000Z",
+  });
+  const shell = (id: string, overrides: Record<string, unknown> = {}) => ({
+    environmentId: env,
+    id: ThreadId.make(id),
+    title: `Thread ${id}`,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: null as string | null,
+    ...overrides,
+  });
+
+  it("lists a thread with only open flags, counting them apart from what waits", () => {
+    const rows = waitingThreadRows(
+      [
+        shell("flags", { waitingFlags: [flag("F2", "open"), flag("F1", "dismissed")] }),
+        shell("settled", { waitingFlags: [flag("F1", "received")] }),
+        shell("both", {
+          waitingCounts: counts({ task: 1 }),
+          waitingFlags: [flag("F1", "open")],
+        }),
+      ],
+      { waitingCardsEnvironmentIds: [env] },
+    );
+    expect(rows.map((row) => [row.title, row.attention.total, row.flagged])).toEqual([
+      ["Thread flags", 0, 1],
+      ["Thread both", 1, 1],
+    ]);
+  });
+
+  it("leaves flags out where waiting cards are off", () => {
+    expect(
+      waitingThreadRows([shell("flags", { waitingFlags: [flag("F1", "open")] })], {
+        waitingCardsEnvironmentIds: [],
+      }),
+    ).toEqual([]);
   });
 });
 
