@@ -152,6 +152,13 @@ describe("briefUpkeepDue", () => {
       share: 0.5,
       expected: null,
     },
+    {
+      name: "asks after a lowered threshold when the brief was saved before its crossing",
+      turns: [turn(2, 70_000), turn(3, 110_000), turn(4, 160_000)],
+      brief: briefAt(2),
+      share: 0.5,
+      expected: { percent: 80, missing: false, windowStart: -Infinity },
+    },
   ])("$name", ({ turns, brief, sent, compactedAt, share, expected }) => {
     expect(
       briefUpkeepDue({

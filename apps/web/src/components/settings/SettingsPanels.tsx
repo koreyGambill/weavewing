@@ -2314,7 +2314,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["briefRefreshThresholdPercent"]}
           {...searchableSetting("brief-refresh-threshold")}
-          description="When context passes this share of the point the provider compacts at, the next turn asks the agent to refresh a stale thread brief. A Refresh thread brief automation in the thread replaces it."
+          description="When context passes this share of the point the provider compacts at, the next turn asks the agent to refresh a stale thread brief. Turn it off to leave the brief to an automation."
           resetAction={
             settings.briefRefreshThresholdPercent !==
             DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent ? (

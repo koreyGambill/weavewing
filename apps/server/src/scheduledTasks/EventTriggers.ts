@@ -368,33 +368,6 @@ export interface CandidateTask {
 }
 
 /**
- * Whether any of these context-threshold tasks fires in this thread when its turn's usage crosses
- * the task's threshold: its projects and threads include the thread, and it is not switched off
- * there.
- */
-export const watchesThreadContext = Effect.fn("ScheduledTaskEventTriggers.watchesThreadContext")(
-  function* (threadId: ThreadId, tasks: ReadonlyArray<CandidateTask>) {
-    const watching = tasks.filter(
-      (task) =>
-        task.schedule.event === "run_ended" &&
-        task.schedule.contextPercent !== undefined &&
-        !task.disabledThreadIds.includes(threadId),
-    );
-    if (watching.length === 0) return false;
-    const fact: EventFact = {
-      kind: "run_ended",
-      subject: threadId,
-      key: "",
-      threadId,
-      detail: "",
-      occurredAt: "",
-    };
-    const thread = yield* loadThreadContext(fact);
-    return watching.some((task) => matchesEventSchedule(task.schedule, fact, thread));
-  },
-);
-
-/**
  * Queue a fire for each enabled event task the fact matches. The run waits for the coalescing window
  * after the first event and for the subject's cooldown; later events replace the pending one.
  * Returns the tasks whose next run or turn count moved.

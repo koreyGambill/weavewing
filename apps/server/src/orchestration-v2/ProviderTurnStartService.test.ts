@@ -244,7 +244,6 @@ function startWithMissingWorktree(
                 ),
         } as never),
         layerWorktreeLocation(managedWorktreesDir, worktreeProvider),
-        SqlitePersistence.layerMemory,
         Layer.mock(GitWorkflow.GitWorkflowService)({
           pruneWorktrees,
           createWorktree,
@@ -2998,18 +2997,23 @@ effectIt.effect.each([
   }),
 );
 
+// Whether such an automation reaches the thread before compaction is unknown at turn start, so
+// only a brief saved since the crossing quiets the request.
 effectIt.effect.each([
   {
-    name: "leaves the brief to an automation that refreshes it in this thread",
-    prompt: "Context crossed 80%. Refresh the brief with thread_brief_read and thread_brief_write.",
-    expected: false,
+    name: "one that refreshes the brief",
+    prompt:
+      "Context crossed 80%. Refresh the historical thread brief before compaction. Use thread_brief_read, then save with thread_brief_write.",
   },
   {
-    name: "still asks when the thread's context automation does something else",
-    prompt: "Update this thread's record with the current goal and next step.",
-    expected: true,
+    name: "one that only mentions the brief tool",
+    prompt: "Do not use thread_brief_write; update the ticket instead.",
   },
-] as const)("$name", (input) =>
+  {
+    name: "one that does something else",
+    prompt: "Update this thread's record with the current goal and next step.",
+  },
+] as const)("asks for brief upkeep beside a context automation: $name", (input) =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
       text: "Continue the release.",
@@ -3027,7 +3031,7 @@ effectIt.effect.each([
     );
     yield* harness.start;
     const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
-    expect(prompt.includes("<weave_brief_upkeep>")).toBe(input.expected);
+    expect(prompt).toContain("<weave_brief_upkeep>");
   }),
 );
 
