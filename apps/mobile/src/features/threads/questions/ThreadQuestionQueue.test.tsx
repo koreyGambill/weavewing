@@ -33,8 +33,17 @@ vi.mock("react-native", () => ({
       {props.children}
     </button>
   ),
-  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ScrollView: (props: { children: ReactNode; automaticallyAdjustKeyboardInsets?: boolean }) => (
+    <div data-keyboard-insets={props.automaticallyAdjustKeyboardInsets === true}>
+      {props.children}
+    </div>
+  ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardAvoidingView: ({ children }: { children: ReactNode }) => (
+    <section data-avoids-keyboard>{children}</section>
+  ),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -262,6 +271,17 @@ it("returns from the review to the skipped questions", async () => {
   await queue.press("Add · next");
   await queue.press("Answer");
   expect(queue.cards()).toEqual(["Q2"]);
+});
+
+it("lifts the question and its actions above the keyboard with one offset", async () => {
+  await using queue = await renderQueue({});
+  const avoiding = queue.container.querySelector("[data-avoids-keyboard]");
+  const buttons = [...(avoiding?.querySelectorAll("button") ?? [])].map(
+    (button) => button.textContent,
+  );
+  expect(buttons).toEqual(expect.arrayContaining(["Defer", "Skip", "Add · next"]));
+  expect(avoiding?.querySelector('[data-card="Q2"]')).not.toBeNull();
+  expect(queue.container.querySelector('[data-keyboard-insets="true"]')).toBeNull();
 });
 
 it("moves on once a question is deferred", async () => {
