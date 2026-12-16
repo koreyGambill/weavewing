@@ -2717,12 +2717,30 @@ code {
       --thread-header-controls-inset: calc(var(--spacing) * 32);
     }
   }
+  /* The overlap the composer must clear: the panel's cover plus a gap, or zero when it covers nothing. */
+  .docked-tool-composer-clearance {
+    --docked-tool-composer-overlap: min(
+      var(--docked-tool-clearance, 0px) * 1000,
+      var(--docked-tool-clearance, 0px) + calc(var(--spacing) * 2)
+    );
+  }
+  /* End padding re-centers the composer half as far left, so twice its own overlap moves it just
+     clear; the full overlap caps it once it can only narrow. The inputs never depend on the result. */
   .chat-composer-lane {
-    padding-inline-start: calc(
+    --chat-composer-lane-start: calc(
       env(safe-area-inset-left) + 0.75rem + var(--chat-lane-inset-start, 0px)
     );
-    padding-inline-end: calc(
+    --chat-composer-lane-end: calc(
       env(safe-area-inset-right) + 0.75rem + var(--chat-lane-inset-end, 0px)
+    );
+    padding-inline-start: var(--chat-composer-lane-start);
+    padding-inline-end: max(
+      var(--chat-composer-lane-end),
+      min(
+        var(--docked-tool-composer-overlap, 0px),
+        var(--chat-content-max-width) - 100% + var(--chat-composer-lane-start) + 2 *
+          var(--docked-tool-composer-overlap, 0px)
+      )
     );
   }
   [data-chat-canvas] .messages-timeline-scroll {
@@ -2743,10 +2761,12 @@ code {
   }
   @container chat-canvas (min-width: 40rem) {
     .chat-composer-lane {
-      padding-inline-start: calc(
+      --chat-composer-lane-start: calc(
         env(safe-area-inset-left) + 3rem + var(--chat-lane-inset-start, 0px)
       );
-      padding-inline-end: calc(env(safe-area-inset-right) + 3rem + var(--chat-lane-inset-end, 0px));
+      --chat-composer-lane-end: calc(
+        env(safe-area-inset-right) + 3rem + var(--chat-lane-inset-end, 0px)
+      );
     }
     [data-chat-canvas] .messages-timeline-scroll {
       padding-inline-start: calc(
