@@ -325,6 +325,9 @@ it.each([
     await expect.element(panel.getByText(main.title, { exact: true })).toBeVisible();
     await expect.element(panel.getByText("Main thread mark")).toBeVisible();
     expect(panel.getByText("Side chat mark").query()).toBeNull();
+    // The thread's checklist is empty, but with a Mark listed Marks is not empty.
+    expect(panel.getByText(/No todos yet/).query()).toBeNull();
+    await expect.element(panel.getByRole("textbox", { name: "New todo" })).toBeVisible();
     expect(useToolSidebarStore.getState()).toMatchObject({
       open: true,
       view: "checklist",
