@@ -496,9 +496,17 @@ export const McpToolUseCase = Schema.Struct({
      * that tell same-label entries apart, as earlier builds did.
      */
     recordGivenEarlier: Schema.optional(Schema.Literals(["with-refs", "without-refs"])),
-    /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
+    /**
+     * Weave's upkeep request rides the prompt: context is near compaction and the brief is missing
+     * or stale, or, with `reconcile`, turns followed a save at that `stage`.
+     */
     briefUpkeep: Schema.optional(
-      Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
+      Schema.Struct({
+        percent: Schema.Number,
+        missing: Schema.Boolean,
+        stage: Schema.optional(Schema.Literals(["restored", "crossing", "late"])),
+        reconcile: Schema.optional(Schema.Boolean),
+      }),
     ),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),

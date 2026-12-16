@@ -191,18 +191,29 @@ missing or older than that point. **Brief refresh request** in Settings → Thre
 from 50% to 90%, or turns the request off. No extra turn runs. Scheduled runs, plan and read-only turns,
 and the turn that restores context after a compaction never carry it, so the next turn that can
 gets it instead. A turn that carried it but was interrupted or failed is followed by another
-request, and after the server restarts a brief that is still stale is asked for once more. The
-request yields to your instructions, so an agent you told to leave the brief alone does. It
-counts only the main agent's usage in the provider's current conversation, and measures it
+request, and after the server restarts a brief that is still stale is asked for once more.
+
+Later changes get two more chances before they are lost, each at most once per compaction window
+and never when the request is off. Near the compaction point (90%, or halfway from a higher share
+to it), a brief still older than the share is asked for again, since a finished turn does not
+prove the agent saved it; a brief saved since then, with turns after the save, gets a request to
+change only what those turns made wrong. After a compaction, a brief saved before it gets the
+same conditional request on the turn after the one that restored it. Either way the agent leaves
+a brief that is still right alone, and a brief no turn has followed since its save is never asked
+for. Every request yields to your instructions, so an agent you told to leave the brief alone
+does. They count only the main agent's usage in the provider's current conversation, and measure it
 against the compaction point the provider reported, or the model's window when it reported none.
-It never comes when the provider reports automatic compaction off, when the provider cannot
+They never come when the provider reports automatic compaction off, when the provider cannot
 attach Weave's tools, or for providers that report usage only for the whole thread rather than
-per turn, such as the ACP-based ones. Automations never silence it, because one can be skipped
-or fire only after compaction: a **Refresh thread brief** automation runs as you set it, and the
-request stays quiet only when the brief was saved after context passed the share, whether by
-that automation, by you or by an earlier request. When the share
-comes before the automation's threshold, both ask in the same window; turn **Brief refresh
-request** off to leave the brief to the automation.
+per turn, such as the ACP-based ones.
+
+Automations never silence the request, because one can be skipped or fire only after compaction.
+A **Refresh thread brief** automation runs as you set it, with one exception: when its prompt is
+the template's, unedited, and the brief was saved after the thread's latest turn began, whether by
+the request, by you or by the agent, the run is skipped and shows as skipped in the automation's
+runs, so the brief is not rewritten with nothing new. Edit the prompt in any way and it always
+runs. The request in turn stays quiet when the brief was saved after context passed the share,
+whichever path saved it.
 
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a

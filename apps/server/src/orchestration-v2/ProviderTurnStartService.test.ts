@@ -2924,10 +2924,15 @@ const upkeepProjection = (
 
 const upkeepHarness = (
   runtimePolicy?: Record<string, unknown>,
-  options: { readonly driver?: string; readonly noMcpTools?: boolean } = {},
+  options: {
+    readonly driver?: string;
+    readonly noMcpTools?: boolean;
+    readonly brief?: ThreadBrief;
+  } = {},
 ) =>
   makeLocalCommandHarness({
     text: "Continue the release.",
+    ...(options.brief === undefined ? {} : { brief: options.brief }),
     goalContext: { checkpoint: "", changes: "" },
     threadRecord: "",
     recordBefore: { covered: 0, latest: 0, fingerprint: "" },
@@ -3141,6 +3146,79 @@ effectIt.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+effectIt.effect(
+  "asks again near compaction when a completed request left the brief unsaved",
+  () => {
+    const harness = upkeepHarness();
+    const initial = harness.projection();
+    const run = initial.runs[0]!;
+    return Effect.gen(function* () {
+      const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      const turns: Array<UpkeepTurn> = [
+        { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+      ];
+      const turn = Effect.fn(function* (attempt: number) {
+        harness.setProjection(upkeepProjection(initial, turns, attempt));
+        harness.startTurn.mockClear();
+        yield* service.start({ threadId: run.threadId, runId: run.id });
+        return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      });
+      const ended = (attempt: number, usedTokens: number) =>
+        turns.push({
+          ordinal: turns.length + 1,
+          at: `2026-12-01T${11 + turns.length}:00:00Z`,
+          usedTokens,
+          attempt,
+          status: "completed",
+        });
+
+      expect(yield* turn(1)).toBe(withUpkeep(80));
+      ended(1, 172_000);
+      expect(yield* turn(2)).toBe("Continue the release.");
+      ended(2, 182_000);
+      expect(yield* turn(3)).toBe(withUpkeep(91));
+      ended(3, 184_000);
+      expect(yield* turn(4)).toBe("Continue the release.");
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+effectIt.effect("asks once after a compaction to reconcile a brief saved before it", () => {
+  const harness = upkeepHarness(undefined, {
+    brief: { ...historicalBriefFixture, updatedAt: "2026-12-01T11:30:00.000Z" },
+  });
+  const initial = harness.projection();
+  const run = initial.runs[0]!;
+  return Effect.gen(function* () {
+    const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    const compactedAt = "2026-12-01T12:30:00Z";
+    const turns: Array<UpkeepTurn> = [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 170_000 },
+      { ordinal: 3, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+    ];
+    const turn = Effect.fn(function* (attempt: number) {
+      harness.setProjection(upkeepProjection(initial, turns, attempt, compactedAt));
+      harness.startTurn.mockClear();
+      yield* service.start({ threadId: run.threadId, runId: run.id });
+      return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    });
+    const reconcile = "before the conversation was last compacted";
+
+    const first = yield* turn(4);
+    expect(first).toContain(reconcile);
+    expect(first).toContain("If nothing it says has changed, leave it as it is.");
+    turns.push({
+      ordinal: 4,
+      at: "2026-12-01T14:00:00Z",
+      usedTokens: 40_000,
+      attempt: 4,
+      status: "completed",
+    });
+    expect(yield* turn(5)).not.toContain("<weave_brief_upkeep>");
+  }).pipe(Effect.provide(harness.layer));
+});
 
 const measuredContext = (fields: {
   readonly autoCompactEnabled: boolean;
