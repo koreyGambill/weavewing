@@ -712,6 +712,64 @@ it.effect("names a withdrawn exception once, as given, while the base and other 
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("names a withdrawn entry by the newest label the conversation was given", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("withdraw-restored-reader");
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+    yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Base", text: "End reports green." } },
+      "user",
+    );
+    const entry = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Old label", text: "Old wording.", until } },
+      "user",
+    );
+    const key = {
+      providerThreadId: ProviderThreadId.make("withdraw-restored"),
+      nativeThreadId: "native",
+    };
+    const nextPrompt = Effect.gen(function* () {
+      const state = yield* record.promptDeliveryState({
+        ...key,
+        threadId: reader,
+        replayCompactions: false,
+      });
+      return yield* record.promptRecord(reader, state.recordFingerprint);
+    });
+    yield* record.notePromptDelivery(key, 0, (yield* nextPrompt).fingerprint);
+    const revise = (label: string, expectedRevision: number) =>
+      record.revise(
+        {
+          threadId: reader,
+          id: entry.id,
+          expectedRevision,
+          entry: { ...draft, label, text: `${label} wording.`, until },
+        },
+        "user",
+      );
+
+    // The compaction restore gives the conversation the revised entry; a later revision it never
+    // sees must not name it.
+    const restored = yield* revise("New label", entry.revision);
+    const restore = yield* record.compactionRestore(reader, { check: false });
+    yield* record.noteRestoreDelivery(key, restore.fingerprint);
+    const unseen = yield* revise("Unseen label", restored.revision);
+    yield* record.retire(
+      { threadId: reader, id: entry.id, expectedRevision: unseen.revision },
+      "user",
+    );
+
+    const next = yield* nextPrompt;
+    expect(next.ended).toContain(`- "New label" (until ${until})`);
+    expect(next.ended).not.toMatch(/Old label|Unseen|wording|Base/);
+    expect(next.text).toContain("End reports green.");
+    expect((yield* nextPrompt).ended).toBe(next.ended);
+    yield* record.notePromptDelivery(key, 0, next.fingerprint);
+    expect((yield* nextPrompt).ended).toBe("");
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("names an entry that ends after only its scope changed", () =>
   Effect.gen(function* () {
     const record = yield* ThreadRecord.ThreadRecord;

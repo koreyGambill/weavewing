@@ -810,8 +810,8 @@ const make = Effect.gen(function* () {
             : "";
       const current = new Set(fingerprint.split(";"));
       const { nowMs } = yield* clock;
-      const ended: Array<Decision> = [];
-      const withdrawn: Array<Decision> = [];
+      const ended: Array<DecisionId> = [];
+      const withdrawn: Array<DecisionId> = [];
       for (const given of delivered === null || covered === null ? [] : delivered.split(";")) {
         const at = given.indexOf("@");
         const id = given.slice(0, at);
@@ -838,10 +838,13 @@ const make = Effect.gen(function* () {
           if (next === undefined || !sameRule(next, decision)) break;
           rule = next;
         }
-        if (rule.state === "expired") ended.push(decision);
-        if (rule.state === "withdrawn") withdrawn.push(decision);
+        if (rule.state === "expired") ended.push(id);
+        if (rule.state === "withdrawn") withdrawn.push(id);
       }
-      const notices = [renderDecisionsExpired(ended), renderDecisionsWithdrawn(withdrawn)]
+      const notices = [
+        renderDecisionsExpired(ended, { canList }),
+        renderDecisionsWithdrawn(withdrawn, { canList }),
+      ]
         .filter((part) => part !== "")
         .join("\n\n");
       return {

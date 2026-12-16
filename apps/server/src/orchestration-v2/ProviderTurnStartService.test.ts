@@ -3456,7 +3456,7 @@ effectIt.effect.each([
 effectIt.effect("tells the conversation that received a decision once it has ended", () =>
   Effect.gen(function* () {
     const expired =
-      '<weave_decisions_expired>\n- D-1 ended 2026-12-14T00:00:00Z: "Use Opus."\n</weave_decisions_expired>';
+      "<weave_decisions_expired>\nThese decisions you were given earlier reached their end date: D-1.\n</weave_decisions_expired>";
     const turn = (decisions: {
       readonly text: string;
       readonly due: boolean;

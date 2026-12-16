@@ -543,13 +543,18 @@ const make = Effect.gen(function* () {
     const current = new Set(fingerprintKeys(fingerprint).map(keyOf));
     const ended: Array<ThreadRecordEntry> = [];
     const withdrawn: Array<ThreadRecordEntry> = [];
-    const named = (source: string, id: string) =>
-      [...ended, ...withdrawn].some((entry) => entry.threadId === source && entry.id === id);
+    // A compacted conversation may have seen several revisions of the same rule; it holds the
+    // newest it was given, and none once one is in force again.
+    const held = new Map<string, readonly [string, string, number]>();
+    const stillGiven = new Set<string>();
     for (const key of fingerprintKeys(delivered ?? "")) {
-      if (current.has(keyOf(key))) continue;
-      const [source, id, revision] = key;
-      // A compacted conversation may have seen several revisions of the same rule.
-      if (named(source, id)) continue;
+      const entryKey = `${key[0]}\n${key[1]}`;
+      if (current.has(keyOf(key))) stillGiven.add(entryKey);
+      const newest = held.get(entryKey);
+      if (newest === undefined || key[2] > newest[2]) held.set(entryKey, key);
+    }
+    for (const [entryKey, [source, id, revision]] of held) {
+      if (stillGiven.has(entryKey)) continue;
       const [row] = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM thread_record_revisions
         WHERE thread_id = ${source} AND entry_id = ${id} AND is_current = 1
