@@ -1459,6 +1459,90 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+const briefRefreshTask = (threadIds: ReadonlyArray<string>, maxRunsPerHour?: number) =>
+  decode({
+    ...input,
+    prompt: THREAD_BRIEF_TEMPLATE_PROMPT,
+    threadMode: "triggering_thread",
+    schedule: {
+      type: "event",
+      event: "run_ended",
+      threadIds,
+      contextPercent: 80,
+      cooldownSeconds: 0,
+    },
+    ...(maxRunsPerHour === undefined ? {} : { grant: { maxRunsPerHour } }),
+  });
+
+/** Ends a run past the share in `threadId` that began at `startedAt`, and waits for its event. */
+const crossedAt = (
+  f: Fixture,
+  queued: (
+    subject: string,
+    keyPrefix: string,
+  ) => Effect.Effect<void, SqlError, SqlClient.SqlClient>,
+  threadId: string,
+  startedAt: string,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* endRunWithUsage(f, threadId, 1, { used: 50, max: 100 });
+    yield* endRunWithUsage(f, threadId, 2, { used: 85, max: 100 });
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_object('startedAt', ${startedAt})
+      WHERE run_id = ${`run:${threadId}:2`}`;
+    yield* queued(threadId, `run:run:${threadId}:2`);
+  });
+
+it.effect("a skipped brief refresh leaves its hourly slot to another thread's refresh", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ brief: briefSavedAt("1970-01-01T00:00:03.000Z") });
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* briefRefreshTask(["thread:a", "thread:b"], 1),
+        );
+        // The brief is current for thread:a's latest turn but older than thread:b's.
+        yield* crossedAt(f, queued, "thread:a", "1970-01-01T00:00:02.000Z");
+        yield* crossedAt(f, queued, "thread:b", "1970-01-01T00:00:05.000Z");
+        yield* f.tick;
+        yield* f.tick;
+        expect((yield* Ref.get(f.sends)).map((send) => send.threadId)).toEqual(["thread:b"]);
+        const { runs } = yield* service.listRuns({ id: task.id });
+        expect(runs.map((run) => [run.status, run.trigger.summary])).toEqual([
+          ["running", expect.stringContaining("thread:b")],
+          ["skipped", expect.stringContaining("thread:a")],
+        ]);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("skipped brief refreshes in different threads keep separate run history rows", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ brief: briefSavedAt("1970-01-01T00:00:03.000Z") });
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(yield* briefRefreshTask(["thread:a", "thread:b"]));
+        yield* crossedAt(f, queued, "thread:a", "1970-01-01T00:00:02.000Z");
+        yield* crossedAt(f, queued, "thread:b", "1970-01-01T00:00:02.000Z");
+        yield* f.tick;
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(0);
+        const { runs } = yield* service.listRuns({ id: task.id });
+        expect(runs.map((run) => [run.status, run.skipCount, run.trigger.summary])).toEqual([
+          ["skipped", 1, expect.stringContaining("thread:b")],
+          ["skipped", 1, expect.stringContaining("thread:a")],
+        ]);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("only an event trigger can run in the triggering thread", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

@@ -203,7 +203,8 @@ a brief that is still right alone, and a brief no turn has followed since its sa
 for. Every request yields to your instructions, so an agent you told to leave the brief alone
 does. They count only the main agent's usage in the provider's current conversation, and measure it
 against the compaction point the provider reported, or the model's window when it reported none.
-They never come when the provider reports automatic compaction off, when the provider cannot
+They never come when the provider reports automatic compaction off or no compaction point, even
+after a compaction you ran yourself, when the provider cannot
 attach Weave's tools, or for providers that report usage only for the whole thread rather than
 per turn, such as the ACP-based ones.
 
@@ -211,7 +212,8 @@ Automations never silence the request, because one can be skipped or fire only a
 A **Refresh thread brief** automation runs as you set it, with one exception: when its prompt is
 the template's, unedited, and the brief was saved after the thread's latest turn began, whether by
 the request, by you or by the agent, the run is skipped and shows as skipped in the automation's
-runs, so the brief is not rewritten with nothing new. Edit the prompt in any way and it always
+runs, so the brief is not rewritten with nothing new. A skipped run does not count toward the
+automation's hourly limit. Edit the prompt in any way and it always
 runs. The request in turn stays quiet when the brief was saved after context passed the share,
 whichever path saved it.
 

@@ -1697,6 +1697,12 @@ export const layer = Layer.effect(
                   startedAtIso,
                   true,
                 ).pipe(
+                  // A skip runs nothing, so it leaves the hourly cap to fires that do.
+                  Effect.andThen(
+                    peeked === null || peeked.reservation === null
+                      ? Effect.void
+                      : EventTriggers.releaseEventReservation(peeked.reservation),
+                  ),
                   Effect.andThen(EventTriggers.pendingEventRunAt(active.id)),
                   Effect.tap(
                     (pending) => sql`UPDATE scheduled_tasks SET next_run_at = ${pending},
