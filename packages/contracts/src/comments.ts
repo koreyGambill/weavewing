@@ -346,3 +346,51 @@ export function currentCommentBase(
 /** The author of a comment; comments saved before agents could post are the person's. */
 export const commentAuthor = (comment: Comment): CommentAuthor =>
   comment.author ?? { kind: "user" };
+
+/**
+ * The event a comment travels under. Clients from before diff comments decode `comment.updated`
+ * with message anchors only, so a diff comment and its entries use names they skip.
+ */
+export const commentEventType = (anchor: Pick<CommentAnchor, "kind">) =>
+  anchor.kind === "diff" ? ("diff-comment.updated" as const) : ("comment.updated" as const);
+
+export const commentEntryEventType = (anchor: Pick<CommentAnchor, "kind">) =>
+  anchor.kind === "diff"
+    ? ("diff-comment-entry.updated" as const)
+    : ("comment-entry.updated" as const);
+
+/** Splits a thread's comments into the message comments and the diff comments. */
+export function splitThreadComments(all: ThreadComments): {
+  readonly comments: ThreadComments;
+  readonly diffComments: ThreadComments;
+} {
+  const diffIds = new Set<string>(
+    all.comments.filter((comment) => comment.anchor.kind === "diff").map((comment) => comment.id),
+  );
+  return {
+    comments: {
+      comments: all.comments.filter((comment) => !diffIds.has(comment.id)),
+      entries: all.entries.filter((entry) => !diffIds.has(entry.commentId)),
+      ...(all.bases === undefined ? {} : { bases: all.bases }),
+    },
+    diffComments: {
+      comments: all.comments.filter((comment) => diffIds.has(comment.id)),
+      entries: all.entries.filter((entry) => diffIds.has(entry.commentId)),
+    },
+  };
+}
+
+/** A thread's message and diff comments together, as the server stores them. */
+export function mergeThreadComments(
+  comments: ThreadComments | undefined,
+  diffComments: ThreadComments | undefined,
+): ThreadComments | undefined {
+  if (diffComments === undefined || diffComments.comments.length === 0) return comments;
+  return {
+    comments: [...(comments?.comments ?? []), ...diffComments.comments].toSorted(
+      (left, right) => commentNumber(left.id) - commentNumber(right.id),
+    ),
+    entries: [...(comments?.entries ?? []), ...diffComments.entries],
+    ...(comments?.bases === undefined ? {} : { bases: comments.bases }),
+  };
+}

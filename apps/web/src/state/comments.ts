@@ -8,6 +8,7 @@ import { createEnvironmentRpcCommand } from "@weave/client-runtime/state/runtime
 import {
   CommandId,
   WS_METHODS,
+  mergeThreadComments,
   type Comment,
   type CommentAnchor,
   type CommentId,
@@ -41,7 +42,10 @@ const EMPTY_THREAD = Atom.make(null);
 export function useThreadComments(threadRef: ScopedThreadRef | null) {
   return useAtomValue(
     threadRef === null ? EMPTY_THREAD : environmentThreadDetails.threadAtom(threadRef),
-    (thread) => thread?.projection.comments,
+    (thread) =>
+      thread === null
+        ? undefined
+        : mergeThreadComments(thread.projection.comments, thread.projection.diffComments),
   );
 }
 
@@ -49,10 +53,7 @@ export function useThreadComments(threadRef: ScopedThreadRef | null) {
 export function useThreadCommentViews(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<CommentView> {
-  const comments = useAtomValue(
-    threadRef === null ? EMPTY_THREAD : environmentThreadDetails.threadAtom(threadRef),
-    (thread) => thread?.projection.comments,
-  );
+  const comments = useThreadComments(threadRef);
   return comments === undefined ? EMPTY_VIEWS : threadCommentViews(comments);
 }
 
@@ -177,7 +178,13 @@ export function whenThreadComments<T>(
   }, 120_000);
   const check = (thread: EnvironmentThread | null) => {
     if (done) return;
-    const found = find(threadCommentViews(thread?.projection.comments));
+    const found = find(
+      threadCommentViews(
+        thread === null
+          ? undefined
+          : mergeThreadComments(thread.projection.comments, thread.projection.diffComments),
+      ),
+    );
     if (found === undefined) return;
     done = true;
     clearTimeout(timer);

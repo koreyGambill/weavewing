@@ -2716,12 +2716,13 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("comment.updated"),
+    // A diff comment travels under its own name, which clients from before diff comments skip.
+    type: Schema.Literals(["comment.updated", "diff-comment.updated"]),
     payload: Comment,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("comment-entry.updated"),
+    type: Schema.Literals(["comment-entry.updated", "diff-comment-entry.updated"]),
     payload: CommentEntry,
   }),
   Schema.Struct({
@@ -2749,8 +2750,13 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   checkpoints: Schema.Array(OrchestrationV2Checkpoint),
   contextHandoffs: Schema.Array(OrchestrationV2ContextHandoff),
   contextTransfers: Schema.Array(OrchestrationV2ContextTransfer),
-  /** Absent from servers that predate comments. */
+  /**
+   * Comments on messages, with the thread's bases. Absent from servers that predate comments.
+   * Clients from before diff comments read only this field, so it never holds a diff comment.
+   */
   comments: Schema.optionalKey(ThreadComments),
+  /** Comments on diff lines and their entries. */
+  diffComments: Schema.optionalKey(ThreadComments),
   visibleTurnItems: projectedTurnItemArray(
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
@@ -3765,12 +3771,13 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
-    type: Schema.Literal("comment.updated"),
+    // A diff comment travels under its own name, which clients from before diff comments skip.
+    type: Schema.Literals(["comment.updated", "diff-comment.updated"]),
     payload: Comment,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
-    type: Schema.Literal("comment-entry.updated"),
+    type: Schema.Literals(["comment-entry.updated", "diff-comment-entry.updated"]),
     payload: CommentEntry,
   }),
   Schema.Struct({

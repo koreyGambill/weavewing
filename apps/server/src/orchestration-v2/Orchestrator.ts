@@ -177,6 +177,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import { commentEntryEventType, commentEventType } from "@weave/contracts";
 import {
   type CommentCommand,
   decideCommentCommand,
@@ -13088,18 +13089,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const emitEvent = emit(events, command);
     for (const comment of decision.comments)
       yield* emitEvent({
-        type: "comment.updated",
+        type: commentEventType(comment.anchor),
         threadId: command.threadId,
         occurredAt: now,
         payload: comment,
       });
-    for (const entry of decision.entries)
+    for (const entry of decision.entries) {
+      const owner =
+        decision.comments.find((comment) => comment.id === entry.commentId) ??
+        state.comments.find((comment) => comment.id === entry.commentId);
       yield* emitEvent({
-        type: "comment-entry.updated",
+        type: commentEntryEventType(owner?.anchor ?? { kind: "message" }),
         threadId: command.threadId,
         occurredAt: now,
         payload: entry,
       });
+    }
     for (const base of decision.bases ?? [])
       yield* emitEvent({
         type: "comment-base.updated",

@@ -2,6 +2,7 @@ import {
   CommentBaseId,
   CommentId,
   MessageId,
+  ProjectId,
   ThreadId,
   type Comment,
   type CommentBase,
@@ -414,7 +415,7 @@ it.effect(
             {
               head: {
                 type: "pullRequest",
-                projectId: "project-1",
+                projectId: ProjectId.make("project-1"),
                 host: "github.com",
                 repository: "acme/app",
                 number: 412,
