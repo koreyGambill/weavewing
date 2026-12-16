@@ -68,6 +68,7 @@ import * as RunFinalizationService from "../RunFinalizationService.ts";
 import * as ThreadTitleRegenerationService from "../ThreadTitleRegenerationService.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as MessageSummaryService from "../MessageSummaryService.ts";
+import * as CommentService from "../../comments/CommentService.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as TurnItemPositionStore from "../TurnItemPositionStore.ts";
 import * as RuntimeRequestService from "../RuntimeRequestService.ts";
@@ -611,6 +612,7 @@ export function layerWithRegistry<Error>(
         layerRuntimeRequestServiceProvided,
         layerThreadTitleRegenerationTest,
         Layer.mock(MessageSummaryService.MessageSummaryService)({ execute: () => Effect.void }),
+        Layer.mock(CommentService.CommentService)({ answerQuickly: () => Effect.void, startChecks: () => Effect.void }),
         layerServerSettings,
         layerThreadManagementProvided,
         layerStores,

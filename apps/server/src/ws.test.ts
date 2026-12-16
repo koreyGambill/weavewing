@@ -199,6 +199,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import * as EventStore from "./orchestration-v2/EventStore.ts";
 import * as MessageSummaryService from "./orchestration-v2/MessageSummaryService.ts";
+import * as CommentService from "./comments/CommentService.ts";
 import * as ProviderSwitchConsentService from "./orchestration-v2/ProviderSwitchConsentService.ts";
 import { PROVIDER_SWITCH_CONSENT_AVAILABLE } from "./orchestration-v2/ProviderSwitchAvailability.ts";
 import {
@@ -1054,6 +1055,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadManagement.ThreadManagementService)({}),
   Layer.mock(MessageSummaryService.MessageSummaryService)({}),
+  Layer.mock(CommentService.CommentService)({}),
   Layer.mock(ProviderSwitchConsentService.ProviderSwitchConsentService)({}),
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   Layer.mock(UsageService.UsageService)({}),

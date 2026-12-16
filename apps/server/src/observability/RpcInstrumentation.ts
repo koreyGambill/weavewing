@@ -226,6 +226,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.decisionsOverview]: "workspace",
   [WS_METHODS.decisionsHistory]: "workspace",
   [WS_METHODS.threadNotesSave]: "workspace",
+  [WS_METHODS.commentsWarm]: "orchestration",
   [WS_METHODS.threadNotesSettings]: "workspace",
   [WS_METHODS.threadNotesUpdateSettings]: "workspace",
   [WS_METHODS.threadNotesSaveImage]: "workspace",

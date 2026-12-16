@@ -111,6 +111,8 @@ import { GuideToolkit } from "./toolkits/guide/tools.ts";
 import * as Guide from "../guide/Guide.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
+import * as CommentHandlers from "./toolkits/comments/handlers.ts";
+import { CommentToolkit } from "./toolkits/comments/tools.ts";
 import * as ReviewHandlers from "./toolkits/reviews/handlers.ts";
 import { ReviewToolkit } from "./toolkits/reviews/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
@@ -1433,6 +1435,27 @@ const layerAnswerToolkit = toolkitRegistration(AnswerToolkit, AnswerHandlers.lay
   Layer.provide(questionToolsVisible.layer),
 );
 
+// Only the hidden fork that checks a comment sees its tools.
+const commentCheckVisible = McpServer.visibility(
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    // Untraced: it runs on every list request.
+    return Effect.fnUntraced(function* () {
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      if (Option.isNone(scope) || scope.value.thread === undefined) return false;
+      return yield* threads.getThreadRecords(scope.value.thread.threadId, []).pipe(
+        Effect.map(({ thread }) => thread.lineage.comment !== undefined),
+        // A thread this cannot read is not a comment check.
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
+    });
+  }),
+);
+
+const layerCommentToolkit = toolkitRegistration(CommentToolkit, CommentHandlers.layer).pipe(
+  Layer.provide(commentCheckVisible.layer),
+);
+
 // Untraced: it runs on every list request.
 const contextRewindVisible = McpServer.visibility(
   Effect.fnUntraced(function* () {
@@ -1581,6 +1604,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadRecordToolkit,
   layerDecisionToolkit,
   layerAnswerToolkit,
+  layerCommentToolkit,
   layerGuideToolkit,
   layerContextRewindToolkit,
   layerMcpServerRequestToolkit,

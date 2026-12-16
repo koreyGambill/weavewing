@@ -103,6 +103,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
+import * as CommentService from "../comments/CommentService.ts";
 
 const environmentId = EnvironmentId.make("environment-tool-reachability");
 const decodeAcpRegistrySettings = Schema.decodeUnknownEffect(
@@ -171,6 +172,7 @@ const toolHandlerServices = Layer.mergeAll(
   ServerSettings.layerTest(),
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(CommentService.CommentService)({}),
   Layer.mock(Terminal.TerminalManager)({}),
   Layer.mock(ThreadManagementService)({
     getThreadShell: (threadId) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(threadId)),

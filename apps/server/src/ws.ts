@@ -136,6 +136,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as MessageSummaryService from "./orchestration-v2/MessageSummaryService.ts";
+import * as CommentService from "./comments/CommentService.ts";
 import * as ProviderSwitchConsentService from "./orchestration-v2/ProviderSwitchConsentService.ts";
 import { PROVIDER_SWITCH_CONSENT_AVAILABLE } from "./orchestration-v2/ProviderSwitchAvailability.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -1573,6 +1574,7 @@ export const layerWsRpc = (
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
+      const comments = yield* CommentService.CommentService;
       const threadRecord = yield* ThreadRecord.ThreadRecord;
       const decisions = yield* Decisions.Decisions;
       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
@@ -3314,6 +3316,7 @@ export const layerWsRpc = (
         [WS_METHODS.decisionsOverview]: (input) => decisions.overview(input),
         [WS_METHODS.decisionsHistory]: (input) => decisions.history(input),
         [WS_METHODS.threadNotesSave]: (input) => threadNotes.save(input),
+        [WS_METHODS.commentsWarm]: (input) => comments.warm(input),
         [WS_METHODS.threadNotesSettings]: () => threadNotes.settings(),
         [WS_METHODS.threadNotesUpdateSettings]: (input) => threadNotes.updateSettings(input),
         [WS_METHODS.threadNotesSaveImage]: (input) => threadNotes.saveImage(input),

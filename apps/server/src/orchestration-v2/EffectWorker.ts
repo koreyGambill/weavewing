@@ -31,6 +31,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as MessageSummaryService from "./MessageSummaryService.ts";
+import * as CommentService from "../comments/CommentService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
@@ -112,6 +113,7 @@ export const layerExecutor: Layer.Layer<
   | RuntimeRequestService.RuntimeRequestServiceV2
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
   | MessageSummaryService.MessageSummaryService
+  | CommentService.CommentService
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
   | ServerSettings.ServerSettingsService
@@ -129,6 +131,7 @@ export const layerExecutor: Layer.Layer<
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
     const messageSummaries = yield* MessageSummaryService.MessageSummaryService;
+    const comments = yield* CommentService.CommentService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -725,6 +728,20 @@ export const layerExecutor: Layer.Layer<
             return messageSummaries.execute({
               threadId: effect.threadId,
               messageId: effect.request.messageId,
+            });
+          case "comment.quick-answer":
+            return comments.answerQuickly({
+              threadId: effect.threadId,
+              commentId: effect.request.commentId,
+              ordinal: effect.request.ordinal,
+            });
+          case "comment.check":
+            return comments.startChecks({
+              threadId: effect.threadId,
+              requested:
+                effect.request.requested === true
+                  ? { commentId: effect.request.commentId }
+                  : undefined,
             });
           case "delegated-tasks.settle":
             return threads

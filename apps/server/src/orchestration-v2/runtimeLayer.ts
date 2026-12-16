@@ -63,6 +63,7 @@ import * as ProviderContinuationRequests from "@weave/provider-core/server/Provi
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as MessageSummaryService from "./MessageSummaryService.ts";
+import * as CommentService from "../comments/CommentService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -442,6 +443,11 @@ const layerMessageSummaryProvided = MessageSummaryService.layer.pipe(
     Layer.mergeAll(layerThreadManagementProvided, ProjectStore.layer, layerTextGenerationProvided),
   ),
 );
+export const layerCommentServiceProvided = CommentService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerThreadManagementProvided, layerOrchestratorProvided, ProjectionStore.layer),
+  ),
+);
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -453,6 +459,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerRuntimeRequestServiceProvided,
       layerThreadTitleRegenerationProvided,
       layerMessageSummaryProvided,
+      layerCommentServiceProvided,
       layerThreadManagementProvided,
       ProjectionStore.layer,
     ),
@@ -535,6 +542,7 @@ export const layer = Layer.mergeAll(
 
 export const layerProduction = Layer.mergeAll(
   layerMessageSummaryProvided,
+  layerCommentServiceProvided,
   layerMonitoringDialogueProvided,
   WorktreeBranchSync.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),

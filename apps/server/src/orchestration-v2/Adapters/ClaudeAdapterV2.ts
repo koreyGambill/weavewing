@@ -282,6 +282,7 @@ import {
   backgroundWorkNotification,
 } from "@weave/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
+import { COMMENT_ANSWERER_SYSTEM_PROMPT } from "../../comments/commentPrompts.ts";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -2542,6 +2543,11 @@ export function makeClaudeQueryOptions(input: {
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
+  /**
+   * Replaces Claude Code's system prompt and turns off thinking, for a session that only writes
+   * short answers. Pair it with no tools and no MCP servers.
+   */
+  readonly bareSystemPrompt?: string;
   readonly permissionMode?: PermissionMode;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
@@ -2584,6 +2590,7 @@ export function makeClaudeQueryOptions(input: {
     launchArgAppendSystemPrompt,
   ].filter((text): text is string => typeof text === "string" && text.length > 0);
   const requestThinkingSummaries =
+    input.bareSystemPrompt === undefined &&
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
     extraArgs["thinking-display"] !== "omitted";
   if (requestThinkingSummaries && extraArgs["thinking-display"] === undefined) {
@@ -2734,7 +2741,9 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     env: { ...input.environment, CLAUDE_CODE_SESSION_ID: input.nativeThreadId },
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-    systemPrompt: {
+    ...(input.bareSystemPrompt === undefined ? {} : { thinking: { type: "disabled" as const } }),
+    systemPrompt:
+      input.bareSystemPrompt ?? {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: claudeSystemPromptAppend({
@@ -13561,6 +13570,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          // A comment answerer writes short text answers; it gets no tools, MCP servers or hooks.
+          const commentAnswerer = turnInput.appThread.lineage.commentAnswerer === true;
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -13576,7 +13587,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             settings: launchSettings,
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
-              !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+              !commentAnswerer &&
+              !isDelegatedAppThread(turnInput.appThread) &&
+              (yield* promptSuggestionsEnabled),
 
             environment: claudeQueryEnvironment(
               adapterOptions.environment,
@@ -13586,14 +13599,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : undefined,
               shouldResume,
             ),
-            tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+            tools: commentAnswerer ? [] : (queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS),
+            ...(commentAnswerer ? { bareSystemPrompt: COMMENT_ANSWERER_SYSTEM_PROMPT } : {}),
             ...(queryPolicy.disallowedTools === undefined
               ? {}
               : { disallowedTools: queryPolicy.disallowedTools }),
-            ...(mcpOverrides.allowedTools === undefined
+            ...(commentAnswerer || mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
-            ...(mcpOverrides.mcpServers === undefined
+            ...(commentAnswerer || mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,

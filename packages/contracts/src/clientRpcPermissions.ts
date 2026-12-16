@@ -50,6 +50,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadQuestionDraft]: AuthOrchestrationOperateScope,
 
   [WS_METHODS.threadNotesSave]: AuthOrchestrationOperateScope,
+  // Starts a paid model session.
+  [WS_METHODS.commentsWarm]: AuthOrchestrationOperateScope,
+
   [WS_METHODS.threadRecordAdd]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadRecordRevise]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadRecordRetire]: AuthOrchestrationOperateScope,

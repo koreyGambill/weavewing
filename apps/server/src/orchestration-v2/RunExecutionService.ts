@@ -1022,7 +1022,12 @@ export const layer: Layer.Layer<
       input: RunBaselineInput,
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      if (input.appThread.lineage.sideChat === true) return;
+      // Comment answerers have no tools, so they change nothing.
+      if (
+        input.appThread.lineage.sideChat === true ||
+        input.appThread.lineage.commentAnswerer === true
+      )
+        return;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
@@ -1229,7 +1234,10 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
-        const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
+        // A comment answer streams into its card token by token.
+        const assistantStreaming = makeAssistantStreamingFilter(
+          input.appThread.lineage.commentAnswerer === true ? "live" : responseStreamingMode,
+        );
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
