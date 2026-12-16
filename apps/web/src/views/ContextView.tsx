@@ -67,10 +67,7 @@ export function ContextView({
       <div className="@container/context-tabs shrink-0 px-2.5 pt-2 pb-1.5">
         <Tabs.List
           aria-label="Context tabs"
-          className={cn(
-            VIEW_TAB_LIST_CLASS,
-            "w-full flex-wrap *:flex-auto @max-[23rem]/context-tabs:[&_svg]:hidden",
-          )}
+          className={cn(VIEW_TAB_LIST_CLASS, "@max-[23rem]/context-tabs:[&_svg]:hidden")}
         >
           <Tabs.Tab
             value="details:thread"

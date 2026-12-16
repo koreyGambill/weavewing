@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
+import { NESTED_TAB_CLASS, NESTED_TAB_COUNT_CLASS, NESTED_TAB_LIST_CLASS } from "../views/viewTabs";
 import { CheckedLabel } from "./ToolFilterMenuTrigger";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import { create } from "zustand";
@@ -185,17 +186,13 @@ export function SideToolTabs({
     <>
       <Tabs.List
         aria-label={label}
-        className="hidden shrink-0 items-center gap-0.5 @min-[500px]/side-tool:flex"
+        className={cn(NESTED_TAB_LIST_CLASS, "hidden shrink-0 @min-[500px]/side-tool:flex")}
       >
         {tabs.map((tab) => (
-          <Tabs.Tab
-            key={tab.value}
-            value={tab.value}
-            className="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-active:bg-accent data-active:text-foreground pointer-coarse:min-h-8"
-          >
+          <Tabs.Tab key={tab.value} value={tab.value} className={NESTED_TAB_CLASS}>
             {tab.label}
             {tab.count === undefined ? null : (
-              <span className="tabular-nums opacity-75">{tab.count}</span>
+              <span className={NESTED_TAB_COUNT_CLASS}>{tab.count}</span>
             )}
           </Tabs.Tab>
         ))}
