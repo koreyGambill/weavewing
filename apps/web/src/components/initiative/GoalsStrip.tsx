@@ -307,9 +307,14 @@ function InitiativeGoals({
             <GoalFlagList
               environmentId={environmentId}
               groupId={initiative.id}
-              goalThreadIds={rows.flatMap((row) =>
-                row.assignments.map((assignment) => assignment.link.thread.threadId),
-              )}
+              goalThreadIds={[
+                ...(initiative.leadThread?.environmentId === environmentId
+                  ? [initiative.leadThread.threadId]
+                  : []),
+                ...rows.flatMap((row) =>
+                  row.assignments.map((assignment) => assignment.link.thread.threadId),
+                ),
+              ]}
             />
           </div>
         </>

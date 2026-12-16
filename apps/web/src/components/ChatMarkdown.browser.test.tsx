@@ -1168,6 +1168,12 @@ describe("ChatMarkdown flagged passages", () => {
       rendered: "Hi Dana, v2.3 is live. Thanks for waiting.",
     },
     {
+      name: "message with an emoji",
+      markdown: "Status 🚀: **v2.3** is live.",
+      quote: "**v2.3**",
+      rendered: "v2.3",
+    },
+    {
       name: "emphasis",
       markdown: "Release notes: **v2.3** is live, and *soon* more.",
       quote: "**v2.3** is live, and *soon*",
@@ -1200,12 +1206,14 @@ describe("ChatMarkdown flagged passages", () => {
     expect(shown(resolveAssistantCitationRange(screen.container, selector!))).toBe(rendered);
   });
 
-  it("keeps the quote's place when its rendered text repeats", async () => {
+  it.each(["", "[react 1:ack]\n\n"])("keeps repeated text anchored after %s", async (header) => {
     setup();
     const markdown = "**Ship it** today.\n\nShip it later.";
     await using screen = await renderText(markdown);
     await expect.element(screen.getByText("today.", { exact: false })).toBeVisible();
-    const selector = markdownQuoteSelector(markdown, sourceAnchor(markdown, "**Ship it**"));
+    const source = header + markdown;
+    const selector = markdownQuoteSelector(source, sourceAnchor(source, "**Ship it**"));
+    expect(selector?.prefix).toBe("");
     const range = resolveAssistantCitationRange(screen.container, selector!);
     expect(shown(range)).toBe("Ship it");
     expect(range?.startContainer.parentElement?.tagName).toBe("STRONG");

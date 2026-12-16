@@ -1,3 +1,4 @@
+import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import type { Nodes, Parents } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -36,7 +37,8 @@ const BLOCK_TYPES = new Set<Nodes["type"]>([
  */
 function alignValue(value: string, source: string, sourceStart: number): number[] | null {
   const contiguous = source.indexOf(value);
-  if (contiguous !== -1) return Array.from(value, (_, index) => sourceStart + contiguous + index);
+  if (contiguous !== -1)
+    return Array.from({ length: value.length }, (_, index) => sourceStart + contiguous + index);
   const positions: number[] = [];
   let at = 0;
   for (const char of value) {
@@ -123,9 +125,16 @@ export function markdownQuoteSelector(
   ) {
     return null;
   }
-  const rendered = renderedText(markdown);
-  const first = rendered.sources.findIndex((source) => source >= start && source < end);
-  const last = rendered.sources.findLastIndex((source) => source >= start && source < end);
+  const { body } = parseAssistantReactions(markdown);
+  const offset = markdown.indexOf(body);
+  if (offset < 0 || start < offset || end > offset + body.length) return null;
+  const rendered = renderedText(body);
+  const first = rendered.sources.findIndex(
+    (source) => source >= start - offset && source < end - offset,
+  );
+  const last = rendered.sources.findLastIndex(
+    (source) => source >= start - offset && source < end - offset,
+  );
   if (first === -1) return null;
   return createAssistantTextSelector(rendered.text, first, last + 1);
 }
