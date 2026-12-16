@@ -72,6 +72,8 @@ export interface TimelineRowSharedState {
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
   inlineSideChats?: ((messageId: MessageId) => ReadonlyArray<InlineSideChatEntry>) | undefined;
   stableSideChatRunIds?: ReadonlySet<RunId> | undefined;
+  /** Completed messages take comments: a main thread on an environment that answers them. */
+  commentsEnabled?: boolean | undefined;
   listRef: React.RefObject<LegendListRef | null>;
   timestampFormat: TimestampFormat;
   routeThreadKey: string;

@@ -92,6 +92,7 @@ import {
   resolveDisclosureRevealScrollDelta,
 } from "./timelineScrollAnchoring";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
+import { CommentComposer } from "./comments/CommentComposer";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
@@ -291,6 +292,7 @@ interface MessagesTimelineProps {
   citationHistory?: CitedHistory;
   onBranchAssistantText?: ((anchor: SideChatAnchor) => Promise<boolean>) | undefined;
   stableSideChatRunIds?: ReadonlySet<RunId> | undefined;
+  commentsEnabled?: boolean | undefined;
   inlineSideChats?: TimelineRowSharedState["inlineSideChats"];
   inlineBranchHeader?: ReactNode;
   branchOriginMessageIds?: ReadonlySet<string> | undefined;
@@ -442,6 +444,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCiteAssistantText,
   onBranchAssistantText,
   stableSideChatRunIds,
+  commentsEnabled,
   inlineSideChats,
   inlineBranchHeader,
   branchOriginMessageIds,
@@ -1479,6 +1482,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onReplyToResponse,
     inlineSideChats,
     stableSideChatRunIds,
+    commentsEnabled,
     listRef,
     timestampFormat,
     routeThreadKey,
@@ -1835,8 +1839,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 inFlow={inFlow}
                 threadRef={citationThreadRef}
                 onCite={onCiteAssistantText}
-                onBranch={onBranchAssistantText}
+                onBranch={commentsEnabled ? undefined : onBranchAssistantText}
+                commentsEnabled={commentsEnabled === true}
               />
+            ) : null}
+            {commentsEnabled && citationThreadRef ? (
+              <CommentComposer threadRef={citationThreadRef} />
             ) : null}
             {inFlow ? (
               <div data-inline-side-chat-transcript ref={inFlowTranscriptRef}>

@@ -14,6 +14,7 @@ import { toastManager } from "../ui/toast";
 import { observeResize } from "~/lib/observeResize";
 import { useMessageBookmarks } from "../reviews/FollowUps";
 import { BookmarkPassageHover, type PlacedPassage } from "./BookmarkPassageHover";
+import { MessageComments } from "./comments/MessageComments";
 
 const CITATION_PULSE_DURATION_MS = 650;
 const CITATION_HIGHLIGHT_HOLD_MS = 1575;
@@ -416,6 +417,7 @@ export function AssistantCitationSource({
   citable = true,
   bookmarkable = false,
   sideChatSource = false,
+  commentable = false,
   children,
 }: {
   messageId: MessageId;
@@ -424,6 +426,8 @@ export function AssistantCitationSource({
   /** A message the server stores, so it and its passages can be bookmarked. */
   bookmarkable?: boolean;
   sideChatSource?: boolean;
+  /** A completed message in a main thread, so its passages take comments. */
+  commentable?: boolean;
   threadRef?: ScopedThreadRef;
   itemKey: string;
   request: AssistantCitationTarget | null;
@@ -454,13 +458,19 @@ export function AssistantCitationSource({
   return (
     <div
       ref={rootRef}
+      // The chat lane clips sideways, so the comment gutter lives inside the message's padding.
+      className={commentable ? "relative pr-6" : undefined}
       data-side-chat-source={sideChatSource || undefined}
+      data-comment-source={commentable ? messageId : undefined}
       data-assistant-citation-source={citable ? messageId : undefined}
       data-bookmark-source={bookmarkable ? messageId : undefined}
       data-assistant-citation-environment={citable ? threadRef?.environmentId : undefined}
       data-assistant-citation-thread={citable ? threadRef?.threadId : undefined}
     >
       {children}
+      {threadRef && commentable ? (
+        <MessageComments rootRef={rootRef} threadRef={threadRef} messageId={messageId} />
+      ) : null}
       {threadRef && hasPassages ? (
         <BookmarkPassageHover
           environmentId={threadRef.environmentId}

@@ -5,8 +5,16 @@ import {
   type ScopedThreadRef,
   type SideChatAnchor,
 } from "@weave/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { BookmarkIcon, FlagIcon, GitBranchIcon, QuoteIcon } from "lucide-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { isMacPlatform } from "@weave/shared/keybindingMatching";
+import {
+  BookmarkIcon,
+  FlagIcon,
+  GitBranchIcon,
+  MessageSquarePlusIcon,
+  QuoteIcon,
+} from "lucide-react";
 import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -29,6 +37,9 @@ import {
 } from "../reviews/FollowUps";
 import { Popover, PopoverPopup } from "../ui/popover";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { commentDraftAtom, useCanComment } from "../../state/comments";
 import { setSelectionBookmarkToggle } from "./threadBookmarkActions";
 import { BackgroundThreadContext } from "./backgroundThread";
 
@@ -38,12 +49,15 @@ export function AssistantSelectionToolbar({
   threadRef,
   onCite,
   onBranch,
+  commentsEnabled = false,
 }: {
   viewport: HTMLElement | null;
   inFlow?: boolean;
   threadRef: ScopedThreadRef;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
   onBranch?: ((anchor: SideChatAnchor) => Promise<boolean>) | undefined;
+  /** Offers Comment on passages of completed messages in place of Drill in. */
+  commentsEnabled?: boolean;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -69,6 +83,8 @@ export function AssistantSelectionToolbar({
   const noteBookmark = noteFor && bookmarks.find((item) => item.id === noteFor.id);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
+  const canComment = useCanComment(threadRef.environmentId) && commentsEnabled;
+  const setCommentDraft = useAtomSet(commentDraftAtom);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the menu in both orientations and places it before paint
   useLayoutEffect(() => {
@@ -268,6 +284,47 @@ export function AssistantSelectionToolbar({
     [shortcutAvailable],
   );
 
+  const commentSource =
+    selection !== null &&
+    canComment &&
+    selection.sourceAnchor.source.dataset.commentSource !== undefined &&
+    selection.citation.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH
+      ? selection
+      : null;
+  const startComment = () => {
+    if (!commentSource) return;
+    const { messageId, text, start, end, prefix, suffix } = commentSource.citation;
+    const rect = commentSource.sourceAnchor.range.getBoundingClientRect();
+    setCommentDraft({
+      threadKey: scopedThreadKey(threadRef),
+      anchor: { kind: "message", messageId, text, start, end, prefix, suffix },
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    });
+    window.getSelection()?.removeAllRanges();
+    actionsRef.current?.cancel();
+    setSelection(null);
+  };
+  const startCommentFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      // Option changes the key a Mac reports, so match the physical key.
+      event.code !== "KeyM" ||
+      !event.altKey ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.shiftKey ||
+      event.isComposing
+    )
+      return;
+    event.preventDefault();
+    startComment();
+  });
+  const commentShortcutAvailable = commentSource !== null;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for the comment shortcut while a commentable selection shows
+  useEffect(() => {
+    if (!commentShortcutAvailable) return;
+    document.addEventListener("keydown", startCommentFromShortcut, true);
+    return () => document.removeEventListener("keydown", startCommentFromShortcut, true);
+  }, [commentShortcutAvailable]);
+
   const notePopover =
     noteFor && noteBookmark ? (
       <Popover open onOpenChange={(open) => (open ? undefined : setNoteFor(null))}>
@@ -301,7 +358,7 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
-  if (!citable && !bookmarkSource) return notePopover;
+  if (!citable && !bookmarkSource && !commentSource) return notePopover;
   const branch =
     !tooLong && onBranch && selection.sourceAnchor.source.hasAttribute("data-side-chat-source")
       ? onBranch
@@ -373,6 +430,25 @@ export function AssistantSelectionToolbar({
               </Button>
             </>
           )}
+        </>
+      ) : null}
+      {commentSource ? (
+        <>
+          {citable || bookmarkSource ? <ToolbarDivider /> : null}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button type="button" size="xs" variant="ghost" onClick={startComment}>
+                  <MessageSquarePlusIcon aria-hidden="true" className="size-3.5 text-primary" />
+                  Comment
+                </Button>
+              }
+            />
+            <TooltipPopup>
+              Ask about this passage{" "}
+              <Kbd>{isMacPlatform(navigator.platform) ? "⌘⌥M" : "Ctrl+Alt+M"}</Kbd>
+            </TooltipPopup>
+          </Tooltip>
         </>
       ) : null}
       {branch ? (
