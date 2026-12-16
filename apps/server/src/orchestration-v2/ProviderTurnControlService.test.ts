@@ -218,6 +218,7 @@ it.effect(
           getSideChatRefresh: () => Effect.die("unused getSideChatRefresh"),
           getThreadComments: () => Effect.die("unused getThreadComments"),
           getCommentByForkThread: () => Effect.die("unused getCommentByForkThread"),
+          getCommentBaseByForkThread: () => Effect.die("unused getCommentBaseByForkThread"),
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
           getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),
           getOpenRemoteDelegatedTasks: Effect.die("unused getOpenRemoteDelegatedTasks"),

@@ -892,6 +892,11 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "comment.check.start":
     case "comment.check.settle":
     case "comment.verdict.record":
+    case "comment.agent-post":
+    case "comment-base.rebuild.retry":
+    case "comment-base.rebuild.start":
+    case "comment-base.rebuild.settle":
+    case "comment-base.rebuild.complete":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -7423,6 +7428,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
         ...(command.comment === undefined ? {} : { comment: command.comment }),
+        ...(command.commentBase === undefined ? {} : { commentBase: command.commentBase }),
         forkHistoryPolicy: command.forkHistoryPolicy,
         ...(contextArchive === undefined
           ? {}
@@ -13049,9 +13055,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const projectionError = (cause: unknown) =>
       new OrchestratorProjectionError({ threadId: command.threadId, cause });
+    const anchoredMessageId =
+      command.type === "comment.create" && command.anchor.kind === "message"
+        ? command.anchor.messageId
+        : null;
     const { thread, messages } = yield* projectionStore
       .getThreadRecords(command.threadId, ["messages"], {
-        messageIds: command.type === "comment.create" ? [command.anchor.messageId] : [],
+        messageIds: anchoredMessageId === null ? [] : [anchoredMessageId],
       })
       .pipe(Effect.mapError(projectionError));
     const state = yield* projectionStore
@@ -13063,9 +13073,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread,
       state,
       message:
-        command.type === "comment.create"
-          ? (messages.find((message) => message.id === command.anchor.messageId) ?? null)
-          : null,
+        anchoredMessageId === null
+          ? null
+          : (messages.find((message) => message.id === anchoredMessageId) ?? null),
       now: DateTime.formatIso(now),
     });
     if (isCommentDecisionError(decision)) {
@@ -13090,11 +13100,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: entry,
       });
+    for (const base of decision.bases ?? [])
+      yield* emitEvent({
+        type: "comment-base.updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: base,
+      });
     if (decision.effects.length > 0)
       yield* Ref.update(effects, (existing) => [
         ...existing,
         ...decision.effects.map((request): PendingOrchestrationEffectV2 => ({
-          id: `effect:${request.type}:${command.threadId}:${request.commentId}:${request.ordinal}:${command.commandId}`,
+          id:
+            request.type === "comment-base.rebuild"
+              ? `effect:${request.type}:${command.threadId}:${command.commandId}`
+              : `effect:${request.type}:${command.threadId}:${request.commentId}:${request.ordinal}:${command.commandId}`,
           commandId: command.commandId,
           threadId: command.threadId,
           request,
@@ -18937,6 +18957,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "comment.check.start":
       case "comment.check.settle":
       case "comment.verdict.record":
+      case "comment.agent-post":
+      case "comment-base.rebuild.retry":
+      case "comment-base.rebuild.start":
+      case "comment-base.rebuild.settle":
+      case "comment-base.rebuild.complete":
         yield* dispatchComment(command, events, effects);
         break;
       default:

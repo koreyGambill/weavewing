@@ -162,6 +162,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     commentId: CommentId,
     ordinal: NonNegativeInt,
   }),
+  Schema.Struct({ type: Schema.Literal("comment-base.rebuild") }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -182,6 +183,8 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   // A rerun rewrites the answer from the start and re-reads which checks may start.
   "comment.quick-answer",
   "comment.check",
+  // A rerun finds the rebuild claimed or starts it once.
+  "comment-base.rebuild",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 /**
@@ -375,7 +378,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
     // Slow model calls queue among themselves so they never hold back a thread's turn work.
-    const textGenerationLane = sql`('thread-title.generate', 'message-summary.generate', 'comment.quick-answer', 'comment.check')`;
+    const textGenerationLane = sql`('thread-title.generate', 'message-summary.generate', 'comment.quick-answer', 'comment.check', 'comment-base.rebuild')`;
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,

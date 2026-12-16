@@ -1,10 +1,16 @@
 import * as Schema from "effect/Schema";
 import {
   COMMENTS_PER_THREAD_LIMIT,
+  COMMENT_POSTS_PER_RUN_LIMIT,
   COMMENT_REPLIES_PER_COMMENT_LIMIT,
+  CommentBaseId,
   CommentId,
+  commentAuthor,
+  commentBaseNumber,
   commentNumber,
   type Comment,
+  type CommentAbsorbing,
+  type CommentBase,
   type CommentEntry,
   type MessageId,
   type OrchestrationV2AppThread,
@@ -16,20 +22,23 @@ import {
 
 export type CommentCommand = Extract<
   OrchestrationV2ServerCommand,
-  { readonly type: `comment.${string}` }
+  { readonly type: `comment.${string}` | `comment-base.${string}` }
 >;
 
 /** Work the effect worker runs after the command commits. */
-export type CommentEffectRequest = {
-  readonly type: "comment.quick-answer" | "comment.check";
-  readonly commentId: CommentId;
-  /** The question or reply to answer. */
-  readonly ordinal: number;
-};
+export type CommentEffectRequest =
+  | {
+      readonly type: "comment.quick-answer" | "comment.check";
+      readonly commentId: CommentId;
+      /** The question or reply to answer. */
+      readonly ordinal: number;
+    }
+  | { readonly type: "comment-base.rebuild" };
 
 export interface CommentDecision {
   readonly comments: ReadonlyArray<Comment>;
   readonly entries: ReadonlyArray<CommentEntry>;
+  readonly bases?: ReadonlyArray<CommentBase>;
   readonly effects: ReadonlyArray<CommentEffectRequest>;
 }
 
@@ -129,6 +138,55 @@ export const holdsCheckSlot = (comment: Comment): boolean =>
   comment.check.state === "running" || comment.check.messageId !== undefined;
 
 /**
+ * A check that is still to run or running, or a turn that still holds its slot. Its comment is
+ * not ready for a rebuild, because the check may still add an answer or a note.
+ */
+const checkUnsettled = (comment: Comment) => isCheckActive(comment) || holdsCheckSlot(comment);
+
+/**
+ * Comments a rebuild may absorb now, each through its newest entry: those with entries no rebuild
+ * absorbed yet, no answer still streaming and no check still to settle. Entries added later stay
+ * for the next rebuild, so no entry is absorbed twice and none is left out.
+ */
+export function rebuildCandidates(state: ThreadComments): ReadonlyArray<CommentAbsorbing> {
+  return state.comments.flatMap((comment) => {
+    if (checkUnsettled(comment)) return [];
+    const entries = entriesOf(state, comment.id);
+    if (entries.some((entry) => entry.status === "streaming")) return [];
+    const through = entries.reduce((max, entry) => Math.max(max, entry.ordinal), -1);
+    if (through < 0 || through <= (comment.absorbed?.through ?? -1)) return [];
+    return [{ commentId: comment.id, through }];
+  });
+}
+
+/**
+ * The base the next rebuild writes: a failed one is retried in place, otherwise the one after
+ * the newest.
+ */
+export function nextRebuildBaseId(bases: ReadonlyArray<CommentBase>): CommentBaseId {
+  const newest = bases.reduce<CommentBase | null>(
+    (latest, base) =>
+      latest === null || commentBaseNumber(base.id) > commentBaseNumber(latest.id) ? base : latest,
+    null,
+  );
+  if (newest?.status === "failed") return newest.id;
+  return CommentBaseId.make(`B${(newest === null ? 0 : commentBaseNumber(newest.id)) + 1}`);
+}
+
+/** The ids missing from `given` and the ones it names that the set does not hold. */
+export function absorbedSetDifference(
+  frozen: ReadonlyArray<CommentAbsorbing>,
+  given: ReadonlyArray<CommentId>,
+): { readonly missing: ReadonlyArray<CommentId>; readonly extra: ReadonlyArray<CommentId> } {
+  const expected = new Set<string>(frozen.map((item) => item.commentId));
+  const named = new Set<string>(given);
+  return {
+    missing: frozen.map((item) => item.commentId).filter((id) => !named.has(id)),
+    extra: [...new Set(given)].filter((id) => !expected.has(id)),
+  };
+}
+
+/**
  * Decides what a comment command changes. Pure: the caller loads the thread, its comments and,
  * for `comment.create`, the commented message.
  */
@@ -143,7 +201,7 @@ export function decideCommentCommand(input: {
   if (thread.deletedAt !== null)
     return new CommentDecisionError({ reason: "The thread was deleted." });
 
-  if (command.type === "comment.create") {
+  if (command.type === "comment.create" || command.type === "comment.agent-post") {
     if (!isListedThreadLineage(thread.lineage) || thread.lineage.comment !== undefined)
       return new CommentDecisionError({
         reason: "Comments are only available in a main thread.",
@@ -152,15 +210,60 @@ export function decideCommentCommand(input: {
       return new CommentDecisionError({
         reason: `This thread has ${COMMENTS_PER_THREAD_LIMIT} comments, the most it can hold. Resolve one and ask again in a new thread.`,
       });
-    const message = input.message;
-    if (message === null || message.id !== command.anchor.messageId)
-      return new CommentDecisionError({
-        reason: "The commented message is not in this thread.",
-      });
-    if (message.streaming)
-      return new CommentDecisionError({
-        reason: "Wait for the message to finish before commenting on it.",
-      });
+    if (command.type === "comment.agent-post") {
+      const posted = state.comments.filter((comment) => {
+        const author = commentAuthor(comment);
+        return author.kind === "agent" && author.runId === command.runId;
+      }).length;
+      if (posted >= COMMENT_POSTS_PER_RUN_LIMIT)
+        return new CommentDecisionError({
+          reason: `This turn already posted ${COMMENT_POSTS_PER_RUN_LIMIT} comments, the most one turn may post.`,
+        });
+      const id = nextCommentId(state.comments);
+      return {
+        comments: [
+          {
+            id,
+            threadId: command.threadId,
+            anchor: command.anchor,
+            author: { kind: "agent", threadId: command.threadId, runId: command.runId },
+            state: "open",
+            // The agent's text is the statement; a person's reply starts the first check.
+            check: { state: "off", forkThreadId: null, updatedAt: now },
+            note: null,
+            revisedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        entries: [
+          {
+            commentId: id,
+            threadId: command.threadId,
+            ordinal: 0,
+            kind: "question",
+            author: { kind: "agent", threadId: command.threadId },
+            depth: "short",
+            status: "complete",
+            text: command.text,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        effects: [],
+      };
+    }
+    if (command.anchor.kind === "message") {
+      const message = input.message;
+      if (message === null || message.id !== command.anchor.messageId)
+        return new CommentDecisionError({
+          reason: "The commented message is not in this thread.",
+        });
+      if (message.streaming)
+        return new CommentDecisionError({
+          reason: "Wait for the message to finish before commenting on it.",
+        });
+    }
     const id = nextCommentId(state.comments);
     const comment: Comment = {
       id,
@@ -204,6 +307,14 @@ export function decideCommentCommand(input: {
       ],
     };
   }
+
+  if (
+    command.type === "comment-base.rebuild.start" ||
+    command.type === "comment-base.rebuild.settle" ||
+    command.type === "comment-base.rebuild.complete" ||
+    command.type === "comment-base.rebuild.retry"
+  )
+    return decideRebuildCommand({ command, thread, state, now });
 
   const commentId =
     command.type === "comment.entry.write" ? command.entry.commentId : command.commentId;
@@ -559,6 +670,107 @@ export function decideCommentCommand(input: {
           },
         ],
         entries: added,
+        effects: [],
+      };
+    }
+  }
+}
+
+type RebuildCommand = Extract<CommentCommand, { readonly type: `comment-base.${string}` }>;
+
+function decideRebuildCommand(input: {
+  readonly command: RebuildCommand;
+  readonly thread: OrchestrationV2AppThread;
+  readonly state: ThreadComments;
+  readonly now: string;
+}): CommentDecision | CommentDecisionError {
+  const { command, state, now } = input;
+  const bases = state.bases ?? [];
+  const rebuilding = bases.find((base) => base.status === "rebuilding");
+  switch (command.type) {
+    case "comment-base.rebuild.retry": {
+      const failed = bases.find((base) => base.id === nextRebuildBaseId(bases));
+      if (rebuilding !== undefined || failed?.status !== "failed") return NO_CHANGE;
+      return { comments: [], entries: [], effects: [{ type: "comment-base.rebuild" }] };
+    }
+    case "comment-base.rebuild.start": {
+      if (!isListedThreadLineage(input.thread.lineage) || rebuilding !== undefined)
+        return NO_CHANGE;
+      if (command.baseId !== nextRebuildBaseId(bases)) return NO_CHANGE;
+      const absorbing = rebuildCandidates(state);
+      if (absorbing.length === 0) return NO_CHANGE;
+      if (absorbing.length < command.minimum && !command.overBudget) return NO_CHANGE;
+      const previous = bases.find((base) => base.id === command.baseId);
+      return {
+        comments: [],
+        entries: [],
+        bases: [
+          {
+            id: command.baseId,
+            threadId: command.threadId,
+            status: "rebuilding",
+            digest: "",
+            absorbing,
+            forkThreadId: command.forkThreadId,
+            messageId: command.messageId,
+            guides: command.guides,
+            attempts: (previous?.attempts ?? 0) + 1,
+            createdAt: previous?.createdAt ?? now,
+            updatedAt: now,
+          },
+        ],
+        effects: [],
+      };
+    }
+    case "comment-base.rebuild.settle": {
+      const base = bases.find((candidate) => candidate.id === command.baseId);
+      if (base?.status !== "rebuilding" || base.messageId !== command.messageId) return NO_CHANGE;
+      const { messageId: _messageId, ...rest } = base;
+      return {
+        comments: [],
+        entries: [],
+        bases: [{ ...rest, status: "failed", reason: command.reason, updatedAt: now }],
+        effects: [],
+      };
+    }
+    case "comment-base.rebuild.complete": {
+      const base = bases.find((candidate) => candidate.id === command.baseId);
+      if (
+        base?.status !== "rebuilding" ||
+        base.forkThreadId !== command.forkThreadId ||
+        base.messageId !== command.messageId
+      )
+        return new CommentDecisionError({
+          reason: `This turn is not running rebuild ${command.baseId}; it finished or a newer attempt replaced it.`,
+        });
+      const { missing, extra } = absorbedSetDifference(base.absorbing, command.absorbed);
+      if (missing.length > 0 || extra.length > 0)
+        return new CommentDecisionError({
+          reason: [
+            `absorbed must list exactly the ${base.absorbing.length} comments in this rebuild.`,
+            missing.length > 0 ? `Missing: ${missing.join(", ")}.` : "",
+            extra.length > 0 ? `Not in this rebuild: ${extra.join(", ")}.` : "",
+          ]
+            .filter((part) => part !== "")
+            .join(" "),
+        });
+      const { messageId: _messageId, reason: _reason, ...rest } = base;
+      const absorbed = base.absorbing.flatMap((item) => {
+        const comment = state.comments.find((candidate) => candidate.id === item.commentId);
+        return comment === undefined
+          ? []
+          : [
+              {
+                ...comment,
+                absorbed: { baseId: base.id, through: item.through },
+                updatedAt: now,
+              },
+            ];
+      });
+      return {
+        comments: absorbed,
+        entries: [],
+        bases: [{ ...rest, status: "ready", digest: command.digest, updatedAt: now }],
         effects: [],
       };
     }

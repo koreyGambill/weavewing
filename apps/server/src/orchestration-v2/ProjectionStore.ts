@@ -15,9 +15,12 @@ import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import {
   Comment,
+  CommentBase,
   CommentEntry,
+  commentBaseNumber,
   commentNumber,
   upsertThreadComment,
+  upsertThreadCommentBase,
   upsertThreadCommentEntry,
   type ThreadComments,
 } from "@weave/contracts";
@@ -645,6 +648,10 @@ export interface ProjectionStoreV2Shape {
   readonly getCommentByForkThread: (
     forkThreadId: ThreadId,
   ) => Effect.Effect<Comment | null, ProjectionStoreV2Error>;
+  /** The comment base a hidden rebuild fork belongs to, or null. */
+  readonly getCommentBaseByForkThread: (
+    forkThreadId: ThreadId,
+  ) => Effect.Effect<CommentBase | null, ProjectionStoreV2Error>;
 
   readonly apply: (
     event: OrchestrationV2DomainEvent,
@@ -1264,12 +1271,15 @@ export function applyToProjection(
       };
     case "comment.updated":
     case "comment-entry.updated":
+    case "comment-base.updated":
       return {
         ...base,
         comments:
           event.type === "comment.updated"
             ? upsertThreadComment(base.comments, event.payload)
-            : upsertThreadCommentEntry(base.comments, event.payload),
+            : event.type === "comment-entry.updated"
+              ? upsertThreadCommentEntry(base.comments, event.payload)
+              : upsertThreadCommentBase(base.comments, event.payload),
       };
   }
 }
@@ -1457,6 +1467,8 @@ const encodeCommentPayload = Schema.encodeEffect(Schema.fromJsonString(Comment))
 const encodeCommentEntryPayload = Schema.encodeEffect(Schema.fromJsonString(CommentEntry));
 const decodeCommentPayload = Schema.decodeEffect(Schema.fromJsonString(Comment));
 const decodeCommentEntryPayload = Schema.decodeEffect(Schema.fromJsonString(CommentEntry));
+const encodeCommentBasePayload = Schema.encodeEffect(Schema.fromJsonString(CommentBase));
+const decodeCommentBasePayload = Schema.decodeEffect(Schema.fromJsonString(CommentBase));
 
 const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
   ({
@@ -3616,6 +3628,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               )
               ON CONFLICT(thread_id, comment_id, ordinal)
               DO UPDATE SET
+                updated_at = excluded.updated_at,
+                payload_json = excluded.payload_json
+            `;
+              break;
+            }
+            case "comment-base.updated": {
+              const payloadJson = yield* encodeCommentBasePayload(event.payload);
+              yield* sql`
+              INSERT INTO orchestration_v2_projection_comment_bases (
+                thread_id, base_id, base_number, status, fork_thread_id, updated_at, payload_json
+              )
+              VALUES (
+                ${event.payload.threadId},
+                ${event.payload.id},
+                ${commentBaseNumber(event.payload.id)},
+                ${event.payload.status},
+                ${event.payload.forkThreadId},
+                ${event.payload.updatedAt},
+                ${payloadJson}
+              )
+              ON CONFLICT(thread_id, base_id)
+              DO UPDATE SET
+                status = excluded.status,
+                fork_thread_id = excluded.fork_thread_id,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `;
@@ -7487,6 +7523,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND json_extract(child.payload_json, '$.lineage.contextArchive') IS NULL
                 -- A comment's check stays out of the conversation unless the person brings it in.
                 AND json_extract(child.payload_json, '$.lineage.comment') IS NULL
+                AND json_extract(child.payload_json, '$.lineage.commentBase') IS NULL
                 AND (parent.rewind_at IS NULL OR (
                   child.created_at >= parent.rewind_at
                   AND (anchor.ordinal IS NULL OR anchor.ordinal > parent.rewind_ordinal)
@@ -7602,6 +7639,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHERE entry.thread_id = ${threadId}
           ORDER BY comment.comment_number, entry.ordinal
         `;
+        const baseRows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_comment_bases
+          WHERE thread_id = ${threadId}
+          ORDER BY base_number
+        `;
+        const bases = yield* Effect.forEach(baseRows, (row) =>
+          decodeCommentBasePayload(row.payload_json),
+        );
         return {
           comments: yield* Effect.forEach(commentRows, (row) =>
             decodeCommentPayload(row.payload_json),
@@ -7609,6 +7654,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           entries: yield* Effect.forEach(entryRows, (row) =>
             decodeCommentEntryPayload(row.payload_json),
           ),
+          ...(bases.length === 0 ? {} : { bases }),
         };
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
@@ -7628,6 +7674,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
       (effect, forkThreadId) => effect.pipe(Effect.mapError(controlReadError(forkThreadId))),
     );
+
+    const getCommentBaseByForkThread: ProjectionStoreV2Shape["getCommentBaseByForkThread"] =
+      Effect.fn("ProjectionStore.getCommentBaseByForkThread")(
+        function* (forkThreadId) {
+          const rows = yield* sql<{ readonly payload_json: string }>`
+            SELECT payload_json FROM orchestration_v2_projection_comment_bases
+            WHERE fork_thread_id = ${forkThreadId}
+            LIMIT 1
+          `;
+          const row = rows[0];
+          return row === undefined ? null : yield* decodeCommentBasePayload(row.payload_json);
+        },
+        (effect, forkThreadId) => effect.pipe(Effect.mapError(controlReadError(forkThreadId))),
+      );
 
     const getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"] = (
       threadId,
@@ -10572,6 +10632,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getThreadComments: readOnReader(getThreadComments),
       getCommentByForkThread: readOnReader(getCommentByForkThread),
+      getCommentBaseByForkThread: readOnReader(getCommentBaseByForkThread),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
