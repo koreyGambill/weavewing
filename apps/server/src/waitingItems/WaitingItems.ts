@@ -11,7 +11,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 
 /**
- * Mirrors each thread's questions and user tasks onto the thread, so the thread list and the
+ * Mirrors each thread's questions, user tasks, tracked answers and flags onto the thread, so the thread list and the
  * strip above the composer need no reads of the workspace. Every rebuild reads it whole, so a
  * mirror never outlives the items it shows.
  */
@@ -48,6 +48,7 @@ const make = Effect.gen(function* () {
         items: mine.items,
         ...(mine.answers === undefined ? {} : { answers: mine.answers }),
         ...(mine.answersRevision === undefined ? {} : { answersRevision: mine.answersRevision }),
+        ...(mine.flags === undefined ? {} : { flags: mine.flags }),
       });
     },
     lock.withPermit,

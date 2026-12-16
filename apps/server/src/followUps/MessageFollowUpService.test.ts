@@ -43,6 +43,13 @@ const seed = Effect.gen(function* () {
   yield* message("m3", "t2", "user", "check the land queue");
   yield* message("m4", "gone", "user", "lost");
   yield* message("s1", "t1", "system", "internal");
+  const toolCall = (id: string, status: string, toolName: string, output: unknown) =>
+    sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      VALUES (${id}, 't1', 0, 'dynamic_tool', ${status}, '2026-01-01T00:00:00.000Z', ${JSON.stringify({ toolName, output })})`;
+  const flagged = { flagId: "F1", sentMessage: "Hi Ryan, v2 shipped." };
+  yield* toolCall("c1", "completed", "mcp__weave__flag_for_user", flagged);
+  yield* toolCall("c2", "inProgress", "mcp__weave__flag_for_user", flagged);
+  yield* toolCall("c3", "completed", "mcp__weave__list_read", { items: [] });
 });
 
 const update = (
@@ -139,6 +146,8 @@ it.effect("refuses messages outside the thread, other authors' messages and unfl
       ["t1", "m2", "flag"],
       ["t1", "m1", "done"],
       ["t1", "m1", "reopen"],
+      // Clients before bookmarks never saw a message shown through a tool call.
+      ["t1", "c1", "flag"],
     ] as const) {
       const error = yield* Effect.flip(update(threadId, messageId, action));
       assert.strictEqual(error.code, "not_found");
@@ -147,6 +156,15 @@ it.effect("refuses messages outside the thread, other authors' messages and unfl
       update("t1", "m1", "flag", { anchor: passage("m2", 0, "Yes") }),
     );
     assert.strictEqual(elsewhere.code, "not_found");
+    for (const [threadId, messageId] of [
+      ["t2", "c1"],
+      ["t1", "c2"],
+      ["t1", "c3"],
+    ] as const)
+      assert.strictEqual(
+        (yield* Effect.flip(update(threadId, messageId, "flag", { todo: false }))).code,
+        "not_found",
+      );
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -157,6 +175,10 @@ it.effect("bookmarks whole replies and several passages, each removable on its o
     assert.strictEqual(reply?.role, "assistant");
     assert.isUndefined(reply?.anchor);
     assert.strictEqual(reply?.messageCreatedAt, "2026-01-01T00:00:00.000Z");
+    // A passage an agent showed through a tool call is saved like its own reply.
+    const shown = yield* update("t1", "c1", "flag", { todo: false });
+    assert.strictEqual(shown?.role, "assistant");
+    assert.strictEqual(shown?.excerpt, "Hi Ryan, v2 shipped.");
 
     const first = yield* update("t1", "m1", "flag", { anchor: passage("m1", 4, "pin chats") });
     const second = yield* update("t1", "m1", "flag", { anchor: passage("m1", 0, "can") });
@@ -170,7 +192,7 @@ it.effect("bookmarks whole replies and several passages, each removable on its o
     // A passage is not the whole prompt, so the prompt can still be bookmarked by itself.
     const whole = yield* update("t1", "m1", "flag", { todo: true });
     assert.isUndefined(whole?.anchor);
-    assert.strictEqual((yield* list("t1", true)).length, 4);
+    assert.strictEqual((yield* list("t1", true)).length, 5);
 
     const done = yield* update("t1", "m1", "done", { bookmarkId: first!.id! });
     assert.strictEqual(done?.id, first?.id);
@@ -180,7 +202,7 @@ it.effect("bookmarks whole replies and several passages, each removable on its o
     assert.isNull(yield* update("t1", "m1", "unflag", { bookmarkId: first!.id! }));
     assert.deepStrictEqual(
       (yield* list("t1", true)).map((item) => item.id).toSorted(),
-      [reply!.id, second!.id, whole!.id].toSorted(),
+      [reply!.id, shown!.id, second!.id, whole!.id].toSorted(),
     );
     const other = yield* Effect.flip(update("t2", "m1", "done", { bookmarkId: second!.id! }));
     assert.strictEqual(other.code, "not_found");
