@@ -128,6 +128,7 @@ export function ThreadRecordEditor({
         <ExpiryPicker
           original={original}
           openLabel="No end date"
+          requiresEnd={entry.until !== undefined}
           disabled={busy}
           onChange={setExpiry}
         />

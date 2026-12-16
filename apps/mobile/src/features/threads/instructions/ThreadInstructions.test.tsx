@@ -367,6 +367,7 @@ it("keeps current records reachable when an older overview omits them", async ()
   const { container, unmount } = await render(1);
   try {
     expect(container.textContent).toContain("Entry 1 Text 1");
+    expect(container.textContent).not.toContain("No overrides apply");
     await act(async () => button(container, "Next instructions")?.click());
     expect(shownLabels(container)).toEqual(["Entry 2"]);
     expect(button(container, "Next instructions")).toBeUndefined();

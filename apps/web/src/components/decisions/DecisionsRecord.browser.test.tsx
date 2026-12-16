@@ -15,7 +15,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "../../AppRoot";
 import "../../index.css";
 import "../ChatView";
@@ -173,6 +173,12 @@ it("lists a dated record entry under Overrides and undated ones under Permanent 
     name: "Standing instruction Release freeze, in force",
   });
   await expect.element(ending.getByRole("button", { name: "End now" })).toBeVisible();
+  await ending.getByRole("button", { name: "Edit", exact: true }).click();
+  await ending.getByRole("combobox", { name: "Until" }).click();
+  await expect.element(page.getByRole("option", { name: "Keep its end date" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "No end date" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await ending.getByRole("button", { name: "Cancel" }).click();
   const permanent = panel.getByRole("region", { name: "Permanent guidance" });
   await expect
     .element(permanent.getByRole("heading", { name: "Permanent guidance 3 no end date" }))
@@ -449,7 +455,7 @@ it("keeps focus on the end date and scope while the user changes them", async ()
   await showContextOverrides(panel);
   const form = await startAddingOverride(panel);
   const label = form.getByRole("textbox", { name: "Override" });
-  await label.click();
+  await expect.element(label).toHaveFocus();
   await form.getByRole("combobox", { name: "Until" }).click();
   await page.getByRole("option", { name: "Through a date…" }).click();
   const lastDay = form.getByLabelText("Last day");
@@ -519,13 +525,17 @@ it("refreshes In force and the Thread record tab at once after a write in either
   await vi.waitFor(() => expect(overviews).toBeGreaterThan(overviewsBefore), { timeout: 2_000 });
 });
 
-it("keeps a withdrawn received instruction in place with Undo, restoring it in its own thread", async () => {
+it.each([
+  { action: "Withdraw", status: "withdrawn", until: null },
+  { action: "End now", status: "ended", until: "2030-01-01T00:00:00.000Z" },
+])("restores a received instruction with Undo after $action", async ({ action, status, until }) => {
   const { thread, instruction, overview } = fixture("record-received-withdraw");
   const other = "thread-elsewhere" as typeof thread.id;
   let received: ThreadRecordEntry = {
     ...instruction,
     threadId: other,
     label: "Shared rule",
+    ...(until ? { until } : {}),
     scope: project,
   };
   const retired: ThreadRecordRetireInput[] = [];
@@ -561,10 +571,10 @@ it("keeps a withdrawn received instruction in place with Undo, restoring it in i
   const group = panel.getByRole("region", { name: "Project Checkout" });
   await group
     .getByRole("listitem", { name: /Shared rule, in force/ })
-    .getByRole("button", { name: "Withdraw", exact: true })
+    .getByRole("button", { name: action, exact: true })
     .click();
   expect(retired).toEqual([{ threadId: other, id: instruction.id, expectedRevision: 1 }]);
-  const withdrawn = group.getByRole("listitem", { name: /Shared rule, withdrawn/ });
+  const withdrawn = group.getByRole("listitem", { name: new RegExp(`Shared rule, ${status}`) });
   await expect.element(withdrawn).toBeVisible();
   await withdrawn.getByRole("button", { name: "Undo", exact: true }).click();
   await vi.waitFor(() =>

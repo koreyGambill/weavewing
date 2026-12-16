@@ -608,14 +608,14 @@ export function WithdrawnRecordRow({
 
   return (
     <li
-      aria-label={`${recordKindLabel(entry)} ${name}, withdrawn`}
+      aria-label={`${recordKindLabel(entry)} ${name}, ${isOverride(entry) ? "ended" : "withdrawn"}`}
       className="border-b px-2.5 py-1 text-muted-foreground"
     >
       <div className="flex min-w-0 items-center gap-2">
         <NotebookPenIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
         <Badge variant="outline" size="sm">
-          Withdrawn
+          {isOverride(entry) ? "Ended" : "Withdrawn"}
         </Badge>
         <HelpButton
           help={canRestore ? "Put it back in force, as it was." : READ_ONLY_HELP}

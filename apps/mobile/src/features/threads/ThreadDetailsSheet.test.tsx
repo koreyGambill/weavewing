@@ -79,7 +79,7 @@ it("opens the thread's Overrides from its details and goes back to them on iOS",
   }
 });
 
-it("offers no Instructions on an unsaved draft, which has none to read yet", async () => {
+it("offers no Overrides on an unsaved draft, which has none to read yet", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => {
@@ -87,7 +87,7 @@ it("offers no Instructions on an unsaved draft, which has none to read yet", asy
   });
   try {
     expect(container.textContent).toContain("Fix login");
-    expect(container.querySelector('button[aria-label^="Instructions"]')).toBeNull();
+    expect(container.querySelector('button[aria-label^="Overrides"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
   }

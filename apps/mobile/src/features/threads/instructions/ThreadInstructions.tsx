@@ -205,7 +205,10 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
         {overrides.entries.map(entryRow)}
         {loading ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">Loading…</Text>
-        ) : overrides.decisions.length === 0 && overrides.entries.length === 0 && error === null ? (
+        ) : !legacy &&
+          overrides.decisions.length === 0 &&
+          overrides.entries.length === 0 &&
+          error === null ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
             No overrides apply to this thread. An override is a rare, temporary exception to how
             agents normally work here, with a scope and an end date.

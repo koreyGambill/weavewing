@@ -340,7 +340,7 @@ it("keeps permanent guidance below Overrides, grouped by reach, naming where it 
     .element(permanent.getByText("then withdraw it here", { exact: false }))
     .toBeVisible();
   await expect.element(projectGroup().getByRole("button", { name: "Withdraw" })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: "In force 0" })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: "In force 2" })).toBeVisible();
 });
 
 const d30 = decision({
@@ -359,7 +359,7 @@ it("leads with overrides, each with its scope and end, and ends one early with U
 
   const overrides = page.getByRole("region", { name: "Overrides" });
   await expect.element(overrides.getByText("1 override applies", { exact: false })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: "In force 1" })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: "In force 3" })).toBeVisible();
   const group = overrides.getByRole("region", { name: "Project Checkout service" });
   await expect.element(group.getByText("reaches 7 threads")).toBeVisible();
   const live = group.getByRole("listitem", { name: "D-30, in force" });

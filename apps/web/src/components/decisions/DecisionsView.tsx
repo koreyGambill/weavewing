@@ -352,6 +352,7 @@ export function DecisionsView({
       <SideToolStrip
         name="Overrides"
         wideActions
+        restoreOverflowFocus={!adding}
         views={
           <SideToolTabs
             label="Overrides views"
@@ -361,7 +362,7 @@ export function DecisionsView({
               {
                 value: "in-force",
                 label: "In force",
-                count: overview ? overridesSummary(applying, overview, threadId).total : 0,
+                count: applying.length + (overview?.record?.inForce.length ?? 0),
               },
               { value: "history", label: "History" },
               { value: "record", label: "Thread record", count: record.count },

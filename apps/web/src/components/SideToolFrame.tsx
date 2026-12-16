@@ -55,6 +55,7 @@ export function SideToolStrip({
   actions,
   overflowActions,
   wideActions = false,
+  restoreOverflowFocus = true,
 }: {
   name: string;
   views?: ReactNode;
@@ -65,6 +66,7 @@ export function SideToolStrip({
   overflowActions: ReactNode;
   /** Keeps `actions` in the overflow menu until the host is 640px wide, for a strip with many tabs. */
   wideActions?: boolean;
+  restoreOverflowFocus?: boolean;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,7 +158,9 @@ export function SideToolStrip({
             >
               <EllipsisIcon />
             </MenuTrigger>
-            <MenuPopup align="end">{overflowActions}</MenuPopup>
+            <MenuPopup align="end" finalFocus={restoreOverflowFocus ? undefined : false}>
+              {overflowActions}
+            </MenuPopup>
           </Menu>
         </div>
       ) : null}
