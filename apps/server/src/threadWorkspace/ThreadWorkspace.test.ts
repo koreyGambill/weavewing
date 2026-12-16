@@ -824,6 +824,104 @@ it.effect("leaves a completed delegated lane handed_off for review", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const linkedList = (h: Effect.Success<ReturnType<typeof harness>>) =>
+  Effect.gen(function* () {
+    h.closeTicket();
+    const written = yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: 0,
+        changes: [
+          {
+            id: "shipped",
+            text: "Shipped",
+            state: "done",
+            links: [{ type: "ticket", target: "BW-1" }],
+          },
+          {
+            id: "waiting",
+            text: "Waiting",
+            state: "handed_off",
+            links: [{ type: "ticket", target: "BW-2" }],
+          },
+          {
+            id: "lane",
+            text: "Lane",
+            state: "handed_off",
+            links: [{ type: "thread", target: "lane-a" }],
+          },
+          { id: "open", text: "Follow BW-3" },
+        ],
+      },
+      { by: "user" },
+    );
+    const lookups: string[] = [];
+    h.hooks.beforeTicket = (key) => Effect.sync(() => void lookups.push(key));
+    h.hooks.beforeRead = (id) =>
+      Effect.sync(() => {
+        if (id !== threadId) lookups.push(id);
+      });
+    return { revision: written.revision, lookups };
+  });
+
+it.effect("saves question drafts without looking up the list's links", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const { lookups } = yield* linkedList(h);
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [
+        { prompt: "Rotate the staging webhook secret", kind: "task" },
+        { prompt: "Database?", options: [choice("pg", "Postgres"), choice("lite", "SQLite")] },
+      ],
+    });
+    const noted = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "Which vault holds it?" } },
+    });
+    expect(noted.questions[0]?.answer?.notes).toBe("Which vault holds it?");
+    const answered = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q2: { chosenOptionIds: ["pg"], notes: "" } },
+    });
+    expect(answered.questions[1]?.answer?.chosenOptionIds).toEqual(["pg"]);
+    expect(lookups).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("checks only the items a list write completes against their live links", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const { revision, lookups } = yield* linkedList(h);
+    const edited = yield* h.service.update(
+      { threadId, expectedRevision: revision, changes: [{ id: "open", details: "Notes" }] },
+      { by: "user" },
+    );
+    expect(lookups).toEqual([]);
+
+    const completed = yield* h.service.update(
+      { threadId, expectedRevision: edited.revision, changes: [{ id: "waiting", state: "done" }] },
+      { by: "user" },
+    );
+    expect(completed.items.find((item) => item.id === "waiting")?.state).toBe("done");
+    expect(lookups).toEqual(["BW-2", "BW-2"]);
+
+    lookups.length = 0;
+    const rejected = yield* failureOf(
+      h.service.update(
+        {
+          threadId,
+          expectedRevision: completed.revision,
+          changes: [{ id: "lane", state: "done" }],
+        },
+        { by: "user" },
+      ),
+    );
+    expect(rejected.message).toContain("Use handed_off");
+    expect(lookups).toEqual(["lane-a"]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("rewrites open items while retaining history and validates explicit ordering", () =>
   Effect.gen(function* () {
     const h = yield* harness();

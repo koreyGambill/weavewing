@@ -957,30 +957,25 @@ const make = Effect.gen(function* () {
       });
     const listProblem = listStructureProblem(next);
     if (listProblem !== null) return yield* invalid(listProblem);
+    // Only an item this write marks done or changes while done is checked against its live links,
+    // so a write that leaves every finished item alone looks nothing up.
+    const newlyDone = next.items.filter(
+      (item) =>
+        item.state === "done" && current.items.find((entry) => entry.id === item.id) !== item,
+    );
     const ticketsToCheck = [
       ...new Set(
-        next.items
-          .filter(
-            (item) =>
-              item.state === "done" && current.items.find((entry) => entry.id === item.id) !== item,
-          )
-          .flatMap((item) =>
-            item.links.filter((link) => link.type === "ticket").map((link) => link.target),
-          ),
+        newlyDone.flatMap((item) =>
+          item.links.filter((link) => link.type === "ticket").map((link) => link.target),
+        ),
       ),
     ];
     yield* Effect.forEach(ticketsToCheck, (key) => tracker.get(key, true), { concurrency: 2 });
-    const live = yield* enrich(next);
-    for (const item of live.items)
-      if (item.state === "done") {
-        const changed =
-          current.items.find((entry) => entry.id === item.id) !==
-          next.items.find((entry) => entry.id === item.id);
-        if (changed && listItemNeedsHandoff(item))
-          return yield* invalid(
-            "An open or unavailable ticket or lane cannot be done. Use handed_off.",
-          );
-      }
+    const live = yield* enrich({ ...next, items: newlyDone });
+    if (live.items.some(listItemNeedsHandoff))
+      return yield* invalid(
+        "An open or unavailable ticket or lane cannot be done. Use handed_off.",
+      );
     const now = DateTime.formatIso(yield* DateTime.now);
     return yield* write({
       ...next,
