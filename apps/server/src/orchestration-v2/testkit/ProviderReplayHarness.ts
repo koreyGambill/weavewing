@@ -57,6 +57,7 @@ import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import * as ProviderSwitchService from "../ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "../ProviderTurnControlService.ts";
 import * as ThreadRecord from "../../threadRecord/ThreadRecord.ts";
+import type * as Decisions from "../../decisions/Decisions.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
 import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.testkit.ts";
@@ -82,6 +83,9 @@ import {
   makeProviderReplayGate,
   type ProviderReplayGate,
 } from "@weave/provider-testing/replayGate";
+
+/** How a store layer backed by its own database connection can fail to build. */
+type StoreLayerError = MigrationError | PlatformError.PlatformError | SqlError;
 
 export function makeReplayServerConfig(
   scenario: string,
@@ -299,7 +303,11 @@ export function layerWithRegistry<Error>(
     readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
     /** The thread record turn start reads, as the server provides it. */
-    readonly threadRecordLayer?: Layer.Layer<ThreadRecord.ThreadRecord>;
+    readonly threadRecordLayer?: Layer.Layer<ThreadRecord.ThreadRecord, StoreLayerError>;
+    /** The decisions turn start reads, as the server provides them. */
+    readonly decisionsLayer?: Layer.Layer<Decisions.Decisions, StoreLayerError>;
+    /** Replaces the empty workspace, such as with a seeded brief. */
+    readonly workspaceLayer?: Layer.Layer<ThreadWorkspace>;
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -454,18 +462,20 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerWorkspace = Layer.mock(ThreadWorkspace)({
-    readBrief: () => Effect.succeed(null),
-    waitingWork: () => Effect.succeed({ questions: [], tasks: [], asks: [] }),
-    previewTrackedMessages: () =>
-      Effect.succeed({
-        workspaceRevision: 0,
-        asks: [],
-        waitingWork: { questions: [], tasks: [] },
-        brief: null,
-      }),
-    recordTrackedMessages: () => Effect.succeed([]),
-  });
+  const layerWorkspace =
+    options.workspaceLayer ??
+    Layer.mock(ThreadWorkspace)({
+      readBrief: () => Effect.succeed(null),
+      waitingWork: () => Effect.succeed({ questions: [], tasks: [], asks: [] }),
+      previewTrackedMessages: () =>
+        Effect.succeed({
+          workspaceRevision: 0,
+          asks: [],
+          waitingWork: { questions: [], tasks: [] },
+          brief: null,
+        }),
+      recordTrackedMessages: () => Effect.succeed([]),
+    });
   const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -488,6 +498,7 @@ export function layerWithRegistry<Error>(
         McpProviderSessions.layer,
         ...(options.textGenerationLayer === undefined ? [] : [options.textGenerationLayer]),
         ...(options.threadRecordLayer === undefined ? [] : [options.threadRecordLayer]),
+        ...(options.decisionsLayer === undefined ? [] : [options.decisionsLayer]),
       ),
     ),
   );
