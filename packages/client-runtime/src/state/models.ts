@@ -194,6 +194,8 @@ export interface EnvironmentThreadShell {
   /** Items waiting on the user per kind; absent before the first. */
   readonly waitingCounts?: OrchestrationV2ThreadShell["waitingCounts"];
   readonly waitingAnswers?: OrchestrationV2ThreadShell["waitingAnswers"];
+  /** Flagged passages, open ones first, capped; absent before the first. */
+  readonly waitingFlags?: OrchestrationV2ThreadShell["waitingFlags"];
   /** Agent proposals in the thread record waiting for the user; absent when none. */
   readonly recordDraftCount?: number;
   /** Decisions this thread proposed that await the user; absent when none. */
@@ -384,6 +386,7 @@ export function presentThreadShell(
       ? {}
       : { waiting: thread.waiting, waitingCounts: thread.waitingCounts }),
     ...(thread.waitingAnswers === undefined ? {} : { waitingAnswers: thread.waitingAnswers }),
+    ...(thread.waitingFlags === undefined ? {} : { waitingFlags: thread.waitingFlags }),
     ...(thread.recordDraftCount ? { recordDraftCount: thread.recordDraftCount } : {}),
     ...(thread.pendingDecisionCount ? { pendingDecisionCount: thread.pendingDecisionCount } : {}),
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
