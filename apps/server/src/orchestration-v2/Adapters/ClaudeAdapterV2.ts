@@ -2791,11 +2791,9 @@ export function makeClaudeQueryOptions(input: {
 }
 
 /**
- * `tools: []` only drops Claude Code's built-in tools. User, project and plugin settings, the user's
- * Claude launch arguments and a bypass permission mode could each bring tools or hooks back, so an
- * answerer drops the launch arguments and flag settings, loads no setting sources, runs no hooks,
- * accepts only the MCP servers it is given (none) and refuses every MCP tool by name. It runs in
- * `dontAsk` mode, which denies any tool not allowed in advance, and `canUseTool` denies the rest.
+ * `tools: []` drops only built-in tools; settings, launch arguments and bypass mode could bring
+ * tools or hooks back. So an answerer takes no launch arguments, settings, hooks or MCP servers,
+ * runs in `dontAsk` mode and denies every tool call that still reaches `canUseTool`.
  */
 function lockedDownAnswerer(options: ClaudeAgentSdkQueryOptions): ClaudeAgentSdkQueryOptions {
   const {
