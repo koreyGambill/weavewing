@@ -131,28 +131,26 @@ export function renderDecisionsBlock(
     });
   };
   const datedAll = rendered.filter((entry) => entry.dated);
-  let dated = fit(datedAll, DECISIONS_PROMPT_MAX_BYTES - frame - pointer);
+  const room = DECISIONS_PROMPT_MAX_BYTES - frame - pointer;
+  let dated = fit(datedAll, room);
   let notice = "";
-  // Each notice is reserved before refitting; a longer one can only leave more out.
-  while (dated.length < datedAll.length) {
+  const datedBytes = () => dated.reduce((sum, { line }) => sum + bytes(line) + 1, 0);
+  // Reserve the count once, then name the omitted decisions if the names fit too.
+  if (dated.length < datedAll.length) {
+    const allIds = datedAll.map(({ id }) => id);
+    const longest = allIds.reduce((a, b) => (a.length > b.length ? a : b));
+    const reserve = Math.max(
+      bytes(tooLongNotice(allIds, canList, true)),
+      bytes(tooLongNotice([longest], canList)),
+    );
+    dated = fit(datedAll, room - reserve - 1);
     const left = datedAll.filter((entry) => !dated.includes(entry)).map(({ id }) => id);
     const named = tooLongNotice(left, canList);
-    const next =
-      frame + pointer + bytes(named) + 1 <= DECISIONS_PROMPT_MAX_BYTES
-        ? named
-        : tooLongNotice(left, canList, true);
-    if (next === notice) break;
-    notice = next;
-    dated = fit(datedAll, DECISIONS_PROMPT_MAX_BYTES - frame - pointer - bytes(notice) - 1);
+    notice = datedBytes() + bytes(named) + 1 <= room ? named : tooLongNotice(left, canList, true);
   }
-  const datedBytes = dated.reduce((sum, { line }) => sum + bytes(line) + 1, 0);
   const standing = fit(
     rendered.filter((entry) => !entry.dated),
-    DECISIONS_PROMPT_MAX_BYTES -
-      frame -
-      pointer -
-      datedBytes -
-      (notice === "" ? 0 : bytes(notice) + 1),
+    room - datedBytes() - (notice === "" ? 0 : bytes(notice) + 1),
   );
   const kept = [...standing, ...dated];
   const lines = kept.map(({ line }) => line);

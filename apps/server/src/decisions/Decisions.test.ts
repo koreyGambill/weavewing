@@ -1330,6 +1330,16 @@ it("names a temporary decision too long to show, with and without decision_list"
   expect(mixed.shown).toEqual(["D-2", "D-3"]);
   expect(mixed.text).toContain("- D-1, D-4 are temporary decisions in force that are too long");
   expect(size(mixed.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+
+  const crowded = Array.from({ length: 200 }, (_, index) =>
+    decision(`D-${1000 + index}`, index < 3 ? "x" : "<".repeat(600), fits.expiry),
+  );
+  for (const canList of [true, false]) {
+    const result = renderDecisionsBlock(crowded, { canList });
+    expect(result.shown).toEqual(["D-1000", "D-1001", "D-1002"]);
+    expect(result.text).toContain("197 temporary decisions in force");
+    expect(size(result.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+  }
 });
 
 it("names a decision's reach in fixed words, never the agent-editable project title", () => {
