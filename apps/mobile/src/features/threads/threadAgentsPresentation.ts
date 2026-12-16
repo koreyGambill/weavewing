@@ -16,11 +16,12 @@ import {
   resolveSubagentPillSegment,
   type ThreadTurnSubagents,
 } from "@weave/client-runtime/state/thread-subagents";
-import type {
-  EnvironmentId,
-  OrchestrationV2Subagent,
-  ServerProvider,
-  ThreadId,
+import {
+  isOrchestrationV2WorkActive,
+  type EnvironmentId,
+  type OrchestrationV2Subagent,
+  type ServerProvider,
+  type ThreadId,
 } from "@weave/contracts";
 import { resolveSelectableModel } from "@weave/shared/model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -62,6 +63,25 @@ export function threadAgentRows(
             accessibilityLabel: `${total} ${total === 1 ? "agent" : "agents"}`,
           };
   return { subagents, linkedAgents, liveCount, segment };
+}
+
+/**
+ * The agents sheet's rows split into those working now and earlier ones, so running agents never
+ * hide among finished sessions. Each list keeps its order.
+ */
+export function splitWorkingAgents<
+  S extends Pick<OrchestrationV2Subagent, "status">,
+  L extends { readonly runtime: Parameters<typeof threadRuntimeIsActive>[0] },
+>(subagents: ReadonlyArray<S>, linked: ReadonlyArray<L>) {
+  const working = (agent: S) => isOrchestrationV2WorkActive(agent.status);
+  const linkedWorking = (thread: L) => threadRuntimeIsActive(thread.runtime);
+  return {
+    working: { subagents: subagents.filter(working), linked: linked.filter(linkedWorking) },
+    earlier: {
+      subagents: subagents.filter((agent) => !working(agent)),
+      linked: linked.filter((thread) => !linkedWorking(thread)),
+    },
+  };
 }
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";

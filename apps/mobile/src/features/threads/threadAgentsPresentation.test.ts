@@ -19,6 +19,7 @@ import {
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
   resolveSubagentStopTarget,
+  splitWorkingAgents,
   threadAgentRows,
   workflowMemberDetail,
   workflowMemberMetadata,
@@ -403,5 +404,28 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("splitWorkingAgents", () => {
+  const runtime = (status: string) =>
+    ({ status }) as Parameters<typeof splitWorkingAgents>[1][number]["runtime"];
+
+  it("lists working agents apart from earlier ones and keeps each list's order", () => {
+    const subagents = [
+      { id: "a", status: "completed" as const },
+      { id: "b", status: "running" as const },
+      { id: "c", status: "failed" as const },
+      { id: "d", status: "waiting" as const },
+    ];
+    const linked = [
+      { id: "x", runtime: runtime("running") },
+      { id: "y", runtime: null },
+    ];
+    const split = splitWorkingAgents(subagents, linked);
+    expect(split.working.subagents.map((agent) => agent.id)).toEqual(["b", "d"]);
+    expect(split.working.linked.map((thread) => thread.id)).toEqual(["x"]);
+    expect(split.earlier.subagents.map((agent) => agent.id)).toEqual(["a", "c"]);
+    expect(split.earlier.linked.map((thread) => thread.id)).toEqual(["y"]);
   });
 });

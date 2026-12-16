@@ -48,24 +48,18 @@ const RING_RADIUS = 7;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const MOBILE_TURN_PAGE_SIZE = 30;
 
-export function ComposerContextMeter({
-  threadRef,
-  providerInstanceId,
-  providers,
-  working,
-  compact,
-}: {
+interface ContextUsageProps {
   readonly threadRef: ScopedThreadRef;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly working: boolean;
   /** Omitted where the thread cannot be compacted from here at all. */
   readonly compact?: { readonly disabled: boolean; readonly onCompact: () => void } | null;
-}) {
+}
+
+function useContextUsage(threadRef: ScopedThreadRef) {
   const projection = useQuietThreadStructure(threadRef)?.projection;
   const entries = useAtomValue(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
-  const [open, setOpen] = useState(false);
-
   const activeProviderThread = projection?.providerThreads.find(
     (thread) => thread.id === projection.thread.activeProviderThreadId,
   );
@@ -75,19 +69,37 @@ export function ComposerContextMeter({
     activeProviderThread,
   );
   const usage = deriveLatestContextWindowSnapshot(entries, report, activeProviderThread);
-  const measured = latestProviderTurnContextBreakdown(
-    projection?.providerTurns ?? [],
-    activeProviderThread,
-  );
   if (usage === null) return null;
-
   const breakdown = contextBreakdown(usage);
-  const percent = breakdown.usedPercent;
   const used = formatCount(breakdown.usedTokens);
-  const amount =
-    breakdown.maxTokens === null
-      ? `${used} tokens used`
-      : `${used} of ${formatCount(breakdown.maxTokens)} tokens used`;
+  return {
+    projection,
+    activeProviderThread,
+    breakdown,
+    measured: latestProviderTurnContextBreakdown(
+      projection?.providerTurns ?? [],
+      activeProviderThread,
+    ),
+    amount:
+      breakdown.maxTokens === null
+        ? `${used} tokens used`
+        : `${used} of ${formatCount(breakdown.maxTokens)} tokens used`,
+  };
+}
+
+/**
+ * The composer's context ring. It opens the thread's context usage in its own sheet, or calls
+ * `onOpen` where a shared quick look shows the usage beside other tabs.
+ */
+export function ComposerContextMeter(
+  props: ContextUsageProps & { readonly onOpen?: (() => void) | undefined },
+) {
+  const [open, setOpen] = useState(false);
+  const context = useContextUsage(props.threadRef);
+  if (context === null) return null;
+
+  const { breakdown, amount } = context;
+  const percent = breakdown.usedPercent;
   const colorClassName =
     breakdown.tone === "critical"
       ? "accent-danger-foreground"
@@ -102,7 +114,8 @@ export function ComposerContextMeter({
         accessibilityLabel={`Context: ${amount}${percent === null ? "" : `, ${percent}%`}`}
         onPress={() => {
           Keyboard.dismiss();
-          setOpen(true);
+          if (props.onOpen === undefined) setOpen(true);
+          else props.onOpen();
         }}
         className="size-[44px] shrink-0 items-center justify-center active:opacity-60"
       >
@@ -146,45 +159,66 @@ export function ComposerContextMeter({
       {open ? (
         <Sheet title="Context usage" onClose={() => setOpen(false)}>
           <FitSheet header={null} contentContainerClassName="gap-4 px-5 pt-4">
-            <Text className="font-weave-medium text-base">
-              {percent === null ? amount : `${amount} (${percent}%)`}
-            </Text>
-            <View className="gap-2">
-              {[...breakdown.rows, ...breakdown.kinds].map(({ label, tokens }) => (
-                <View key={label} className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
-                  <Text className="text-sm text-foreground-secondary">{label}</Text>
-                  <Text className="text-sm tabular-nums">{formatCount(tokens)}</Text>
-                </View>
-              ))}
-            </View>
-            {measured === null ? null : <MeasuredContextSection breakdown={measured} />}
-            <ContextDefaultSection
-              key={activeProviderThread?.id ?? ""}
-              threadRef={threadRef}
-              activeProviderThreadId={activeProviderThread?.id}
-            />
-            <ThreadApiCostSection
-              threadRef={threadRef}
-              providerInstanceId={providerInstanceId}
-              providers={providers}
-              providerTurns={projection?.providerTurns}
-              working={working}
-            />
-            {compact ? (
-              <View className="border-t border-border pt-3">
-                <Button
-                  label="Compact"
-                  size="compact"
-                  disabled={compact.disabled}
-                  onPress={() => {
-                    setOpen(false);
-                    compact.onCompact();
-                  }}
-                />
-              </View>
-            ) : null}
+            <ContextUsageContent {...props} onClose={() => setOpen(false)} />
           </FitSheet>
         </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * What fills the thread's context, its default context and its cost, for a sheet's scroll view.
+ * Says so when the thread has no reading yet, so the view stays reachable before one arrives.
+ */
+export function ContextUsageContent(props: ContextUsageProps & { readonly onClose: () => void }) {
+  const context = useContextUsage(props.threadRef);
+  if (context === null)
+    return (
+      <Text className="text-sm text-foreground-secondary">
+        No context reading yet. It shows once the agent finishes a turn.
+      </Text>
+    );
+  const { breakdown, measured, amount, projection, activeProviderThread } = context;
+  const percent = breakdown.usedPercent;
+  return (
+    <>
+      <Text className="font-weave-medium text-base">
+        {percent === null ? amount : `${amount} (${percent}%)`}
+      </Text>
+      <View className="gap-2">
+        {[...breakdown.rows, ...breakdown.kinds].map(({ label, tokens }) => (
+          <View key={label} className="flex-row flex-wrap justify-between gap-x-4 gap-y-1">
+            <Text className="text-sm text-foreground-secondary">{label}</Text>
+            <Text className="text-sm tabular-nums">{formatCount(tokens)}</Text>
+          </View>
+        ))}
+      </View>
+      {measured === null ? null : <MeasuredContextSection breakdown={measured} />}
+      <ContextDefaultSection
+        key={activeProviderThread?.id ?? ""}
+        threadRef={props.threadRef}
+        activeProviderThreadId={activeProviderThread?.id}
+      />
+      <ThreadApiCostSection
+        threadRef={props.threadRef}
+        providerInstanceId={props.providerInstanceId}
+        providers={props.providers}
+        providerTurns={projection?.providerTurns}
+        working={props.working}
+      />
+      {props.compact ? (
+        <View className="border-t border-border pt-3">
+          <Button
+            label="Compact"
+            size="compact"
+            disabled={props.compact.disabled}
+            onPress={() => {
+              props.onClose();
+              props.compact?.onCompact();
+            }}
+          />
+        </View>
       ) : null}
     </>
   );

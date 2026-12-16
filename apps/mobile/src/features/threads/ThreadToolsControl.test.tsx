@@ -93,6 +93,27 @@ vi.mock("../../components/ui/Sheet", () => ({
     </div>
   ),
 }));
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: (props: {
+    options: ReadonlyArray<{ value: string; label: string }>;
+    selected: string;
+    onSelect: (value: string) => void;
+  }) => (
+    <div role="tablist">
+      {props.options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="tab"
+          aria-selected={option.value === props.selected}
+          onClick={() => props.onSelect(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  ),
+}));
 vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: {
     setThreadToolOverrides: { permissionAtom: () => "change" },
@@ -119,7 +140,8 @@ vi.mock("@weave/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: ({ cause }: { cause: unknown }) => cause,
 }));
 
-import { ThreadToolsControl } from "./ThreadToolsControl";
+import { useState } from "react";
+import { ThreadToolsControl, type ContextQuickLookTab } from "./ThreadToolsControl";
 
 const environmentId = EnvironmentId.make("sample-environment");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -387,4 +409,57 @@ it("waits for MCP inventory before clearing only the individual connector exclus
     },
   });
   await view.unmount();
+});
+
+it("opens the Context quick look on Tools and keeps staged switches across its Usage tab", async () => {
+  harness.canChange = true;
+  harness.canList = true;
+  harness.inventory = null;
+  harness.send.mockReset();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Composer() {
+    const [tab, setTab] = useState<ContextQuickLookTab | null>(null);
+    return (
+      <>
+        <button type="button" onClick={() => setTab("usage")}>
+          Context meter
+        </button>
+        <ThreadToolsControl
+          size="regular"
+          environmentId={environmentId}
+          thread={thread("look")}
+          provider={provider}
+          canOperate
+          look={{ tab, onTab: setTab, usage: <p>Usage body</p> }}
+        />
+      </>
+    );
+  }
+  await act(async () => root.render(<Composer />));
+  const press = (selector: string, text?: string) =>
+    act(async () =>
+      Array.from(container.querySelectorAll<HTMLElement>(selector))
+        .find((node) => text === undefined || node.textContent === text)!
+        .click(),
+    );
+  const selectedTab = () =>
+    container.querySelector("[role='tab'][aria-selected='true']")?.textContent;
+
+  await press("button[aria-label^='Tools']");
+  expect(selectedTab()).toBe("Tools");
+  await press("input[aria-label='ScheduleWakeup']");
+  await press("[role='tab']", "Usage");
+  expect(container.textContent).toContain("Usage body");
+  expect(container.querySelector("input[aria-label='ScheduleWakeup']")).toBeNull();
+  await press("[role='tab']", "Tools");
+  expect(
+    container.querySelector<HTMLInputElement>("input[aria-label='ScheduleWakeup']")?.checked,
+  ).toBe(true);
+  await press("button", "Close sheet");
+  expect(container.querySelector("[role='dialog']")).toBeNull();
+  await press("button", "Context meter");
+  expect(selectedTab()).toBe("Usage");
+  expect(harness.send).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
 });

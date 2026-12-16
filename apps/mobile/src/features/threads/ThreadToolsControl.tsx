@@ -34,7 +34,7 @@ import {
   type ThreadToolOverrides,
   threadToolOverridesNotice,
 } from "@weave/contracts";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
@@ -44,6 +44,7 @@ import { FitSheet } from "../../components/ui/FitSheet";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Notice } from "../../components/ui/Notice";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -64,6 +65,16 @@ type ToolsProvider = Pick<
   "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
 >;
 
+/** The tabs of the composer's Context quick look. */
+export type ContextQuickLookTab = "usage" | "tools";
+
+/** The Context quick look the wrench opens on its Tools tab, beside the context usage. */
+export interface ContextQuickLook {
+  readonly tab: ContextQuickLookTab | null;
+  readonly onTab: (tab: ContextQuickLookTab | null) => void;
+  readonly usage: ReactNode;
+}
+
 type ApplyState =
   | { readonly token: object; readonly status: "sending" }
   | { readonly token: object; readonly status: "failed"; readonly message: string }
@@ -71,7 +82,8 @@ type ApplyState =
 
 /**
  * A composer control for the thread's tools. Switches stage here, keyed to the environment,
- * thread and provider instance, and reach the server only through Reload session.
+ * thread and provider instance, and reach the server only through Reload session. With `look`,
+ * its sheet is the Context quick look, whose tabs switch between usage and tools.
  */
 export function ThreadToolsControl(props: {
   readonly size: "regular" | "large";
@@ -80,10 +92,15 @@ export function ThreadToolsControl(props: {
   readonly provider: ToolsProvider;
   /** False when this connection cannot control the thread. */
   readonly canOperate: boolean;
+  readonly look?: ContextQuickLook;
 }) {
   const { environmentId, thread, provider } = props;
   const scope = `${scopedThreadKey(environmentId, thread.id)}\u0000${thread.providerInstanceId}`;
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const look = props.look;
+  const tab = look === undefined ? (ownOpen ? "tools" : null) : look.tab;
+  const setTab = (next: ContextQuickLookTab | null) =>
+    look === undefined ? setOwnOpen(next !== null) : look.onTab(next);
   // Staged switches outlive a closed sheet, so stopping a turn does not lose them.
   const [stage, setStage] = useState<{
     readonly scope: string;
@@ -159,12 +176,23 @@ export function ThreadToolsControl(props: {
         label={label.text}
         accessibilityLabel={`${label.text}${pending ? ", changes not applied" : ""}`}
         accessibilityHint="Change tools for this thread"
-        onPress={() => setOpen(true)}
+        onPress={() => setTab("tools")}
       />
-      {open ? (
-        <Sheet title="Tools for this thread" onClose={() => setOpen(false)}>
+      {tab === null ? null : look !== undefined && tab === "usage" ? (
+        <Sheet title="Context" onClose={() => setTab(null)}>
+          <FitSheet header={null} contentContainerClassName="gap-4 px-5 pt-2">
+            <ContextTabs selected={tab} onSelect={setTab} />
+            {look.usage}
+          </FitSheet>
+        </Sheet>
+      ) : (
+        <Sheet
+          title={look === undefined ? "Tools for this thread" : "Context"}
+          onClose={() => setTab(null)}
+        >
           <ThreadToolsSheetContent
             key={scope}
+            tabs={look === undefined ? null : <ContextTabs selected="tools" onSelect={setTab} />}
             environmentId={environmentId}
             thread={thread}
             provider={provider}
@@ -176,12 +204,32 @@ export function ThreadToolsControl(props: {
             onReload={() => void reload()}
           />
         </Sheet>
-      ) : null}
+      )}
     </>
   );
 }
 
+function ContextTabs(props: {
+  readonly selected: ContextQuickLookTab;
+  readonly onSelect: (tab: ContextQuickLookTab) => void;
+}) {
+  return (
+    <SegmentedControl
+      role="tab"
+      size="compact"
+      selected={props.selected}
+      onSelect={props.onSelect}
+      options={[
+        { value: "usage", label: "Usage" },
+        { value: "tools", label: "Tools" },
+      ]}
+    />
+  );
+}
+
 function ThreadToolsSheetContent(props: {
+  /** Tabs to show above the tools, such as the Context quick look's. */
+  readonly tabs: ReactNode;
   readonly environmentId: EnvironmentId;
   readonly thread: ThreadToolsThread;
   readonly provider: ToolsProvider;
@@ -298,6 +346,7 @@ function ThreadToolsSheetContent(props: {
         </View>
       }
     >
+      {props.tabs}
       <AppText className="text-sm text-foreground-muted">
         Switch a left-out tool on, or a server off, for this thread only. Token figures are
         estimates of the context each adds.

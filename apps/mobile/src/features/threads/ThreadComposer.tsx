@@ -83,8 +83,8 @@ import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
-import { ComposerContextMeter } from "./ComposerContextMeter";
-import { ThreadToolsControl } from "./ThreadToolsControl";
+import { ComposerContextMeter, ContextUsageContent } from "./ComposerContextMeter";
+import { ThreadToolsControl, type ContextQuickLookTab } from "./ThreadToolsControl";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -494,6 +494,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
+  // Lives here, not in the meter, so the toolbar's compact and expanded remounts keep it open.
+  const [contextLook, setContextLook] = useState<ContextQuickLookTab | null>(null);
   const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
@@ -903,6 +905,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.isDraft || props.contextThreadRef === null
       ? null
       : threadToolsProvider(props.serverConfig, props.selectedThread.providerInstanceId);
+  const contextProviders =
+    serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? [];
+  const contextCompact = props.compactContext
+    ? { ...props.compactContext, onCompact: handleCompactContext }
+    : null;
   const toolsControl =
     toolsProvider !== null && props.contextThreadRef !== null ? (
       <ThreadToolsControl
@@ -911,6 +918,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         thread={props.selectedThread}
         provider={toolsProvider}
         canOperate={props.canOperateThread}
+        look={{
+          tab: contextLook,
+          onTab: setContextLook,
+          usage: (
+            <ContextUsageContent
+              threadRef={props.contextThreadRef}
+              providerInstanceId={currentModelSelection.instanceId}
+              providers={contextProviders}
+              working={props.activeThreadBusy}
+              compact={contextCompact}
+              onClose={() => setContextLook(null)}
+            />
+          ),
+        }}
       />
     ) : null;
 
@@ -1259,15 +1280,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       )}
                       threadRef={props.contextThreadRef}
                       providerInstanceId={currentModelSelection.instanceId}
-                      providers={
-                        serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers ?? []
-                      }
+                      providers={contextProviders}
                       working={props.activeThreadBusy}
-                      compact={
-                        props.compactContext
-                          ? { ...props.compactContext, onCompact: handleCompactContext }
-                          : null
-                      }
+                      compact={contextCompact}
+                      onOpen={toolsControl === null ? undefined : () => setContextLook("usage")}
                     />
                   ) : null}
                 </Animated.View>

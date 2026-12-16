@@ -85,7 +85,7 @@ vi.mock("../../state/thread-insights", () => ({
   },
 }));
 
-import { ComposerContextMeter } from "./ComposerContextMeter";
+import { ComposerContextMeter, ContextUsageContent } from "./ComposerContextMeter";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -237,4 +237,47 @@ it("omits By turn and Started at safely when turnContext is absent or belongs to
   await mismatched.openSheet();
   expect(mismatched.container.textContent).not.toContain("Started at");
   expect(mismatched.container.textContent).not.toContain("By turn");
+});
+
+it("hands the press to a shared quick look instead of opening its own sheet", async () => {
+  harness.projection = makeProjection();
+  const onOpen = vi.fn();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <ComposerContextMeter
+        threadRef={threadRef}
+        providerInstanceId={providerInstanceId}
+        providers={[]}
+        working={false}
+        onOpen={onOpen}
+      />,
+    ),
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label^="Context:"]')!.click(),
+  );
+  expect(onOpen).toHaveBeenCalledOnce();
+  expect(container.querySelector("section")).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("says there is no reading yet instead of hiding the usage view", async () => {
+  harness.projection = { ...makeProjection(), providerTurns: [] };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <ContextUsageContent
+        threadRef={threadRef}
+        providerInstanceId={providerInstanceId}
+        providers={[]}
+        working={false}
+        onClose={() => {}}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain("No context reading yet.");
+  await act(async () => root.unmount());
 });
