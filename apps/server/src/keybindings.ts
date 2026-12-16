@@ -1002,10 +1002,26 @@ const make = Effect.gen(function* () {
       if (migrateDropdownKey) customConfig = [...moveDropdownKey(customConfig, enabled)];
       const migrateTileFocus = !appliedMigrationIds.has(LEADER_TILE_FOCUS_MIGRATION);
       if (migrateTileFocus) customConfig = migrateLeaderTileFocus(customConfig, enabled);
-      const migrateMacSidePanel = !appliedMigrationIds.has(MAC_SIDE_PANEL_MIGRATION);
-      if (migrateMacSidePanel && customConfig.length < MAX_KEYBINDINGS_COUNT) {
-        const replaced = oldPanelKeys.filter((old) =>
-          customConfig.some((rule) => isSameKeybindingRule(rule, old)),
+      const migrateMacSidePanel =
+        !appliedMigrationIds.has(MAC_SIDE_PANEL_MIGRATION) &&
+        customConfig.length < MAX_KEYBINDINGS_COUNT;
+      if (migrateMacSidePanel) {
+        const taken = customConfig.some((rule) => {
+          const key = parseKeybindingShortcut(rule.key);
+          return (
+            key?.key === "b" &&
+            key.shiftKey &&
+            !key.altKey &&
+            !key.ctrlKey &&
+            (key.modKey || key.metaKey) &&
+            rule.when !== "!isMac" &&
+            !oldPanelKeys.some((old) => isSameKeybindingRule(rule, old))
+          );
+        });
+        const replaced = oldPanelKeys.filter(
+          (old) =>
+            !(taken && old.command === "toolSidebar.toggle") &&
+            customConfig.some((rule) => isSameKeybindingRule(rule, old)),
         );
         if (replaced.length > 0) {
           const kept = customConfig.filter(
@@ -1127,7 +1143,7 @@ const make = Effect.gen(function* () {
           NEW_THREAD_KEY_MIGRATION,
           DROPDOWN_KEY_MIGRATION,
           LEADER_TILE_FOCUS_MIGRATION,
-          MAC_SIDE_PANEL_MIGRATION,
+          ...(migrateMacSidePanel ? [MAC_SIDE_PANEL_MIGRATION] : []),
         ]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
