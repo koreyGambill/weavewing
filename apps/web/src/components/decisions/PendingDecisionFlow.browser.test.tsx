@@ -77,7 +77,7 @@ async function mountThread(thread: ReturnType<typeof threadWithHistory>) {
   return { stack: stack.move(), screen };
 }
 
-it("opens a linked decision on its focused card in Context's Instructions, and drops it once confirmed", async () => {
+it("opens a linked decision on its focused card in Context's Overrides, and drops it once confirmed", async () => {
   // The decision was recorded in history the chat has not loaded, so no card shows it.
   const thread = threadWithHistory("pending-decision", 1);
   let d3 = awaitingDecision(thread.id, "D-3");
@@ -126,15 +126,15 @@ it("opens a linked decision on its focused card in Context's Instructions, and d
 
   // Nothing still asks for D-3: History stays open, and no card takes focus.
   // The side panel is narrower than the tab row, so its views are a menu.
-  await panel.getByRole("button", { name: /^Instructions views:/ }).click();
+  await panel.getByRole("button", { name: /^Overrides views:/ }).click();
   await page.getByRole("menuitemradio", { name: "History" }).click();
   await expect
-    .element(panel.getByRole("button", { name: "Instructions views: History" }))
+    .element(panel.getByRole("button", { name: "Overrides views: History" }))
     .toBeVisible();
   expect(panel.element().querySelector("[tabindex='-1']:focus")).toBeNull();
 });
 
-it("focuses a second linked decision while Instructions is already open", async () => {
+it("focuses a second linked decision while Overrides is already open", async () => {
   const thread = threadWithHistory("open-panel-decision", 1);
   const decisions = [awaitingDecision(thread.id, "D-3"), awaitingDecision(thread.id, "D-4")];
   const scopes = [{ scope: { kind: "thread" as const }, threadCount: 1 }];

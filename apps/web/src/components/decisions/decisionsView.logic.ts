@@ -10,6 +10,7 @@ import {
   type ThreadRecordEntry,
   withoutInvisibleCharacters,
 } from "@weave/contracts";
+import { isOverride } from "@weave/client-runtime/decisions";
 
 export type DecisionsViewTab = "in-force" | "history" | "record" | "new-thread";
 
@@ -132,40 +133,54 @@ export function withdrawHelp(group: Pick<DecisionReachGroup, "kind" | "label" | 
   }
 }
 
-/** The note on a row withdrawn just now. */
-export function withdrawnNote(group: Pick<DecisionReachGroup, "kind" | "threadCount">) {
+/** The note on a row withdrawn, or for an override ended, just now. */
+export function withdrawnNote(
+  group: Pick<DecisionReachGroup, "kind" | "threadCount">,
+  ended = false,
+) {
+  const lead = ended ? "Ended" : "Withdrawn";
   return group.kind === "thread"
-    ? "Withdrawn just now. This thread drops it from its next turn."
-    : `Withdrawn just now. The ${threads(group.threadCount)} it reached drop it from their next turn.`;
+    ? `${lead} just now. This thread drops it from its next turn.`
+    : `${lead} just now. The ${threads(group.threadCount)} it reached drop it from their next turn.`;
 }
 
-/** The counts In force opens with, over the rows that apply and the record entries in force. */
-export function inForceSummary(
+/**
+ * In force split by duration: overrides, the temporary exceptions that end on their own date, and
+ * permanent guidance, which has no end. Order within each part is kept.
+ */
+export function splitByDuration(
+  rows: ReadonlyArray<Decision>,
+  records: ReadonlyArray<ThreadRecordEntry>,
+) {
+  return {
+    overrides: { rows: rows.filter(isOverride), records: records.filter(isOverride) },
+    permanent: {
+      rows: rows.filter((row) => !isOverride(row)),
+      records: records.filter((entry) => !isOverride(entry)),
+    },
+  };
+}
+
+/** The counts In force opens with: the overrides that apply, received ones, and proposals. */
+export function overridesSummary(
   applying: ReadonlyArray<Decision>,
   overview: Pick<DecisionOverview, "awaiting" | "record">,
   threadId: ThreadId,
 ) {
-  const entries = overview.record?.inForce ?? [];
-  const instructions = entries.filter(({ kind }) => kind === "instruction").length;
+  const rows = applying.filter(isOverride);
+  const entries = (overview.record?.inForce ?? []).filter(isOverride);
   return {
-    total: applying.length + entries.length - instructions,
-    instructions,
+    total: rows.length + entries.length,
     fromOtherThreads:
-      applying.filter(({ source }) => source.threadId !== threadId).length +
+      rows.filter(({ source }) => source.threadId !== threadId).length +
       entries.filter((entry) => entry.threadId !== threadId).length,
     awaiting: overview.awaiting.length + (overview.record?.proposed.length ?? 0),
   };
 }
 
-/** The In force summary's lead: what applies, by kind. */
-export function inForceHeadline(summary: ReturnType<typeof inForceSummary>) {
-  const decisions = `${summary.total} ${summary.total === 1 ? "decision" : "decisions"}`;
-  if (summary.instructions === 0)
-    return `${decisions} ${summary.total === 1 ? "applies" : "apply"}`;
-  const instructions = `${summary.instructions} standing ${summary.instructions === 1 ? "instruction" : "instructions"}`;
-  return summary.total === 0
-    ? `${instructions} ${summary.instructions === 1 ? "applies" : "apply"}`
-    : `${decisions} and ${instructions} apply`;
+/** The In force summary's lead: how many overrides apply. */
+export function overridesHeadline(summary: Pick<ReturnType<typeof overridesSummary>, "total">) {
+  return summary.total === 1 ? "1 override applies" : `${summary.total} overrides apply`;
 }
 
 const STATE_BADGE: Record<DecisionState, string> = {

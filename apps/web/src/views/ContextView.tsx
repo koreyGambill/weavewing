@@ -20,8 +20,8 @@ const PANEL_CLASS =
   "flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /**
- * One thread's Context: the thread's details, its brief, its standing instructions and decisions,
- * and its context usage. The side panel
+ * One thread's Context: the thread's details, its brief, its overrides and any permanent guidance
+ * still in force, and its context usage. The side panel
  * remembers its tab and follows reveals; a tile names its own. The editor keeps its unsaved brief, but only
  * a visible Thread tab can host the conversation's details.
  */
@@ -90,7 +90,7 @@ export function ContextView({
             className={VIEW_TAB_CLASS}
           >
             <ScrollTextIcon aria-hidden />
-            Instructions
+            Overrides
           </Tabs.Tab>
           <Tabs.Tab
             value="details:inspect"

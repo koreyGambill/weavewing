@@ -1028,30 +1028,25 @@ const make = Effect.gen(function* () {
       });
     const listProblem = listStructureProblem(next);
     if (listProblem !== null) return yield* invalid(listProblem);
+    // Only an item this write marks done or changes while done is checked against its live links,
+    // so a write that leaves every finished item alone looks nothing up.
+    const newlyDone = next.items.filter(
+      (item) =>
+        item.state === "done" && current.items.find((entry) => entry.id === item.id) !== item,
+    );
     const ticketsToCheck = [
       ...new Set(
-        next.items
-          .filter(
-            (item) =>
-              item.state === "done" && current.items.find((entry) => entry.id === item.id) !== item,
-          )
-          .flatMap((item) =>
-            item.links.filter((link) => link.type === "ticket").map((link) => link.target),
-          ),
+        newlyDone.flatMap((item) =>
+          item.links.filter((link) => link.type === "ticket").map((link) => link.target),
+        ),
       ),
     ];
     yield* Effect.forEach(ticketsToCheck, (key) => tracker.get(key, true), { concurrency: 2 });
-    const live = yield* enrich(next);
-    for (const item of live.items)
-      if (item.state === "done") {
-        const changed =
-          current.items.find((entry) => entry.id === item.id) !==
-          next.items.find((entry) => entry.id === item.id);
-        if (changed && listItemNeedsHandoff(item))
-          return yield* invalid(
-            "An open or unavailable ticket or lane cannot be done. Use handed_off.",
-          );
-      }
+    const live = yield* enrich({ ...next, items: newlyDone });
+    if (live.items.some(listItemNeedsHandoff))
+      return yield* invalid(
+        "An open or unavailable ticket or lane cannot be done. Use handed_off.",
+      );
     const now = DateTime.formatIso(yield* DateTime.now);
     return yield* write({
       ...next,
@@ -1294,11 +1289,10 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(storage));
     return runs;
   });
-  // Only the client's fetch lists sent notes, so no other read scans the thread's messages for
-  // them; the one read serves answer delivery too.
-  const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
-    yield* requireThread(input.threadId);
-    const stored = yield* load(input.threadId);
+  const briefFreshness = Effect.fn("ThreadWorkspace.briefFreshness")(function* (
+    stored: Workspace,
+    input: ThreadWorkspaceGetInput,
+  ) {
     const brief = stored.brief;
     const runs =
       brief === undefined && !input.includeBriefSource ? [] : yield* briefRuns(input.threadId);
@@ -1328,10 +1322,17 @@ const make = Effect.gen(function* () {
               ),
           }),
     };
-    if (stored.questions.length === 0) {
-      const workspace = yield* enrich(yield* deliverAnswers(stored, "drafts"));
-      return withoutCopies({ ...workspace, ...freshness });
-    }
+    return freshness;
+  });
+  // Only the client's fetch lists sent notes, so no other read scans the thread's messages for
+  // them; the one read serves answer delivery too.
+  const snapshot = Effect.fn("ThreadWorkspace.snapshot")(function* (
+    input: ThreadWorkspaceGetInput,
+  ) {
+    const stored = yield* load(input.threadId);
+    const freshness = yield* briefFreshness(stored, input);
+    if (stored.questions.length === 0)
+      return { ...(yield* deliverAnswers(stored, "drafts")), ...freshness };
     const records = yield* threadRecords(stored.threadId);
     const workspace = yield* deliverAnswers(stored, "drafts", records);
     const sentNotes = questionSentNotes(
@@ -1339,8 +1340,17 @@ const make = Effect.gen(function* () {
       records.runs,
       runsWithProviderTurn(records.attempts, records.providerTurns),
     );
-    return withoutCopies(yield* enrich({ ...workspace, sentNotes, ...freshness }));
+    return { ...workspace, sentNotes, ...freshness };
   }, lock.withPermit);
+  // Link states come from the ticket tracker and other threads and change nothing here, so they
+  // are read after the permit is released: one slow tracker must not stall every workspace.
+  const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
+    yield* requireThread(input.threadId);
+    if (input.briefOnly !== true) return withoutCopies(yield* enrich(yield* snapshot(input)));
+    // Files are replaced atomically, so a read-only load sees one whole saved revision.
+    const stored = yield* load(input.threadId, "read_only");
+    return withoutCopies({ ...stored, ...(yield* briefFreshness(stored, input)) });
+  });
   const saveWorkspace = Effect.fn("ThreadWorkspace.saveWorkspace")(function* (
     current: Workspace,
     next: Workspace,
@@ -2092,7 +2102,9 @@ const make = Effect.gen(function* () {
         return yield* invalid("Choose a thread or allThreads.");
       const ids: ThreadId[] = [];
       if (input.allThreads)
-        ids.push(...(yield* storedWorkspaces()).map((stored) => stored.threadId));
+        ids.push(
+          ...(yield* storedWorkspaces().pipe(lock.withPermit)).map((stored) => stored.threadId),
+        );
       else if (input.threadId !== undefined) ids.push(input.threadId);
       const entries: ThreadListEntry[] = [];
       for (const id of ids) {
@@ -2103,7 +2115,9 @@ const make = Effect.gen(function* () {
           ),
         );
         if (thread === null) continue;
-        const workspace = yield* enrich(yield* read(id));
+        const workspace = input.savedOnly
+          ? yield* load(id, "read_only")
+          : yield* enrich(yield* read(id).pipe(lock.withPermit));
         entries.push({
           threadId: id,
           threadTitle: thread.title,
@@ -2116,7 +2130,7 @@ const make = Effect.gen(function* () {
         });
       }
       return entries;
-    }, lock.withPermit),
+    }),
     artifactWrite: Effect.fn("ThreadWorkspace.artifactWrite")(function* (input) {
       const current = yield* read(input.threadId);
       const id = input.id ?? NodeCrypto.randomUUID();

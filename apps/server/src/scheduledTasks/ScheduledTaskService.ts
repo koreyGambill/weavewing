@@ -51,6 +51,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   isEventDrivenWake,
+  isThreadBriefTemplatePrompt,
   managedPolicyDeniedMessage,
   scheduledTaskThreadMode,
   scheduledTaskEventLabel,
@@ -94,6 +95,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -135,6 +137,7 @@ const REACTOR_RETRY = Schedule.exponential("1 second").pipe(
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const ENDED_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -670,6 +673,7 @@ export const layer = Layer.effect(
     );
     const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const threadWorkspace = yield* Effect.serviceOption(ThreadWorkspace);
     const releaseMessageAttachments = (
       threadId: ThreadId | null,
       message: ScheduledTaskMessage | undefined,
@@ -1639,6 +1643,84 @@ export const layer = Layer.effect(
                 taskError("Could not record skipped check-in.", { taskId: active.id, cause }),
               ),
             );
+            yield* recordSkip(active.id, startedAtIso, runTrigger);
+            yield* notifyChanged;
+            return {
+              task: {
+                ...active,
+                nextRunAt: next,
+                lastRunAt: startedAtIso,
+                lastRunStatus: "skipped" as const,
+                lastRunError: null,
+              },
+              threadId: null,
+              dispatchFailed: false,
+            };
+          }
+        }
+
+        // An unedited Refresh thread brief template has nothing to add once the brief was saved
+        // during or after the thread's latest turn, whichever path saved it.
+        if (
+          eventFire !== null &&
+          eventSchedule !== null &&
+          Option.isSome(threadWorkspace) &&
+          scheduledTaskThreadMode(active) === "triggering_thread" &&
+          isThreadBriefTemplatePrompt(active.prompt) &&
+          !/^(?:status|channel):/.test(eventFire.subject)
+        ) {
+          const subject = ThreadId.make(eventFire.subject);
+          const brief = yield* threadWorkspace.value
+            .readBrief(subject)
+            .pipe(Effect.orElseSucceed(() => null));
+          const [latest] =
+            brief === null
+              ? []
+              : yield* sql<{ status: string; started_at: string | null }>`
+                  SELECT status, json_extract(payload_json, '$.startedAt') AS started_at
+                  FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${subject} ORDER BY ordinal DESC LIMIT 1
+                `.pipe(Effect.orElseSucceed(() => []));
+          if (
+            brief !== null &&
+            latest !== undefined &&
+            ENDED_RUN_STATUSES.has(latest.status) &&
+            latest.started_at !== null &&
+            Date.parse(brief.updatedAt) >= Date.parse(latest.started_at)
+          ) {
+            const next = yield* sql
+              .withTransaction(
+                EventTriggers.settleEventFire(
+                  active.id,
+                  eventSchedule,
+                  eventFire,
+                  startedAtIso,
+                  true,
+                ).pipe(
+                  // A skip runs nothing, so it leaves the hourly cap to fires that do.
+                  Effect.andThen(
+                    peeked === null || peeked.reservation === null
+                      ? Effect.void
+                      : EventTriggers.releaseEventReservation(peeked.reservation),
+                  ),
+                  Effect.andThen(EventTriggers.pendingEventRunAt(active.id)),
+                  Effect.tap(
+                    (pending) => sql`UPDATE scheduled_tasks SET next_run_at = ${pending},
+                      last_run_at = ${startedAtIso}, last_run_status = 'skipped',
+                      last_run_error = NULL, updated_at = ${startedAtIso}
+                      WHERE task_id = ${active.id}`,
+                  ),
+                ),
+              )
+              .pipe(
+                withSql,
+                Effect.mapError((cause) =>
+                  taskError("Could not record a skipped brief refresh.", {
+                    taskId: active.id,
+                    cause,
+                  }),
+                ),
+              );
             yield* recordSkip(active.id, startedAtIso, runTrigger);
             yield* notifyChanged;
             return {

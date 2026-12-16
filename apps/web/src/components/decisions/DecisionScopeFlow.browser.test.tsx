@@ -174,18 +174,18 @@ async function mountDecisions(name: string) {
 }
 
 const panel = () => page.getByRole("complementary", { name: "Side panel" });
-const addForm = () => panel().getByRole("region", { name: "Add decision" });
+const addForm = () => panel().getByRole("region", { name: "Add override" });
 const widenAlert = (text: string) => addForm().getByRole("alert").getByText(text, { exact: false });
 
 async function startAdding() {
   // The panel's actions fold into a menu when it is narrow.
-  const direct = panel().getByRole("button", { name: "Add decision", exact: true });
+  const direct = panel().getByRole("button", { name: "Add override", exact: true });
   if (direct.query()) await direct.click();
   else {
-    await panel().getByRole("button", { name: "Instructions actions" }).click();
-    await page.getByRole("menuitem", { name: "Add decision" }).click();
+    await panel().getByRole("button", { name: "Overrides actions" }).click();
+    await page.getByRole("menuitem", { name: "Add override" }).click();
   }
-  await addForm().getByRole("textbox", { name: "Decision" }).fill("Run the slow suite.");
+  await addForm().getByRole("textbox", { name: "Override" }).fill("Run the slow suite.");
 }
 
 async function pick(within: ReturnType<typeof panel>, scope: RegExp) {
@@ -203,7 +203,7 @@ it("asks for project reach when stepping down from Everywhere without accepting 
   await pick(addForm(), /^Project Checkout/);
   await expect.element(widenAlert("5 more threads")).toBeVisible();
   await addForm().getByRole("button", { name: "Widen to Project Checkout" }).click();
-  await addForm().getByRole("button", { name: "Add decision" }).click();
+  await addForm().getByRole("button", { name: "Add override" }).click();
   expect(server.sent).toEqual([
     expect.objectContaining({ scope: project, widening: { threadCount: 6 } }),
   ]);
@@ -224,7 +224,7 @@ it("widens thread to project to everywhere and back to project, sending the reac
   // Back to a scope already accepted at its current reach: nothing more to confirm.
   await pick(addForm(), /^Project Checkout/);
   await expect.element(addForm().getByRole("alert")).not.toBeInTheDocument();
-  await addForm().getByRole("button", { name: "Add decision" }).click();
+  await addForm().getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent).toEqual([
     expect.objectContaining({ scope: project, widening: { threadCount: 6 } }),
@@ -246,9 +246,9 @@ it("asks again when everywhere's reach grows, and Keep falls back to the project
   // Five threads are created elsewhere; the panel's next overview read shows the new reach.
   server.counts.everywhere = 25;
   await expect.element(widenAlert("19 more threads"), { timeout: 12_000 }).toBeVisible();
-  await expect.element(addForm().getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await expect.element(addForm().getByRole("button", { name: "Add override" })).toBeDisabled();
   await addForm().getByRole("button", { name: "Keep Project Checkout" }).click();
-  await addForm().getByRole("button", { name: "Add decision" }).click();
+  await addForm().getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent).toEqual([
     expect.objectContaining({ scope: project, widening: { threadCount: 6 } }),
@@ -265,11 +265,11 @@ it("re-reads the reach after the server refuses it, and sends the count the user
   await addForm().getByRole("button", { name: "Widen to Project Checkout" }).click();
   // A thread joins the project before the user adds the decision, unseen by this panel.
   server.counts.project = 7;
-  await addForm().getByRole("button", { name: "Add decision" }).click();
+  await addForm().getByRole("button", { name: "Add override" }).click();
 
   await expect.element(widenAlert("6 more threads")).toBeVisible();
   await addForm().getByRole("button", { name: "Widen to Project Checkout" }).click();
-  await addForm().getByRole("button", { name: "Add decision" }).click();
+  await addForm().getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent.map((input) => "widening" in input && input.widening)).toEqual([
     { threadCount: 6 },
@@ -335,7 +335,7 @@ it("settles an Add the panel was closed on, and reopens without the form", async
   const release = server.holdAuthor();
   await open();
   await startAdding();
-  await addForm().getByRole("button", { name: "Add decision" }).click();
+  await addForm().getByRole("button", { name: "Add override" }).click();
 
   await page.getByRole("button", { name: "Close side panel" }).click();
   await expect.element(panel()).not.toBeInTheDocument();

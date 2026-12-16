@@ -41,6 +41,20 @@ const checklistRead = (ref: ScopedThreadRef) =>
 
 const checklistQuery = (ref: ScopedThreadRef) => pollSettledQuery(checklistRead(ref));
 
+/** The checklist as saved, read once per open, so it shows before the linked work is looked up. */
+const readSavedThreadChecklist = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:thread-checklist:read-saved",
+  tag: WS_METHODS.threadListRead,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+});
+
+const savedChecklistRead = (ref: ScopedThreadRef) =>
+  readSavedThreadChecklist({
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, all: true, savedOnly: true },
+  });
+
 /** Refetches the open checklist and the thread's workspace, so no reader keeps a stale revision. */
 export function refreshThreadChecklist(registry: AtomRegistry.AtomRegistry, ref: ScopedThreadRef) {
   const query = checklistRead(ref);
@@ -76,9 +90,17 @@ export async function writeThreadChecklist(
   return { revision: result.value.revision, items: result.value.items };
 }
 
-/** Only the list read includes the linked work's current state. */
+/**
+ * Only the live read includes the linked work's current state. Until it first answers, the saved
+ * read stands in, and `read.isPending` stays true so nothing acts on the missing link states.
+ */
 export function useThreadChecklist(ref: ScopedThreadRef) {
-  const read = useReadScopedQuery(ref.environmentId, () => checklistQuery(ref));
+  const live = useReadScopedQuery(ref.environmentId, () => checklistQuery(ref));
+  const saved = useReadScopedQuery(ref.environmentId, () => savedChecklistRead(ref));
+  const read =
+    live.data === null && live.error === null && saved.data !== null
+      ? { ...live, data: saved.data }
+      : live;
   const entry = read.data?.[0];
   const checklist: ThreadChecklist | null =
     entry === undefined ? null : { revision: entry.revision, items: entry.items };

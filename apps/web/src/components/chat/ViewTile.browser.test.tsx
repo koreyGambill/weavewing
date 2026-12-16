@@ -123,16 +123,21 @@ const focusedTile = () =>
 /** Counts a thread RPC's requests and holds each open until its caller cancels it. */
 function holdRequests(method: string) {
   const started: ThreadId[] = [];
+  const saved: ThreadId[] = [];
   const open = new Set<symbol>();
-  const subscription = answerRpc(method, (input: { readonly threadId: ThreadId }) => {
-    const token = Symbol(input.threadId);
-    return Effect.suspend(() => {
-      started.push(input.threadId);
-      open.add(token);
-      return Effect.never;
-    }).pipe(Effect.ensuring(Effect.sync(() => open.delete(token))));
-  });
-  return { started, open, [Symbol.dispose]: () => subscription[Symbol.dispose]() };
+  const subscription = answerRpc(
+    method,
+    (input: { readonly threadId: ThreadId; readonly savedOnly?: boolean }) => {
+      const token = Symbol(input.threadId);
+      return Effect.suspend(() => {
+        started.push(input.threadId);
+        if (input.savedOnly) saved.push(input.threadId);
+        open.add(token);
+        return Effect.never;
+      }).pipe(Effect.ensuring(Effect.sync(() => open.delete(token))));
+    },
+  );
+  return { started, saved, open, [Symbol.dispose]: () => subscription[Symbol.dispose]() };
 }
 
 it("promotes the side panel's view by keyboard into a tile beside the chat and focuses it", async () => {
@@ -268,8 +273,9 @@ it("sends nothing for hidden view tabs and cancels a view's requests when its ta
   expect(artifacts.started).toEqual([]);
 
   await userEvent.click(screen.getByRole("tab", { name: "Marks", exact: true }));
-  await vi.waitFor(() => expect(todos.started).toEqual([thread.id]));
-  expect(todos.open.size).toBe(1);
+  await vi.waitFor(() => expect(todos.started).toEqual([thread.id, thread.id]));
+  expect(todos.saved).toEqual([thread.id]);
+  expect(todos.open.size).toBe(2);
   await userEvent.click(relatedTab);
   await vi.waitFor(() => expect(todos.open.size).toBe(0));
   expect(artifacts.started.filter((id) => id !== thread.id)).toEqual([]);
@@ -1007,7 +1013,7 @@ it("carries Context's tab into a tile and back, keeping the tile's choice its ow
     expect(document.querySelector(`[data-tile-content="${lockedId}"]`)).not.toBeNull(),
   );
   await expect
-    .element(contextTabIn(lockedId, "Instructions"))
+    .element(contextTabIn(lockedId, "Overrides"))
     .toHaveAttribute("aria-selected", "true");
 
   await userEvent.click(contextTabIn(lockedId, "Usage"));
