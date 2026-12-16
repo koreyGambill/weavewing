@@ -38,6 +38,8 @@ const harness = vi.hoisted(() => ({
   refresh: vi.fn(),
   workspaceReads: vi.fn(),
   workspaceFlags: [] as ReadonlyArray<unknown>,
+  sourceReads: [] as Array<unknown>,
+  source: null as unknown,
   setShells: (_shells: ReadonlyArray<unknown>) => {},
 }));
 
@@ -52,7 +54,10 @@ vi.mock(import("./threadFlags-web-state"), async (original) => {
   return {
     ...(await original()),
     goalFlagIndexAtom: Atom.make((get) => goalFlagIndex(get(shells))),
-    threadFlagSource: (() => null) as never,
+    threadFlagSource: ((request: unknown) => {
+      harness.sourceReads.push(request);
+      return null;
+    }) as never,
     useUpdateThreadFlag: () => ({ canUpdate: true, submit: harness.submit }),
   };
 });
@@ -60,17 +65,9 @@ vi.mock(import("../../lib/openRelatedThread"), async (original) => ({
   ...(await original()),
   openRelatedThread: harness.openRelated as never,
 }));
-// The passage as the server finds it again in its message.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: {
-      messageId: "message-1" as MessageId,
-      text: "Hi Ryan, the release is out.",
-      flag: {},
-    },
-    error: null,
-  })) as never,
+  useEnvironmentQuery: (() => ({ data: harness.source, error: null })) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -120,7 +117,20 @@ const shell = (flags: ReadonlyArray<ThreadFlagWaitingRow>): GoalFlagThread => ({
   waitingFlags: flags,
 });
 
-function setup(flags: ReadonlyArray<ThreadFlagWaitingRow>, workspaceFlags: ThreadFlag[] = []) {
+// The passage as the server finds it again in its message.
+const foundSource = {
+  messageId: "message-1" as MessageId,
+  text: "Hi Ryan, the release is out.",
+  flag: {},
+};
+
+function setup(
+  flags: ReadonlyArray<ThreadFlagWaitingRow>,
+  workspaceFlags: ThreadFlag[] = [],
+  source: unknown = foundSource,
+) {
+  harness.source = source;
+  harness.sourceReads.length = 0;
   harness.submit.mockClear();
   harness.saveMark.mockClear();
   harness.openRelated.mockClear();
@@ -200,6 +210,28 @@ it("opens another thread's passage in a tile beside the chat, keeping its route 
   expect(useComposerDraftStore.getState().getComposerDraft(host)?.prompt).toBe(
     "Half-written reply",
   );
+});
+
+it("shows a passage from its copy with Copy and Got it, and nothing to open or mark", async () => {
+  setup([row("F1", "open")], [], {
+    text: "Hi Ryan, the release is out.",
+    flag: {},
+    fromCopy: true,
+  });
+  await using screen = await render(list(), { router: "/env-1/thread-a" });
+  await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
+  await expect.element(screen.getByText("Hi Ryan, the release is out.")).toBeVisible();
+  await expect.element(screen.getByText(/the copy saved when it was flagged/)).toBeVisible();
+  expect(harness.sourceReads).toContainEqual({
+    environmentId: ENV,
+    input: { threadId: flagged.threadId, id: "F1", acceptCopy: true },
+  });
+  await expect.element(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open in thread" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Save to Marks" }).query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Got it" }));
+  expect(harness.submit).toHaveBeenCalledWith("receive", "F1");
+  expect(harness.saveMark).not.toHaveBeenCalled();
 });
 
 it("keeps a goal with only dismissed flags, folded, with Restore", async () => {

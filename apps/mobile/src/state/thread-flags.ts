@@ -17,7 +17,10 @@ const readFlagSource = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime
 /** Where a flag points now, read only while its card is open. */
 export function useThreadFlagSource(ref: ScopedThreadRef, id: string) {
   return useReadScopedQuery(ref.environmentId, () =>
-    readFlagSource({ environmentId: ref.environmentId, input: { threadId: ref.threadId, id } }),
+    readFlagSource({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, id, acceptCopy: true },
+    }),
   );
 }
 

@@ -1,16 +1,29 @@
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
+  ThreadFlag,
   ThreadWorkspaceError,
+  THREAD_FLAG_COPY_MAX_LENGTH,
   THREAD_FLAGS_LIMIT,
-  threadFlagState,
   type IsoDateTime,
   type MessageId,
   type RunId,
   type SideChatAnchor,
-  type ThreadFlag,
   type ThreadUpdateFlagInput,
-  type ThreadWorkspace,
 } from "@weave/contracts";
+import * as Schema from "effect/Schema";
+
+/**
+ * A flag as its thread's workspace stores it. A written passage keeps `copy`, the passage as the
+ * agent wrote it, so the flag still reads when the card that shows it never arrives. Only the
+ * flag's source read returns the copy; {@link withoutCopy} is the flag every other response gets.
+ */
+export const StoredThreadFlag = Schema.Struct({
+  ...ThreadFlag.fields,
+  copy: Schema.optional(Schema.String.check(Schema.isMaxLength(THREAD_FLAG_COPY_MAX_LENGTH))),
+});
+export type StoredThreadFlag = typeof StoredThreadFlag.Type;
+
+export const withoutCopy = ({ copy: _copy, ...flag }: StoredThreadFlag): ThreadFlag => flag;
 
 const invalidFlag = (message: string) => new ThreadWorkspaceError({ code: "invalid", message });
 
@@ -61,43 +74,51 @@ const sameSource = (a: ThreadFlag["source"], b: ThreadFlag["source"]) =>
   a.anchor?.end === b.anchor?.end;
 
 /**
- * An existing flag a new one would repeat: the same message or exact passage, or a written
- * passage `isRetry` recognizes, while the user has not dismissed it.
+ * An existing flag a new one would repeat while the user has not dismissed it: the same message
+ * or exact passage, or a written passage whose copy is `text`. A passage flag stored without a
+ * copy repeats it only when `isRetry` recognizes it.
  */
 export function repeatedFlag(
-  flags: ReadonlyArray<ThreadFlag>,
+  flags: ReadonlyArray<StoredThreadFlag>,
   source: ThreadFlag["source"],
-  isRetry: (flag: ThreadFlag) => boolean,
-): ThreadFlag | undefined {
+  text: string | undefined,
+  isRetry: (flag: StoredThreadFlag) => boolean,
+): StoredThreadFlag | undefined {
   return flags.find(
     (flag) =>
       flag.dismissedAt === undefined &&
       (source.kind === "passage"
-        ? flag.source.kind === "passage" && isRetry(flag)
+        ? flag.source.kind === "passage" &&
+          (flag.copy === undefined ? isRetry(flag) : flag.copy === text)
         : sameSource(flag.source, source)),
   );
 }
 
-export function addFlag(
-  workspace: ThreadWorkspace,
-  input: Omit<ThreadFlag, "id">,
-): { readonly flag: ThreadFlag; readonly workspace: ThreadWorkspace } | ThreadWorkspaceError {
+export function addFlag<
+  W extends {
+    readonly flags?: ReadonlyArray<StoredThreadFlag> | undefined;
+    readonly lastFlagRef?: number | undefined;
+  },
+>(
+  workspace: W,
+  input: Omit<StoredThreadFlag, "id">,
+): { readonly flag: StoredThreadFlag; readonly workspace: W } | ThreadWorkspaceError {
   const flags = workspace.flags ?? [];
   if (flags.length >= THREAD_FLAGS_LIMIT)
     return invalidFlag(
       `This thread already holds ${THREAD_FLAGS_LIMIT} flags, the most one thread keeps, and dismissed flags still count. Leave this passage in your reply without a flag.`,
     );
   const lastFlagRef = (workspace.lastFlagRef ?? 0) + 1;
-  const flag: ThreadFlag = { id: `F${lastFlagRef}`, ...input };
+  const flag: StoredThreadFlag = { id: `F${lastFlagRef}`, ...input };
   return { flag, workspace: { ...workspace, lastFlagRef, flags: [...flags, flag] } };
 }
 
 /** The flag after the user's action; the same flag when the action changes nothing. */
 export function updateFlag(
-  flag: ThreadFlag,
+  flag: StoredThreadFlag,
   action: ThreadUpdateFlagInput["action"],
   at: IsoDateTime,
-): ThreadFlag {
+): StoredThreadFlag {
   const { receivedAt: _received, dismissedAt: _dismissed, ...rest } = flag;
   switch (action) {
     case "receive":
@@ -114,34 +135,13 @@ export function updateFlag(
 }
 
 /**
- * The flags left once `runId` has ended: an open passage it flagged stays only when its call
- * finished and showed it, one of `shown`, because a call cut short showed the user nothing.
+ * The flags left once `runId` is rolled back: those it made go with the passages it wrote, and
+ * with them every copy it kept.
  */
-export function settleRunFlags(
-  flags: ReadonlyArray<ThreadFlag>,
-  runId: RunId,
-  shown: ReadonlySet<string>,
-): ReadonlyArray<ThreadFlag> {
-  const kept = flags.filter((flag) => !unshownPassage(flag, runId, shown));
-  return kept.length === flags.length ? flags : kept;
-}
-
-/** Whether `runId` flagged an open passage that only its finished calls, `shown`, can confirm. */
-export const unshownPassage = (
-  flag: ThreadFlag,
-  runId: RunId,
-  shown: ReadonlySet<string> = new Set(),
-) =>
-  flag.runId === runId &&
-  flag.source.kind === "passage" &&
-  threadFlagState(flag) === "open" &&
-  !shown.has(flag.id);
-
-/** The flags left once `runId` is rolled back: those it made go with the passages it wrote. */
 export function rollBackFlags(
-  flags: ReadonlyArray<ThreadFlag>,
+  flags: ReadonlyArray<StoredThreadFlag>,
   runId: RunId,
-): ReadonlyArray<ThreadFlag> {
+): ReadonlyArray<StoredThreadFlag> {
   return flags.some((flag) => flag.runId === runId)
     ? flags.filter((flag) => flag.runId !== runId)
     : flags;

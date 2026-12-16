@@ -145,4 +145,25 @@ describe("FlagCard", () => {
       harness.updates.map((entry) => (entry as { input: { action: string } }).input.action),
     ).toEqual(["unreceive", "restore"]);
   });
+
+  it("shows a passage's copy with Copy and Got it but nothing to open or mark", async () => {
+    harness.source = { flag: { source: { kind: "passage" } }, text: "Hi Dana", fromCopy: true };
+    const { container, button, unmount } = await render("open");
+    try {
+      expect(container.textContent).toContain("Hi Dana");
+      expect(container.textContent).toContain("the copy saved when it was flagged");
+      expect(button("Open in thread")).toBeUndefined();
+      expect(button("Save to Marks")).toBeUndefined();
+      await act(async () => button("Copy")!.click());
+      await act(async () => button("Got it")!.click());
+      expect(harness.copied).toEqual(["Hi Dana"]);
+      expect(harness.marks).toEqual([]);
+      expect(harness.jumps).toEqual([]);
+      expect(harness.updates).toEqual([
+        { environmentId: "env", input: { threadId: "chat", id: "F1", action: "receive" } },
+      ]);
+    } finally {
+      await unmount();
+    }
+  });
 });

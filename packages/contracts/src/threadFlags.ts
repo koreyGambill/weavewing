@@ -12,6 +12,8 @@ export const ThreadFlagReason = TrimmedNonEmptyString.check(
 );
 /** The most flags one thread keeps, so its workspace and mirror stay small. */
 export const THREAD_FLAGS_LIMIT = 100;
+/** The longest written passage a flag keeps a copy of, as long as `send_to_user` shows. */
+export const THREAD_FLAG_COPY_MAX_LENGTH = 4_000;
 
 /**
  * Where a flagged passage lives. `passage` is text the agent wrote with the flag, shown as that
@@ -48,7 +50,7 @@ export const ThreadFlag = Schema.Struct({
 });
 export type ThreadFlag = typeof ThreadFlag.Type;
 
-export const threadFlagState = (
+const threadFlagState = (
   flag: Pick<ThreadFlag, "receivedAt" | "dismissedAt">,
 ): ThreadFlagWaitingRow["state"] =>
   flag.dismissedAt !== undefined
@@ -74,19 +76,41 @@ export const ThreadUpdateFlagInput = Schema.Struct({
 });
 export type ThreadUpdateFlagInput = typeof ThreadUpdateFlagInput.Type;
 
-export const ThreadFlagSourceInput = Schema.Struct({ threadId: ThreadId, id: ThreadFlagId });
+export const ThreadFlagSourceInput = Schema.Struct({
+  threadId: ThreadId,
+  id: ThreadFlagId,
+  /**
+   * The client can show a written passage from the copy kept when it was flagged, for when the
+   * card that shows it is not in the thread. Without it such a flag reads as `not_found`.
+   */
+  acceptCopy: Schema.optional(Schema.Boolean),
+});
 export type ThreadFlagSourceInput = typeof ThreadFlagSourceInput.Type;
 
 /**
  * A flag with where its passage is now: `messageId` names the assistant message or, for a
  * written passage, the tool call that shows it, which citations and bookmarks both accept.
  */
-export const ThreadFlagSourceResult = Schema.Struct({
+export const ThreadFlagSourceFound = Schema.Struct({
   flag: ThreadFlag,
   messageId: MessageId,
   text: Schema.String,
   anchor: Schema.optional(SideChatAnchor),
 });
+export type ThreadFlagSourceFound = typeof ThreadFlagSourceFound.Type;
+
+/**
+ * A written passage read from the copy kept when it was flagged, because the card that shows it
+ * is not in the thread: its call was cut short, has not finished, or its provider records no
+ * card. It has no place in the thread to open or mark.
+ */
+const ThreadFlagSourceCopy = Schema.Struct({
+  flag: ThreadFlag,
+  text: Schema.String,
+  fromCopy: Schema.Literal(true),
+});
+
+export const ThreadFlagSourceResult = Schema.Union([ThreadFlagSourceFound, ThreadFlagSourceCopy]);
 export type ThreadFlagSourceResult = typeof ThreadFlagSourceResult.Type;
 
 /** The most flags a thread's mirror lists; open ones come first. */

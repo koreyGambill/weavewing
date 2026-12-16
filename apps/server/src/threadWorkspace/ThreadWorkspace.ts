@@ -4,7 +4,7 @@ import * as NodeUtil from "node:util";
 import {
   type GroupId,
   type ThreadQuestionTargetUpdate,
-  ThreadWorkspace as Workspace,
+  ThreadWorkspace as WireWorkspace,
   ThreadWorkspaceError,
   ThreadId,
   CommandId,
@@ -67,6 +67,7 @@ import {
   type ThreadArtifactReadInput,
   type ThreadArtifactVersion,
   type ThreadFlag,
+  THREAD_FLAG_COPY_MAX_LENGTH,
   type ThreadFlagSourceInput,
   type ThreadFlagSourceResult,
   type ThreadUpdateFlagInput,
@@ -145,10 +146,18 @@ import {
   quoteAnchor,
   repeatedFlag,
   rollBackFlags,
-  settleRunFlags,
-  unshownPassage,
+  StoredThreadFlag,
   updateFlag,
+  withoutCopy,
 } from "./threadFlags.ts";
+
+// The workspace as its file holds it. Only stored flags carry a passage's copy; the wire schema
+// has no such field, so encoding any response leaves the copies out.
+const Workspace = Schema.Struct({
+  ...WireWorkspace.fields,
+  flags: Schema.optional(Schema.Array(StoredThreadFlag)),
+});
+type Workspace = typeof Workspace.Type;
 
 interface WaitingWork {
   readonly questions: ReadonlyArray<ThreadQuestion>;
@@ -167,7 +176,7 @@ export class ThreadWorkspace extends Context.Service<
   {
     readonly get: (
       input: ThreadWorkspaceGetInput,
-    ) => Effect.Effect<Workspace, ThreadWorkspaceError>;
+    ) => Effect.Effect<WireWorkspace, ThreadWorkspaceError>;
     readonly updateBrief: (
       input: ThreadBriefUpdateInput,
       caller: ListCaller,
@@ -421,6 +430,11 @@ export interface FlagWrite {
 }
 
 const isThreadFlagReason = Schema.is(ThreadFlagReason);
+
+const withoutCopies = <W extends Pick<Workspace, "flags">>(workspace: W): W =>
+  workspace.flags === undefined
+    ? workspace
+    : { ...workspace, flags: workspace.flags.map(withoutCopy) };
 
 /** Visual questions to store, their mocks already published as attachments of the thread. */
 export type DesignAskWrite = Omit<ThreadDesignAskInput, "css" | "choices"> & {
@@ -1316,7 +1330,7 @@ const make = Effect.gen(function* () {
     };
     if (stored.questions.length === 0) {
       const workspace = yield* enrich(yield* deliverAnswers(stored, "drafts"));
-      return { ...workspace, ...freshness };
+      return withoutCopies({ ...workspace, ...freshness });
     }
     const records = yield* threadRecords(stored.threadId);
     const workspace = yield* deliverAnswers(stored, "drafts", records);
@@ -1325,7 +1339,7 @@ const make = Effect.gen(function* () {
       records.runs,
       runsWithProviderTurn(records.attempts, records.providerTurns),
     );
-    return yield* enrich({ ...workspace, sentNotes, ...freshness });
+    return withoutCopies(yield* enrich({ ...workspace, sentNotes, ...freshness }));
   }, lock.withPermit);
   const saveWorkspace = Effect.fn("ThreadWorkspace.saveWorkspace")(function* (
     current: Workspace,
@@ -1517,35 +1531,18 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     run: import("@weave/contracts").OrchestrationV2Run,
   ) {
-    const rolledBack = run.status === "rolled_back";
-    // A cancelled run merged into the next one goes on there, so nothing of it has ended yet.
-    const cancelled = run.status === "cancelled" && !run.mergedIntoRunId;
-    const ended =
-      cancelled ||
-      run.status === "completed" ||
-      run.status === "interrupted" ||
-      run.status === "failed";
-    if (!rolledBack && !ended) return;
+    if (run.status !== "rolled_back" && (run.status !== "cancelled" || run.mergedIntoRunId)) return;
     const current = yield* load(threadId);
     const messages = new Set(run.inputMessageIds ?? [run.userMessageId]);
     const asks = current.asks ?? [];
-    const next = rolledBack
-      ? asks.map((ask) => rollBackTrackedAsk(ask, messages, run.id))
-      : cancelled
-        ? asks.filter((ask) => ask.state !== "queued" || !messages.has(ask.askedInMessageId))
-        : asks;
-    // A rollback removes what the run wrote. An ended run keeps the flags it finished making,
-    // and drops a passage flag whose call never completed, so no flag points at nothing.
+    const next =
+      run.status === "rolled_back"
+        ? asks.map((ask) => rollBackTrackedAsk(ask, messages, run.id))
+        : asks.filter((ask) => ask.state !== "queued" || !messages.has(ask.askedInMessageId));
+    // A cancelled run keeps its flags, a cut-short passage readable from its copy; a rollback
+    // removes what the run wrote.
     const flags = current.flags ?? [];
-    const keptFlags = rolledBack
-      ? rollBackFlags(flags, run.id)
-      : flags.some((flag) => unshownPassage(flag, run.id))
-        ? settleRunFlags(
-            flags,
-            run.id,
-            new Set((yield* flagCalls(threadId, run.id)).map((call) => call.flagId)),
-          )
-        : flags;
+    const keptFlags = run.status === "rolled_back" ? rollBackFlags(flags, run.id) : flags;
     if (next.length !== asks.length || next.some((ask, index) => ask !== asks[index]))
       yield* saveAsks(current, {
         ...current,
@@ -1860,7 +1857,11 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(storage));
       const runId = runs.findLast((run) => run.status === "running")?.id ?? null;
       let source: ThreadFlag["source"] = { kind: "passage" };
-      let retried = new Set<string>();
+      const copy = input.source.kind === "passage" ? input.source.text : undefined;
+      if (copy !== undefined && copy.length > THREAD_FLAG_COPY_MAX_LENGTH)
+        return yield* invalid(
+          `Give a passage of at most ${THREAD_FLAG_COPY_MAX_LENGTH} characters.`,
+        );
       if (input.source.kind === "message") {
         const { quote } = input.source;
         const message = yield* flaggedMessage(input.threadId, input.source);
@@ -1870,29 +1871,36 @@ const make = Effect.gen(function* () {
           if (isWorkspaceError(anchor)) return yield* anchor;
           source = { kind: "message", messageId: message.id, anchor };
         }
-      } else {
-        const text = input.source.text;
-        retried = new Set(
-          runId === null
-            ? []
-            : (yield* flagCalls(input.threadId, runId))
-                .filter((call) => call.text === text)
-                .map((call) => call.flagId),
-        );
       }
       const current = yield* load(input.threadId);
-      const repeated = repeatedFlag(current.flags ?? [], source, (flag) => retried.has(flag.id));
-      if (repeated !== undefined) return { flag: repeated, created: false };
+      const flags = current.flags ?? [];
+      // A passage flag stored without a copy repeats this one only when this run's finished call
+      // showed the same text.
+      const retried = new Set(
+        runId === null ||
+          copy === undefined ||
+          !flags.some(
+            (flag) =>
+              flag.runId === runId && flag.source.kind === "passage" && flag.copy === undefined,
+          )
+          ? []
+          : (yield* flagCalls(input.threadId, runId))
+              .filter((call) => call.text === copy)
+              .map((call) => call.flagId),
+      );
+      const repeated = repeatedFlag(flags, source, copy, (flag) => retried.has(flag.id));
+      if (repeated !== undefined) return { flag: withoutCopy(repeated), created: false };
       const added = addFlag(current, {
         reason: input.reason,
         source,
         ...(input.targetGroupId === undefined ? {} : { targetGroupId: input.targetGroupId }),
         createdAt: DateTime.formatIso(yield* DateTime.now),
         runId,
+        ...(copy === undefined ? {} : { copy }),
       });
       if (isWorkspaceError(added)) return yield* added;
       yield* saveWorkspace(current, added.workspace);
-      return { flag: added.flag, created: true };
+      return { flag: withoutCopy(added.flag), created: true };
     }, lock.withPermit),
     updateFlag: Effect.fn("ThreadWorkspace.updateFlag")(function* (input) {
       yield* requireThread(input.threadId);
@@ -1900,28 +1908,34 @@ const make = Effect.gen(function* () {
       const flag = current.flags?.find((candidate) => candidate.id === input.id);
       if (flag === undefined) return yield* missingFlag(input.id);
       const next = updateFlag(flag, input.action, DateTime.formatIso(yield* DateTime.now));
-      if (next === flag) return flag;
+      if (next === flag) return withoutCopy(flag);
       yield* saveWorkspace(current, {
         ...current,
         flags: (current.flags ?? []).map((candidate) =>
           candidate.id === flag.id ? next : candidate,
         ),
       });
-      return next;
+      return withoutCopy(next);
     }, lock.withPermit),
     flagSource: Effect.fn("ThreadWorkspace.flagSource")(function* (input) {
       yield* requireThread(input.threadId);
-      const flag = (yield* load(input.threadId).pipe(lock.withPermit)).flags?.find(
+      const stored = (yield* load(input.threadId).pipe(lock.withPermit)).flags?.find(
         (candidate) => candidate.id === input.id,
       );
-      if (flag === undefined) return yield* missingFlag(input.id);
+      if (stored === undefined) return yield* missingFlag(input.id);
+      const flag = withoutCopy(stored);
       const { source } = flag;
       if (source.kind === "passage") {
         const call = (yield* flagCalls(input.threadId, flag.runId)).find(
           (candidate) => candidate.flagId === flag.id,
         );
-        if (call === undefined) return yield* missingFlagSource(flag.id);
-        return { flag, messageId: MessageId.make(call.itemId), text: call.text };
+        if (call !== undefined)
+          return { flag, messageId: MessageId.make(call.itemId), text: call.text };
+        // The card is missing, unfinished or from a provider that records none. Only a client
+        // that shows a copy without a place in the thread receives it.
+        if (stored.copy === undefined || input.acceptCopy !== true)
+          return yield* missingFlagSource(flag.id);
+        return { flag, text: stored.copy, fromCopy: true as const };
       }
       const message = (yield* orchestrator
         .getMessagesById(input.threadId, [source.messageId])

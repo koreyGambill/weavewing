@@ -5,7 +5,7 @@ import {
   type MessageFollowUpUpdateInput,
   type ScopedThreadRef,
   type ThreadFlag,
-  type ThreadFlagSourceResult,
+  type ThreadFlagSourceFound,
   type ThreadFlagWaitingRow,
   type ThreadId,
 } from "@weave/contracts";
@@ -18,7 +18,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
  */
 export function threadFlagMarkInput(
   threadId: ThreadId,
-  source: Pick<ThreadFlagSourceResult, "messageId" | "anchor">,
+  source: Pick<ThreadFlagSourceFound, "messageId" | "anchor">,
 ): MessageFollowUpUpdateInput {
   return {
     threadId,

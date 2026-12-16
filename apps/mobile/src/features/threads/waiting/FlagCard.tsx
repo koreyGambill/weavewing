@@ -44,6 +44,8 @@ export function FlagCard(props: {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const data = source.data;
+  // A copy has no place in the thread, so there is nothing to open or mark.
+  const found = data !== null && "messageId" in data ? data : null;
 
   const write = async (action: ThreadUpdateFlagInput["action"]) => {
     setBusy(true);
@@ -57,12 +59,12 @@ export function FlagCard(props: {
       setError(`Could not save: ${String(squashAtomCommandFailure(result))}`);
   };
   const save = async () => {
-    if (data === null) return;
+    if (found === null) return;
     setBusy(true);
     setError(null);
     const result = await mark({
       environmentId: threadRef.environmentId,
-      input: threadFlagMarkInput(threadRef.threadId, data),
+      input: threadFlagMarkInput(threadRef.threadId, found),
     });
     setBusy(false);
     if (result._tag === "Success") setSaved(true);
@@ -85,6 +87,11 @@ export function FlagCard(props: {
           {source.denied ? "This device can't read this thread." : (source.error ?? "Loading…")}
         </Text>
       )}
+      {data !== null && found === null ? (
+        <Text className="font-sans text-xs text-foreground-secondary">
+          This passage isn't in the thread, so you're reading the copy saved when it was flagged.
+        </Text>
+      ) : null}
       {error === null ? null : (
         <Text selectable className="font-sans text-sm text-danger-foreground">
           {error}
@@ -94,13 +101,13 @@ export function FlagCard(props: {
         {data === null ? null : (
           <>
             {/* A written passage is its own card, shown here whole; a message is scrolled to. */}
-            {data.flag.source.kind === "message" ? (
+            {found?.flag.source.kind === "message" ? (
               <Button
                 label="Open in thread"
                 size="compact"
                 onPress={() => {
                   props.onLeave();
-                  requestThreadMessageJump(scopedThreadKey(threadRef), data.messageId);
+                  requestThreadMessageJump(scopedThreadKey(threadRef), found.messageId);
                 }}
               />
             ) : null}
@@ -114,12 +121,14 @@ export function FlagCard(props: {
                 )
               }
             />
-            <Button
-              label={saved ? "Saved to Marks" : "Save to Marks"}
-              size="compact"
-              disabled={!canMark || saved || busy}
-              onPress={() => void save()}
-            />
+            {found === null ? null : (
+              <Button
+                label={saved ? "Saved to Marks" : "Save to Marks"}
+                size="compact"
+                disabled={!canMark || saved || busy}
+                onPress={() => void save()}
+              />
+            )}
           </>
         )}
         {canUpdate ? (

@@ -3,7 +3,7 @@ import {
   WS_METHODS,
   type EnvironmentId,
   type ScopedThreadRef,
-  type ThreadFlagSourceResult,
+  type ThreadFlagSourceFound,
   type ThreadUpdateFlagInput,
 } from "@weave/contracts";
 import {
@@ -31,7 +31,10 @@ const threadUpdateFlag = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.threadUpdateFlag,
 });
 
-/** Where a flag points now: its passage card, or the quoted passage found again in its message. */
+/**
+ * Where a flag points now: its passage card, the quoted passage found again in its message, or a
+ * written passage's copy when its card is not in the thread.
+ */
 export const threadFlagSource = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "flag:source",
   tag: WS_METHODS.threadFlagSource,
@@ -56,7 +59,7 @@ export function useUpdateThreadFlag(threadRef: ScopedThreadRef) {
 /** Reveals the flagged passage in its thread, as a citation does. */
 function threadFlagSourceNavigation(
   environmentId: EnvironmentId,
-  source: Pick<ThreadFlagSourceResult, "messageId" | "anchor"> & {
+  source: Pick<ThreadFlagSourceFound, "messageId" | "anchor"> & {
     readonly threadId: ScopedThreadRef["threadId"];
   },
 ) {
@@ -76,10 +79,7 @@ export function useRevealFlagSource() {
   const router = useRouter();
   const navigate = useNavigate();
   const openThread = useOpenThread();
-  return (
-    thread: ScopedThreadRef,
-    source: Pick<ThreadFlagSourceResult, "messageId" | "anchor">,
-  ) => {
+  return (thread: ScopedThreadRef, source: Pick<ThreadFlagSourceFound, "messageId" | "anchor">) => {
     const reveal = threadFlagSourceNavigation(thread.environmentId, {
       threadId: thread.threadId,
       messageId: source.messageId,

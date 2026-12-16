@@ -102,7 +102,10 @@ ready to forward. Open the flag to read or copy the passage. **Got it** records
 that you received it without sending a message or starting a turn. **Dismiss**
 sets it aside. Both actions keep the passage in **Received and dismissed** on
 the web or in **History** on mobile. Only **Save to Marks** adds a personal
-bookmark. Flags stay out of the task count.
+bookmark. Flags stay out of the task count. When a passage the agent wrote
+never reached the thread, for example because its turn was stopped, the flag
+shows the copy saved when it was flagged. You can copy it and choose **Got it**,
+but it has no place in the thread to open or save to Marks.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.

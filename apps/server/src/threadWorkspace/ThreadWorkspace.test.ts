@@ -28,6 +28,8 @@ import {
   type WaitingItemSummary,
   waitingMirror,
   type ThreadWorkspaceError,
+  THREAD_FLAG_COPY_MAX_LENGTH,
+  ThreadWorkspace as ThreadWorkspaceSchema,
 } from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -37,6 +39,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -3999,82 +4002,185 @@ it.effect("removes a rolled-back run's flags and keeps a cancelled run's", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["cancelled", "interrupted"] as const)(
-  "drops an open passage flag whose call a %s run cut short and keeps every other flag",
+const workspaceFile = (h: { readonly path: Path.Path; readonly config: { stateDir: string } }) =>
+  h.path.join(
+    h.config.stateDir,
+    "thread-workspaces",
+    `${NodeCrypto.createHash("sha256").update(threadId).digest("hex")}.json`,
+  );
+const CUT_SHORT_REPLY = "Hi Ryan, the cut-short reply.";
+const encodeWireWorkspace = Schema.encodeUnknownEffect(ThreadWorkspaceSchema);
+
+it.effect.each(["cancelled", "interrupted", "failed"] as const)(
+  "keeps a passage flag a %s run cut short and shows it from its copy only to clients that ask",
   (status) =>
     Effect.gen(function* () {
       const h = yield* harness();
       yield* Effect.forkScoped(h.service.followQuestionDeliveries);
-      h.threadRuns.push(threadRun("r1", "u-r1", "running"));
-      h.messages.push(assistantMessage("m1", RELEASE_REPLY));
-      const flag = (source: Workspaces.FlagWrite["source"]) =>
-        h.service
-          .flag({ threadId, reason: "Ready to send", source })
-          .pipe(Effect.map((made) => made.flag.id));
-      const passage = (text: string) => flag({ kind: "passage", text });
-      const shown = yield* passage("Shown reply");
-      h.turnItems.push(flagCall("call-1", "r1", { flagId: shown, sentMessage: "Shown reply" }));
-      const cutShort = yield* passage("Cut-short reply");
-      h.turnItems.push(flagCall("call-2", "r1", undefined, { status: "running" }));
-      const quoted = yield* flag({ kind: "message", messageId: MessageId.make("m1") });
-      // Another server's tool, or another Weave tool, never stands in for flag_for_user.
-      const foreign = yield* passage("Foreign reply");
-      h.turnItems.push(
-        flagCall(
-          "call-3",
-          "r1",
-          { flagId: foreign, sentMessage: "Foreign reply" },
-          { toolName: "mcp__other__flag_for_user" },
-        ),
-        flagCall(
-          "call-4",
-          "r1",
-          { flagId: foreign, sentMessage: "Foreign reply" },
-          { toolName: "mcp__weave__send_to_user" },
-        ),
-      );
-      expect(
-        yield* h.service.flagSource({ threadId, id: foreign }).pipe(Effect.flip),
-      ).toMatchObject({ code: "not_found" });
-      const received = yield* passage("Received reply");
-      yield* h.service.updateFlag({ threadId, id: received, action: "receive" });
-      // A run that goes on as the next one has not ended.
+      h.messages.push(assistantMessage("m0", RELEASE_REPLY));
+      h.threadRuns.push(threadRun("r0", "u-r0", "running"));
+      // Rolling r0 back writes the workspace, so its event marks every earlier one handled.
+      yield* h.service.flag({
+        threadId,
+        reason: "Ready to send",
+        source: { kind: "message", messageId: MessageId.make("m0") },
+      });
+      h.threadRuns.splice(0, 1, threadRun("r1", "u-r1", "running"));
+      const { flag } = yield* h.service.flag({
+        threadId,
+        reason: "Ready to send",
+        source: { kind: "passage", text: CUT_SHORT_REPLY },
+      });
+      h.turnItems.push(flagCall("call-1", "r1", undefined, { status: "running" }));
       yield* Queue.clear(h.changed);
-      for (const run of [
-        threadRun("r1", "u-r1", "cancelled", { mergedIntoRunId: RunId.make("r2") }),
-        threadRun("r1", "u-r1", status),
-      ])
+      for (const run of [threadRun("r1", "u-r1", status), threadRun("r0", "u-r0", "rolled_back")])
         yield* Queue.offer(h.domainEvents, {
           type: "run.updated",
           threadId,
           payload: run,
         } as unknown as OrchestrationV2DomainEvent);
       yield* Queue.take(h.changed);
-      expect((yield* h.service.get({ threadId })).flags?.map((made) => made.id)).toEqual([
-        shown,
-        quoted,
-        received,
-      ]);
-      expect(yield* h.service.flagSource({ threadId, id: shown })).toMatchObject({
-        messageId: "call-1",
-        text: "Shown reply",
-      });
-      // The retry in the next run is the only flag of that passage.
+      expect((yield* h.service.get({ threadId })).flags?.map((kept) => kept.id)).toEqual([flag.id]);
+      // A client that predates copies gets the missing passage it already handles.
+      expect(
+        yield* h.service.flagSource({ threadId, id: flag.id }).pipe(Effect.flip),
+      ).toMatchObject({ code: "not_found" });
+      const recovered = yield* h.service.flagSource({ threadId, id: flag.id, acceptCopy: true });
+      expect(recovered).toEqual({ flag, text: CUT_SHORT_REPLY, fromCopy: true });
+      expect(recovered).not.toHaveProperty("messageId");
+      // The retry in the next run is the same flag, and shows nothing new.
       h.threadRuns.splice(0, 1, threadRun("r2", "u-r2", "running"));
-      const retried = yield* passage("Cut-short reply");
-      expect(retried).not.toBe(cutShort);
-      const { flags: rows } = yield* h.service.waitingItems(threadId);
-      expect(rows?.filter((row) => row.state === "open").map((row) => row.ref)).toEqual([
-        retried,
-        quoted,
-        shown,
-      ]);
-      // The mirror carries each flag's reason, never its passage.
-      for (const row of rows ?? []) {
-        expect(Object.keys(row).toSorted()).toEqual(["reason", "ref", "since", "state"]);
-        expect(row.reason).toBe("Ready to send");
-      }
+      expect(
+        yield* h.service.flag({
+          threadId,
+          reason: "Ready to send",
+          source: { kind: "passage", text: CUT_SHORT_REPLY },
+        }),
+      ).toEqual({ flag, created: false });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("opens a late passage card once it completes, and repeats concurrent retries", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    h.threadRuns.push(threadRun("r1", "u1", "running"));
+    const write = () =>
+      h.service.flag({
+        threadId,
+        reason: "Ready to send",
+        source: { kind: "passage", text: RELEASE_REPLY },
+      });
+    const made = yield* Effect.all([write(), write(), write()], { concurrency: "unbounded" });
+    expect(made.filter((result) => result.created)).toHaveLength(1);
+    expect(new Set(made.map((result) => result.flag.id))).toEqual(new Set(["F1"]));
+    expect((yield* h.service.get({ threadId })).flags).toHaveLength(1);
+    expect(yield* h.service.flagSource({ threadId, id: "F1", acceptCopy: true })).toMatchObject({
+      fromCopy: true,
+      text: RELEASE_REPLY,
+    });
+    h.turnItems.push(flagCall("call-1", "r1", { flagId: "F1", sentMessage: RELEASE_REPLY }));
+    const late = yield* h.service.flagSource({ threadId, id: "F1", acceptCopy: true });
+    expect(late).toMatchObject({ messageId: "call-1", text: RELEASE_REPLY });
+    expect(late).not.toHaveProperty("fromCopy");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("keeps a passage's copy out of every response but its source read", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    h.threadRuns.push(threadRun("r1", "u1", "running"));
+    const made = yield* h.service.flag({
+      threadId,
+      reason: "Ready to send",
+      source: { kind: "passage", text: RELEASE_REPLY },
+    });
+    const stored = yield* h.fs.readFileString(workspaceFile(h));
+    expect(stored).toContain(RELEASE_REPLY);
+    const workspace = yield* h.service.get({ threadId });
+    const updated = yield* h.service.updateFlag({ threadId, id: "F1", action: "receive" });
+    const waiting = yield* h.service.waitingItems(threadId);
+    for (const response of [
+      made,
+      workspace,
+      updated,
+      waiting,
+      // Every other response that carries a workspace is encoded by the wire schema.
+      yield* encodeWireWorkspace(JSON.parse(stored).workspace),
+    ])
+      expect(JSON.stringify(response)).not.toContain(RELEASE_REPLY);
+    expect(workspace.flags?.[0]).not.toHaveProperty("copy");
+    expect(updated).not.toHaveProperty("copy");
+    const source = yield* h.service.flagSource({ threadId, id: "F1", acceptCopy: true });
+    expect(source.text).toBe(RELEASE_REPLY);
+    expect(source.flag).not.toHaveProperty("copy");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("removes a rolled-back passage's copy from the stored workspace", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* Effect.forkScoped(h.service.followQuestionDeliveries);
+    h.threadRuns.push(threadRun("r1", "u1", "running"));
+    yield* h.service.flag({
+      threadId,
+      reason: "Ready to send",
+      source: { kind: "passage", text: RELEASE_REPLY },
+    });
+    yield* Queue.clear(h.changed);
+    yield* Queue.offer(h.domainEvents, {
+      type: "run.updated",
+      threadId,
+      payload: threadRun("r1", "u1", "rolled_back"),
+    } as unknown as OrchestrationV2DomainEvent);
+    yield* Queue.take(h.changed);
+    expect(yield* h.fs.readFileString(workspaceFile(h))).not.toContain(RELEASE_REPLY);
+    expect(
+      yield* h.service.flagSource({ threadId, id: "F1", acceptCopy: true }).pipe(Effect.flip),
+    ).toMatchObject({ code: "not_found" });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("reads and repeats a passage flag stored before copies by its card alone", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    h.threadRuns.push(threadRun("r1", "u1", "running"));
+    yield* h.service.flag({
+      threadId,
+      reason: "Ready to send",
+      source: { kind: "passage", text: RELEASE_REPLY },
+    });
+    const file = workspaceFile(h);
+    const stored = JSON.parse(yield* h.fs.readFileString(file));
+    delete stored.workspace.flags[0].copy;
+    yield* h.fs.writeFileString(file, JSON.stringify(stored));
+    expect(
+      yield* h.service.flagSource({ threadId, id: "F1", acceptCopy: true }).pipe(Effect.flip),
+    ).toMatchObject({ code: "not_found" });
+    h.turnItems.push(flagCall("call-1", "r1", { flagId: "F1", sentMessage: RELEASE_REPLY }));
+    expect(yield* h.service.flagSource({ threadId, id: "F1", acceptCopy: true })).toMatchObject({
+      messageId: "call-1",
+      text: RELEASE_REPLY,
+    });
+    const write = (text: string) =>
+      h.service.flag({ threadId, reason: "Ready to send", source: { kind: "passage", text } });
+    expect((yield* write(RELEASE_REPLY)).created).toBe(false);
+    expect((yield* write("Another reply.")).flag.id).toBe("F2");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("refuses a passage longer than its copy can keep", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const refusal = yield* h.service
+      .flag({
+        threadId,
+        reason: "Ready to send",
+        source: { kind: "passage", text: "x".repeat(THREAD_FLAG_COPY_MAX_LENGTH + 1) },
+      })
+      .pipe(Effect.flip);
+    expect(refusal).toMatchObject({ code: "invalid" });
+    expect((yield* h.service.get({ threadId })).flags ?? []).toEqual([]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("refuses a flag from a delegated thread or with a multiline reason", () =>

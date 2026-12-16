@@ -37,7 +37,7 @@ export function FlagDetail({
     readable
       ? threadFlagSource({
           environmentId: thread.environmentId,
-          input: { threadId: thread.threadId, id },
+          input: { threadId: thread.threadId, id, acceptCopy: true },
         })
       : null,
   );
@@ -49,6 +49,8 @@ export function FlagDetail({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const data = source.data;
+  // A copy has no place in the thread, so there is nothing to open or mark.
+  const found = data !== null && "messageId" in data ? data : null;
   const act = async (action: "receive" | "unreceive" | "dismiss" | "restore") => {
     setBusy(true);
     if (await submit(action, id)) onChanged?.();
@@ -79,32 +81,39 @@ export function FlagDetail({
           {source.error ?? (readable ? "Loading…" : "You can't read this thread.")}
         </p>
       )}
+      {data !== null && found === null ? (
+        <p className="text-xs text-muted-foreground">
+          This passage isn't in the thread, so you're reading the copy saved when it was flagged.
+        </p>
+      ) : null}
       <div className="flex flex-wrap justify-end gap-1.5">
+        {found !== null ? (
+          <Button size="xs" variant="contrast-outline" onClick={() => revealSource(thread, found)}>
+            Open in thread
+          </Button>
+        ) : null}
         {data !== null ? (
-          <>
-            <Button size="xs" variant="contrast-outline" onClick={() => revealSource(thread, data)}>
-              Open in thread
-            </Button>
-            <Button size="xs" variant="ghost" onClick={() => copyToClipboard(data.text)}>
-              {isCopied ? "Copied" : "Copy"}
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!canMark || saved}
-              onClick={async () => {
-                const result = await saveMark(
-                  thread.environmentId,
-                  threadFlagMarkInput(thread.threadId, data),
-                );
-                if (result._tag !== "Success") return;
-                setSaved(true);
-                toastManager.add({ type: "success", title: "Saved to Marks" });
-              }}
-            >
-              {saved ? "Saved to Marks" : "Save to Marks"}
-            </Button>
-          </>
+          <Button size="xs" variant="ghost" onClick={() => copyToClipboard(data.text)}>
+            {isCopied ? "Copied" : "Copy"}
+          </Button>
+        ) : null}
+        {found !== null ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!canMark || saved}
+            onClick={async () => {
+              const result = await saveMark(
+                thread.environmentId,
+                threadFlagMarkInput(thread.threadId, found),
+              );
+              if (result._tag !== "Success") return;
+              setSaved(true);
+              toastManager.add({ type: "success", title: "Saved to Marks" });
+            }}
+          >
+            {saved ? "Saved to Marks" : "Save to Marks"}
+          </Button>
         ) : null}
         {state === "dismissed"
           ? flagAction("Restore", "restore")
