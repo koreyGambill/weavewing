@@ -9,14 +9,17 @@ import {
   ProjectId,
   ThreadId,
 } from "@weave/contracts";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
+import { useToolSidebarStore } from "../../toolSidebarStore";
+import { ContextView } from "../../views/ContextView";
 import { useSideToolPreferences } from "../SideToolFrame";
+import type { ContextTab } from "../ToolSidebar.logic";
 import { toastManager } from "../ui/toast";
 import { clearDecisionFocusRequest, openDecisionInPanel } from "./decisionReveal";
 import { DecisionsView } from "./DecisionsView";
@@ -124,6 +127,15 @@ vi.mock(import("../../state/use-atom-command"), async () => {
       }) as never,
   };
 });
+// Context's other tabs stand in for themselves, so a test can hold Instructions in a hidden tab.
+vi.mock(import("../ThreadToolViews"), () => ({
+  ThreadSummary: (() => null) as never,
+  ThreadDetailsSlot: (() => null) as never,
+  ThreadInspect: (() => null) as never,
+}));
+vi.mock(import("../reviews/ThreadBriefEditor"), () => ({
+  ThreadBriefEditor: (() => <textarea aria-label="Thread brief" />) as never,
+}));
 vi.mock(import("./decisionState"), async () => {
   const { Atom } = await import("effect/reactivity");
   const command = (label: string) => ({
@@ -261,7 +273,7 @@ function showUtc() {
 
 const view = (width = "w-[640px]") => (
   <div className={width}>
-    <DecisionsView threadRef={threadRef} />
+    <DecisionsView threadRef={threadRef} takesReveals />
   </div>
 );
 
@@ -887,12 +899,12 @@ it("keeps Waiting's focus request through a strict mount while the overview load
   openDecisionInPanel(threadRef, "D-24");
   await using screen = await render(
     <StrictMode>
-      <DecisionsView threadRef={threadRef} />
+      <DecisionsView threadRef={threadRef} takesReveals />
     </StrictMode>,
   );
   await screen.rerender(
     <StrictMode>
-      <DecisionsView threadRef={{ ...threadRef }} />
+      <DecisionsView threadRef={{ ...threadRef }} takesReveals />
     </StrictMode>,
   );
   server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
@@ -946,6 +958,83 @@ it("ignores a request for a decision that no longer awaits the user", async () =
     .element(page.getByRole("tab", { name: /History/ }))
     .toHaveAttribute("aria-selected", "true");
   clearDecisionFocusRequest(threadRef);
+});
+
+/** A Context tile, which holds its tab outside the view as a tile surface does. */
+function ContextTile({ label }: { readonly label: string }) {
+  const [tab, setTab] = useState<ContextTab>();
+  return (
+    <section aria-label={label}>
+      <ContextView threadRef={threadRef} host="tile" tab={tab} onTabChange={setTab} />
+    </section>
+  );
+}
+
+/** Context tiles beside the side panel, which mounts once it opens on Context. */
+function Workspace({ tiles, panel }: { readonly tiles: number; readonly panel: boolean }) {
+  return (
+    <div className="w-[640px]">
+      {Array.from({ length: tiles }, (_, index) => (
+        <ContextTile key={index} label={`Tile ${index + 1}`} />
+      ))}
+      {panel ? (
+        <section aria-label="Side panel">
+          <ContextView threadRef={threadRef} host="panel" />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+const awaitingCard = (within: ReturnType<typeof page.getByRole>) =>
+  within.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
+
+it("leaves a decision link to the side panel while a tile holds Instructions hidden behind Brief", async () => {
+  setup(fullOverview());
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await using screen = await render(<Workspace tiles={1} panel={false} />);
+  const tile = page.getByRole("region", { name: "Tile 1" });
+  await tile.getByRole("tab", { name: "Instructions", exact: true }).click();
+  await expect.element(awaitingCard(tile)).toBeVisible();
+  await tile.getByRole("tab", { name: "Brief", exact: true }).click();
+  await expect.element(tile.getByRole("textbox", { name: "Thread brief" })).toBeVisible();
+
+  await act(() => openDecisionInPanel(threadRef, "D-24"));
+  await screen.rerender(<Workspace tiles={1} panel />);
+
+  const card = awaitingCard(page.getByRole("region", { name: "Side panel" }));
+  await expect.element(card).toBeVisible();
+  await vi.waitFor(() => expect(document.activeElement).toBe(card.element().parentElement));
+  await userEvent.keyboard("{Tab}");
+  expect(card.element().contains(document.activeElement)).toBe(true);
+  await expect
+    .element(tile.getByRole("tab", { name: "Brief", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+});
+
+it("keeps History's Review in its own tile when another tile shows the same thread", async () => {
+  setup(fullOverview());
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
+  await using _screen = await render(<Workspace tiles={2} panel={false} />);
+  const [first, second] = [1, 2].map((n) => page.getByRole("region", { name: `Tile ${n}` }));
+  for (const tile of [first!, second!]) {
+    await tile.getByRole("tab", { name: "Instructions", exact: true }).click();
+    await tile.getByRole("tab", { name: /History/ }).click();
+  }
+
+  await first!
+    .getByRole("listitem", { name: "D-24, Awaiting you" })
+    .getByRole("button", { name: "Review" })
+    .click();
+
+  const card = awaitingCard(first!);
+  await expect.element(card).toBeVisible();
+  await vi.waitFor(() => expect(document.activeElement).toBe(card.element().parentElement));
+  await expect
+    .element(second!.getByRole("tab", { name: /History/ }))
+    .toHaveAttribute("aria-selected", "true");
 });
 
 const inForceRow = (name: string) => page.getByRole("listitem", { name });

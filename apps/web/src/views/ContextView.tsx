@@ -116,7 +116,11 @@ export function ContextView({
         </div>
       </ContextPanel>
       <ContextPanel value="details:instructions" shown={shows("details:instructions")}>
-        <DecisionsView key={threadKey} threadRef={threadRef} />
+        <DecisionsView
+          key={threadKey}
+          threadRef={threadRef}
+          takesReveals={host === "panel" && tab === "details:instructions"}
+        />
       </ContextPanel>
       <ContextPanel value="details:inspect" shown={shows("details:inspect")}>
         <ThreadInspect threadRef={threadRef} />

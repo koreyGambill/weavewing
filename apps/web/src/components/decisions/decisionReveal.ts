@@ -65,10 +65,16 @@ export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: stri
   showDecisionsPanel(threadRef);
 }
 
-/** The thread record entry the thread's Decisions panel was asked to show, until it clears it. */
-export function useRecordEntryFocusRequest(threadRef: ScopedThreadRef): string | null {
+/**
+ * The thread record entry the thread's Decisions panel was asked to show, until it clears it. Only
+ * an `active` view, the side panel's visible Instructions, sees it.
+ */
+export function useRecordEntryFocusRequest(
+  threadRef: ScopedThreadRef,
+  active: boolean,
+): string | null {
   const key = scopedThreadKey(threadRef);
-  return useDecisionFocusStore((state) => state.entries[key] ?? null);
+  return useDecisionFocusStore((state) => (active ? (state.entries[key] ?? null) : null));
 }
 
 export function clearRecordEntryFocusRequest(threadRef: ScopedThreadRef) {
@@ -90,7 +96,7 @@ export function openPendingDecisions(thread: ScopedThreadRef, arriving = false) 
   openThreadInstructions(thread, arriving);
 }
 
-export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId | null) {
+function focusDecision(threadRef: ScopedThreadRef, id: DecisionId | null) {
   useDecisionFocusStore.setState(({ requests }) => ({
     requests: { ...requests, [scopedThreadKey(threadRef)]: { id, at: Date.now() } },
   }));
@@ -98,11 +104,19 @@ export function focusDecision(threadRef: ScopedThreadRef, id: DecisionId | null)
 
 const mountedPanels = new Map<string, number>();
 
-/** The decision the thread's Decisions panel was asked to show, until the panel clears it. */
-export function useDecisionFocusRequest(threadRef: ScopedThreadRef): DecisionFocusRequest | null {
+/**
+ * The decision the thread's Decisions panel was asked to show, until the panel clears it. Only an
+ * `active` view, the side panel's visible Instructions, sees or releases it: a tile or a hidden tab
+ * on the same thread leaves it to that view.
+ */
+export function useDecisionFocusRequest(
+  threadRef: ScopedThreadRef,
+  active: boolean,
+): DecisionFocusRequest | null {
   const key = scopedThreadKey(threadRef);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- release the shared request only after the last view closes, allowing StrictMode to replay its mount
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- release the shared request only after the last view showing it closes, allowing StrictMode to replay its mount
   useEffect(() => {
+    if (!active) return;
     mountedPanels.set(key, (mountedPanels.get(key) ?? 0) + 1);
     return () => {
       const remaining = (mountedPanels.get(key) ?? 1) - 1;
@@ -124,8 +138,8 @@ export function useDecisionFocusRequest(threadRef: ScopedThreadRef): DecisionFoc
           clearRequest(key);
       });
     };
-  }, [key]);
-  return useDecisionFocusStore((state) => state.requests[key] ?? null);
+  }, [key, active]);
+  return useDecisionFocusStore((state) => (active ? (state.requests[key] ?? null) : null));
 }
 
 export function clearDecisionFocusRequest(threadRef: ScopedThreadRef) {

@@ -62,7 +62,7 @@ import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
 import {
   clearDecisionFocusRequest,
   clearRecordEntryFocusRequest,
-  focusDecision,
+  type DecisionFocusRequest,
   useDecisionFocusRequest,
   useRecordEntryFocusRequest,
 } from "./decisionReveal";
@@ -124,8 +124,16 @@ function failureToast(title: string, result: AtomCommandResult<unknown, unknown>
 /**
  * A thread's decisions in three views: what applies from its next turn, grouped by reach; its
  * history, newest first; and the decisions block a new thread in its project would start with.
+ * `takesReveals` marks the side panel's visible view, the one that shows and releases what another
+ * surface asked the panel to show.
  */
-export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function DecisionsView({
+  threadRef,
+  takesReveals,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly takesReveals: boolean;
+}) {
   const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
@@ -151,13 +159,23 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
   const [adding, setAdding] = useState<"decision" | "instruction" | null>(null);
   const [changing, setChanging] = useState<DecisionChange | null>(null);
-  const focusRequest = useDecisionFocusRequest(threadRef);
+  const revealRequest = useDecisionFocusRequest(threadRef, takesReveals);
+  // History's Review stays in this view, so another view on the thread keeps its own place.
+  const [review, setReview] = useState<DecisionFocusRequest | null>(null);
+  const focusRequest =
+    review !== null && (revealRequest === null || review.at >= revealRequest.at)
+      ? review
+      : revealRequest;
+  const clearFocusRequest = () => {
+    if (focusRequest === review) setReview(null);
+    else clearDecisionFocusRequest(threadRef);
+  };
   const focusId =
     focusRequest !== null && awaiting.some(({ id }) => id === focusRequest.id)
       ? focusRequest.id
       : null;
   if ((focusId !== null || focusRequest?.id === null) && tab !== "in-force") setTab("in-force");
-  const entryFocusId = useRecordEntryFocusRequest(threadRef);
+  const entryFocusId = useRecordEntryFocusRequest(threadRef, takesReveals);
   const recordOverview = query.data?.record;
   // An entry in force or awaiting shows in In force; any other entry, or one from a server
   // without record entries in its overview, shows in the Thread record tab.
@@ -199,29 +217,32 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const listRead = { at: list.dataUpdatedAt, busy: list.isPending || list.error !== null };
   const refreshOverview = query.refresh;
   const refreshList = list.refresh;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store Waiting shares; data read before it was made is re-read, and data read after it that does not list the decision as awaiting retires it, so it never lingers to grab focus later
+  // Data read before the request is re-read; data read after it that does not list the decision
+  // as awaiting settles it, so it never lingers to grab focus later.
+  const focusStale =
+    focusRequest !== null && overviewData !== null && overviewRead.at < focusRequest.at;
+  const listStale =
+    focusRequest !== null &&
+    focusRequest.id !== null &&
+    overviewData?.awaiting.includes(focusRequest.id) === true &&
+    listRead.at < focusRequest.at;
+  const focusSettled =
+    focusRequest !== null && focusId === null && overviewData !== null && !focusStale && !listStale;
+  if (focusSettled && focusRequest === review) setReview(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store other surfaces share, so stale data is re-read and a settled request released there
   useEffect(() => {
-    if (focusRequest === null || focusId !== null || overviewData === null) return;
-    if (overviewRead.at < focusRequest.at) {
-      if (!overviewRead.busy) refreshOverview();
-      return;
-    }
-    if (
-      focusRequest.id !== null &&
-      overviewData.awaiting.includes(focusRequest.id) &&
-      listRead.at < focusRequest.at
-    ) {
-      if (!listRead.busy) refreshList();
-      return;
-    }
-    clearDecisionFocusRequest(threadRef);
+    if (focusId !== null) return;
+    if (focusStale && !overviewRead.busy) refreshOverview();
+    else if (!focusStale && listStale && !listRead.busy) refreshList();
+    else if (focusSettled && focusRequest === revealRequest) clearDecisionFocusRequest(threadRef);
   }, [
-    focusRequest,
     focusId,
-    overviewData,
-    overviewRead.at,
+    focusStale,
+    listStale,
+    focusSettled,
+    focusRequest,
+    revealRequest,
     overviewRead.busy,
-    listRead.at,
     listRead.busy,
     refreshOverview,
     refreshList,
@@ -301,6 +322,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   // A tab the user picks wins over a request to show a card.
   const chooseTab = (value: DecisionsViewTab) => {
     setTab(value);
+    setReview(null);
+    if (!takesReveals) return;
     clearDecisionFocusRequest(threadRef);
     clearRecordEntryFocusRequest(threadRef);
   };
@@ -489,7 +512,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                     decisions={list.data ? awaiting : []}
                     proposals={overview.record?.proposed ?? []}
                     focusId={focusId}
-                    onFocused={() => clearDecisionFocusRequest(threadRef)}
+                    onFocused={clearFocusRequest}
                     entryFocusId={entryTab === "in-force" ? entryFocusId : null}
                     onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
                     scopes={list.data?.scopes ?? overview.scopes}
@@ -545,7 +568,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               onRestored={query.refresh}
               onReview={(decision) => {
                 setTab("in-force");
-                focusDecision(threadRef, decision.id);
+                setReview({ id: decision.id, at: Date.now() });
               }}
             />
             <RecordHistory
