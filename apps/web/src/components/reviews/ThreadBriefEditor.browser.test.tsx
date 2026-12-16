@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   workspace: null as ThreadWorkspace | null,
   writable: true,
   update: vi.fn(),
+  workspaceGet: vi.fn(() => null),
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -29,7 +30,7 @@ vi.mock(import("../../state/threadWorkspace"), async () => {
   const allowed = Atom.make(true);
   const denied = Atom.make(false);
   return {
-    threadWorkspaceGet: (() => null) as never,
+    threadWorkspaceGet: state.workspaceGet as never,
     threadBriefUpdate: { permissionAtom: () => (state.writable ? allowed : denied) } as never,
   };
 });
@@ -100,6 +101,10 @@ it("keeps both texts on conflict and saves against the reviewed revision", async
 it("keeps a read-only brief visible without write controls", async () => {
   setup(false);
   await using screen = await render(<ThreadBriefEditor threadRef={threadRef} />);
+  expect(state.workspaceGet).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, includeBriefSource: true, briefOnly: true },
+  });
   await expect
     .element(screen.getByRole("textbox", { name: "Thread brief" }))
     .toHaveAttribute("readonly");

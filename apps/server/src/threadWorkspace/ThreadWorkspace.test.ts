@@ -141,6 +141,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   const hooks = {
     onSend: (): void => undefined,
     beforeRead: (_id: ThreadId): Effect.Effect<void> => Effect.void,
+    beforeTicket: (_key: string): Effect.Effect<void> => Effect.void,
   };
   const messages: OrchestrationV2ConversationMessage[] = [];
   // The thread's own runs; another thread id reads as a delegated lane with one run.
@@ -176,16 +177,18 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
     }),
     Layer.succeed(TicketTracker.TicketTracker, {
       get: (key, fresh) =>
-        Effect.sync(() => {
-          if (fresh) staleClosed = false;
-          return {
-            key,
-            title: "Sample ticket",
-            stage: closed || staleClosed ? "closed" : "active",
-            terminal: closed || staleClosed,
-            url: "https://example.com/ticket",
-          };
-        }),
+        hooks.beforeTicket(key).pipe(
+          Effect.map(() => {
+            if (fresh) staleClosed = false;
+            return {
+              key,
+              title: "Sample ticket",
+              stage: closed || staleClosed ? "closed" : "active",
+              terminal: closed || staleClosed,
+              url: "https://example.com/ticket",
+            };
+          }),
+        ),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       countUserPromptsAfter: (_thread, after) =>
@@ -662,6 +665,66 @@ it.effect("keeps a revisioned brief beside legacy notes and rejects stale edits"
     expect(refreshed.sourceRunId).toBe(active.id);
     threadRuns[2] = { ...active, status: "completed", completedAt: at };
     expect((yield* service.get({ threadId })).briefHasNewerRun).toBe(false);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live("reads and saves the brief while a ticket lookup holds other workspace reads", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    h.threadRuns.push(threadRun("r1", "m1", "completed", { completedAt: at }));
+    yield* h.service.update(
+      {
+        threadId,
+        expectedRevision: 0,
+        changes: [
+          {
+            id: "ticket",
+            text: "Implement sample",
+            state: "handed_off",
+            links: [{ type: "ticket", target: "BW-1" }],
+          },
+        ],
+      },
+      { by: "user" },
+    );
+    const lookupStarted = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const full = yield* h.service.get({ threadId }).pipe(Effect.forkScoped);
+    const listed = yield* h.service.listRead({ threadId }).pipe(Effect.forkScoped);
+    yield* Deferred.await(lookupStarted);
+    // Each call must finish while the tracker is still suspended; a queued call never would.
+    const whileSuspended = <A, E>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.timeoutOrElse({
+          duration: "10 seconds",
+          orElse: () => Effect.die("Waited behind the suspended ticket lookup."),
+        }),
+      );
+    const unsaved = yield* whileSuspended(
+      h.service.get({ threadId, includeBriefSource: true, briefOnly: true }),
+    );
+    expect(unsaved.brief).toBeUndefined();
+    expect(unsaved.briefSourceRunId).toBe(RunId.make("r1"));
+    expect(unsaved.items[0]?.linkStates).toBeUndefined();
+    const saved = yield* whileSuspended(
+      h.service.updateBrief(
+        { threadId, expectedRevision: 0, sourceRunId: RunId.make("r1"), text: "Decision." },
+        { by: "user" },
+      ),
+    );
+    expect(yield* whileSuspended(h.service.get({ threadId, briefOnly: true }))).toMatchObject({
+      brief: saved,
+      briefHasNewerRun: false,
+    });
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(full)).items[0]?.linkStates).toMatchObject([
+      { state: "open", title: "Sample ticket" },
+    ]);
+    expect((yield* Fiber.join(listed))[0]?.items[0]?.linkStates).toMatchObject([
+      { state: "open", title: "Sample ticket" },
+    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

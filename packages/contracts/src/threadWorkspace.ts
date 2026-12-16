@@ -322,6 +322,11 @@ export type ThreadWorkspace = typeof ThreadWorkspace.Type;
 export const ThreadWorkspaceGetInput = Schema.Struct({
   threadId: ThreadId,
   includeBriefSource: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Reads the brief and its freshness without waiting on other workspace reads or writes. Every
+   * other field is returned as saved: items carry no live link states and questions no sent notes.
+   */
+  briefOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadWorkspaceGetInput = typeof ThreadWorkspaceGetInput.Type;
 export const ListItemChange = Schema.Struct({

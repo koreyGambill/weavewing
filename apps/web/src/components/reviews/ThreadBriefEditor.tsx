@@ -23,7 +23,10 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
   const readable = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
     readable
-      ? threadWorkspaceGet({ environmentId, input: { threadId, includeBriefSource: true } })
+      ? threadWorkspaceGet({
+          environmentId,
+          input: { threadId, includeBriefSource: true, briefOnly: true },
+        })
       : null,
   );
   const canWrite = useAtomValue(threadBriefUpdate.permissionAtom(environmentId));
