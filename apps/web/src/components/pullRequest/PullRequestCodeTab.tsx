@@ -1555,6 +1555,7 @@ function PullRequestCodeTab({
         </PullRequestMetaLine>
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {comments.menu}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger

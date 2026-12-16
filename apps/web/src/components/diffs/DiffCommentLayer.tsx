@@ -7,11 +7,12 @@ import {
 } from "@weave/client-runtime/comments";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { CommentId, DiffCommentAnchor, ScopedThreadRef } from "@weave/contracts";
-import { MessageSquareWarningIcon } from "lucide-react";
+import { MessageSquareIcon } from "lucide-react";
 import {
   useEffectEvent,
   useLayoutEffect,
   useRef,
+  useState,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -20,7 +21,14 @@ import {
 import { CommentCard } from "~/components/chat/comments/CommentCard";
 import { useCommentPopOut } from "~/components/chat/comments/useCommentPopOut";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { resolveFileDiffPath } from "~/lib/diffRendering";
@@ -56,8 +64,16 @@ export interface DiffCommentSurface {
   readonly onPostRender: (container: HTMLElement, instance: object) => void;
   /** Put on the element that wraps the code view; opens the comment under a click. */
   readonly onClick: (event: MouseEvent) => void;
-  /** Render inside a `relative` element around the code view. */
+  /** Render inside the element that wraps the code view; the card stays within it. */
   readonly layer: ReactNode;
+  /** The view's comments by where they are, for its toolbar; null when it has none. */
+  readonly menu: ReactNode;
+  /** Where a comment sits in this view, or null when it is outdated or not shown. */
+  readonly placedRange: (commentId: CommentId) => {
+    readonly path: string;
+    readonly side: DiffCommentAnchor["side"];
+    readonly start: number;
+  } | null;
   readonly openComment: (commentId: CommentId) => void;
 }
 
@@ -124,7 +140,7 @@ export function useDiffCommentAction(input: {
 }
 
 const NO_FILES: ReadonlyArray<FileDiffMetadata> = [];
-const EMPTY_PLACEMENTS: DiffCommentPlacements = { byPath: new Map(), outdated: [] };
+const EMPTY_PLACEMENTS: DiffCommentPlacements = { byPath: new Map(), outdated: [], unshown: [] };
 
 /**
  * Comments on the diff a code view shows: highlighted rows, a marker on each comment's first
@@ -156,6 +172,8 @@ export function useDiffCommentSurface(input: {
     views.filter((view) => isUnseenRevision(view.comment, seen)).map((view) => view.comment.id),
   );
   const containers = useRef(new Map<HTMLElement, FileDiffMetadata>());
+  // The comments menu, which anchors cards for comments without a line on screen.
+  const menuRef = useRef<HTMLButtonElement | null>(null);
   const latest = useRef({ placements, openId, unseen });
   const markedKey = useRef<string | null>(null);
 
@@ -222,53 +240,153 @@ export function useDiffCommentSurface(input: {
         <DiffCommentLayer
           threadRef={threadRef}
           views={views}
+          offLine={[...placements.outdated, ...placements.unshown]}
           outdated={placements.outdated}
           openId={openId}
           containers={containers}
+          menuRef={menuRef}
           unseen={unseen}
           onOpen={openComment}
           onClose={() => setOpen(null)}
         />
       ),
+    menu:
+      threadRef === null || views.length === 0 ? null : (
+        <DiffCommentsMenu
+          menuRef={menuRef}
+          placed={[...placements.byPath.values()].flat().map((item) => item.view)}
+          outdated={placements.outdated}
+          unshown={placements.unshown}
+          unseen={unseen}
+          onOpen={openComment}
+        />
+      ),
+    placedRange: (commentId) => {
+      for (const [path, placed] of placements.byPath) {
+        const item = placed.find((candidate) => candidate.view.comment.id === commentId);
+        if (item !== undefined) return { path, side: item.side, start: item.start };
+      }
+      return null;
+    },
     openComment,
   };
+}
+
+const commentLabel = (view: DiffCommentView) =>
+  `#${view.number} ${view.anchor.path.split("/").at(-1)} L${view.anchor.start}`;
+
+/** Every comment of the view by where it is, so each is reachable without the pointer. */
+function DiffCommentsMenu({
+  menuRef,
+  placed,
+  outdated,
+  unshown,
+  unseen,
+  onOpen,
+}: {
+  menuRef: RefObject<HTMLButtonElement | null>;
+  placed: ReadonlyArray<DiffCommentView>;
+  outdated: ReadonlyArray<DiffCommentView>;
+  unshown: ReadonlyArray<DiffCommentView>;
+  unseen: ReadonlySet<CommentId>;
+  onOpen: (commentId: CommentId) => void;
+}) {
+  const total = placed.length + outdated.length + unshown.length;
+  const groups = [
+    { label: "On these lines", views: placed },
+    { label: "Outdated: the lines changed", views: outdated },
+    { label: "Not shown in this view", views: unshown },
+  ].filter((group) => group.views.length > 0);
+  const label = `${total} ${total === 1 ? "comment" : "comments"}${outdated.length > 0 ? `, ${outdated.length} outdated` : ""}`;
+  return (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              ref={menuRef}
+              render={<Button size="xs" variant="ghost" aria-label={label} />}
+            />
+          }
+        >
+          <MessageSquareIcon />
+          <span className="tabular-nums">{total}</span>
+          {outdated.length > 0 ? (
+            <span className="text-warning-foreground tabular-nums">
+              · {outdated.length} outdated
+            </span>
+          ) : null}
+        </TooltipTrigger>
+        <TooltipPopup>{label}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="end" className="max-w-[min(24rem,calc(100vw-2rem))]">
+        {groups.map((group) => (
+          <MenuGroup key={group.label}>
+            <MenuGroupLabel>{group.label}</MenuGroupLabel>
+            {group.views.map((view) => (
+              <MenuItem key={view.comment.id} onClick={() => onOpen(view.comment.id)}>
+                <span className="min-w-0 truncate">{commentLabel(view)}</span>
+                {unseen.has(view.comment.id) ? (
+                  <span className="ml-auto shrink-0 text-2xs text-primary">Updated</span>
+                ) : null}
+              </MenuItem>
+            ))}
+          </MenuGroup>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
 }
 
 function DiffCommentLayer({
   threadRef,
   views,
+  offLine,
   outdated,
   openId,
   containers,
+  menuRef,
   unseen,
   onOpen,
   onClose,
 }: {
   threadRef: ScopedThreadRef;
   views: ReadonlyArray<DiffCommentView>;
+  /** Comments without a line on screen: outdated or not shown. */
+  offLine: ReadonlyArray<DiffCommentView>;
   outdated: ReadonlyArray<DiffCommentView>;
   openId: CommentId | null;
   containers: RefObject<Map<HTMLElement, FileDiffMetadata>>;
+  menuRef: RefObject<HTMLButtonElement | null>;
   unseen: ReadonlySet<CommentId>;
   onOpen: (commentId: CommentId) => void;
   onClose: () => void;
 }) {
   const canOperate = useCanComment(threadRef.environmentId);
   const popOut = useCommentPopOut(threadRef);
-  const outdatedRef = useRef<HTMLButtonElement | null>(null);
-  const lastRect = useRef<DOMRect | null>(null);
+  const [boundary, setBoundary] = useState<HTMLElement | null>(null);
+  const rowShown = useRef<CommentId | null>(null);
   const openView = views.find((view) => view.comment.id === openId) ?? null;
+  const offLineOpen = openView !== null && offLine.some((view) => view.comment.id === openId);
   const isOutdated = openView !== null && outdated.some((view) => view.comment.id === openId);
-  const anchoredId = isOutdated ? null : openId;
-  // Read when the popover measures, so the card follows its line as the code scrolls.
+  // Read when the popover measures, which it does as the code scrolls. A card follows its line,
+  // closes once that line unmounts (scrolled away or folded), and waits on the comments menu
+  // until its line first renders.
   const anchor = {
     getBoundingClientRect: () => {
       const row =
-        anchoredId === null ? null : findDiffCommentRow(containers.current.keys(), anchoredId);
-      // A row the view scrolled away or folded keeps the card where it last was.
-      const target = row ?? (anchoredId === null ? outdatedRef.current : null);
-      if (target !== null) lastRect.current = target.getBoundingClientRect();
-      return lastRect.current ?? new DOMRect();
+        openId === null || offLineOpen
+          ? null
+          : findDiffCommentRow(containers.current.keys(), openId);
+      if (row !== null) {
+        rowShown.current = openId;
+        return row.getBoundingClientRect();
+      }
+      if (rowShown.current !== null && rowShown.current === openId) {
+        rowShown.current = null;
+        queueMicrotask(onClose);
+      }
+      return menuRef.current?.getBoundingClientRect() ?? new DOMRect();
     },
   };
 
@@ -276,8 +394,8 @@ function DiffCommentLayer({
   const siblings =
     openView === null
       ? []
-      : isOutdated
-        ? outdated
+      : offLineOpen
+        ? offLine
         : views.filter(
             (view) =>
               view.anchor.path === openView.anchor.path &&
@@ -288,36 +406,12 @@ function DiffCommentLayer({
 
   return (
     <>
-      {outdated.length > 0 ? (
-        <div className="pointer-events-none absolute top-2 right-4 z-10">
-          <Menu>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <MenuTrigger
-                    ref={outdatedRef}
-                    render={<Button size="xs" variant="outline" className="pointer-events-auto" />}
-                  />
-                }
-              >
-                <MessageSquareWarningIcon />
-                {outdated.length} outdated
-              </TooltipTrigger>
-              <TooltipPopup>Comments whose lines changed since they were made</TooltipPopup>
-            </Tooltip>
-            <MenuPopup align="end">
-              {outdated.map((view) => (
-                <MenuItem key={view.comment.id} onClick={() => onOpen(view.comment.id)}>
-                  <span className="text-muted-foreground tabular-nums">#{view.number}</span>
-                  <span className="min-w-0 truncate">
-                    {view.anchor.path} L{view.anchor.start}
-                  </span>
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-        </div>
-      ) : null}
+      {/* Marks the pane the card must stay inside. */}
+      <span
+        aria-hidden
+        className="hidden"
+        ref={(node) => setBoundary(node?.parentElement ?? null)}
+      />
       {openView !== null ? (
         <Popover
           open
@@ -336,8 +430,9 @@ function DiffCommentLayer({
             align="end"
             sideOffset={4}
             collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "end" }}
+            {...(boundary === null ? {} : { collisionBoundary: boundary })}
             anchor={anchor}
-            // The card grows while open; the positioner follows it so it stays on screen.
+            // The card grows while open; the positioner follows it so it stays in its pane.
             keepMounted
             initialFocus={false}
           >

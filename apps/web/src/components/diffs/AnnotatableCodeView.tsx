@@ -9,6 +9,7 @@ import type {
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@weave/contracts";
 import { useState, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
@@ -99,6 +100,8 @@ interface AnnotatableCodeViewProps {
   options: Omit<StyledDiffCodeViewOptions<DiffCommentAnnotationGroup>, "onPostRender">;
   /** Runs after each file renders. */
   onRendered?: () => void;
+  /** The toolbar element the comments menu renders into. */
+  commentsMenuTarget?: HTMLElement | null;
   viewerRef?: Ref<AnnotatableCodeViewHandle>;
   onScroll?: CodeViewProps<DiffCommentAnnotationGroup, undefined>["onScroll"];
   className?: string;
@@ -130,6 +133,7 @@ export function AnnotatableCodeView({
   commentThreadRef = null,
   options,
   onRendered,
+  commentsMenuTarget = null,
   viewerRef,
   onScroll,
   className,
@@ -380,6 +384,7 @@ export function AnnotatableCodeView({
         }}
       />
       {comments.layer}
+      {commentsMenuTarget === null ? null : createPortal(comments.menu, commentsMenuTarget)}
     </div>
   );
 }

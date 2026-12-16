@@ -81,15 +81,21 @@ export function GuideStop({
   const otherFiles = stop.files.filter((file) => !excerptPaths.has(file.path));
 
   const hasNotes = lettered.length > 0;
-  // A comment shows on an excerpt that covers its first line; the rest are listed below.
-  const inExcerpt = (view: DiffCommentView) =>
-    stop.excerpts.some(
-      (excerpt) =>
-        excerpt.path === view.anchor.path &&
-        excerpt.side === view.anchor.side &&
-        view.anchor.start >= excerpt.start &&
-        view.anchor.start <= excerpt.end,
+  // A comment shows on an excerpt that covers the line it is placed on now; the rest, outdated
+  // ones included, are listed below.
+  const inExcerpt = (view: DiffCommentView) => {
+    const placed = diffComments?.surface.placedRange(view.comment.id) ?? null;
+    return (
+      placed !== null &&
+      stop.excerpts.some(
+        (excerpt) =>
+          excerpt.path === placed.path &&
+          excerpt.side === placed.side &&
+          placed.start >= excerpt.start &&
+          placed.start <= excerpt.end,
+      )
     );
+  };
   const otherComments = comments.filter((view) => !inExcerpt(view));
   const commentCount = (path: string) =>
     comments.filter((view) => view.anchor.path === path).length;

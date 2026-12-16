@@ -17,8 +17,10 @@ export interface PlacedDiffComment {
 export interface DiffCommentPlacements {
   /** By the file's current path. */
   readonly byPath: ReadonlyMap<string, ReadonlyArray<PlacedDiffComment>>;
-  /** Comments whose lines no longer fit their file, or whose file left the diff. */
+  /** Comments whose lines changed, or whose file or side no longer exists. */
   readonly outdated: ReadonlyArray<DiffCommentView>;
+  /** Comments this view does not show: their file is missing or its diff skips their lines. */
+  readonly unshown: ReadonlyArray<DiffCommentView>;
 }
 
 const sideLinesCache = new WeakMap<
@@ -40,9 +42,15 @@ function cachedSideLines(fileDiff: FileDiffMetadata, side: DiffCommentAnchor["si
   return lines;
 }
 
+/** A deleted file has no new side, and a new file no old side. */
+const sideGone = (fileDiff: FileDiffMetadata, side: DiffCommentAnchor["side"]) =>
+  (side === "new" && fileDiff.type === "deleted") || (side === "old" && fileDiff.type === "new");
+
 /**
  * Places each comment on the file it was made on, by its text. A comment whose file is not in
- * `files` is outdated only when `complete` says the view holds every file of the diff.
+ * `files` is outdated when `complete` says the view holds every file of the diff, and unshown
+ * otherwise. A diff of hunks only cannot tell about lines it skips, so those comments are
+ * unshown unless their whole range is shown and differs.
  */
 export function placeDiffComments(
   views: ReadonlyArray<DiffCommentView>,
@@ -51,33 +59,39 @@ export function placeDiffComments(
 ): DiffCommentPlacements {
   const byPath = new Map<string, Array<PlacedDiffComment>>();
   const outdated: Array<DiffCommentView> = [];
+  const unshown: Array<DiffCommentView> = [];
   for (const view of views) {
+    const { anchor } = view;
     const file = files.find((candidate) =>
-      isDiffCommentFile(view.anchor, {
+      isDiffCommentFile(anchor, {
         path: resolveFileDiffPath(candidate),
         previousPath: resolveFileDiffPreviousPath(candidate),
       }),
     );
     if (file === undefined) {
-      if (complete) outdated.push(view);
+      (complete ? outdated : unshown).push(view);
       continue;
     }
-    const lines = cachedSideLines(file, view.anchor.side);
-    const placement = resolveDiffCommentAnchor(view.anchor, lines);
+    if (sideGone(file, anchor.side)) {
+      outdated.push(view);
+      continue;
+    }
+    const lines = cachedSideLines(file, anchor.side);
+    const placement = resolveDiffCommentAnchor(anchor, lines);
     if (placement.status === "outdated") {
-      // A diff of hunks only says nothing about lines it does not show.
-      const shown = lines.some(
-        (line) => line.number >= view.anchor.start && line.number <= view.anchor.end,
-      );
-      if (shown || !file.isPartial) outdated.push(view);
+      const shown = new Set(lines.map((line) => line.number));
+      let wholeRangeShown = true;
+      for (let line = anchor.start; line <= anchor.end; line++)
+        if (!shown.has(line)) wholeRangeShown = false;
+      (wholeRangeShown || !file.isPartial ? outdated : unshown).push(view);
       continue;
     }
     const path = resolveFileDiffPath(file);
     const placed = byPath.get(path) ?? [];
-    placed.push({ view, side: view.anchor.side, start: placement.start, end: placement.end });
+    placed.push({ view, side: anchor.side, start: placement.start, end: placement.end });
     byPath.set(path, placed);
   }
-  return { byPath, outdated };
+  return { byPath, outdated, unshown };
 }
 
 const MARK = "data-weave-comment";
@@ -167,23 +181,47 @@ export function markDiffCommentRows(
     element.removeAttribute("data-weave-comment-updated");
   }
   if (placed.length === 0) return;
+  // Comments by the side and line they cover, so each row is one lookup.
+  const byLine = new Map<string, Array<PlacedDiffComment>>();
+  for (const item of placed)
+    for (let line = item.start; line <= item.end; line++) {
+      const key = `${item.side}:${line}`;
+      const list = byLine.get(key) ?? [];
+      list.push(item);
+      byLine.set(key, list);
+    }
+  const gutters = new Map<string, HTMLElement>();
+  for (const gutter of root.querySelectorAll<HTMLElement>(
+    "[data-column-number][data-line-index]",
+  )) {
+    const code = gutter.closest("[data-code]");
+    gutters.set(
+      `${code === null ? "" : code.hasAttribute("data-deletions") ? "old" : "new"}:${gutter.dataset.lineIndex}`,
+      gutter,
+    );
+  }
   for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
-    const hits = placed.filter((item) => {
-      const line = rowLine(row, item.side);
-      return line !== null && line >= item.start && line <= item.end;
-    });
+    const hits: Array<PlacedDiffComment> = [];
+    const firsts: Array<PlacedDiffComment> = [];
+    for (const side of ["new", "old"] as const) {
+      const line = rowLine(row, side);
+      if (line === null) continue;
+      for (const item of byLine.get(`${side}:${line}`) ?? []) {
+        hits.push(item);
+        if (item.start === line) firsts.push(item);
+      }
+    }
     if (hits.length === 0) continue;
-    const firsts = hits.filter((item) => rowLine(row, item.side) === item.start);
     const mark = hits.some((item) => item.view.comment.id === state.activeId)
       ? "active"
       : hits.every((item) => item.view.comment.state === "resolved")
         ? "resolved"
         : "open";
-    const code = row.closest("[data-code]") ?? root;
-    const gutter = code.querySelector<HTMLElement>(
-      `[data-column-number][data-line-index="${row.dataset.lineIndex}"]`,
+    const code = row.closest("[data-code]");
+    const gutter = gutters.get(
+      `${code === null ? "" : code.hasAttribute("data-deletions") ? "old" : "new"}:${row.dataset.lineIndex}`,
     );
-    for (const element of gutter === null ? [row] : [row, gutter]) {
+    for (const element of gutter === undefined ? [row] : [row, gutter]) {
       element.setAttribute(MARK, mark);
       element.setAttribute(
         "data-weave-comment-ids",

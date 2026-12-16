@@ -243,6 +243,7 @@ export default function DiffPanel({
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const activeThread = useQuietThreadShell(routeThreadRef);
   const serverConfigs = useServerConfigs();
+  const [commentsMenuTarget, setCommentsMenuTarget] = useState<HTMLElement | null>(null);
   // Comments made on these lines belong to the main thread whose diff this is.
   const commentThreadRef =
     routeThreadRef !== null &&
@@ -1170,6 +1171,8 @@ export default function DiffPanel({
           headerCommitSha !== null && "gap-0",
         )}
       >
+        {/* The code view renders its comments menu here. */}
+        <span ref={setCommentsMenuTarget} className="contents" />
         {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
           <DiffStatLabel
             additions={diffLineStat.additions}
@@ -1449,6 +1452,7 @@ export default function DiffPanel({
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
                     commentThreadRef={commentThreadRef}
+                    commentsMenuTarget={commentsMenuTarget}
                     onRendered={flushCodeView}
                     renderHeaderFilenameSuffix={(fileDiff) => {
                       const path = resolveFileDiffPath(fileDiff);
