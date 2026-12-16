@@ -125,6 +125,15 @@ describe("RPC authorization scopes", () => {
     expect(clientRpcRequiredScopes(dispatch, { type: "thread.transfer" })).toContain(
       requiredScopeForRpcMethod(dispatch),
     );
+    for (const type of [
+      "comment.create",
+      "comment.reply",
+      "comment.resolve",
+      "comment.reopen",
+      "comment.check.retry",
+      "comment.pop-out",
+    ])
+      expect(clientRpcRequiredScopes(dispatch, { type })).toEqual([AuthOrchestrationOperateScope]);
   });
 
   it("lets read-only connections discover Xwing environments but not move threads into one", () => {

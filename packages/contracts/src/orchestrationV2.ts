@@ -1,5 +1,15 @@
 import { SideChatAnchor } from "./assistantCitations.ts";
 import {
+  Comment,
+  CommentCheckState,
+  CommentEntry,
+  CommentId,
+  CommentNote,
+  CommentText,
+  MessageCommentAnchor,
+  ThreadComments,
+} from "./comments.ts";
+import {
   CodexCompactionOverride,
   ProviderCompactionOverride,
   StoredThreadCompaction,
@@ -257,6 +267,10 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   sideChat: Schema.optional(Schema.Boolean),
   sideChatAnchor: Schema.optionalKey(SideChatAnchor),
   contextArchive: Schema.optionalKey(OrchestrationV2ContextArchive),
+  /** A hidden fork that checks one comment's answer. */
+  comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
+  /** A hidden, tool-less session that gives comments their quick answers. */
+  commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -2691,6 +2705,16 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literal("context-transfer.updated"),
     payload: OrchestrationV2ContextTransfer,
   }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("comment.updated"),
+    payload: Comment,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("comment-entry.updated"),
+    payload: CommentEntry,
+  }),
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
@@ -2711,6 +2735,8 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   checkpoints: Schema.Array(OrchestrationV2Checkpoint),
   contextHandoffs: Schema.Array(OrchestrationV2ContextHandoff),
   contextTransfers: Schema.Array(OrchestrationV2ContextTransfer),
+  /** Absent from servers that predate comments. */
+  comments: Schema.optionalKey(ThreadComments),
   visibleTurnItems: projectedTurnItemArray(
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
@@ -3723,6 +3749,16 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     type: Schema.Literal("context-transfer.updated"),
     payload: OrchestrationV2ContextTransferJson,
   }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("comment.updated"),
+    payload: Comment,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("comment-entry.updated"),
+    payload: CommentEntry,
+  }),
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
@@ -3830,6 +3866,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Only the server sets this, after resolving `worktreePath` from Xwing. */
     developmentEnvironment: Schema.optional(OrchestrationV2DevelopmentEnvironmentCheckout),
     toolOverrides: Schema.optionalKey(ThreadToolOverrides),
+    /** Only the server sets this, for a hidden session that answers comments. */
+    commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -4250,6 +4288,8 @@ export const OrchestrationV2Command = Schema.Union([
     ]),
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    /** Only the server sets this, for the hidden fork that checks a comment. */
+    comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
     forkHistoryPolicy: Schema.optionalKey(OrchestrationV2ForkHistoryPolicy),
     /**
      * Server only: the summary the agent wrote, in `runId`, of the turns a `rewind_to_reply`
@@ -4335,11 +4375,68 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     modelSelection: ModelSelection,
   }),
+  /** Comments on a completed message; the server allocates the next `C<n>`. */
+  Schema.Struct({
+    type: Schema.Literal("comment.create"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    anchor: MessageCommentAnchor,
+    text: CommentText,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("comment.reply"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    commentId: CommentId,
+    text: CommentText,
+    /** `deep` asks for a full answer instead of a short one (Go deeper). */
+    depth: Schema.Literals(["short", "deep"]),
+  }),
+  Schema.Struct({
+    type: Schema.Literals([
+      "comment.resolve",
+      "comment.reopen",
+      "comment.check.retry",
+      "comment.pop-out",
+    ]),
+    commandId: CommandId,
+    threadId: ThreadId,
+    commentId: CommentId,
+  }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  /** Writes an answer entry the quick tier streams or the check records. */
+  Schema.Struct({
+    type: Schema.Literal("comment.entry.write"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    entry: CommentEntry,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("comment.check.update"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    commentId: CommentId,
+    state: CommentCheckState,
+    forkThreadId: Schema.optionalKey(ThreadId),
+    reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+    /** Only moves a check that is still in one of these states, so a late update cannot regress it. */
+    expectedStates: Schema.optionalKey(Schema.Array(CommentCheckState)),
+  }),
+  /** The check's verdict, recorded through `comment_answer`. */
+  Schema.Struct({
+    type: Schema.Literal("comment.verdict.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    commentId: CommentId,
+    forkThreadId: ThreadId,
+    verdict: Schema.Literals(["confirmed", "revised", "unsure"]),
+    answer: Schema.optionalKey(Schema.String),
+    note: Schema.optionalKey(CommentNote.fields.text),
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.delegate.settle"),
     commandId: CommandId,

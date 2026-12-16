@@ -1,3 +1,4 @@
+import { CommentAnswerPoolSize, CommentChecksMode } from "./comments.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthAccessWriteScope,
@@ -1995,6 +1996,10 @@ export const ServerSettings = Schema.Struct({
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Summarize long messages from other threads and tasks into one line for their cards. */
   incomingCardSummaries: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** When a background agent checks each comment's quick answer against the code. */
+  commentChecks: CommentChecksMode.pipe(Schema.withDecodingDefault(Effect.succeed("always" as const))),
+  /** How many warm sessions answer comments at once, across threads. */
+  commentAnswerPoolSize: CommentAnswerPoolSize.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_MODEL_SELECTION)),
   ),
@@ -2454,6 +2459,8 @@ export const ServerSettingsPatch = Schema.Struct({
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   incomingCardSummaries: Schema.optionalKey(Schema.Boolean),
+  commentChecks: Schema.optionalKey(CommentChecksMode),
+  commentAnswerPoolSize: Schema.optionalKey(CommentAnswerPoolSize),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   textGenerationFollowsThread: Schema.optionalKey(Schema.Boolean),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),

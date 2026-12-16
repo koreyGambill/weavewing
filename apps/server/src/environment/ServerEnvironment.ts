@@ -253,6 +253,7 @@ export const make = Effect.gen(function* () {
       runtimeModeApply: true,
       sideChatAutoContext: true,
       anchoredSideChats: true,
+      comments: true,
       workspaceVersion: 2,
       vcsBranchStatus: true,
       inlineMessageContext: true,

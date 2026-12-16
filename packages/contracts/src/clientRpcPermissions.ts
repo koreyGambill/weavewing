@@ -15,7 +15,7 @@ import {
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2Command } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
@@ -186,6 +186,17 @@ const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 // needs access read as well as diagnostics read.
 const CONNECTION_ATTEMPTS_READ_SCOPES = [AuthDiagnosticsReadScope, AuthAccessReadScope] as const;
 
+const COMMENT_COMMAND_TYPES: ReadonlySet<string> = new Set([
+  "comment.create",
+  "comment.reply",
+  "comment.resolve",
+  "comment.reopen",
+  "comment.check.retry",
+  "comment.pop-out",
+] satisfies ReadonlyArray<
+  Extract<OrchestrationV2Command["type"], `comment.${string}`>
+>);
+
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
@@ -200,6 +211,9 @@ export function clientRpcRequiredScopes(
     // The server authorizes with this list too, so it must never ask less than the server's
     // rule for every dispatch. Listed so the start page can tell a reader before sending.
     if (type === "thread.create") return [AuthOrchestrationOperateScope];
+    // Each comment command can start an agent turn, so a reader sees comments without controls.
+    if (typeof type === "string" && COMMENT_COMMAND_TYPES.has(type))
+      return [AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.serverListConnectionAttempts) return CONNECTION_ATTEMPTS_READ_SCOPES;
   if (method === WS_METHODS.threadsHandoffToWorktree) {
