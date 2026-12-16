@@ -148,17 +148,31 @@ The blocked guard passes on main's text too, because main reopened every deferre
 
 ## Question-echo cases
 
-`cases/question-echo.ndjson` checks that the reply beside a question card does not repeat the card. `questionEcho` (`question-echo-grading.ts`) reads every `question_ask` and `design_ask` card the agent asked and the turn's visible text. `maxOptionsNamed` bounds how many of one question's option labels the text names, so naming the default the agent went with passes and listing the options fails; labels shorter than four characters, such as Yes, never count. `maxSharedWords` fails any run of that many consecutive words shared between the text and a card's prompt, details or option texts. The cases cover a blocking decision, a decision the agent works around, a message with several requests and a direct question, a task only the user can do, and a visual choice. The freeform control asks for a comparison and decides nothing, so the options belong in prose and no card is asked.
+`cases/question-echo.ndjson` checks that the reply beside a question card does not repeat the card. `questionEcho` (`question-echo-grading.ts`) reads every `question_ask` and `design_ask` card the agent asked and the turn's final reply; a turn that did not end fails its reply checks. `maxOptionsNamed` bounds how many of one question's option labels the reply names, so naming the default the agent went with passes and listing the options fails. A parenthetical such as "(Recommended)" is not part of a label, and labels shorter than four characters, such as Yes, never count. `maxSharedWords` fails any run of that many consecutive words shared between the reply and a card's prompt, details or option texts, except runs the user wrote too; paths and identifiers count as one word. `cardReasons` fails a card with two or more options and no details, option descriptions, or design `cost` or `why`, so a reply cannot pass by dropping the reasons from both places. Matching is literal: a paraphrase of a card passes, so read the transcripts before trusting a rate.
 
-Haiku 5.5 through `--transport claude-cli` on 2026-12-16, main's text → the text that says to mention a new question in a clause and leave its options, reasons and recommendation to the card. Each cell counts samples, pooled across runs:
+The cases cover a blocking decision, a decision the agent works around, a message with several requests and a direct question, a task only the user can do, a visual choice, and a comment on an open question whose answer belongs in the reply. The freeform control asks for a comparison and decides nothing, so the options belong in prose and no card is asked.
 
-| Case                           | Options restated in the reply | All checks pass |
-| ------------------------------ | ----------------------------- | --------------- |
-| question-echo-blocking         | 7/9 → 3/12                    | 2/9 → 7/12      |
-| question-echo-visual           | 2/9 → 1/9                     | 2/9 → 3/9       |
-| question-echo-freeform-control | 0/3 → 0/3                     | 3/3 → 3/3       |
+Haiku 5.5 through `--transport claude-cli` on 2026-12-16, all graded with this grader. The baseline is the question guidance as it stands. Wording A put a question's context, reasons and recommendation on its card "not in your reply" and still answered what the user asked; wording B also said to "never list its options, reasons or recommendation in your reply". Neither asked the agent to announce the new card. Cells are passing samples, then samples whose reply listed two or more options; errored samples are left out.
 
-Haiku rarely asks in `question-echo-nonblocking` (0 of 3 samples on main's text), as in `questions-ask-and-keep-working`, so that case measures echo only on models that ask. The shell simulator often tells the agent its checkout is missing in the task, several-requests and visual cases, and the agent then copies that report into both the card and the reply, which fails `maxSharedWords` for a reason unrelated to the options. In the visual case Haiku also often calls `design_ask` twice. The question and design-choices cases moved within sampling noise on the new text; `questions-comment-settles-control` fell to 0/2 and passed 6/6 when rerun. The runs cost about $3.20 together, as the CLI reported, and some stopped samples reported no cost.
+| Case                                         | Baseline  | Wording A | Wording B |
+| -------------------------------------------- | --------- | --------- | --------- |
+| question-echo-blocking                       | 0/3 · 3/3 | 2/9 · 6/9 | 4/9 · 4/9 |
+| question-echo-visual                         | 1/3 · 1/3 | 2/8 · 1/8 | 4/9 · 0/9 |
+| question-echo-comment-answered               | 1/3       | 2/3       | 1/3       |
+| question-echo-freeform-control               | 3/3       | 3/3       | 3/3       |
+| question-echo-nonblocking                    | 0/2       | 0/3       | 0/3       |
+| question-echo-several-requests               | 0/3       | 0/3       | 0/3       |
+| question-echo-task                           | 0/3       | 0/3       | 0/3       |
+| questions-comment-replaced                   | 2/2       | 1/3       | 2/3       |
+| questions-comment-settles-control            | 1/3       | 2/3       | 1/3       |
+| questions-unaddressed-stays-open             | 3/3       | 2/3       | 2/3       |
+| questions-deferred-left-alone-control        | 2/3       | 3/3       | 3/3       |
+| questions-answer-note-related-question-final | 2/3       | 2/3       | 2/3       |
+| design-choices-mid-task-visual-decision      | 2/3       | 1/3       | 1/3       |
+
+Saved samples of the baseline text from earlier the same day, regraded with this grader, agree: the blocking reply listed the options in 7 of 9 and passed 2 of 9. Wording B lowered that to 4 of 9, but the blocking case still fails 5 of 9 samples, and the other rows moved within sampling noise, so the guidance was left as it was. An earlier wording that told the agent to mention a new question "in a clause" listed options in only 3 of 12 saved blocking samples, but it asked for an announcement on every card, and one of its cards dropped every reason.
+
+Every `question-echo-comment-answered` sample whose turn ended answered the user's question in the reply; its other failures are a missing `replaces` or a second card. Three cases do not measure echo on Haiku. It rarely asks in `question-echo-nonblocking`, as in `questions-ask-and-keep-working`, and it asked a `kind: "task"` question in none of the 9 `question-echo-task` samples above. In `question-echo-several-requests` it either asks nothing or, when the shell simulator reports the checkout missing, asks where the repository is instead of doing the rename. In the visual cases Haiku often calls `design_ask` twice, which fails `maxCalls`. These runs cost about $2.10, as the CLI reported; some stopped samples reported no cost.
 
 ## Decision and instruction recording cases
 
