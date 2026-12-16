@@ -90,3 +90,57 @@ it.effect("lets each thread warm up at most once every four minutes", () =>
     assert.isFalse(yield* allowed(owner(1)));
   }),
 );
+
+// Retirement waits on `retireGate`, and `live` counts sessions started but not yet retired.
+const retiringPool = Effect.gen(function* () {
+  const retireGate = yield* Deferred.make<void>();
+  const live = yield* Ref.make(0);
+  const mostLive = yield* Ref.make(0);
+  const pool = yield* makeCommentAnswerPool({
+    size: Effect.succeed(1),
+    create: (ownerThreadId) =>
+      Ref.updateAndGet(live, (count) => count + 1).pipe(
+        Effect.tap((count) => Ref.update(mostLive, (most) => Math.max(most, count))),
+        Effect.as({ ownerThreadId }),
+      ),
+    retire: () =>
+      Deferred.await(retireGate).pipe(Effect.andThen(Ref.update(live, (count) => count - 1))),
+    waitTimeout: "30 seconds",
+  });
+  return { pool, retireGate, mostLive };
+});
+
+it.effect("keeps a retiring session out of use and counted until it is gone", () =>
+  Effect.gen(function* () {
+    const { pool, retireGate, mostLive } = yield* retiringPool;
+    const first = yield* pool.acquire(owner(1));
+    const retiring = yield* Effect.forkChild(pool.release(first!, { retire: true }));
+    yield* Effect.yieldNow;
+    const again = yield* Effect.forkChild(pool.acquire(owner(1)));
+    const other = yield* Effect.forkChild(pool.acquire(owner(2), { unlessPresent: true }));
+    yield* Effect.yieldNow;
+    assert.isUndefined(again.pollUnsafe());
+    assert.isUndefined(other.pollUnsafe());
+    yield* Deferred.succeed(retireGate, undefined);
+    yield* Fiber.join(retiring);
+    const next = yield* Fiber.join(again);
+    assert.notStrictEqual(next, first);
+    assert.equal(yield* Ref.get(mostLive), 1);
+  }),
+);
+
+it.effect("starts a new owner's session only after the session it replaces has retired", () =>
+  Effect.gen(function* () {
+    const { pool, retireGate, mostLive } = yield* retiringPool;
+    const first = yield* pool.acquire(owner(1));
+    yield* pool.release(first!, { retire: false });
+    const replacing = yield* Effect.forkChild(pool.acquire(owner(2)));
+    yield* Effect.yieldNow;
+    assert.isUndefined(replacing.pollUnsafe());
+    assert.equal(yield* Ref.get(mostLive), 1);
+    yield* Deferred.succeed(retireGate, undefined);
+    const second = yield* Fiber.join(replacing);
+    assert.equal(second?.ownerThreadId, owner(2));
+    assert.equal(yield* Ref.get(mostLive), 1);
+  }),
+);

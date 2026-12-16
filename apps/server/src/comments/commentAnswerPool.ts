@@ -127,18 +127,30 @@ export const makeCommentAnswerPool = Effect.fn("CommentAnswerPool.make")(functio
     }
   });
 
-  /** Frees a slot; with `retire`, ends its session and gives the slot up. */
+  /**
+   * Frees a slot; with `retire`, ends its session and gives the slot up. A retiring slot stays
+   * busy and counted against the size until its session is gone, so it is never handed out
+   * again and its replacement never runs beside it.
+   */
   const release = Effect.fn("CommentAnswerPool.release")(function* (
     slot: PoolSlot<S>,
     options: { readonly retire: boolean },
   ) {
-    slot.busy = false;
-    slot.lastUsedAt = yield* Clock.currentTimeMillis;
-    // A pool whose size setting shrank gives up sessions as they come free.
-    const over = (yield* Ref.get(slots)).length > (yield* input.size);
-    if (options.retire || over) {
+    const size = yield* input.size;
+    const now = yield* Clock.currentTimeMillis;
+    const retire = yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        slot.lastUsedAt = now;
+        // A pool whose size setting shrank gives up sessions as they come free.
+        if (options.retire || (yield* Ref.get(slots)).length > size) return true;
+        slot.busy = false;
+        return false;
+      }),
+    );
+    if (retire && slot.session !== null) {
+      yield* input.retire(slot.session).pipe(Effect.ensuring(lock.withPermits(1)(remove(slot))));
+    } else if (retire) {
       yield* lock.withPermits(1)(remove(slot));
-      if (slot.session !== null) yield* input.retire(slot.session);
     }
     yield* signalFreed;
   });
