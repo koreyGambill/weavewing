@@ -387,7 +387,7 @@ export function mergeThreadComments(
 ): ThreadComments | undefined {
   if (diffComments === undefined || diffComments.comments.length === 0) return comments;
   return {
-    comments: [...(comments?.comments ?? []), ...diffComments.comments].toSorted(
+    comments: [...(comments?.comments ?? []), ...diffComments.comments].sort(
       (left, right) => commentNumber(left.id) - commentNumber(right.id),
     ),
     entries: [...(comments?.entries ?? []), ...diffComments.entries],

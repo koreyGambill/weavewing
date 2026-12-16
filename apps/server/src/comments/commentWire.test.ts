@@ -35,15 +35,16 @@ const Phase1ThreadComments = Schema.Struct({
   comments: Schema.Array(Phase1Comment),
   entries: Schema.Array(Phase1Entry),
 });
-const phase1Payloads: Record<string, Schema.Top> = {
-  "comment.updated": Phase1Comment,
-  "comment-entry.updated": Phase1Entry,
+const decodePhase1ThreadComments = Schema.decodeUnknownSync(Phase1ThreadComments);
+const phase1Payloads: Record<string, (payload: unknown) => unknown> = {
+  "comment.updated": Schema.decodeUnknownSync(Phase1Comment),
+  "comment-entry.updated": Schema.decodeUnknownSync(Phase1Entry),
 };
 
 function phase1Decode(event: { readonly type: string; readonly payload: unknown }) {
-  const schema = phase1Payloads[event.type];
-  if (schema === undefined) return "skipped";
-  Schema.decodeUnknownSync(schema as Schema.Codec<unknown>)(event.payload);
+  const decode = phase1Payloads[event.type];
+  if (decode === undefined) return "skipped";
+  decode(event.payload);
   return "decoded";
 }
 
@@ -159,9 +160,7 @@ describe("comment events and snapshots for clients from before diff comments", (
       entries: [...message.entries, ...diff.entries, ...agent.entries],
     };
     const snapshot = withThreadComments({} as OrchestrationV2ThreadProjection, all);
-    expect(Schema.decodeUnknownSync(Phase1ThreadComments)(snapshot.comments).comments).toHaveLength(
-      1,
-    );
+    expect(decodePhase1ThreadComments(snapshot.comments).comments).toHaveLength(1);
     expect(snapshot.diffComments?.comments.map((comment) => comment.id)).toEqual(["C2", "C3"]);
   });
 });
