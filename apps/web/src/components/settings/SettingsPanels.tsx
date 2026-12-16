@@ -2314,7 +2314,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["briefRefreshThresholdPercent"]}
           {...searchableSetting("brief-refresh-threshold")}
-          description="When context passes this share of the point the provider compacts at, the next turn asks the agent to refresh a stale thread brief. A Refresh thread brief automation that runs in the thread takes its place."
+          description="When context passes this share of the point the provider compacts at, the next turn asks the agent to refresh a stale thread brief. A Refresh thread brief automation in the thread replaces it."
           resetAction={
             settings.briefRefreshThresholdPercent !==
             DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent ? (
@@ -2347,7 +2347,11 @@ export function ThreadsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Brief refresh request">
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label="Brief refresh request"
+              >
                 <SelectValue>
                   {(value: string) => (value === "off" ? "Off" : `At ${value}%`)}
                 </SelectValue>
