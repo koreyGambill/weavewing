@@ -228,9 +228,29 @@ const recordTrackedMessages = Effect.fn("ThreadMessageIntake.recordTrackedMessag
  * the note it carried back on the question's card when the card's note is empty, since the
  * card gave the note up when the message was first accepted.
  */
+/** A client sent a field only the server may set. */
+export class ThreadMessageIntakeServerFieldError extends Schema.TaggedError<ThreadMessageIntakeServerFieldError>()(
+  "ThreadMessageIntakeServerFieldError",
+  { commandType: Schema.String, field: Schema.String },
+) {
+  override get message(): string {
+    return `${this.field} on ${this.commandType} is set only by the server.`;
+  }
+}
+
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
   command: OrchestrationV2Command,
 ) {
+  if (command.type === "thread.create" && command.commentAnswerer !== undefined)
+    return yield* new ThreadMessageIntakeServerFieldError({
+      commandType: command.type,
+      field: "commentAnswerer",
+    });
+  if (command.type === "thread.fork" && command.comment !== undefined)
+    return yield* new ThreadMessageIntakeServerFieldError({
+      commandType: command.type,
+      field: "comment",
+    });
   const incoming = withOwnPageAnswersInCommand(command);
   yield* logUnavailableReferences(incoming);
   if (incoming.type !== "queued-run.edit") return yield* dispatchAccepted(incoming);
