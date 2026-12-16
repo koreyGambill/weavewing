@@ -12,13 +12,29 @@ export function ViewCount({
   mark,
   alert = false,
   warning = false,
+  quiet = false,
 }: {
   children: number | string;
   alert?: boolean;
   /** Amber, for a count that holds work up, short of an alert. */
   warning?: boolean;
+  /** A small muted dot for something to come back to that asks nothing; `children` names it. */
+  quiet?: boolean;
   mark: ViewCountProps["mark"];
 }) {
+  if (quiet)
+    return mark ? (
+      <span
+        data-view-mark="quiet"
+        className="pointer-events-none absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-info ring-2 ring-background"
+      >
+        <span className="sr-only">{children}</span>
+      </span>
+    ) : (
+      <MenuItemDetail>
+        <span className="text-muted-foreground">{children}</span>
+      </MenuItemDetail>
+    );
   if (!mark)
     return (
       <MenuItemDetail>

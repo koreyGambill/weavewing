@@ -18,6 +18,7 @@ import {
 import { nextSnoozeWakeAfter } from "../threadListV2";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import {
+  flaggedPhrase,
   splitSnoozedWaitingRows,
   waitingAttentionPhrase,
   waitingEverywhere,
@@ -40,9 +41,10 @@ function useWaitingRowsBySnooze() {
 }
 
 /**
- * The thread list's entry to what waits on the user in every thread, hidden while nothing does.
- * Snoozed threads never count; while only they hold something, the entry shows no number. It
- * opens a sheet listing those threads; a row opens its thread.
+ * The thread list's entry to what waits on the user in every thread, hidden while nothing does
+ * and nothing is flagged. Snoozed threads and flags never count; while only they hold something,
+ * the entry shows no number, and a quiet flag for flags. It opens a sheet listing those threads;
+ * a row opens its thread.
  */
 export function WaitingEverywhereEntry() {
   const { awake, snoozed } = useWaitingRowsBySnooze();
@@ -50,8 +52,9 @@ export function WaitingEverywhereEntry() {
   const [open, setOpen] = useState(false);
   const entry = waitingEverywhere({
     allThreads: awake.reduce((sum, row) => sum + row.attention.total, 0),
-    threads: awake.length,
+    threads: awake.filter((row) => row.attention.total > 0).length,
     snoozedThreads: snoozed.length,
+    flagged: awake.reduce((sum, row) => sum + row.flagged, 0),
     offline,
   });
   return (
@@ -78,11 +81,13 @@ export function WaitingEverywhereEntry() {
           {entry.stale === null ? null : (
             <SymbolView name="wifi.slash" size={12} tintColorClassName="accent-foreground-muted" />
           )}
-          {entry.count === null ? null : (
+          {entry.count !== null ? (
             <Text className="font-weave-bold text-sm tabular-nums text-primary-text">
               {entry.count}
             </Text>
-          )}
+          ) : awake.length > 0 ? (
+            <SymbolView name="flag" size={12} tintColorClassName="accent-foreground-muted" />
+          ) : null}
           <SymbolView name="chevron.right" size={11} tintColorClassName="accent-foreground-muted" />
         </Pressable>
       )}
@@ -210,25 +215,38 @@ function WaitingThreadItem(props: {
   readonly onPress: () => void;
 }) {
   const { row } = props;
-  const phrase = waitingAttentionPhrase(row.attention);
+  const phrase = [
+    row.attention.total > 0 ? waitingAttentionPhrase(row.attention) : null,
+    row.flagged > 0 ? flaggedPhrase(row.flagged) : null,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
   const detail = [props.machine, phrase].filter((part) => part !== null).join(" · ");
+  const spoken =
+    row.attention.total > 0 ? `${row.attention.total} waiting on you: ${phrase}` : phrase;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${row.attention.total} waiting on you: ${phrase}`}
+      accessibilityLabel={`${row.title}${props.machine === null ? "" : ` on ${props.machine}`}: ${props.snoozed ? "snoozed, " : ""}${spoken}`}
       accessibilityHint="Opens the thread"
       onPress={props.onPress}
       className="min-h-11 flex-row items-start gap-2 rounded-xl px-2 py-2.5 active:bg-subtle"
     >
-      <Text
-        className={
-          props.snoozed
-            ? "min-w-6 shrink-0 font-sans text-sm tabular-nums text-foreground-muted"
-            : "min-w-6 shrink-0 font-weave-bold text-sm tabular-nums text-primary-text"
-        }
-      >
-        {row.attention.total}
-      </Text>
+      {row.attention.total > 0 ? (
+        <Text
+          className={
+            props.snoozed
+              ? "min-w-6 shrink-0 font-sans text-sm tabular-nums text-foreground-muted"
+              : "min-w-6 shrink-0 font-weave-bold text-sm tabular-nums text-primary-text"
+          }
+        >
+          {row.attention.total}
+        </Text>
+      ) : (
+        <View className="min-w-6 shrink-0 pt-0.5">
+          <SymbolView name="flag" size={12} tintColorClassName="accent-foreground-muted" />
+        </View>
+      )}
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="font-sans text-sm text-foreground" numberOfLines={2}>
           {row.title}

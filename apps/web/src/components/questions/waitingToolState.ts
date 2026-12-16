@@ -44,6 +44,7 @@ export const waitingToolListsAtom = Atom.make((get) => {
         running: threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true,
         waiting: shell.waiting,
         waitingAnswers: shell.waitingAnswers,
+        waitingFlags: shell.waitingFlags,
         snoozedUntil:
           shell.snoozedUntil != null && !threadRaisedHandWhileSnoozed(shell)
             ? shell.snoozedUntil
@@ -65,6 +66,8 @@ export function useSnoozedThreadsSplit(lists: WaitingToolLists) {
     ...lists.deferred,
     ...lists.answers,
     ...lists.tasks,
+    ...lists.flags,
+    ...lists.settledFlags,
   ]);
   return splitSnoozedThreads(lists, new Date(clockMs).toISOString());
 }

@@ -849,6 +849,55 @@ describe("Antigravity subscription limits", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("keys `agy usage` readings by the account's in-use reset times", () =>
+    Effect.gen(function* () {
+      const readAt = (at: string, usage: unknown) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(at)));
+          const { probe } = yield* fixture({
+            missingToken: true,
+            cli: { stdout: JSON.stringify(usage) },
+          });
+          return (yield* probe).credentialFingerprint;
+        });
+      const withBuckets = (
+        update: (bucket: { reset_time?: string; remaining_fraction: number }) => object,
+      ) => ({
+        ...cliUsage,
+        command: {
+          ...cliUsage.command,
+          data: {
+            ...cliUsage.command.data,
+            groups: cliUsage.command.data.groups.map((group) => ({
+              ...group,
+              buckets: group.buckets.map((bucket) => ({ ...bucket, ...update(bucket) })),
+            })),
+          },
+        },
+      });
+
+      const here = yield* readAt("2026-12-11T07:07:00Z", cliUsage);
+      const elsewhere = yield* readAt("2026-12-11T07:09:30Z", cliUsage);
+      const otherAccount = yield* readAt(
+        "2026-12-11T07:07:00Z",
+        withBuckets((bucket) =>
+          bucket.reset_time === "2026-12-13T05:01:27Z"
+            ? { reset_time: "2026-12-14T19:22:03Z" }
+            : {},
+        ),
+      );
+      const untouched = yield* readAt(
+        "2026-12-11T07:07:00Z",
+        withBuckets(() => ({ remaining_fraction: 1, reset_time: undefined })),
+      );
+
+      expect(here).toMatch(/^[a-f0-9]{64}$/u);
+      expect(elsewhere).toBe(here);
+      expect(otherAccount).not.toBe(here);
+      expect(untouched).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect.each([
     { label: "is not installed", cli: { missing: true } },
     {

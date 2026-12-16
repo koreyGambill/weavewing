@@ -195,6 +195,8 @@ type RawThreadFeedEntry =
   | {
       readonly type: "sent-message";
       readonly id: string;
+      /** The tool call that sent it, which a flag or a Mark names in place of a message id. */
+      readonly itemId: TurnItemId;
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly text: string;
@@ -1151,6 +1153,23 @@ export function failedFeedRunIds(
 }
 
 /**
+ * The feed entry a jump to `targetId` lands on: the message with that id, or the sent message
+ * whose tool call has it, since a flag or a Mark names a sent message by its call. A sent message
+ * never folds, so a loaded one is always shown.
+ */
+export function jumpTargetEntryId(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  targetId: string,
+): string | null {
+  const target = feed.find(
+    (entry) =>
+      (entry.type === "message" && entry.id === targetId) ||
+      (entry.type === "sent-message" && entry.itemId === targetId),
+  );
+  return target?.id ?? null;
+}
+
+/**
  * The key a run fold uses for the message `entryId`: its run, or for an
  * imported message with no run, the runless key of the user message before
  * it, or the segment after its run's last steer when `presented` shows that
@@ -1778,7 +1797,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
-  readonly revealedMessageId: MessageId | null;
+  readonly revealedMessageId: string | null;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2655,6 +2674,7 @@ export function buildThreadFeed(
       const entry: RawThreadFeedEntry = {
         type: "sent-message",
         id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        itemId: row.sourceItemId,
         createdAt,
         runId: item.runId,
         text: sentMessage,
