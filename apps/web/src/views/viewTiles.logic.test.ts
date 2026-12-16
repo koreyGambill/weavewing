@@ -236,7 +236,7 @@ it("reopens a Waiting tile stored locked to a thread as the unlocked Waiting til
   expect(viewTileThread(opened, owner)).toBeNull();
 });
 
-it("reopens a Decisions or Thread record tile as a Context tile on the same thread", () => {
+it("reopens a Decisions or Thread record tile as a Context tile on Instructions, on the same thread", () => {
   for (const viewId of ["decisions", "thread-record"]) {
     const unlocked = { id: `view:${viewId}`, kind: "view", viewId };
     const locked = { ...unlocked, id: `view:${viewId}:env:other`, threadRef: other };
@@ -245,8 +245,18 @@ it("reopens a Decisions or Thread record tile as a Context tile on the same thre
       id: "view:details",
       kind: "view",
       viewId: "details",
+      contextTab: "details:instructions",
     });
-    expect(restoreViewSurface(locked)).toEqual({
+    const restoredLocked = restoreViewSurface(locked);
+    expect(restoredLocked).toEqual({
+      id: "view:details:env:other",
+      kind: "view",
+      viewId: "details",
+      threadRef: other,
+      contextTab: "details:instructions",
+    });
+    // The tab belongs to the open tile; the stored form is a plain Context tile.
+    expect(restoredLocked && persistViewSurface(restoredLocked)).toEqual({
       id: "view:details:env:other",
       kind: "view",
       viewId: "details",
@@ -275,4 +285,20 @@ it("keeps a migrated Activity tile locked to its original thread", () => {
   });
   if (!restored) throw new Error("Missing migrated Activity tile");
   expect(viewTileThread(restored, owner)).toEqual(other);
+});
+
+it("reopens an Inspect or Context usage tile as a Context tile on Usage, and a Context tile on Thread", () => {
+  for (const viewId of ["inspect", "context"]) {
+    expect(restoreViewSurface({ id: `view:${viewId}`, kind: "view", viewId })).toEqual({
+      id: "view:details",
+      kind: "view",
+      viewId: "details",
+      contextTab: "details:inspect",
+    });
+  }
+  expect(restoreViewSurface({ id: "view:details", kind: "view", viewId: "details" })).toEqual({
+    id: "view:details",
+    kind: "view",
+    viewId: "details",
+  });
 });

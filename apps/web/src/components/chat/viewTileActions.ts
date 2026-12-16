@@ -10,7 +10,7 @@ import {
   type ViewSurface,
 } from "../../views/viewTiles.logic";
 import { initiativeOfSection } from "../initiative/openInitiative";
-import type { ViewId, ViewTab } from "../ToolSidebar.logic";
+import { DEFAULT_CONTEXT_TAB, type ViewId, type ViewTab } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
 
@@ -70,6 +70,13 @@ function carryInitiative(
   useRightPanelStore.getState().setViewInitiative(owner, surfaceId, section);
 }
 
+/** A Context tile opened from the side panel shows the tab the panel's Context shows. */
+function carryContextTab(owner: ScopedThreadRef, surfaceId: string, viewId: ViewId) {
+  if (viewId !== "details") return;
+  const { contextTab } = useToolSidebarStore.getState();
+  useRightPanelStore.getState().setViewContextTab(owner, surfaceId, contextTab);
+}
+
 /** After a view moves into a tile, an unpinned side panel closes and focus follows the view. */
 function finishPromotion(surfaceId: string, motion?: PromotionMotion) {
   const side = useToolSidebarStore.getState();
@@ -88,6 +95,7 @@ export function promoteViewToTile(
   const surfaceId = viewSurface(viewId, owner, thread, tab).id;
   useRightPanelStore.getState().openView(owner, viewId, thread, "tile-2", tab);
   carryInitiative(owner, surfaceId, viewId, tab);
+  carryContextTab(owner, surfaceId, viewId);
   finishPromotion(surfaceId, motion);
 }
 
@@ -103,6 +111,7 @@ export function placeDroppedView(
   const surfaceId = viewSurface(drag.viewId, owner, drag.thread, drag.tab).id;
   useRightPanelStore.getState().openView(owner, drag.viewId, drag.thread, undefined, drag.tab);
   carryInitiative(owner, surfaceId, drag.viewId, drag.tab);
+  carryContextTab(owner, surfaceId, drag.viewId);
   place(surfaceId);
   useViewDragStore.setState({ drag: null });
   finishPromotion(surfaceId);
@@ -114,7 +123,10 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
   if (viewTileThread(surface, owner) !== null) {
     side.dispatch({ type: "lock", thread: surface.threadRef ?? null });
   }
-  const tab = viewTileTab(surface);
+  const tab =
+    surface.viewId === "details"
+      ? (surface.contextTab ?? DEFAULT_CONTEXT_TAB)
+      : viewTileTab(surface);
   const section = (tab === "work-map:initiative" ? surface.initiative : undefined) ?? tab;
   side.dispatch({
     type: "show",

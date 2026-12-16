@@ -18,7 +18,7 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
-import type { LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
+import type { ContextTab, LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -131,6 +131,9 @@ export interface ViewDefinition {
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;
+    /** The Context tab a tile shows; the side panel keeps its own. */
+    readonly contextTab?: ContextTab;
+    readonly onContextTabChange?: (tab: ContextTab) => void;
   }) => ReactNode;
 }
 
@@ -150,7 +153,7 @@ function threadView<Id extends ThreadViewId>(
     ...(CountHint ? { CountHint } : {}),
     scope: "thread",
     minWidthPx: 280,
-    render: ({ target, host, libraryTab, onLibraryTabChange }) =>
+    render: ({ target, host, libraryTab, onLibraryTabChange, contextTab, onContextTabChange }) =>
       createElement(ThreadViewBody, {
         view: id,
         title,
@@ -158,6 +161,8 @@ function threadView<Id extends ThreadViewId>(
         host: host === "tile" ? "tile" : "panel",
         libraryTab,
         onLibraryTabChange,
+        contextTab,
+        onContextTabChange,
       }),
   };
 }

@@ -2,7 +2,12 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import type { DraftId } from "../composerDraftStore";
 import { ThreadTodosView } from "../components/reviews/ThreadListView";
 import { ThreadInspect } from "../components/ThreadToolViews";
-import type { DetailsHostKind, LibraryTab, ThreadViewId } from "../components/ToolSidebar.logic";
+import type {
+  ContextTab,
+  DetailsHostKind,
+  LibraryTab,
+  ThreadViewId,
+} from "../components/ToolSidebar.logic";
 import { Empty, EmptyDescription } from "../components/ui/empty";
 import { ContextView, useConsumeContextReveal } from "./ContextView";
 import { LibraryView } from "./LibraryView";
@@ -19,6 +24,8 @@ export function ThreadViewBody({
   host,
   libraryTab,
   onLibraryTabChange,
+  contextTab,
+  onContextTabChange,
 }: {
   view: ThreadViewId;
   title: string;
@@ -26,6 +33,8 @@ export function ThreadViewBody({
   host: DetailsHostKind;
   libraryTab?: LibraryTab | undefined;
   onLibraryTabChange?: ((tab: LibraryTab) => void) | undefined;
+  contextTab?: ContextTab | undefined;
+  onContextTabChange?: ((tab: ContextTab) => void) | undefined;
 }) {
   const { threadRef, draft } = target;
   return (
@@ -37,6 +46,8 @@ export function ThreadViewBody({
           host={host}
           libraryTab={libraryTab}
           onLibraryTabChange={onLibraryTabChange}
+          contextTab={contextTab}
+          onContextTabChange={onContextTabChange}
         />
       ) : view === "details" && draft ? (
         <DraftContext threadRef={draft.threadRef} draftId={draft.draftId} host={host} />
@@ -69,12 +80,16 @@ function ThreadViewContent({
   host,
   libraryTab,
   onLibraryTabChange,
+  contextTab,
+  onContextTabChange,
 }: {
   view: ThreadViewId;
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
   libraryTab: LibraryTab | undefined;
   onLibraryTabChange: ((tab: LibraryTab) => void) | undefined;
+  contextTab: ContextTab | undefined;
+  onContextTabChange: ((tab: ContextTab) => void) | undefined;
 }) {
   switch (view) {
     case "checklist":
@@ -89,6 +104,13 @@ function ThreadViewContent({
         />
       );
     case "details":
-      return <ContextView threadRef={threadRef} host={host} />;
+      return (
+        <ContextView
+          threadRef={threadRef}
+          host={host}
+          tab={contextTab}
+          onTabChange={onContextTabChange}
+        />
+      );
   }
 }

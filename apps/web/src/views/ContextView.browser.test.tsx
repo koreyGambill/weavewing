@@ -1,9 +1,11 @@
 import { EnvironmentId, ThreadId, type ThreadBrief, type ThreadWorkspace } from "@weave/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../test/render";
 import { openPendingDecisions } from "../components/decisions/decisionReveal";
+import type { ContextTab } from "../components/ToolSidebar.logic";
 import { DraftId } from "../composerDraftStore";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -67,6 +69,12 @@ const brief: ThreadBrief = {
   sourceRunId: null,
   sourceRunAt: null,
 };
+
+/** A tile holds its Context tab outside the view, as a tile surface does. */
+function ContextTile() {
+  const [tab, setTab] = useState<ContextTab>();
+  return <ContextView threadRef={threadRef} host="tile" tab={tab} onTabChange={setTab} />;
+}
 
 function setup() {
   mounts.thread = 0;
@@ -151,7 +159,7 @@ it("reveals a requested tab over the remembered one and releases the request", a
 
 it("keeps a tile's tab its own and leaves panel reveals to the panel", async () => {
   setup();
-  await using screen = await render(<ContextView threadRef={threadRef} host="tile" />);
+  await using screen = await render(<ContextTile />);
   await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
   expect(useToolSidebarStore.getState().contextTab).toBe("details:thread");
   await act(() =>

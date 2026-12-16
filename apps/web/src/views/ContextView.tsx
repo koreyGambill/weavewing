@@ -22,19 +22,22 @@ const PANEL_CLASS =
 /**
  * One thread's Context: the thread's details, its brief, its standing instructions and decisions,
  * and its context usage. The side panel
- * remembers its tab and follows reveals; a tile keeps its own. The editor keeps its unsaved brief, but only
+ * remembers its tab and follows reveals; a tile names its own. The editor keeps its unsaved brief, but only
  * a visible Thread tab can host the conversation's details.
  */
 export function ContextView({
   threadRef,
   host,
+  tab: tileTab,
+  onTabChange,
 }: {
   threadRef: ScopedThreadRef;
   host: DetailsHostKind;
+  tab?: ContextTab | undefined;
+  onTabChange?: ((tab: ContextTab) => void) | undefined;
 }) {
   const panelTab = useToolSidebarStore((state) => state.contextTab);
-  const [tileTab, setTileTab] = useState<ContextTab>(DEFAULT_CONTEXT_TAB);
-  const tab = host === "panel" ? panelTab : tileTab;
+  const tab = host === "panel" ? panelTab : (tileTab ?? DEFAULT_CONTEXT_TAB);
   useConsumeContextReveal(host);
 
   const threadKey = `${threadRef.environmentId}:${threadRef.threadId}`;
@@ -52,7 +55,7 @@ export function ContextView({
     if (!next || next === tab) return;
     if (host === "panel")
       useToolSidebarStore.getState().dispatch({ type: "selectContextTab", tab: next });
-    else setTileTab(next);
+    else onTabChange?.(next);
   }
 
   return (
