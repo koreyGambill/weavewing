@@ -34,3 +34,83 @@ export function nextQueuedQuestion(
   const from = afterId === null ? 0 : order.indexOf(afterId) + 1;
   return order.slice(from).find((id) => waiting.has(id) && !answered.has(id)) ?? null;
 }
+
+/** Where a question in the queue stands: still to answer, answered in the unsent message, or sent. */
+export type QueueStepKind = "open" | "in-message" | "sent";
+
+export interface QueueStep {
+  readonly id: string;
+  /** Null for the shown question once it was deferred or dismissed, which no count includes. */
+  readonly kind: QueueStepKind | null;
+}
+
+/**
+ * The questions Previous, Next and a swipe move through, in `order`: open ones, whatever their
+ * draft, and sent ones, but not those set aside since, except `currentId` so the shown question
+ * never drops out from under the user.
+ */
+export function questionQueueSteps(
+  questions: ReadonlyArray<QueueFields>,
+  order: ReadonlyArray<string>,
+  answered: ReadonlySet<string>,
+  currentId: string | null,
+): QueueStep[] {
+  return order.flatMap((id) => {
+    const question = questions.find((entry) => entry.id === id);
+    if (question === undefined) return [];
+    const kind: QueueStepKind | null =
+      question.sentInMessageId !== undefined || question.state === "answered"
+        ? "sent"
+        : questionWaitsInQueue(question)
+          ? answered.has(id)
+            ? "in-message"
+            : "open"
+          : null;
+    return kind !== null || id === currentId ? [{ id, kind }] : [];
+  });
+}
+
+/** How many of the steps are still open, answered in the message, and sent. */
+export function questionQueueProgress(steps: ReadonlyArray<QueueStep>) {
+  const count = (kind: QueueStepKind) => steps.filter((step) => step.kind === kind).length;
+  return { open: count("open"), inMessage: count("in-message"), sent: count("sent") };
+}
+
+/**
+ * The step beside `at`: the next past the last question is the review, and the previous from the
+ * review is the last question. Null at either end, or when `at` left the queue.
+ */
+export function adjacentQueueStep(
+  stepIds: ReadonlyArray<string>,
+  at: string | "review",
+  direction: "previous" | "next",
+): string | "review" | null {
+  if (at === "review") return direction === "previous" ? (stepIds.at(-1) ?? null) : null;
+  const index = stepIds.indexOf(at);
+  if (index === -1) return null;
+  if (direction === "previous") return stepIds[index - 1] ?? null;
+  return stepIds[index + 1] ?? "review";
+}
+
+const SWIPE_COMMIT_DISTANCE = 56;
+const FLICK_MIN_DISTANCE = 24;
+const FLICK_MIN_VELOCITY = 600;
+
+/**
+ * What a finished horizontal drag asks for: left is the next question, right the previous one.
+ * It must travel mostly sideways, and far enough or fast enough in the direction it moved.
+ */
+export function queueSwipeDirection(drag: {
+  readonly translationX: number;
+  readonly translationY: number;
+  readonly velocityX: number;
+}): "previous" | "next" | null {
+  const distance = Math.abs(drag.translationX);
+  if (distance <= Math.abs(drag.translationY) * 1.5) return null;
+  const flick =
+    distance >= FLICK_MIN_DISTANCE &&
+    Math.abs(drag.velocityX) >= FLICK_MIN_VELOCITY &&
+    Math.sign(drag.velocityX) === Math.sign(drag.translationX);
+  if (distance < SWIPE_COMMIT_DISTANCE && !flick) return null;
+  return drag.translationX < 0 ? "next" : "previous";
+}

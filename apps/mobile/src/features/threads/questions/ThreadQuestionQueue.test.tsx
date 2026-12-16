@@ -8,11 +8,23 @@ import type { QuestionCardActions } from "./ThreadQuestionCard";
 const harness = vi.hoisted(() => ({
   questions: [] as ReadonlyArray<Record<string, unknown>>,
   inComposer: new Map<string, "answer" | "discuss">(),
+  swipe: null as ((direction: "previous" | "next") => void) | null,
 }));
 
 vi.mock("react-native", () => ({
-  Pressable: (props: { children: ReactNode; onPress: () => void }) => (
-    <button type="button" onClick={props.onPress}>
+  Keyboard: { dismiss: () => {} },
+  Pressable: (props: {
+    children: ReactNode;
+    accessibilityLabel?: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    >
       {props.children}
     </button>
   ),
@@ -30,6 +42,17 @@ vi.mock("../../../components/ui/Button", () => ({
       {props.label}
     </button>
   ),
+}));
+vi.mock("../../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("./QuestionQueueSwipe", () => ({
+  QuestionQueueSwipe: (props: {
+    children: ReactNode;
+    enabled: boolean;
+    onSwipe: (direction: "previous" | "next") => void;
+  }) => {
+    harness.swipe = props.enabled ? props.onSwipe : null;
+    return <div>{props.children}</div>;
+  },
 }));
 vi.mock("../../../components/ui/Notice", () => ({
   Notice: ({ message }: { message: string }) => <p>{message}</p>,
@@ -49,29 +72,34 @@ vi.mock("./ThreadQuestionCard", () => ({
     questionId: string;
     onAddedToComposer: () => void;
     onSetAside: () => void;
-    renderFrame: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
+    renderFrame?: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
   }) =>
-    props.renderFrame(<p data-card={props.questionId}>Card {props.questionId}</p>, {
-      answer: async () => {
-        harness.inComposer.set(props.questionId, "answer");
-        props.onAddedToComposer();
-        return true;
-      },
-      canAnswer: true,
-      defer: async () => {
-        props.onSetAside();
-        return true;
-      },
-      canDefer: true,
-      inComposer: harness.inComposer.get(props.questionId) === "answer",
-    }),
+    props.renderFrame === undefined ? (
+      <p data-card={props.questionId}>Closed {props.questionId}</p>
+    ) : (
+      props.renderFrame(<p data-card={props.questionId}>Card {props.questionId}</p>, {
+        answer: async () => {
+          harness.inComposer.set(props.questionId, "answer");
+          props.onAddedToComposer();
+          return true;
+        },
+        canAnswer: true,
+        defer: async () => {
+          props.onSetAside();
+          return true;
+        },
+        canDefer: true,
+        inComposer: harness.inComposer.get(props.questionId) === "answer",
+      })
+    ),
 }));
 
 import { ThreadQuestionQueue } from "./ThreadQuestionQueue";
 
-const question = (id: string, state: string) => ({
+const question = (id: string, state: string, sentInMessageId?: string) => ({
   id,
   state,
+  ...(sentInMessageId === undefined ? {} : { sentInMessageId }),
   prompt: `Prompt ${id}`,
   options: [{ id: `${id}-a`, label: `Choice ${id}`, description: "" }],
   answer: { chosenOptionIds: [`${id}-a`], notes: "" },
@@ -110,14 +138,23 @@ async function renderQueue(input: {
   const press = (label: string) =>
     act(async () =>
       [...container.querySelectorAll("button")]
-        .find((button) => button.textContent === label)
+        .find(
+          (button) => button.textContent === label || button.getAttribute("aria-label") === label,
+        )
         ?.click(),
     );
   const cards = () =>
     [...container.querySelectorAll("[data-card]")].map((card) => card.getAttribute("data-card"));
+  const swipe = (direction: "previous" | "next") => act(async () => harness.swipe?.(direction));
+  const disabled = (label: string) =>
+    [...container.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === label,
+    )?.disabled;
   return {
     container,
     press,
+    swipe,
+    disabled,
     cards,
     onSend,
     onSent,
@@ -184,4 +221,46 @@ it("opens on the question it was asked to start from", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q5" });
   expect(queue.cards()).toEqual(["Q5"]);
   expect(queue.container.textContent).toContain("3 of 3");
+});
+
+it("moves back and forth between neighbouring questions without answering or sending", async () => {
+  await using queue = await renderQueue({});
+  await queue.press("Add · next");
+  expect(queue.cards()).toEqual(["Q3"]);
+  expect(queue.container.textContent).toContain("1 in message · 2 open");
+  await queue.press("Previous question");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect(queue.container.textContent).toContain("Update · next");
+  expect(queue.disabled("Previous question")).toBe(true);
+  await queue.swipe("next");
+  expect(queue.cards()).toEqual(["Q3"]);
+  await queue.swipe("previous");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect([...harness.inComposer.keys()]).toEqual(["Q2"]);
+  expect(queue.container.textContent).toContain("1 of 3");
+  expect(queue.onSend).not.toHaveBeenCalled();
+});
+
+it("swipes past the last question to the review and back, and still sends from it", async () => {
+  await using queue = await renderQueue({ startQuestionId: "Q5" });
+  await queue.press("Add · next");
+  expect(queue.container.textContent).toContain("Ready to send");
+  await queue.swipe("previous");
+  expect(queue.cards()).toEqual(["Q5"]);
+  expect(queue.container.textContent).toContain("Update · next");
+  await queue.press("Review answers");
+  expect(queue.cards()).toEqual([]);
+  expect(queue.disabled("Next question")).toBe(true);
+  await queue.press("Send 1 answer");
+  expect(queue.onSend).toHaveBeenCalledOnce();
+});
+
+it("counts sent questions apart from open ones and leaves deferred ones out", async () => {
+  await using queue = await renderQueue({ startQuestionId: "Q1" });
+  expect(queue.cards()).toEqual(["Q1"]);
+  expect(queue.container.textContent).toContain("Closed Q1");
+  expect(queue.container.textContent).toContain("1 of 4");
+  expect(queue.container.textContent).toContain("3 open · 1 sent");
+  await queue.press("Next");
+  expect(queue.cards()).toEqual(["Q2"]);
 });

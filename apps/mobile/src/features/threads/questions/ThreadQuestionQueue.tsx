@@ -1,33 +1,47 @@
 import { threadQuestionRefLabel, type ThreadQuestion } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
+import { useBarOverlap } from "../../../components/ui/useBarInset";
 import { cn } from "../../../lib/cn";
 import {
   useThreadQuestionsWorkspace,
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
+import { closedQuestionOutcome } from "./questionCard.logic";
 import { useQuestionsInComposer } from "./questionComposer";
 import {
+  adjacentQueueStep,
   nextQueuedQuestion,
   questionQueueOrder,
+  questionQueueProgress,
+  questionQueueSteps,
   questionWaitsInQueue,
+  type QueueStep,
 } from "./questionQueue.logic";
+import { QuestionQueueSwipe } from "./QuestionQueueSwipe";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
 // Past this many, dots stop telling positions apart; the "2 of 5" count still does.
 const MAX_DOTS = 12;
 
+const DOT_TONES: Record<NonNullable<QueueStep["kind"]> | "set-aside", string> = {
+  open: "bg-border",
+  "in-message": "bg-adaptive-sky-600-400",
+  sent: "bg-adaptive-amber-700-400",
+  "set-aside": "bg-border",
+};
+
 /**
- * The thread's open questions one at a time, for answering in a row: Add · next puts the answer in
- * the message draft and moves on, Skip leaves the question open, and after the last one a review
- * sends the draft once. Answered, dismissed and deferred questions stay out of the queue; the
- * count row at the top opens them.
+ * The thread's open questions one at a time: Add · next puts the answer in the message draft and
+ * moves on, Skip leaves it open, and a review after the last sends the draft once. Previous, Next
+ * and a sideways swipe only move between neighbouring questions. Dismissed and deferred questions
+ * stay out; the count row at the top opens them.
  */
 export function ThreadQuestionQueue(props: {
   readonly threadRef: QuestionThreadRef;
@@ -44,6 +58,8 @@ export function ThreadQuestionQueue(props: {
   readonly back?: { readonly label: string; readonly onPress: () => void };
 }) {
   const insets = useSafeAreaInsets();
+  // The sheet's glass bar floats over the fixed header, which no scroll view insets for.
+  const barOverlap = useBarOverlap();
   const { workspace, error } = useThreadQuestionsWorkspace(props.threadRef);
   const questions = workspace?.questions ?? [];
   const inComposer = useQuestionsInComposer(props.threadRef);
@@ -62,22 +78,45 @@ export function ThreadQuestionQueue(props: {
   const answered = new Set(
     [...inComposer].flatMap(([id, kind]) => (kind === "answer" ? [id] : [])),
   );
+  // A question that left the workspace, such as after a refresh, falls back to the next open one.
+  const atQuestion = at !== null && at !== "review" && questions.some((entry) => entry.id === at);
   const currentId =
-    at === "review" ? null : (at ?? nextQueuedQuestion(order, waiting, answered, null));
+    at === "review" ? null : atQuestion ? at : nextQueuedQuestion(order, waiting, answered, null);
   const current = questions.find((question) => question.id === currentId);
   const others = questions.length - waiting.size;
+  const steps = questionQueueSteps(questions, order, answered, current?.id ?? null);
+  const stepIds = steps.map((step) => step.id);
+  const progress = questionQueueProgress(steps);
+  const here = current?.id ?? "review";
+  const previousStep = adjacentQueueStep(stepIds, here, "previous");
+  const nextStep = adjacentQueueStep(stepIds, here, "next");
 
   const next = (fromId: string) => {
     setVisited((seen) => new Set(seen).add(fromId));
     setAt(nextQueuedQuestion(order, waiting, answered, fromId) ?? "review");
   };
+  // Only moves: whatever the question held, chosen, typed or in the message, stays as it was.
+  const goTo = (target: string | "review" | null) => {
+    if (target === null || sending) return;
+    Keyboard.dismiss();
+    setVisited((seen) => {
+      const updated = new Set(seen);
+      if (current !== undefined) updated.add(current.id);
+      if (target !== "review") updated.add(target);
+      return updated;
+    });
+    setAt(target);
+  };
+  const swipe = (direction: "previous" | "next") =>
+    goTo(direction === "previous" ? previousStep : nextStep);
+
   const backLink =
     props.back === undefined ? null : (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Back to ${props.back.label}`}
         onPress={props.back.onPress}
-        className="min-h-11 flex-row items-center gap-1.5 self-start rounded-xl px-2 active:bg-subtle"
+        className="min-h-11 flex-row items-center gap-1.5 rounded-xl px-2 active:bg-subtle"
       >
         <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
         <Text className="font-weave-medium text-sm text-primary-text">{props.back.label}</Text>
@@ -89,7 +128,7 @@ export function ThreadQuestionQueue(props: {
         accessibilityRole="button"
         accessibilityHint="Lists every question of the thread"
         onPress={props.onShowOthers}
-        className="min-h-11 flex-row items-center gap-1 self-end rounded-xl px-2 active:bg-subtle"
+        className="min-h-11 flex-row items-center gap-1 rounded-xl px-2 active:bg-subtle"
       >
         <Text className="font-weave-medium text-sm text-primary-text">
           Answered and deferred ({others})
@@ -97,56 +136,121 @@ export function ThreadQuestionQueue(props: {
         <SymbolView name="chevron.right" size={11} tintColorClassName="accent-primary-text" />
       </Pressable>
     );
-
-  if (current !== undefined) {
-    const position = order.indexOf(current.id);
-    const frame = (body: ReactNode, footer: ReactNode) => (
-      <View className="flex-1">
-        <ScrollView
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustKeyboardInsets
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
-        >
-          {backLink}
-          <View className="flex-row items-center gap-2">
-            <Text className="flex-1 px-1 font-weave-medium text-sm tabular-nums text-foreground-muted">
-              {position + 1} of {order.length}
-            </Text>
-            {othersRow}
-          </View>
-          {body}
-        </ScrollView>
+  const progressParts = [
+    progress.inMessage === 0 ? null : `${progress.inMessage} in message`,
+    progress.open === 0 ? null : `${progress.open} open`,
+    progress.sent === 0 ? null : `${progress.sent} sent`,
+  ].filter((part) => part !== null);
+  const position = current === undefined ? -1 : stepIds.indexOf(current.id);
+  const title =
+    current === undefined
+      ? "Review"
+      : position === -1
+        ? null
+        : `${position + 1} of ${stepIds.length}`;
+  const header = (
+    <View
+      className="gap-1 border-b border-border bg-sheet px-2 pb-2"
+      style={{ paddingTop: barOverlap + 4 }}
+    >
+      {backLink === null && othersRow === null ? null : (
+        <View className="flex-row items-center justify-between gap-2">
+          {backLink ?? <View />}
+          {othersRow}
+        </View>
+      )}
+      <View className="flex-row items-center gap-1">
+        <StepButton
+          symbol="chevron.left"
+          label="Previous question"
+          disabled={previousStep === null || sending}
+          onPress={() => goTo(previousStep)}
+        />
         <View
-          className="gap-3 border-t border-border px-4 pt-3"
-          style={{ paddingBottom: Math.max(12, insets.bottom) }}
+          accessible
+          accessibilityRole="header"
+          accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
+          className="min-w-0 flex-1 items-center gap-1"
         >
-          {order.length > 1 && order.length <= MAX_DOTS ? (
-            <View
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              className="flex-row justify-center gap-1.5"
+          {title === null ? null : (
+            <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
+          )}
+          {progressParts.length === 0 ? null : (
+            <Text
+              numberOfLines={1}
+              className="font-sans text-xs tabular-nums text-foreground-muted"
             >
-              {order.map((id) => (
+              {progressParts.join(" · ")}
+            </Text>
+          )}
+          {steps.length > 1 && steps.length <= MAX_DOTS ? (
+            <View className="flex-row justify-center gap-1.5">
+              {steps.map((step) => (
                 <View
-                  key={id}
+                  key={step.id}
                   className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    id === current.id
-                      ? "bg-primary"
-                      : answered.has(id)
-                        ? "bg-primary/40"
-                        : "bg-border",
+                    "h-1.5 rounded-full",
+                    step.id === current?.id ? "w-3 bg-primary" : "w-1.5",
+                    step.id === current?.id ? null : DOT_TONES[step.kind ?? "set-aside"],
                   )}
                 />
               ))}
             </View>
           ) : null}
-          <View className="flex-row gap-2">{footer}</View>
+        </View>
+        <StepButton
+          symbol="chevron.right"
+          label={nextStep === "review" ? "Review answers" : "Next question"}
+          disabled={nextStep === null || sending}
+          onPress={() => goTo(nextStep)}
+        />
+      </View>
+    </View>
+  );
+
+  if (current !== undefined) {
+    const frame = (body: ReactNode, footer: ReactNode) => (
+      <View className="flex-1">
+        {header}
+        <QuestionQueueSwipe enabled onSwipe={swipe}>
+          <ScrollView
+            className="flex-1"
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustKeyboardInsets
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
+          >
+            {body}
+          </ScrollView>
+        </QuestionQueueSwipe>
+        <View
+          className="flex-row gap-2 border-t border-border px-4 pt-3"
+          style={{ paddingBottom: Math.max(12, insets.bottom) }}
+        >
+          {footer}
         </View>
       </View>
     );
+    // A question sent or answered elsewhere shows its outcome; the queue only moves on from it.
+    if (closedQuestionOutcome(current) !== null)
+      return frame(
+        <ThreadQuestionCard
+          key={current.id}
+          threadRef={props.threadRef}
+          questionId={current.id}
+          workspaceRoot={props.workspaceRoot}
+          composerActionsDisabled={props.composerActionsDisabled}
+        />,
+        <View className="flex-1">
+          <Button
+            fullWidth
+            tone="primary"
+            label={nextStep === "review" ? "Review" : "Next"}
+            disabled={nextStep === null}
+            onPress={() => goTo(nextStep)}
+          />
+        </View>,
+      );
     const skip = (
       <View className="flex-1">
         <Button
@@ -159,7 +263,7 @@ export function ThreadQuestionQueue(props: {
     );
     return (
       <ThreadQuestionCard
-        // A fresh card per question, so one question's unsaved state never shows on the next.
+        // A fresh card per question; its draft lives in the shared saver, so leaving it loses nothing.
         key={current.id}
         threadRef={props.threadRef}
         questionId={current.id}
@@ -221,64 +325,90 @@ export function ThreadQuestionQueue(props: {
     else setSendError(refusal);
   };
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{
-        gap: 12,
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: Math.max(20, insets.bottom),
-      }}
-    >
-      {backLink}
-      <View className="flex-row items-center gap-2">
-        <Text
-          accessibilityRole="header"
-          className="flex-1 px-1 font-weave-bold text-base text-foreground"
+    <View className="flex-1">
+      {header}
+      <QuestionQueueSwipe enabled={!sending} onSwipe={swipe}>
+        <ScrollView
+          className="flex-1"
+          contentInsetAdjustmentBehavior="never"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            gap: 12,
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: Math.max(20, insets.bottom),
+          }}
         >
-          {answers.length === 0 ? "Nothing to send yet" : "Ready to send"}
-        </Text>
-        {othersRow}
-      </View>
-      {answers.map((question) => (
-        <AnswerSummary key={question.id} question={question} />
-      ))}
-      {answers.length === 0 ? (
-        <Text className="px-1 font-sans text-sm text-foreground-secondary">
-          {waiting.size === 0
-            ? "No questions are waiting on you."
-            : "Answer a question to add it to your message."}
-        </Text>
-      ) : null}
-      {skipped > 0 ? (
-        <View className="flex-row items-center gap-2 px-1">
-          <Text className="flex-1 font-sans text-sm text-foreground-secondary">
-            {skipped === 1 ? "1 question is" : `${skipped} questions are`} still open.
+          <Text
+            accessibilityRole="header"
+            className="px-1 font-weave-bold text-base text-foreground"
+          >
+            {answers.length === 0 ? "Nothing to send yet" : "Ready to send"}
           </Text>
-          <Button label="Answer" onPress={() => setAt(null)} />
-        </View>
-      ) : null}
-      {sendError === null ? null : (
-        <Notice
-          tone="danger"
-          message={`${sendError} Your answers stay in the message.`}
-          dismissLabel="Dismiss error"
-          onDismiss={() => setSendError(null)}
-        />
+          {answers.map((question) => (
+            <AnswerSummary key={question.id} question={question} />
+          ))}
+          {answers.length === 0 ? (
+            <Text className="px-1 font-sans text-sm text-foreground-secondary">
+              {waiting.size === 0
+                ? "No questions are waiting on you."
+                : "Answer a question to add it to your message."}
+            </Text>
+          ) : null}
+          {skipped > 0 ? (
+            <View className="flex-row items-center gap-2 px-1">
+              <Text className="flex-1 font-sans text-sm text-foreground-secondary">
+                {skipped === 1 ? "1 question is" : `${skipped} questions are`} still open.
+              </Text>
+              <Button label="Answer" onPress={() => setAt(null)} />
+            </View>
+          ) : null}
+          {sendError === null ? null : (
+            <Notice
+              tone="danger"
+              message={`${sendError} Your answers stay in the message.`}
+              dismissLabel="Dismiss error"
+              onDismiss={() => setSendError(null)}
+            />
+          )}
+          {answers.length === 0 ? null : (
+            <Button
+              fullWidth
+              tone="primary"
+              label={answers.length === 1 ? "Send 1 answer" : `Send ${answers.length} answers`}
+              accessibilityHint="Sends your message with these answers and returns to the thread"
+              loading={sending}
+              disabled={sending}
+              onPress={() => void send()}
+            />
+          )}
+        </ScrollView>
+      </QuestionQueueSwipe>
+    </View>
+  );
+}
+
+/** A previous or next control in the fixed header, kept in place when it cannot move. */
+function StepButton(props: {
+  readonly symbol: "chevron.left" | "chevron.right";
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.disabled }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className={cn(
+        "min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle",
+        props.disabled && "opacity-40",
       )}
-      {answers.length === 0 ? null : (
-        <Button
-          fullWidth
-          tone="primary"
-          label={answers.length === 1 ? "Send 1 answer" : `Send ${answers.length} answers`}
-          accessibilityHint="Sends your message with these answers and returns to the thread"
-          loading={sending}
-          disabled={sending}
-          onPress={() => void send()}
-        />
-      )}
-    </ScrollView>
+    >
+      <SymbolView name={props.symbol} size={15} tintColorClassName="accent-primary-text" />
+    </Pressable>
   );
 }
 
