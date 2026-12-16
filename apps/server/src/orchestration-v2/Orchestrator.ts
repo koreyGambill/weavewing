@@ -18936,8 +18936,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "comment.check.update":
       case "comment.check.start":
       case "comment.check.settle":
-      case "comment.check.start":
-      case "comment.check.settle":
       case "comment.verdict.record":
         yield* dispatchComment(command, events, effects);
         break;
