@@ -878,7 +878,7 @@ const make = Effect.gen(function* () {
       const { runs } = yield* threads
         .getThreadRecords(forkThreadId, ["runs"])
         .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      // A claimed turn that never started, or whose run already ended, frees its slot.
+      // A claimed turn with no run, or whose run already ended, frees its slot; a live one settles when it ends.
       const claimedRun = runs.find((run) => run.userMessageId === claim);
       if (claimedRun === undefined) yield* settle(comment, claim, "failed");
       else if (isTerminalRunStatus(claimedRun.status))

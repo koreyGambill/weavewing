@@ -185,6 +185,7 @@ it.effect("refuses a verdict when the fork is running a turn other than the clai
 it.effect.each([
   {
     name: "its claimed run ended and a later run is queued",
+    settled: "no-verdict",
     runs: [
       { userMessageId: claimedTurn, status: "completed" },
       { userMessageId: MessageId.make("fork-turn-later"), status: "queued" },
@@ -192,15 +193,29 @@ it.effect.each([
   },
   {
     name: "its claimed turn was never sent and another run is live",
+    settled: "failed",
     runs: [{ userMessageId: MessageId.make("fork-turn-other"), status: "running" }],
   },
-])("frees a check's slot after a restart when $name", ({ runs }) =>
+])("frees a check's slot after a restart when $name", ({ runs, settled }) =>
   withService({ runs, recoverFork: true }, ({ service, check, recovery }) =>
     Effect.gen(function* () {
       yield* service.start();
       yield* Fiber.join(yield* Deferred.await(recovery));
       assert.isUndefined(check().messageId);
-      assert.notEqual(check().state, "running");
+      assert.equal(check().state, settled);
     }),
+  ),
+);
+
+it.effect("keeps a check's slot after a restart while its claimed run is still live", () =>
+  withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], recoverFork: true },
+    ({ service, check, recovery }) =>
+      Effect.gen(function* () {
+        yield* service.start();
+        yield* Fiber.join(yield* Deferred.await(recovery));
+        assert.equal(check().messageId, claimedTurn);
+        assert.equal(check().state, "running");
+      }),
   ),
 );
