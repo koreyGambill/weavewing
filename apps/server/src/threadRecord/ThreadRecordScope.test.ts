@@ -522,11 +522,12 @@ it.effect("delivers every instruction that reaches a thread whole, without propo
     const after = yield* record.preview(reader);
 
     expect(before.text).toContain(longText);
+    // A dated exception follows even the rules other threads apply here.
     expect(before.entries.map(({ entry }) => entry.label)).toEqual([
       "Long",
-      "Dated",
       "Project rule",
       "Everywhere rule",
+      "Dated",
     ]);
     expect(before.text).not.toContain("Pending idea");
     expect(restored).toBe(before.text);

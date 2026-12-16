@@ -104,17 +104,32 @@ export function estimateRecordEntryTokens(entry: ThreadRecordEntry) {
   return estimateTextTokens(renderEntry(entry));
 }
 
-/** Render the confirmed entries in order and measure the exact text that travels to the model. */
+const TEMPORARY_NOTE =
+  "Temporary entries follow, each in force until its date. Where one conflicts with a standing entry or a decision in force, follow the temporary entry until it ends; the other applies again after.";
+
+/**
+ * Entries with an end date are the user's temporary exceptions. They read last, so a standing
+ * entry never comes after an exception to it.
+ */
+const exceptionsLast = (entries: ReadonlyArray<ThreadRecordEntry>) => [
+  ...entries.filter((entry) => entry.until === undefined),
+  ...entries.filter((entry) => entry.until !== undefined),
+];
+
+/** Render the confirmed entries, exceptions last, and measure the exact text the model gets. */
 export function renderThreadRecord(
-  entries: ReadonlyArray<ThreadRecordEntry>,
+  confirmed: ReadonlyArray<ThreadRecordEntry>,
 ): Omit<ThreadRecordPreview, "budget"> {
-  if (entries.length === 0)
+  if (confirmed.length === 0)
     return { text: "", header: "", estimatedTokens: 0, headerTokens: 0, entries: [] };
+  const entries = exceptionsLast(confirmed);
+  const firstTemporary = entries.findIndex((entry) => entry.until !== undefined);
   let text = heading;
   const headingTokens = estimateTextTokens(heading);
   let estimatedTokens = headingTokens;
   const lines = entries.map((entry, index) => {
-    const rendered = `${index === 0 ? "" : "\n"}${renderEntry(entry)}${index === entries.length - 1 ? closing : ""}`;
+    const note = index === firstTemporary ? `${TEMPORARY_NOTE}\n` : "";
+    const rendered = `${index === 0 ? "" : "\n"}${note}${renderEntry(entry)}${index === entries.length - 1 ? closing : ""}`;
     text += rendered;
     const total = estimateTextTokens(text);
     const entryTokens = total - estimatedTokens;
@@ -128,6 +143,27 @@ export function renderThreadRecord(
     headerTokens: headingTokens,
     entries: lines,
   };
+}
+
+/** The record's exceptions alone, restated after other guidance a prompt carries. */
+export const renderRecordExceptions = (entries: ReadonlyArray<ThreadRecordEntry>) =>
+  renderThreadRecord(entries.filter((entry) => entry.until !== undefined)).text;
+
+/**
+ * The channel guidance, record and decisions a prompt carries, in delivery order. When decisions
+ * follow the record, or guidance arrives without it, the record's exceptions are restated last so
+ * no standing rule reads as overriding one.
+ */
+export function orderStandingGuidance(parts: {
+  readonly guidance: string;
+  readonly record: string;
+  readonly decisions: string;
+  readonly exceptions: string;
+}): string {
+  const restate = parts.decisions !== "" || (parts.record === "" && parts.guidance !== "");
+  return [parts.guidance, parts.record, parts.decisions, restate ? parts.exceptions : ""]
+    .filter((part) => part !== "")
+    .join("\n\n");
 }
 
 const CHECK_OPENING = "Weavewing added this after compaction; it is not from the user.";

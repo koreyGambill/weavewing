@@ -85,7 +85,9 @@ import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
 import {
+  orderStandingGuidance,
   renderCompactionRestore,
+  renderRecordExceptions,
   renderRecordExpired,
   renderThreadRecord,
 } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
@@ -1799,6 +1801,22 @@ export const buildMessages = (sample: Sample) => {
   const userText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
+  const recordEntries = [
+    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
+    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
+      entry,
+      state: "proposed" as const,
+    })),
+  ].map(({ entry, state }, index) => ({
+    ...entry,
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    threadId: ThreadId.make("thread-record-eval"),
+    revision: 1,
+    position: index + 1,
+    author: state === "active" ? ("user" as const) : ("agent" as const),
+    writtenAt: "2026-01-01T00:00:00.000Z",
+    state,
+  }));
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
     contextHandoffContext ?? "",
@@ -1824,32 +1842,22 @@ export const buildMessages = (sample: Sample) => {
         })
       : "",
     goalContext(testCase),
+    testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
     renderRecordExpired(testCase.setup.endedRecord ?? []),
     renderDecisionsExpired(testCase.setup.endedDecisions ?? []),
-    renderDecisions(testCase.setup.decisions ?? [], {
-      canList: role === "top" && testCase.setup.questions !== undefined,
+    // The record itself arrives through the compaction hook, so only its exceptions follow here.
+    orderStandingGuidance({
+      guidance: "",
+      record: "",
+      decisions: renderDecisions(testCase.setup.decisions ?? [], {
+        canList: role === "top" && testCase.setup.questions !== undefined,
+      }),
+      exceptions: renderRecordExceptions(recordEntries.filter(({ state }) => state === "active")),
     }),
-    testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
   ]
     .filter((part) => part !== "")
     .join("\n\n");
   const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
-  const recordEntries = [
-    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
-    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
-      entry,
-      state: "proposed" as const,
-    })),
-  ].map(({ entry, state }, index) => ({
-    ...entry,
-    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-    threadId: ThreadId.make("thread-record-eval"),
-    revision: 1,
-    position: index + 1,
-    author: state === "active" ? ("user" as const) : ("agent" as const),
-    writtenAt: "2026-01-01T00:00:00.000Z",
-    state,
-  }));
   // A case with a thread record models a top-level Claude thread just after compaction.
   const record =
     testCase.setup.threadRecord === undefined

@@ -199,6 +199,7 @@ export const withConsent = <A, E, R>(
                   promptRecord: () =>
                     Effect.succeed({
                       text: options.recordText!,
+                      exceptions: "",
                       fingerprint: "record",
                       expired: "",
                     }),

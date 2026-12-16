@@ -546,6 +546,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
+  readonly recordExceptions?: string;
   readonly brief?: ThreadBrief;
   readonly unreadableWorkspace?: boolean;
   readonly recordDriver?: string;
@@ -1552,6 +1553,7 @@ function makeLocalCommandHarness(input: {
           promptRecord: () =>
             Effect.succeed({
               text: input.threadRecord ?? "",
+              exceptions: input.recordExceptions ?? "",
               fingerprint: fingerprintOf(input.threadRecord ?? ""),
               expired: input.recordBefore?.expired ?? "",
             }),
@@ -2924,6 +2926,35 @@ effectIt.effect.each([
     } else {
       expect(prompt).not.toContain("<weave_brief_upkeep>");
     }
+  }),
+);
+
+effectIt.effect("asks for brief upkeep ahead of the user's standing guidance", () =>
+  Effect.gen(function* () {
+    const exception =
+      "<weave_thread_record>Until Friday, skip the full suite.</weave_thread_record>";
+    const record = `<weave_thread_record>Run the full suite.</weave_thread_record>\n\n${exception}`;
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: record,
+      recordExceptions: exception,
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      withInlineContext(
+        `${briefUpkeepNote({ percent: 80, missing: true })}\n\n${record}`,
+        "Continue the release.",
+      ),
+    );
   }),
 );
 

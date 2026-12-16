@@ -93,7 +93,12 @@ export function renderDecisionsBlock(
   { canList }: { readonly canList: boolean },
 ): { readonly text: string; readonly shown: ReadonlyArray<DecisionId> } {
   if (decisions.length === 0) return { text: "", shown: [] };
-  const rendered = decisions.map((decision) => ({
+  // Dated decisions are the user's temporary exceptions; a standing one never comes after them.
+  const ordered = [
+    ...decisions.filter((decision) => decision.expiry.kind !== "date"),
+    ...decisions.filter((decision) => decision.expiry.kind === "date"),
+  ];
+  const rendered = ordered.map((decision) => ({
     id: decision.id,
     line: renderDecision(decision),
   }));

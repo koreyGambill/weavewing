@@ -7,7 +7,7 @@ import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
-import { recordToSend } from "../threadRecord/renderThreadRecord.ts";
+import { orderStandingGuidance, recordToSend } from "../threadRecord/renderThreadRecord.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
@@ -3779,6 +3779,7 @@ export const layer: Layer.Layer<
           recordLatest > deliveryState.guidanceCovered ||
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
+        // The user's standing guidance comes last, so a reminder never follows an exception.
         const context = [
           historicalBrief,
           input.history,
@@ -3788,10 +3789,13 @@ export const layer: Layer.Layer<
           newestContext,
           questions,
           deferred || input.resume ? "" : goals,
-          guidance,
-          record,
-          decisionsContext,
           upkeep === null ? "" : briefUpkeepNote(upkeep),
+          orderStandingGuidance({
+            guidance,
+            record,
+            decisions: decisionsContext,
+            exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
+          }),
         ]
           .filter((part) => part !== "")
           .join("\n\n");

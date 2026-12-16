@@ -1249,6 +1249,33 @@ it("refuses invisible characters in decision wording and strips any already stor
   expect(rendered).toContain('The user\'s condition: "only here"');
 });
 
+it("renders dated decisions after every standing decision", () => {
+  const now = "2026-12-09T00:00:00.000Z";
+  const decision = (id: string, text: string, expiry: Decision["expiry"]): Decision => ({
+    id,
+    text,
+    scope: { kind: "thread" },
+    expiry,
+    source: { threadId: ThreadId.make("order") },
+    state: "confirmed",
+    createdAt: now,
+    updatedAt: now,
+  });
+  const text = renderDecisions(
+    [
+      decision("D-1", "Skip the full suite.", { kind: "date", at: "2026-12-31T00:00:00Z" }),
+      decision("D-2", "Run the full suite before landing.", { kind: "replaced" }),
+      decision("D-3", "Keep commits small.", { kind: "replaced" }),
+    ],
+    { canList: true },
+  );
+  expect(text.split("\n").filter((line) => line.startsWith("- D-"))).toEqual([
+    expect.stringContaining("D-2"),
+    expect.stringContaining("D-3"),
+    expect.stringContaining("D-1"),
+  ]);
+});
+
 it("names a decision's reach in fixed words, never the agent-editable project title", () => {
   const now = "2026-12-09T00:00:00.000Z";
   const decision = (id: string, scope: Decision["scope"]): Decision => ({
