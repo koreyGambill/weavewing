@@ -435,6 +435,10 @@ describe("initiative goals", () => {
       expect(
         nowOf([shellOf(helperId, { ...withRuntime("running"), hasPendingApprovals: true })]),
       ).toMatchObject({ kind: "needs you", text: "Thread helper needs approval" });
+      expect(nowOf([shellOf(helperId, withRuntime("queued"))])).toMatchObject({
+        kind: "waiting",
+        text: "Thread helper queued",
+      });
       expect(nowOf([shellOf(helperId, withRuntime("waiting"))])).toMatchObject({
         kind: "waiting",
         text: "Thread helper waiting",
@@ -512,7 +516,7 @@ describe("initiative goals", () => {
       scope,
     );
     expect(goalStripCounts(rows)).toMatchObject({
-      working: 1,
+      working: 0,
       open: 2,
       recorded: [{ status: "paused", count: 1, label: "paused" }],
     });
