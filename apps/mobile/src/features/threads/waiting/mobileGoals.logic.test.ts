@@ -10,7 +10,7 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { goalSheetRows, goalSummaryParts } from "./mobileGoals.logic";
+import { goalLineDetail, goalSheetRows, goalSummaryParts } from "./mobileGoals.logic";
 
 const environmentId = EnvironmentId.make("env-1");
 const at = "2026-12-09T00:00:00.000Z";
@@ -128,5 +128,25 @@ describe("goal summary", () => {
   it("says none open once every goal is finished", () => {
     const groups = [group(1, null), group(2, 1, "done")];
     expect(goalSummaryParts(rowsOf(groups, 2, []))).toEqual([{ text: "none open", tone: "muted" }]);
+  });
+});
+
+describe("goal line", () => {
+  it("keeps a paused goal's reason beside the session still running on it", () => {
+    const paused = { ...group(2, 1, "paused"), statusReason: "Release freeze" };
+    const [running] = rowsOf([group(1, null), paused], 2, [helperShell()]);
+    expect(goalLineDetail(running!)).toMatchObject({
+      kind: "working",
+      text: "Helper running",
+      tone: "primary",
+      halt: "Paused: Release freeze",
+    });
+    const [idle] = rowsOf([group(1, null), paused], 2, []);
+    expect(goalLineDetail(idle!)).toMatchObject({ text: "Paused: Release freeze", halt: null });
+  });
+
+  it("keeps a blocked goal's status beside the question waiting on the user", () => {
+    const [row] = rowsOf([group(1, null), group(2, 1, "blocked")], 2, [helperShell(2)]);
+    expect(goalLineDetail(row!)).toMatchObject({ tone: "warning", halt: "Blocked" });
   });
 });

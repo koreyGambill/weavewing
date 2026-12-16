@@ -34,11 +34,10 @@ import {
   type InitiativeGoalRow,
   type ReasonStatus,
 } from "@weave/client-runtime/goals";
-import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
-import { GoalAssignments, ThreadLink } from "./GoalAssignments";
+import { GoalAssignments, LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { Spinner } from "../ui/spinner";
 import { useGoalMutation } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
@@ -187,16 +186,11 @@ const NOW_TONE: Partial<Record<GoalNowKind, string>> = {
 /** Kinds that restate the goal's recorded status, which the initiative page shows as a badge. */
 const RECORDED_NOW: ReadonlySet<GoalNowKind> = new Set(["paused", "blocked", "done", "dropped"]);
 
-/** Recorded statuses the row's now line already speaks for, so no badge repeats them. */
-const SPOKEN_STATUSES: ReadonlySet<string | null> = new Set([
-  null,
-  "active",
-  "needs_you",
-  "paused",
-  "blocked",
-  "done",
-  "dropped",
-]);
+/**
+ * Recorded statuses the line never badges: no status and `active` say nothing beyond the line, and
+ * the request summary speaks `needs_you`. Others are badged unless the now line already says them.
+ */
+const UNBADGED_STATUSES: ReadonlySet<string | null> = new Set([null, "active", "needs_you"]);
 
 // Recorded active stays neutral; info marks only helpers running now.
 const STATUS_BADGE: Record<string, "warning" | "success"> = {
@@ -725,9 +719,18 @@ export function GoalRow({
             </span>
           </span>
           <SubgoalProgress subgoals={row.subgoals} />
-          {statusLabel && !SPOKEN_STATUSES.has(recordedStatus) && (
-            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-          )}
+          {statusLabel &&
+            !UNBADGED_STATUSES.has(recordedStatus) &&
+            current.kind !== recordedStatus && (
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                  <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+                </TooltipTrigger>
+                <TooltipPopup className="max-w-80 break-words">
+                  {halted ? `${halted.label}: ${halted.reason}` : `Recorded ${statusLabel}`}
+                </TooltipPopup>
+              </Tooltip>
+            )}
           {stale && (
             <Tooltip>
               <TooltipTrigger
@@ -743,7 +746,7 @@ export function GoalRow({
               <Tooltip>
                 <TooltipTrigger render={<span />}>
                   {current.live ? (
-                    formatElapsedDurationLabel(current.at, now)
+                    <LiveElapsed environmentId={environmentId} at={current.at} />
                   ) : (
                     <RelativeTime timestamp={current.at} />
                   )}
@@ -776,8 +779,8 @@ export function GoalRow({
             </div>
             {reason}
             {requestList}
-            {assignments}
             {disclosure}
+            {assignments}
             {details}
           </div>
         )}
@@ -821,9 +824,9 @@ export function GoalRow({
       {leadNote}
       {reason}
       {requestList}
+      {disclosure}
       {assignments}
       <SubgoalFinishOffer environmentId={environmentId} row={row} />
-      {disclosure}
       {details}
     </article>
   );

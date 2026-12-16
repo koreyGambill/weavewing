@@ -1,8 +1,8 @@
-import type { ScopedThreadRef, ThreadId } from "@weave/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
-import { minuteTickMs } from "@weave/client-runtime/clock";
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { toServerClock } from "@weave/client-runtime/clock";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { cn } from "../../lib/utils";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { useProject } from "../../state/entities";
@@ -35,6 +35,14 @@ export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: 
 
 type Assignment = InitiativeGoalRow["assignments"][number];
 
+/**
+ * How long a live run has gone, on its environment's clock. It ticks on its own each second so only
+ * this label re-renders, never the list around it.
+ */
+export function LiveElapsed({ environmentId, at }: { environmentId: EnvironmentId; at: string }) {
+  return <>{formatElapsedDurationLabel(at, toServerClock(environmentId, useNowSecond()))}</>;
+}
+
 /** Past attempts shown before the rest fold away. */
 const RECENT_LIMIT = 3;
 
@@ -61,14 +69,12 @@ function AssignmentRow({
   threads,
   machine,
   details,
-  now,
   onUnlink,
 }: {
   assignment: Assignment;
   threads: readonly EnvironmentThreadShell[];
   machine: string | null;
   details: boolean;
-  now: number;
   onUnlink: GoalAssignmentsProps["onUnlink"];
 }) {
   const title = shell?.title ?? "Thread";
@@ -121,7 +127,11 @@ function AssignmentRow({
               {" · "}
               <Tooltip>
                 <TooltipTrigger render={<span />}>
-                  {live ? formatElapsedDurationLabel(at, now) : <RelativeTime timestamp={at} />}
+                  {live ? (
+                    <LiveElapsed environmentId={link.thread.environmentId} at={at} />
+                  ) : (
+                    <RelativeTime timestamp={at} />
+                  )}
                 </TooltipTrigger>
                 <TooltipPopup>{`${live ? "Started" : "At"} ${new Date(at).toLocaleString()}`}</TooltipPopup>
               </Tooltip>
@@ -175,7 +185,6 @@ type GoalAssignmentsProps = {
  */
 export function GoalAssignments({ assignments, threads, details, onUnlink }: GoalAssignmentsProps) {
   const [showOlder, setShowOlder] = useState(false);
-  const now = minuteTickMs(useNowMinute());
   const { environments } = useEnvironments();
   if (assignments.length === 0) return null;
   // With one environment every thread runs on the same machine, so naming it adds nothing.
@@ -194,7 +203,6 @@ export function GoalAssignments({ assignments, threads, details, onUnlink }: Goa
           threads={threads}
           machine={machineOf(assignment.link.thread.environmentId)}
           details={details}
-          now={now}
           onUnlink={onUnlink}
         />
       ))}

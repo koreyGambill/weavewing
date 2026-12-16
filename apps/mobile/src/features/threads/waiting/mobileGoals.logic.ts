@@ -1,12 +1,48 @@
 import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
 import {
   goalFinished,
+  goalNow,
+  goalReason,
+  goalStatusSentence,
   goalStripCounts,
   visibleGoalRows,
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 
 export type GoalSummaryTone = "warning" | "primary" | "muted";
+
+/**
+ * The collapsed line's second text: what waits on the user, else what is happening now. `halt`
+ * carries a recorded pause or block, with its reason, whenever `text` speaks of something else, such
+ * as a session still running, so neither hides the other.
+ */
+export function goalLineDetail(
+  row: Parameters<typeof goalNow>[0] & Parameters<typeof goalStatusSentence>[0],
+) {
+  const recorded = row.goal.status;
+  const halted = goalReason(row.goal);
+  const haltText =
+    recorded === "paused" || recorded === "blocked"
+      ? halted
+        ? `${halted.label}: ${halted.reason}`
+        : recorded === "paused"
+          ? "Paused"
+          : "Blocked"
+      : null;
+  if (row.status.kind === "on you" || row.status.kind === "marked")
+    return {
+      kind: null,
+      text: goalStatusSentence(row),
+      tone: "warning" as const,
+      at: null,
+      live: false,
+      halt: haltText,
+    };
+  const now = goalNow(row);
+  const tone: GoalSummaryTone =
+    now.kind === "working" ? "primary" : now.kind === "needs you" ? "warning" : "muted";
+  return { ...now, tone, halt: now.kind === recorded ? null : haltText };
+}
 
 /**
  * The sheet's one-line summary, most pressing first: questions on you, goals marked needs you,
