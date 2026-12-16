@@ -798,7 +798,7 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
           SET active_provider_thread_id = NULL,
             payload_json = json_set(json_remove(payload_json, '$.limitRecovery',
                 '$.pendingContextCarry', '$.contextRewind', '$.contextSplit', '$.linkOrigin',
-                '$.continuedFrom', '$.continuedOn', '$.trackedAsks', '$.waitingAnswers',
+                '$.continuedFrom', '$.continuedOn', '$.trackedAsks', '$.waitingAnswers', '$.waitingFlags',
                 '$.titleRegeneration', '$.rollbackRequestId', '$.developmentEnvironment',
                 '$.linkedDevelopmentEnvironments', '$.unlinkedDevelopmentEnvironmentIds',
                 '$.recordDraftCount', '$.trackedAnswersRevision', '$.waiting', '$.waitingCounts'),

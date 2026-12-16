@@ -1,6 +1,9 @@
+import type { GoalFlagThread } from "@weave/client-runtime/state/thread-flags";
 import {
+  THREAD_FLAG_ROWS_LIMIT,
   type EnvironmentId,
   type ProjectId,
+  type ThreadFlag,
   type ThreadQuestion,
   type ThreadWorkspace,
   type ThreadId,
@@ -43,6 +46,13 @@ const cards = vi.hoisted(() => ({
 
 // Snoozes threads, by thread id, in the lists the app registry holds; empty wakes every thread.
 const snoozes = vi.hoisted(() => ({ set: (_until: Readonly<Record<string, string>>) => {} }));
+// Sets the flag rows the lists hold, before `snoozes.set` applies; empty in `setup`.
+const flagRows = vi.hoisted(() => ({
+  set: (_flags: ReadonlyArray<WaitingToolRow>, _settled: ReadonlyArray<WaitingToolRow>) => {},
+}));
+// The thread shells whose flag rows are full, in the app registry.
+const cappedShells = vi.hoisted(() => ({ set: (_shells: ReadonlyArray<unknown>) => {} }));
+const workspaceReads = vi.hoisted(() => vi.fn());
 
 const { ENV, here, elsewhere, designing } = vi.hoisted(() => {
   const ENV = "env-1" as EnvironmentId;
@@ -145,12 +155,15 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       ...actual.threadQuestionDraft,
       permissionAtom: () => Atom.make(permission.allowed),
     } as never,
-    useThreadQuestionsWorkspace: (ref: { threadId: string } | null) => ({
-      workspace: (ref && workspaces.get(ref.threadId)) as ThreadWorkspace,
-      sentNotes: [],
-      refresh: () => {},
-      error: null,
-    }),
+    useThreadQuestionsWorkspace: (ref: { threadId: string } | null, enabled: boolean) => {
+      if (enabled && ref) workspaceReads(ref.threadId);
+      return {
+        workspace: (enabled && ref && workspaces.get(ref.threadId)) as ThreadWorkspace,
+        sentNotes: [],
+        refresh: workspaceReads,
+        error: null,
+      };
+    },
   };
 });
 vi.mock(import("../../state/entities"), async (original) => {
@@ -161,6 +174,25 @@ vi.mock(import("../../state/entities"), async (original) => {
       ? ({ id: elsewhere.threadId, glyphSeed: 7 } as never)
       : actual.useQuietThreadShell(ref);
   return { ...actual, useQuietThreadShell };
+});
+
+vi.mock(import("../flags/FlagDetail"), () => ({
+  FlagDetail: (({ id, onChanged }: { id: string; onChanged?: () => void }) => (
+    <button type="button" onClick={onChanged}>
+      Got it {id}
+    </button>
+  )) as never,
+}));
+vi.mock(import("../flags/threadFlags-web-state"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { appAtomRegistry } = await import("../../rpc/atomRegistry");
+  const { goalFlagIndex } = await import("@weave/client-runtime/state/thread-flags");
+  const shells = Atom.make<ReadonlyArray<GoalFlagThread>>([]).pipe(Atom.keepAlive);
+  cappedShells.set = (next) => appAtomRegistry.set(shells, next as ReadonlyArray<GoalFlagThread>);
+  return {
+    ...(await original()),
+    goalFlagIndexAtom: Atom.make((get) => goalFlagIndex(get(shells))),
+  };
 });
 
 vi.mock(import("./waitingToolState"), async (original) => {
@@ -181,7 +213,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
     blocksThread: false,
     snoozedUntil: null,
   });
-  const lists: WaitingToolLists = {
+  let lists: WaitingToolLists = {
     questions: [
       { ...row(designing, "G1", "Settings page layout"), itemKey: "Q6", group: "G1" },
       { ...row(here, "Q1", "Keep the retry cap?"), since: "2026-12-09T10:00:00.000Z" },
@@ -192,9 +224,14 @@ vi.mock(import("./waitingToolState"), async (original) => {
     deferred: [row(here, "Q5", "Log each retry?")],
     answers: [],
     tasks: [],
+    flags: [],
+    settledFlags: [],
   };
   const { appAtomRegistry } = await import("../../rpc/atomRegistry");
   const listsAtom = Atom.make(lists).pipe(Atom.keepAlive);
+  flagRows.set = (flags, settledFlags) => {
+    lists = { ...lists, flags, settledFlags };
+  };
   snoozes.set = (until) => {
     const snooze = <Row extends { readonly thread: { readonly threadId: string } }>(
       rows: ReadonlyArray<Row>,
@@ -204,6 +241,8 @@ vi.mock(import("./waitingToolState"), async (original) => {
       deferred: snooze(lists.deferred),
       answers: snooze(lists.answers),
       tasks: snooze(lists.tasks),
+      flags: snooze(lists.flags),
+      settledFlags: snooze(lists.settledFlags),
     });
   };
   return { ...actual, waitingToolListsAtom: listsAtom };
@@ -218,6 +257,9 @@ function setup() {
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   cards.set([ENV]);
+  flagRows.set([], []);
+  cappedShells.set([]);
+  workspaceReads.mockClear();
   snoozes.set({});
   const workspace = (threadId: string, questions: ThreadQuestion[]) => ({
     threadId,
@@ -755,4 +797,90 @@ it("returns a snoozed thread's rows to every thread's list when its snooze ends"
   expect(document.body.textContent).not.toContain("Back off exponentially");
   act(() => void vi.advanceTimersByTime(5 * 60_000));
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+const flagRow = (ref: string, state: "open" | "received"): WaitingToolRow => ({
+  key: `${ENV}:${elsewhere.threadId}:flags:${ref}`,
+  tab: "flags",
+  thread: elsewhere,
+  threadKey: `${ENV}:${elsewhere.threadId}`,
+  threadTitle: "Webhook backoff",
+  projectId: "project-1" as ProjectId,
+  ref,
+  itemKey: ref,
+  title: `Reply ${ref}`,
+  since: "2026-12-09T10:00:00.000Z",
+  blocksThread: false,
+  snoozedUntil: null,
+  flagState: state,
+});
+
+/** thread-b's shell lists a full set of flags, F2 open; its workspace also holds the older F1. */
+function setupFullFlags() {
+  const settled = Array.from({ length: THREAD_FLAG_ROWS_LIMIT - 1 }, (_, index) =>
+    flagRow(`F${index + 3}`, "received"),
+  );
+  flagRows.set([flagRow("F2", "open")], settled);
+  cappedShells.set([
+    {
+      environmentId: ENV,
+      id: elsewhere.threadId,
+      title: "Webhook backoff",
+      archivedAt: null,
+      waitingFlags: Array.from({ length: THREAD_FLAG_ROWS_LIMIT }, (_, index) => ({
+        ref: `F${index + 2}`,
+        reason: "",
+        state: "received",
+        since: "2026-12-09T10:00:00.000Z",
+      })),
+    },
+  ]);
+  const older: ThreadFlag = {
+    id: "F1",
+    reason: "Reply F1, flagged first",
+    source: { kind: "passage" },
+    createdAt: "2026-12-08T10:00:00.000Z",
+    runId: null,
+  };
+  const listed: ThreadFlag = { ...older, id: "F2", reason: "Reply F2" };
+  workspaces.set("thread-b", { ...(workspaces.get("thread-b") as object), flags: [older, listed] });
+}
+
+it("reads a full thread's older flags, goal or none, only when asked, without counting them", async () => {
+  setup();
+  setupFullFlags();
+  snoozes.set({});
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  useWaitingToolStore.setState({ tab: "flags" });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  const tabs = screen.getByRole("button", { name: /^Collaboration tabs: / });
+  await expect.element(tabs).toHaveAccessibleName(/Flagged 1/);
+  await expect.element(screen.getByText("Older flags in Webhook backoff")).toBeVisible();
+  expect(workspaceReads).not.toHaveBeenCalled();
+
+  await screen.getByRole("button", { name: "Show" }).click();
+  const older = screen.getByRole("button", { name: /^F1 Reply F1, flagged first/ });
+  await expect.element(older).toBeVisible();
+  expect(screen.getByRole("button", { name: /^F2 Reply F2/ }).elements()).toHaveLength(1);
+  await expect.element(tabs).toHaveAccessibleName(/Flagged 1/);
+
+  await older.click();
+  await expect.element(older).toHaveAttribute("aria-expanded", "true");
+  workspaceReads.mockClear();
+  await screen.getByRole("button", { name: "Got it F1" }).click();
+  expect(workspaceReads).toHaveBeenCalled();
+});
+
+it("keeps a snoozed full thread's older flags out of every thread's list until Show snoozed threads", async () => {
+  setup();
+  setupFullFlags();
+  snoozes.set({ [elsewhere.threadId]: "2999-01-01T00:00:00.000Z" });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  useWaitingToolStore.setState({ tab: "flags" });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  await expect.element(screen.getByText("Nothing is flagged for you")).toBeVisible();
+  expect(document.body.textContent).not.toContain("Older flags in");
+  act(() => useWaitingToolStore.setState({ showSnoozed: true }));
+  await expect.element(screen.getByText("Older flags in Webhook backoff")).toBeVisible();
+  expect(workspaceReads).not.toHaveBeenCalled();
 });

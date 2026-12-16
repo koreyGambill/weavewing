@@ -36,6 +36,7 @@ import {
 } from "@weave/client-runtime/goals";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
+import { GoalFlagList } from "../flags/GoalFlagList";
 import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, ThreadLink } from "./GoalAssignments";
@@ -505,14 +506,21 @@ export function GoalRow({
     />
   );
   const requestList = (
-    <GoalRequestList
-      {...{ goal, status, requests, doubts }}
-      onClearMark={
-        mutation.allowed && !mutation.pending
-          ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
-          : undefined
-      }
-    />
+    <>
+      <GoalRequestList
+        {...{ goal, status, requests, doubts }}
+        onClearMark={
+          mutation.allowed && !mutation.pending
+            ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
+            : undefined
+        }
+      />
+      <GoalFlagList
+        environmentId={environmentId}
+        groupId={groupId}
+        goalThreadIds={row.assignments.map((assignment) => assignment.link.thread.threadId)}
+      />
+    </>
   );
   const confirmation = (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">

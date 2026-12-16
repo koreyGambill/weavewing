@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
+  ThreadFlagWaitingRow,
   ThreadQuestionSnoozeWake,
   TrackedAnswerWaitingRow,
   WaitingItemSummary,
@@ -10,7 +11,7 @@ import type {
 import { collapseWaitingGroups, waitingRowKey } from "@weave/client-runtime/design-groups";
 import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 
-export const WAITING_TABS = ["questions", "answers", "tasks"] as const;
+export const WAITING_TABS = ["questions", "answers", "tasks", "flags"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];
 
 /** The few shell fields the Waiting tool reads, so streaming fields never reach it. */
@@ -26,6 +27,7 @@ export interface WaitingToolSource {
   readonly running: boolean;
   readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
+  readonly waitingFlags?: ReadonlyArray<ThreadFlagWaitingRow> | undefined;
   /**
    * When the thread's own snooze ends, unless the thread has raised its hand since; null while it
    * is not snoozed. Whether that time has passed is left to the reader's clock.
@@ -58,9 +60,13 @@ export interface WaitingToolRow {
   readonly snooze?: ThreadQuestionSnoozeWake;
   /** Its thread's snooze, as {@link WaitingToolSource.snoozedUntil}; null while not snoozed. */
   readonly snoozedUntil: string | null;
+  /** Flag only: open, received with Got it, or dismissed. */
+  readonly flagState?: ThreadFlagWaitingRow["state"];
+  /** Flag only: the goal it was flagged for. */
+  readonly targetGroupId?: string;
 }
 
-/** The rows of the question, answer and task tabs. */
+/** The rows of the question, answer, task and flag tabs. */
 export type WaitingRowTab = WaitingTab;
 
 export interface WaitingToolLists {
@@ -69,6 +75,10 @@ export interface WaitingToolLists {
   readonly deferred: ReadonlyArray<WaitingToolRow>;
   readonly answers: ReadonlyArray<WaitingToolRow>;
   readonly tasks: ReadonlyArray<WaitingToolRow>;
+  /** Open flags: passages an agent flagged for you to act on later. */
+  readonly flags: ReadonlyArray<WaitingToolRow>;
+  /** Flags you received or dismissed; listed apart so they can be undone or restored, never counted. */
+  readonly settledFlags: ReadonlyArray<WaitingToolRow>;
 }
 
 function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): string {
@@ -80,13 +90,18 @@ function designGroupChoices(members: ReadonlyArray<{ readonly ref: string }>): s
 const waitsOnUser = (item: WaitingItemSummary) => item.state === "open" && item.sent !== true;
 
 /** Whether a thread has any items that could contribute to the Waiting lists. */
-export function hasWaitingItems(thread: Pick<WaitingToolSource, "waiting" | "waitingAnswers">) {
-  return Boolean(thread.waiting?.length || thread.waitingAnswers?.length);
+export function hasWaitingItems(
+  thread: Pick<WaitingToolSource, "waiting" | "waitingAnswers" | "waitingFlags">,
+) {
+  return Boolean(
+    thread.waiting?.length || thread.waitingAnswers?.length || thread.waitingFlags?.length,
+  );
 }
 
 /**
  * Everything waiting on the user across unarchived threads: where waiting cards are on, open
- * questions with the ones that stop a thread first, unread tracked answers and open tasks. Proposed
+ * questions with the ones that stop a thread first, unread tracked answers, open tasks and flagged
+ * passages. Proposed
  * decisions and instructions wait quietly in each thread's Context instead. Each tab lists the most recently changed threads first and keeps each thread's own order.
  */
 export function waitingToolLists(
@@ -100,6 +115,8 @@ export function waitingToolLists(
   const deferred: WaitingToolRow[] = [];
   const answers: WaitingToolRow[] = [];
   const tasks: WaitingToolRow[] = [];
+  const flags: WaitingToolRow[] = [];
+  const settledFlags: WaitingToolRow[] = [];
   for (const thread of sorted) {
     const ref = { environmentId: thread.environmentId, threadId: thread.id };
     const threadKey = `${thread.environmentId}:${thread.id}`;
@@ -156,12 +173,22 @@ export function waitingToolLists(
           }),
         );
     }
+    for (const flag of thread.waitingFlags ?? []) {
+      const flagRow: WaitingToolRow = {
+        ...row("flags", { ref: flag.ref, key: flag.ref, title: flag.reason, since: flag.since }),
+        flagState: flag.state,
+        ...(flag.targetGroupId === undefined ? {} : { targetGroupId: flag.targetGroupId }),
+      };
+      (flag.state === "open" ? flags : settledFlags).push(flagRow);
+    }
   }
   return {
     questions: questions.toSorted((a, b) => Number(b.blocksThread) - Number(a.blocksThread)),
     deferred,
     answers,
     tasks,
+    flags,
+    settledFlags,
   };
 }
 
@@ -178,6 +205,8 @@ export function filterWaitingLists(
     deferred: only(lists.deferred),
     answers: only(lists.answers),
     tasks: only(lists.tasks),
+    flags: only(lists.flags),
+    settledFlags: only(lists.settledFlags),
   };
 }
 
@@ -186,6 +215,8 @@ const NO_ROWS: WaitingToolLists = {
   deferred: [],
   answers: [],
   tasks: [],
+  flags: [],
+  settledFlags: [],
 };
 
 /**
@@ -202,7 +233,14 @@ export function splitSnoozedThreads(
       { snoozedUntil: row.snoozedUntil, hasPendingApprovals: false, hasPendingUserInput: false },
       { now },
     );
-  const all = [...lists.questions, ...lists.deferred, ...lists.answers, ...lists.tasks];
+  const all = [
+    ...lists.questions,
+    ...lists.deferred,
+    ...lists.answers,
+    ...lists.tasks,
+    ...lists.flags,
+    ...lists.settledFlags,
+  ];
   if (!all.some(snoozed)) return { awake: lists, snoozed: NO_ROWS };
   const part = (keep: boolean) => {
     const only = <Row extends { readonly snoozedUntil: string | null }>(rows: ReadonlyArray<Row>) =>
@@ -212,12 +250,52 @@ export function splitSnoozedThreads(
       deferred: only(lists.deferred),
       answers: only(lists.answers),
       tasks: only(lists.tasks),
+      flags: only(lists.flags),
+      settledFlags: only(lists.settledFlags),
     };
   };
   return { awake: part(true), snoozed: part(false) };
 }
 
-/** What one tab counts: its rows, set-aside questions left out. */
+/**
+ * One listed flag row of each thread whose shell lists as many flags as it ever lists, in list
+ * order, so the thread's older flags can be read on request and shown like it.
+ */
+export function cappedFlagThreads(
+  lists: Pick<WaitingToolLists, "flags" | "settledFlags">,
+  cappedThreadKeys: ReadonlySet<string>,
+): ReadonlyArray<WaitingToolRow> {
+  const threads = new Map<string, WaitingToolRow>();
+  for (const row of [...lists.flags, ...lists.settledFlags])
+    if (cappedThreadKeys.has(row.threadKey) && !threads.has(row.threadKey))
+      threads.set(row.threadKey, row);
+  return [...threads.values()];
+}
+
+/** Flags a full shell left out, as rows like `like`, a listed flag row of the same thread. */
+export function earlierFlagRows(
+  like: WaitingToolRow,
+  flags: ReadonlyArray<ThreadFlagWaitingRow>,
+): ReadonlyArray<WaitingToolRow> {
+  return flags.map((flag) => ({
+    key: waitingRowKey(like.threadKey, "flags", { key: flag.ref }),
+    tab: "flags",
+    thread: like.thread,
+    threadKey: like.threadKey,
+    threadTitle: like.threadTitle,
+    projectId: like.projectId,
+    ref: flag.ref,
+    itemKey: flag.ref,
+    title: flag.reason,
+    since: flag.since,
+    blocksThread: false,
+    snoozedUntil: like.snoozedUntil,
+    flagState: flag.state,
+    ...(flag.targetGroupId === undefined ? {} : { targetGroupId: flag.targetGroupId }),
+  }));
+}
+
+/** What one tab counts: its rows, set-aside questions and settled flags left out. */
 export function waitingTabCount(lists: WaitingToolLists, tab: WaitingTab): number {
   return lists[tab].length;
 }
@@ -227,7 +305,14 @@ export function waitingFilterThreads(
   lists: WaitingToolLists,
 ): ReadonlyArray<{ readonly key: string; readonly title: string; readonly ref: ScopedThreadRef }> {
   const threads = new Map<string, { key: string; title: string; ref: ScopedThreadRef }>();
-  for (const row of [...lists.questions, ...lists.answers, ...lists.tasks, ...lists.deferred])
+  for (const row of [
+    ...lists.questions,
+    ...lists.answers,
+    ...lists.tasks,
+    ...lists.flags,
+    ...lists.deferred,
+    ...lists.settledFlags,
+  ])
     if (!threads.has(row.threadKey))
       threads.set(row.threadKey, { key: row.threadKey, title: row.threadTitle, ref: row.thread });
   return [...threads.values()];
@@ -236,14 +321,15 @@ export function waitingFilterThreads(
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * The rail badge: questions and tasks, not answers to read, which never stop an agent, nor
- * proposed decisions and instructions, which wait quietly in each thread's Context. `blocking` is set while a question stops a thread.
- * `label` names each part of `count`, for its tooltip and screen readers.
+ * The rail badge: questions and tasks, never answers, proposals or flags, which hold up no agent.
+ * `blocking` is set while a question stops a thread; `label` names each part of `count`.
+ * `flagged` counts open flags apart, for a quiet mark that never adds to `count` or its urgency.
  */
 export function waitingBadge(lists: WaitingToolLists): {
   readonly count: number;
   readonly blocking: boolean;
   readonly label: string;
+  readonly flagged: number;
 } {
   const parts = [
     lists.questions.length > 0 ? plural(lists.questions.length, "question", "questions") : null,
@@ -253,8 +339,12 @@ export function waitingBadge(lists: WaitingToolLists): {
     count: lists.questions.length + lists.tasks.length,
     blocking: lists.questions.some((row) => row.blocksThread),
     label: parts.join(", "),
+    flagged: lists.flags.length,
   };
 }
+
+/** The quiet mark's words, such as "2 flagged for you". */
+export const flaggedLabel = (flagged: number) => `${flagged} flagged for you`;
 
 const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.key === b.key &&
@@ -267,6 +357,8 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.projectId === b.projectId &&
   a.blocksThread === b.blocksThread &&
   a.snoozedUntil === b.snoozedUntil &&
+  a.flagState === b.flagState &&
+  a.targetGroupId === b.targetGroupId &&
   JSON.stringify(a.snooze) === JSON.stringify(b.snooze);
 
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
@@ -276,4 +368,6 @@ export const sameWaitingLists = (a: WaitingToolLists, b: WaitingToolLists) =>
   sameRows(a.questions, b.questions) &&
   sameRows(a.deferred, b.deferred) &&
   sameRows(a.answers, b.answers) &&
-  sameRows(a.tasks, b.tasks);
+  sameRows(a.tasks, b.tasks) &&
+  sameRows(a.flags, b.flags) &&
+  sameRows(a.settledFlags, b.settledFlags);

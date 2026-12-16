@@ -66,7 +66,16 @@ import {
   type ThreadArtifactWriteInput,
   type ThreadArtifactReadInput,
   type ThreadArtifactVersion,
+  type ThreadFlag,
+  type ThreadFlagSourceInput,
+  type ThreadFlagSourceResult,
+  type ThreadUpdateFlagInput,
+  ThreadFlagReason,
+  threadFlagWaitingRows,
+  type ThreadFlagWaitingRow,
+  type OrchestrationV2TurnItem,
 } from "@weave/contracts";
+import { flagIdFromToolItem, sentMessageFromToolItem } from "@weave/shared/toolOutput";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -129,6 +138,15 @@ import {
   rollBackTrackedAsk,
   updateTrackedAsk,
 } from "./trackedAsks.ts";
+import {
+  addFlag,
+  missingFlag,
+  missingFlagSource,
+  quoteAnchor,
+  repeatedFlag,
+  rollBackFlags,
+  updateFlag,
+} from "./threadFlags.ts";
 
 interface WaitingWork {
   readonly questions: ReadonlyArray<ThreadQuestion>;
@@ -188,6 +206,25 @@ export class ThreadWorkspace extends Context.Service<
       readonly more?: string;
       readonly runId?: RunId | null;
     }) => Effect.Effect<TrackedAnswer, ThreadWorkspaceError>;
+    /**
+     * Flags a passage for the user from an agent's turn in its own thread: one it writes now, or
+     * an assistant message already in the thread, whole or one exact passage of it. A repeat
+     * returns the flag already made, with `created` false.
+     */
+    readonly flag: (
+      input: FlagWrite,
+    ) => Effect.Effect<
+      { readonly flag: ThreadFlag; readonly created: boolean },
+      ThreadWorkspaceError
+    >;
+    /** The user's Got it, its undo, dismissal and restore. Nothing reaches the agent. */
+    readonly updateFlag: (
+      input: ThreadUpdateFlagInput,
+    ) => Effect.Effect<ThreadFlag, ThreadWorkspaceError>;
+    /** Where a flag's passage is now; `not_found` once it is gone or changed past matching. */
+    readonly flagSource: (
+      input: ThreadFlagSourceInput,
+    ) => Effect.Effect<ThreadFlagSourceResult, ThreadWorkspaceError>;
     readonly previewTrackedMessages: (
       threadId: ThreadId,
       messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
@@ -332,6 +369,7 @@ export class ThreadWorkspace extends Context.Service<
         readonly items: ReadonlyArray<WaitingItemSummary>;
         readonly answers?: ReadonlyArray<TrackedAnswerWaitingRow>;
         readonly answersRevision?: number;
+        readonly flags?: ReadonlyArray<ThreadFlagWaitingRow>;
       },
       ThreadWorkspaceError
     >;
@@ -364,6 +402,23 @@ export class ThreadWorkspace extends Context.Service<
     >;
   }
 >()("weave/threadWorkspace/ThreadWorkspace") {}
+
+/** A flag an agent asks for: a passage it writes now, or a message already in its thread. */
+export interface FlagWrite {
+  readonly threadId: ThreadId;
+  readonly reason: string;
+  readonly targetGroupId?: GroupId | undefined;
+  readonly source:
+    | { readonly kind: "passage"; readonly text: string }
+    | {
+        readonly kind: "message";
+        /** Absent, the one finished assistant message in the thread that contains `quote`. */
+        readonly messageId?: MessageId | undefined;
+        readonly quote?: string | undefined;
+      };
+}
+
+const isThreadFlagReason = Schema.is(ThreadFlagReason);
 
 /** Visual questions to store, their mocks already published as attachments of the thread. */
 export type DesignAskWrite = Omit<ThreadDesignAskInput, "css" | "choices"> & {
@@ -1161,6 +1216,7 @@ const make = Effect.gen(function* () {
       questions: Schema.optional(Schema.Array(Schema.Unknown)),
       asksRevision: Schema.optional(Schema.Number),
       asks: Schema.optional(Schema.Unknown),
+      flags: Schema.optional(Schema.Array(Schema.Unknown)),
       items: Schema.optional(
         Schema.Array(Schema.Struct({ owner: Schema.optional(Schema.String) })),
       ),
@@ -1210,6 +1266,7 @@ const make = Effect.gen(function* () {
         hasWaitingSources:
           (value.workspace.questions?.length ?? 0) > 0 ||
           value.workspace.asksRevision !== undefined ||
+          (value.workspace.flags?.length ?? 0) > 0 ||
           (value.workspace.items ?? []).some((item) => item.owner === "you"),
       });
     }
@@ -1268,6 +1325,68 @@ const make = Effect.gen(function* () {
     );
     return yield* enrich({ ...workspace, sentNotes, ...freshness });
   }, lock.withPermit);
+  const saveWorkspace = Effect.fn("ThreadWorkspace.saveWorkspace")(function* (
+    current: Workspace,
+    next: Workspace,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    return yield* write({ ...next, revision: current.revision + 1, updatedAt: now });
+  });
+  // The completed `flag_for_user` calls of a run, or of the whole thread when the run is unknown.
+  const flagCalls = Effect.fn("ThreadWorkspace.flagCalls")(function* (
+    threadId: ThreadId,
+    runId: RunId | null,
+  ) {
+    const { turnItems } = yield* orchestrator
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["dynamic_tool"],
+        ...(runId === null ? {} : { turnItemRunIds: [runId] }),
+      })
+      .pipe(Effect.mapError(storage));
+    return turnItems.flatMap((item: OrchestrationV2TurnItem) => {
+      if (item.type !== "dynamic_tool" || item.status !== "completed") return [];
+      const flagId = flagIdFromToolItem(item);
+      const text = sentMessageFromToolItem(item);
+      return flagId === undefined || text === undefined ? [] : [{ itemId: item.id, flagId, text }];
+    });
+  });
+  // The finished assistant message a flag names, or the only one that contains its quote. Text
+  // written before a tool call may be stored only as a summary, so it rarely matches.
+  const flaggedMessage = Effect.fn("ThreadWorkspace.flaggedMessage")(function* (
+    threadId: ThreadId,
+    source: { readonly messageId?: MessageId | undefined; readonly quote?: string | undefined },
+  ) {
+    if (source.messageId !== undefined) {
+      const message = (yield* orchestrator
+        .getMessagesById(threadId, [source.messageId])
+        .pipe(Effect.mapError(storage))).get(source.messageId);
+      if (message === undefined || message.role !== "assistant")
+        return yield* new ThreadWorkspaceError({
+          code: "not_found",
+          message: `No assistant message ${source.messageId} in this thread.`,
+        });
+      if (message.streaming)
+        return yield* invalid(
+          "That message is still being written. Write the passage with `passage` instead.",
+        );
+      return message;
+    }
+    const quote = source.quote ?? "";
+    if (quote.trim().length === 0) return yield* invalid("Give `passage`, `quote` or `messageId`.");
+    const { messages } = yield* orchestrator
+      .getThreadRecords(threadId, ["messages"], { messageRoles: ["assistant"] })
+      .pipe(Effect.mapError(storage));
+    const matches = messages.filter(
+      (message) =>
+        message.role === "assistant" && !message.streaming && message.text.includes(quote),
+    );
+    if (matches.length === 1) return matches[0]!;
+    return yield* invalid(
+      matches.length === 0
+        ? "None of your finished messages in this thread contains that quote. Copy it exactly, or write the passage with `passage`."
+        : "More than one of your messages contains that quote. Quote more of it, or pass `messageId`.",
+    );
+  });
   const saveAsks = Effect.fn("ThreadWorkspace.saveAsks")(function* (
     current: Workspace,
     next: Workspace,
@@ -1404,8 +1523,16 @@ const make = Effect.gen(function* () {
       run.status === "rolled_back"
         ? asks.map((ask) => rollBackTrackedAsk(ask, messages, run.id))
         : asks.filter((ask) => ask.state !== "queued" || !messages.has(ask.askedInMessageId));
+    // A cancelled run keeps the flags it finished making; a rollback removes what it wrote.
+    const flags = current.flags ?? [];
+    const keptFlags = run.status === "rolled_back" ? rollBackFlags(flags, run.id) : flags;
     if (next.length !== asks.length || next.some((ask, index) => ask !== asks[index]))
-      yield* saveAsks(current, { ...current, asks: next });
+      yield* saveAsks(current, {
+        ...current,
+        asks: next,
+        ...(keptFlags === flags ? {} : { flags: keptFlags }),
+      });
+    else if (keptFlags !== flags) yield* saveWorkspace(current, { ...current, flags: keptFlags });
   }, lock.withPermit);
   return ThreadWorkspace.of({
     get,
@@ -1699,6 +1826,95 @@ const make = Effect.gen(function* () {
       yield* saveAsk(current, next);
       return next.answers[next.answers.length - 1]!;
     }, lock.withPermit),
+    flag: Effect.fn("ThreadWorkspace.flag")(function* (input) {
+      if (!isThreadFlagReason(input.reason))
+        return yield* invalid("Give a one-line reason of at most 200 characters.");
+      const thread = yield* requireThread(input.threadId);
+      if (isDelegatedAppThread(thread))
+        return yield* invalid(
+          "A delegated thread can't flag passages for the user. Put the passage in your result; your lead can flag it.",
+        );
+      if (input.targetGroupId !== undefined) yield* requireTarget(input.targetGroupId);
+      const { runs } = yield* orchestrator
+        .getThreadRecords(input.threadId, ["runs"])
+        .pipe(Effect.mapError(storage));
+      const runId = runs.findLast((run) => run.status === "running")?.id ?? null;
+      let source: ThreadFlag["source"] = { kind: "passage" };
+      let retried = new Set<string>();
+      if (input.source.kind === "message") {
+        const { quote } = input.source;
+        const message = yield* flaggedMessage(input.threadId, input.source);
+        if (quote === undefined) source = { kind: "message", messageId: message.id };
+        else {
+          const anchor = quoteAnchor(message.id, message.text, quote);
+          if (isWorkspaceError(anchor)) return yield* anchor;
+          source = { kind: "message", messageId: message.id, anchor };
+        }
+      } else {
+        const text = input.source.text;
+        retried = new Set(
+          runId === null
+            ? []
+            : (yield* flagCalls(input.threadId, runId))
+                .filter((call) => call.text === text)
+                .map((call) => call.flagId),
+        );
+      }
+      const current = yield* load(input.threadId);
+      const repeated = repeatedFlag(current.flags ?? [], source, (flag) => retried.has(flag.id));
+      if (repeated !== undefined) return { flag: repeated, created: false };
+      const added = addFlag(current, {
+        reason: input.reason,
+        source,
+        ...(input.targetGroupId === undefined ? {} : { targetGroupId: input.targetGroupId }),
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+        runId,
+      });
+      if (isWorkspaceError(added)) return yield* added;
+      yield* saveWorkspace(current, added.workspace);
+      return { flag: added.flag, created: true };
+    }, lock.withPermit),
+    updateFlag: Effect.fn("ThreadWorkspace.updateFlag")(function* (input) {
+      yield* requireThread(input.threadId);
+      const current = yield* load(input.threadId);
+      const flag = current.flags?.find((candidate) => candidate.id === input.id);
+      if (flag === undefined) return yield* missingFlag(input.id);
+      const next = updateFlag(flag, input.action, DateTime.formatIso(yield* DateTime.now));
+      if (next === flag) return flag;
+      yield* saveWorkspace(current, {
+        ...current,
+        flags: (current.flags ?? []).map((candidate) =>
+          candidate.id === flag.id ? next : candidate,
+        ),
+      });
+      return next;
+    }, lock.withPermit),
+    flagSource: Effect.fn("ThreadWorkspace.flagSource")(function* (input) {
+      yield* requireThread(input.threadId);
+      const flag = (yield* load(input.threadId).pipe(lock.withPermit)).flags?.find(
+        (candidate) => candidate.id === input.id,
+      );
+      if (flag === undefined) return yield* missingFlag(input.id);
+      const { source } = flag;
+      if (source.kind === "passage") {
+        const call = (yield* flagCalls(input.threadId, flag.runId)).find(
+          (candidate) => candidate.flagId === flag.id,
+        );
+        if (call === undefined) return yield* missingFlagSource(flag.id);
+        return { flag, messageId: MessageId.make(call.itemId), text: call.text };
+      }
+      const message = (yield* orchestrator
+        .getMessagesById(input.threadId, [source.messageId])
+        .pipe(Effect.mapError(storage))).get(source.messageId);
+      if (message === undefined || message.role !== "assistant")
+        return yield* missingFlagSource(flag.id);
+      if (source.anchor === undefined)
+        return { flag, messageId: source.messageId, text: message.text };
+      // A corrected message keeps its flag only while the passage is still there, once.
+      const anchor = quoteAnchor(source.messageId, message.text, source.anchor.text);
+      if (isWorkspaceError(anchor)) return yield* missingFlagSource(flag.id);
+      return { flag, messageId: source.messageId, text: anchor.text, anchor };
+    }),
     update: Effect.fn("ThreadWorkspace.update")(function* (input, caller) {
       const current = yield* read(input.threadId);
       const applied = yield* apply(
@@ -2378,7 +2594,9 @@ const make = Effect.gen(function* () {
         const refs = withTaskRefs(workspace);
         const numbered = refs === workspace ? workspace : yield* write(refs);
         const items = [...questionWaitingItems(numbered), ...taskWaitingItems(numbered)];
-        if (workspace.asksRevision === undefined) return { items };
+        const flags =
+          workspace.flags === undefined ? {} : { flags: threadFlagWaitingRows(workspace.flags) };
+        if (workspace.asksRevision === undefined) return { items, ...flags };
         const answers = (workspace.asks ?? []).flatMap((ask): TrackedAnswerWaitingRow[] =>
           ask.state === "closed" || ask.state === "withdrawn"
             ? []
@@ -2391,7 +2609,7 @@ const make = Effect.gen(function* () {
                 },
               ],
         );
-        return { items, answers, answersRevision: workspace.asksRevision };
+        return { items, answers, answersRevision: workspace.asksRevision, ...flags };
       },
       lock.withPermit,
       // A deleted thread waits on nobody.

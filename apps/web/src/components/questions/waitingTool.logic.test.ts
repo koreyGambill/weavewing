@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  GroupId,
   ProjectId,
   ThreadId,
   TrackedAnswerWaitingRow,
@@ -10,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   filterWaitingLists,
   splitSnoozedThreads,
+  flaggedLabel,
   waitingBadge,
   waitingFilterThreads,
   waitingTabCount,
@@ -199,11 +201,17 @@ describe("proposed decisions and instructions", () => {
     const lists = waitingToolLists([deciding, onlyProposing], [ENV]);
     expect(refs(lists.questions)).toEqual(["deciding/Q1"]);
     expect(waitingFilterThreads(lists).map((entry) => entry.key)).toEqual(["env-a:deciding"]);
-    expect(waitingBadge(lists)).toEqual({ count: 1, blocking: true, label: "1 question" });
+    expect(waitingBadge(lists)).toEqual({
+      count: 1,
+      blocking: true,
+      label: "1 question",
+      flagged: 0,
+    });
     expect(waitingBadge(waitingToolLists([onlyProposing], [ENV]))).toEqual({
       count: 0,
       blocking: false,
       label: "",
+      flagged: 0,
     });
   });
 });
@@ -232,6 +240,7 @@ describe("snoozed threads", () => {
       count: 2,
       blocking: true,
       label: "1 question, 1 task",
+      flagged: 0,
     });
     expect(refs(snoozed.questions)).toEqual(["sleeping/Q2"]);
     expect(refs(snoozed.deferred)).toEqual(["sleeping/Q3"]);
@@ -242,7 +251,7 @@ describe("snoozed threads", () => {
   it("counts nothing while every waiting thread is snoozed, and keeps its rows apart to show", () => {
     const lists = waitingToolLists([sleeping], [ENV]);
     const { awake, snoozed } = splitSnoozedThreads(lists, BEFORE);
-    expect(waitingBadge(awake)).toEqual({ count: 0, blocking: false, label: "" });
+    expect(waitingBadge(awake)).toEqual({ count: 0, blocking: false, label: "", flagged: 0 });
     expect(waitingFilterThreads(awake)).toEqual([]);
     expect(waitingTabCount(snoozed, "questions")).toBe(1);
     expect(waitingTabCount(snoozed, "tasks")).toBe(1);
@@ -263,5 +272,87 @@ describe("snoozed threads", () => {
       [ENV],
     );
     expect(splitSnoozedThreads(lists, BEFORE).awake).toBe(lists);
+  });
+});
+
+describe("flagged passages", () => {
+  const flag = (
+    ref: string,
+    state: "open" | "received" | "dismissed",
+    extra: { readonly targetGroupId?: GroupId } = {},
+  ) => ({ ref, reason: `${ref} reason`, state, since: "2026-01-01T00:00:00.000Z", ...extra });
+  const lists = waitingToolLists(
+    [
+      thread("only-flags", 2, {
+        waitingFlags: [
+          flag("F3", "open", { targetGroupId: "goal-1" as GroupId }),
+          flag("F2", "received"),
+          flag("F1", "dismissed"),
+        ],
+      }),
+      thread("asks", 1, { waiting: [item("question", "Q1")] }),
+    ],
+    [ENV],
+  );
+
+  it("lists open flags under Flagged and keeps received and dismissed ones apart", () => {
+    expect(refs(lists.flags)).toEqual(["only-flags/F3"]);
+    expect(lists.flags[0]).toMatchObject({
+      tab: "flags",
+      title: "F3 reason",
+      itemKey: "F3",
+      flagState: "open",
+      targetGroupId: "goal-1",
+    });
+    expect(lists.settledFlags.map((row) => `${row.ref}:${row.flagState}`)).toEqual([
+      "F2:received",
+      "F1:dismissed",
+    ]);
+    // A flag keeps its row key as it moves between the lists, so its open row stays open.
+    expect(lists.settledFlags[0]!.key).toBe("env-a:only-flags:flags:F2");
+  });
+
+  it("counts open flags on their tab and apart from the rail badge's count", () => {
+    expect(waitingTabCount(lists, "flags")).toBe(1);
+    expect(waitingBadge(lists)).toEqual({
+      count: 1,
+      blocking: true,
+      label: "1 question",
+      flagged: 1,
+    });
+    // The thread filter offers a thread with only flags, after threads with questions.
+    expect(waitingFilterThreads(lists).map((entry) => entry.key)).toEqual([
+      "env-a:asks",
+      "env-a:only-flags",
+    ]);
+    expect(filterWaitingLists(lists, "env-a:asks").settledFlags).toEqual([]);
+  });
+
+  it("marks a thread with only flags quietly, with no count or urgency", () => {
+    const onlyFlags = waitingToolLists(
+      [thread("only-flags", 1, { waitingFlags: [flag("F1", "open"), flag("F2", "dismissed")] })],
+      [ENV],
+    );
+    expect(waitingBadge(onlyFlags)).toEqual({
+      count: 0,
+      blocking: false,
+      label: "",
+      flagged: 1,
+    });
+    expect(flaggedLabel(1)).toBe("1 flagged for you");
+  });
+
+  it("leaves a snoozed thread's flags out of the quiet mark until it wakes", () => {
+    const sleeping = thread("sleeping", 1, {
+      snoozedUntil: "2026-03-01T12:00:00.000Z",
+      waitingFlags: [flag("F1", "open")],
+    });
+    const lists = waitingToolLists([sleeping], [ENV]);
+    expect(waitingBadge(splitSnoozedThreads(lists, "2026-03-01T11:00:00.000Z").awake).flagged).toBe(
+      0,
+    );
+    expect(waitingBadge(splitSnoozedThreads(lists, "2026-03-01T12:00:01.000Z").awake).flagged).toBe(
+      1,
+    );
   });
 });
