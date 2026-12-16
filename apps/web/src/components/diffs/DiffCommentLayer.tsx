@@ -256,6 +256,7 @@ function DiffCommentLayer({
   const canOperate = useCanComment(threadRef.environmentId);
   const popOut = useCommentPopOut(threadRef);
   const outdatedRef = useRef<HTMLButtonElement | null>(null);
+  const lastRect = useRef<DOMRect | null>(null);
   const openView = views.find((view) => view.comment.id === openId) ?? null;
   const isOutdated = openView !== null && outdated.some((view) => view.comment.id === openId);
   const anchoredId = isOutdated ? null : openId;
@@ -264,7 +265,10 @@ function DiffCommentLayer({
     getBoundingClientRect: () => {
       const row =
         anchoredId === null ? null : findDiffCommentRow(containers.current.keys(), anchoredId);
-      return (row ?? outdatedRef.current)?.getBoundingClientRect() ?? new DOMRect();
+      // A row the view scrolled away or folded keeps the card where it last was.
+      const target = row ?? (anchoredId === null ? outdatedRef.current : null);
+      if (target !== null) lastRect.current = target.getBoundingClientRect();
+      return lastRect.current ?? new DOMRect();
     },
   };
 
