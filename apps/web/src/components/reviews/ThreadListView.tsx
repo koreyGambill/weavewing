@@ -140,7 +140,11 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const focusTextRef = useRef<string | null>(null);
   const filterRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
-  const entry = latestListEntry([query.data?.[0], saved, savedRead.data?.[0]]);
+  // Once the live read answers that the thread has no list, nothing saved earlier stands in for it.
+  const missing = query.data !== null && query.data.length === 0;
+  const entry = missing
+    ? undefined
+    : latestListEntry([query.data?.[0], saved, savedRead.data?.[0]]);
   const linksPending = entry?.items.some(listItemLinksPending) ?? false;
   const mutate = async (change: Pick<ThreadListUpdateInput, "changes" | "order">) => {
     if (!entry || busy || !canWrite) return;
@@ -160,6 +164,8 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
       const cause = squashAtomCommandFailure(result);
       setError(cause instanceof Error ? cause.message : String(cause));
       query.refresh();
+      // The live read can take seconds, so the saved read shows the revision that refused the write.
+      savedRead.refresh();
     }
     setBusy(false);
     return ok;
@@ -169,7 +175,7 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
   if (!entry)
     return (
       <p className="text-xs text-muted-foreground">
-        {query.error ?? savedRead.error ?? "Loading todos…"}
+        {query.error ?? (missing ? "This thread is no longer on its server." : "Loading todos…")}
       </p>
     );
   const tree = todoTree(entry.items, { filter, showClosed });
@@ -343,9 +349,9 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
-      ) : linksPending && query.error ? (
+      ) : query.error ? (
         <p role="alert" className="text-xs text-destructive">
-          Could not check linked work: {query.error}
+          {linksPending ? "Could not check linked work" : "Could not refresh todos"}: {query.error}
         </p>
       ) : null}
       <form

@@ -91,7 +91,7 @@ export function ThreadChecklistSheet(props: {
 function ChecklistContent(props: { readonly threadRef: ScopedThreadRef }) {
   const { threadRef } = props;
   const key = scopedThreadKey(threadRef.environmentId, threadRef.threadId);
-  const { read, checklist } = useThreadChecklist(threadRef);
+  const { read, checklist, verifying } = useThreadChecklist(threadRef);
   const canWrite = useAtomValue(updateThreadChecklist.permissionAtom(threadRef.environmentId));
   const draft = useChecklistDraft(key);
   const view = answerArtifactView(read);
@@ -126,6 +126,7 @@ function ChecklistContent(props: { readonly threadRef: ScopedThreadRef }) {
       canWrite={canWrite}
       refresh={read.refresh}
       refreshing={read.isPending}
+      verifying={verifying}
     />
   );
 }
@@ -137,6 +138,7 @@ function ChecklistList(props: {
   readonly canWrite: boolean;
   readonly refresh: () => void;
   readonly refreshing: boolean;
+  readonly verifying: boolean;
 }) {
   const { checklist, canWrite } = props;
   const [filter, setFilter] = useState<ChecklistOwnerFilter>("all");
@@ -224,6 +226,8 @@ function ChecklistList(props: {
           </View>
           {error ? (
             <Notice tone="danger" icon="exclamationmark.triangle" message={error.message} />
+          ) : props.verifying ? (
+            <Notice message="Checking for the latest checklist…" />
           ) : null}
           {canWrite ? (
             <View className="items-start">

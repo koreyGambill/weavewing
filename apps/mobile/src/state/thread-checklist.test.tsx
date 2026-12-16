@@ -85,3 +85,20 @@ it("keeps the live read's failure instead of the saved checklist", async () => {
   expect(failed.read.error).toBe("Tracker offline.");
   expect(failed.checklist).toBeNull();
 });
+
+it("keeps a newer saved checklist and its write lock while an older live read is verified", async () => {
+  harness.live = { data: entry(2, [{ state: "open" }]), error: null, isPending: false };
+  harness.saved = { data: entry(3), error: null, isPending: false };
+  const verifying = await readChecklist();
+  expect(verifying.checklist?.revision).toBe(3);
+  expect(verifying.read.isPending).toBe(true);
+  expect(verifying.verifying).toBe(true);
+});
+
+it("shows no saved checklist once the live read finds no thread", async () => {
+  harness.live = { data: [], error: null, isPending: false };
+  harness.saved = { data: entry(3), error: null, isPending: false };
+  const missing = await readChecklist();
+  expect(missing.checklist).toBeNull();
+  expect(missing.verifying).toBe(false);
+});
