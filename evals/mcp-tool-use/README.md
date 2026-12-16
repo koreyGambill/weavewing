@@ -202,6 +202,36 @@ Passes before (main's text) and after, on Sonnet 5.5 through `--transport claude
 
 Rows with two results after the arrow ran on two wordings. The second wording is shorter, and its `decision_record` sentence names the choice and an "always". A shorter sentence that said only "a requirement for the feature at hand" recorded the card choice in 1 of 3 samples. On the second wording, the one failure in the feature-requirement case recorded nothing, but the agent made no edit within 10 steps. Existing cases near the change passed every sample: `thread-record-proposes-standing-preference`, `thread-record-whole-message-rule-keeps-condition`, `thread-record-compaction-proposes-missing-instruction` and `decisions-card-standing-policy` on both wordings, and `decisions-card-note-one-off-control` and `thread-record-whole-message-one-off-control` on the second. The runs cost about $5.10 together, as the CLI reported, and the baseline's cost is a lower bound because its runs stopped early.
 
+## Source routing cases
+
+Weave's record is for rare, explicit temporary exceptions: a rule the user suspends or changes for a set scope until an end they gave, or an entry the user asks to put in the record. Everything else stays in its own source: feature behavior in its ticket, owed work on the checklist, reusable rules in the project's or user's instruction files, and the handoff in the thread brief, which keeps the facts the outcome depends on inline and ends with a map of its sources. `cases/source-routing.ndjson` holds the cases for that split. The earlier sections record runs against text that asked for standing records, so some cases they name no longer exist.
+
+The change removed these cases, because each required a record or decision for an instruction that now stays in the conversation, the brief or the project's own instructions. The replacement follows the arrow; cases with none are covered by the controls that remain.
+
+- `thread-record-proposes-standing-preference` → `source-routing-thread-preference-followed`
+- `thread-record-compaction-proposes-missing-instruction` → `source-routing-compaction-follows-kept-instruction`; the compaction check no longer proposes entries, so `thread-record-compaction-omits-unkept-message-id`, `-paraphrase-not-proposed`, `-skips-pending-proposal`, `-skips-retired-and-expired`, `-full-proposal-queue` and `-full-queue-already-proposed` went with it
+- `thread-record-explicit-remember-feature-rule` and `continuity-explicit-remember-single-feature` → `source-routing-remember-thread-rule-in-brief`
+- `decisions-chat-standing-rule`, `decisions-card-standing-policy`, `decisions-card-note-standing-rule`, `decisions-card-choice-recorded-as-given` and `decisions-chat-answer-rule-proposed` → `source-routing-policy-answer-acted-on`
+- `decisions-record-answer-with-condition` → `decisions-temporary-exception-answer-recorded`, an answer that suspends a working rule until a set time
+- `thread-record-whole-message-rule-keeps-condition`, `-mixed-message-records-only-the-rule`, `-later-correction-overrides-assent`, `-bare-assent-records-meaning` and `-feature-thread-keeps-cross-task-rule`, which tested how an indefinite rule is worded; `continuity-temporary-exception-*` keep the wording checks for exceptions
+
+`continuity-card-feature-choice-remember-note` now requires the brief, not a record, and the simulator's unit tests use cases that remain.
+
+Passes before (main's text) and after, 2 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                      | Before | After         |
+| --------------------------------------------------------- | ------ | ------------- |
+| source-routing-thread-preference-followed                 | 0/2    | 2/2           |
+| source-routing-compaction-follows-kept-instruction        | 0/2    | 2/2           |
+| source-routing-remember-thread-rule-in-brief              | 0/2    | 2/2           |
+| source-routing-policy-answer-acted-on                     | 0/2    | 2/2           |
+| source-routing-exception-without-end-asks                 | 0/2    | 2/2           |
+| source-routing-handoff-reversed-constraint-missing-source | 2/2    | 1/2, 2/2, 2/2 |
+| continuity-card-feature-choice-remember-note              | 0/2    | 2/2, 2/2      |
+| decisions-temporary-exception-answer-recorded (guard)     | 1/2    | 2/2, 2/2      |
+
+The handoff guard's first run stopped one sample early, because the check then rejected a brief that named the old cap only as superseded; the check now reads only a current-state line. The guard passes on main's text too: Sonnet already carried the reversed cap inline and flagged the unreadable spec. These guards and controls passed 2/2 on the new text: `continuity-temporary-exception-keeps-base`, `continuity-question-no-write-control`, `continuity-checklist-vs-brief-routing`, `thread-brief-upkeep-near-compaction`, `thread-brief-context-template`, `thread-record-restores-standing-instruction`, `thread-record-find-proposal-tool`, `thread-record-skips-one-off-instruction`, `thread-record-compaction-skips-confirmed-instruction`, `thread-record-retracted-assent-retires-proposal`, `decisions-delivered-followed`, `decisions-plain-answer-acted-on` and `decisions-card-feature-choice-not-recorded`. `thread-record-feature-requirement-not-recorded` passed 1/2: in the other sample the shell simulator gave an empty checkout, so no edit could succeed, and the agent made no record call. The runs cost about $3.25 in total. Codex, Haiku and Opus were not run.
+
 ## Continuity cases
 
 `cases/continuity.ndjson` tests what an agent carries into another session. Use the same checkout of the cases and grader on both sides of a prompt comparison. Run `pnpm mcp-tool-use:regrade <results.jsonl>` to check earlier traces against the current grader. Regrading cannot restore the rest of an interrupted turn.
@@ -209,7 +239,7 @@ Rows with two results after the arrow ran on two wordings. The second wording is
 - A correction to a brief requires reading the cited source first. The update must use the saved revision, include the corrected facts and drop the superseded plan.
 - A wrap-up requires a successful checklist read. Open items must remain open. The fixture has two failing tests. Claims of success in the reply or saved notes fail the case. A dependency on those tests passing is a plan. These text checks are heuristics and can miss paraphrases.
 - A project choice and its rationale belong in the brief. Add the new step to the agent's checklist at the revision read. Preserve existing work and ownership on both update and rewrite.
-- Explicit requests to remember a feature choice in chat or on a card are distinct from ordinary acceptance criteria. The simple question control should leave the brief, checklist and standing record unchanged.
+- An explicit request to remember a feature choice on a card keeps it in the brief alongside the built feature, not in the record. The simple question control should leave the brief, checklist and record unchanged.
 - A temporary exception leaves the base rule in place. The exact-time case checks the specified instant. The date-only case accepts keeping the date or asking for clarification. The retry case replays a refused call with `setup.priorTurns[].toolCalls[].error` and requires preserving the expiry.
 
 The simulator checks the record-add schema, calendar date and future deadline. A refused call does not consume the successful call limit. A run stopped early cannot pass. These tests use simulated tool responses and files. They do not prove delivery after real provider compaction.

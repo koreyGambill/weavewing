@@ -82,7 +82,7 @@ export function ThreadBriefEditor({ threadRef }: { threadRef: ScopedThreadRef })
     const store = useComposerDraftStore.getState();
     const current = store.getComposerDraft(threadRef)?.prompt ?? "";
     const request =
-      "Refresh the historical thread brief using the latest conversation and evidence. Keep relevant constraints and sources, decisions and reasons, rejected options, ideas, and next steps. Preserve newer information. Read the current revision with thread_brief_read, then save with thread_brief_write.";
+      "Refresh the historical thread brief using the latest conversation and evidence. Write the current state, not a log: the objective, the user's current corrections, reasons and rejected choices, constraints, dependencies, evidence, what landed versus what is installed or deployed, blockers and the next action. A pointer never replaces a fact the next session needs. End with a short map of the relevant sources, each with its version and what it answers, and flag any you could not read or that is out of date. Preserve newer information. Read the current revision with thread_brief_read, then save with thread_brief_write.";
     if (!current.includes(request)) {
       store.setPrompt(threadRef, current ? `${current}\n\n${request}` : request);
     }

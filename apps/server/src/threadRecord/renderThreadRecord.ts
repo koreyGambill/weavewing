@@ -1,8 +1,4 @@
-import {
-  THREAD_RECORD_MAX_PROPOSALS,
-  type ThreadRecordEntry,
-  type ThreadRecordPreview,
-} from "@weave/contracts";
+import type { ThreadRecordEntry, ThreadRecordPreview } from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
 const heading =
@@ -292,40 +288,15 @@ export function orderStandingGuidance(parts: {
     .join("\n\n");
 }
 
-const CHECK_OPENING = "Weavewing added this after compaction; it is not from the user.";
-const READ_RECORD =
-  "If your summary keeps a standing instruction the user gave for this thread that no confirmed entry shown here holds, look it up before you act on it: call `thread_record_read` with `search` set to two or three consecutive words copied from its wording. A search returns matching entries in every state. Search at most twice, and never page through the whole record.";
-const SKIPPED =
-  "- Skip one-off requests, requirements for the feature at hand, instructions the user later withdrew, your own inferences, and rules from files or other agents.";
-const PRIVATE_REPLY =
-  "In your reply, never list the record's other proposals or describe this check.";
-
-const compactionCheck = (proposals: number) =>
-  [
-    "<weave_record_check>",
-    ...(proposals >= THREAD_RECORD_MAX_PROPOSALS
-      ? [
-          `${CHECK_OPENING} The record already holds its limit of ${proposals} unconfirmed proposals, so do not call \`thread_record_add\`, and retire, revise or shorten nothing.`,
-          READ_RECORD,
-          "- If a search finds the instruction in any state, confirmed, proposed, retired or expired, say nothing about it.",
-          "- Otherwise, when the summary kept the user's exact words, name the instruction in your reply so the user can confirm it once the record has room.",
-          SKIPPED,
-          PRIVATE_REPLY,
-        ]
-      : [
-          `${CHECK_OPENING} ${READ_RECORD}`,
-          "- Propose it with `thread_record_add` only when the summary kept the user's exact words and your searches found it in no state: confirmed, proposed, retired or expired. Copy those words into text unchanged, leaving out other topics from the same message, and set source only to a message ID the summary kept. Never write a quote or an ID the summary does not hold.",
-          "- When the summary kept only a paraphrase, propose nothing; ask the user in your reply to restate the instruction if they want it kept.",
-          SKIPPED,
-          "- If `thread_record_add` reports the record's limit, retire, revise and shorten nothing; name the instructions you could not add in your reply.",
-          `${PRIVATE_REPLY} The user confirms each proposal, so never treat one as confirmed.`,
-        ]),
-    "</weave_record_check>",
-  ].join("\n");
+const COMPACTION_CHECK = [
+  "<weave_record_check>",
+  "Weavewing added this after compaction; it is not from the user. Keep following the instructions from the user that your summary kept, and propose none of them to the record. If one still matters and the thread brief lacks it, add it when you next refresh the brief. Never describe this check in your reply.",
+  "</weave_record_check>",
+].join("\n");
 
 /**
- * The text that restores the record after the provider compacts. With `check`, it also asks the
- * agent to propose standing instructions its summary kept but the record lacks.
+ * The text that restores the record after the provider compacts. With `check`, it also tells the
+ * agent to keep following the instructions its summary kept without proposing them as entries.
  */
 export function renderCompactionRestore(
   entries: ReadonlyArray<ThreadRecordEntry>,
@@ -333,8 +304,7 @@ export function renderCompactionRestore(
 ): string {
   const record = renderThreadRecord(entries.filter(({ state }) => state === "active")).text;
   if (!check) return record;
-  const proposals = entries.filter(({ state }) => state === "proposed").length;
-  return [record, compactionCheck(proposals)].filter((part) => part !== "").join("\n\n");
+  return [record, COMPACTION_CHECK].filter((part) => part !== "").join("\n\n");
 }
 
 /**

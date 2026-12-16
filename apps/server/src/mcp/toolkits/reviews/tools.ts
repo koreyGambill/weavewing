@@ -64,7 +64,7 @@ export const ReviewToolkit = Toolkit.make(
   Tool.make("thread_brief_write", {
     ...common,
     description:
-      "Save or refresh the editable historical thread brief. Read it first. Pass the brief revision as expectedRevision (0 for a new brief). Keep relevant constraints, sources, decisions and reasons, rejected options, ideas, next steps, and evidence. Omit threadId for this thread.",
+      "Save or refresh the editable thread brief, the handoff a later session starts from. Read it first. Pass the brief revision as expectedRevision (0 for a new brief). Write the current state, not a log: the objective, the user's current corrections, reasons and rejected choices, constraints, dependencies, evidence, what landed versus what is installed or deployed, blockers and the next action. A pointer never replaces a fact the next session needs. End with a short map of the relevant sources, each with its version and what it answers, and flag any you could not read or that is out of date. Check that the save succeeded, and save again if something material changes before the session ends. Omit threadId for this thread.",
     parameters: Schema.Struct({
       ...optionalThread,
       expectedRevision: ThreadBriefUpdateInput.fields.expectedRevision,
