@@ -871,6 +871,27 @@ it("reads a full thread's older flags, goal or none, only when asked, without co
   expect(workspaceReads).toHaveBeenCalled();
 });
 
+it("keeps a flag open under the fold after Got it, until the fold is closed", async () => {
+  setup();
+  flagRows.set([flagRow("F2", "open")], [flagRow("F3", "received")]);
+  snoozes.set({});
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  useWaitingToolStore.setState({ tab: "flags" });
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  await screen.getByRole("button", { name: /^F2 Reply F2/ }).click();
+  await expect.element(screen.getByRole("button", { name: "Got it F2" })).toBeVisible();
+
+  flagRows.set([], [flagRow("F2", "received"), flagRow("F3", "received")]);
+  act(() => snoozes.set({}));
+  const fold = screen.getByRole("button", { name: /^Received and dismissed/ });
+  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByRole("button", { name: "Got it F2" })).toBeVisible();
+
+  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  expect(document.body.textContent).not.toContain("Got it F2");
+});
+
 it("keeps a snoozed full thread's older flags out of every thread's list until Show snoozed threads", async () => {
   setup();
   setupFullFlags();

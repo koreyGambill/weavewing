@@ -18,9 +18,11 @@ import {
   assistantCitationNavigation,
   messageRevealNavigation,
 } from "../../lib/assistantCitationNavigation";
+import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { environmentThreadShells } from "../../state/threads";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { keepWaitingOpenOn } from "../questions/openThreadQuestions";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useOpenThread } from "../ThreadOpenLink";
 import { flagSourceOpening } from "./flagSource.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -90,16 +92,32 @@ export function useRevealFlagSource() {
       thread,
     );
     if (opening === "route") {
+      const sideArea = useToolSidebarStore.getState();
       void navigate(reveal);
-      keepWaitingOpenOn(thread);
+      // Collaboration stays open where it was showing; opening from elsewhere leaves the side area alone.
+      if (sideArea.open && sideArea.view === "questions") keepWaitingOpenOn(thread);
       return;
     }
-    if (opening === "tile") openThread(thread);
-    void navigate({ to: ".", hash: reveal.hash, state: reveal.state, resetScroll: false });
+    const revealed = navigate({
+      to: ".",
+      hash: reveal.hash,
+      state: reveal.state,
+      resetScroll: false,
+    });
+    // The tile opens from the revealed location, so a shell it waits for does not see it as stale.
+    if (opening === "tile") void revealed.then(() => openThread(thread));
   };
 }
 
-/** Flags by goal, built once per shell change rather than once per goal row. */
-export const goalFlagIndexAtom = Atom.make((get) =>
-  goalFlagIndex(get(environmentThreadShells.quietThreadShellsAtom)),
-).pipe(Atom.withLabel("web-goal-flags"));
+/**
+ * Flags by goal or initiative, built once per shell change rather than once per goal row, from
+ * the environments that show waiting cards.
+ */
+export const goalFlagIndexAtom = Atom.make((get) => {
+  const enabled = new Set(get(waitingCardsEnvironmentIdsAtom));
+  return goalFlagIndex(
+    get(environmentThreadShells.quietThreadShellsAtom).filter((shell) =>
+      enabled.has(shell.environmentId),
+    ),
+  );
+}).pipe(Atom.withLabel("web-goal-flags"));

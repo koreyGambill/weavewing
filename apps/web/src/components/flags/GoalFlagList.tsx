@@ -39,8 +39,12 @@ export function GoalFlagList({
   if (listed.length === 0 && capped.length === 0) return null;
   const open = listed.filter((entry) => entry.flag.state === "open");
   const settled = listed.filter((entry) => entry.flag.state !== "open");
-  // A flag received or dismissed while open stays open under the fold.
+  // A flag received or dismissed while open stays open under the fold, until the fold is closed.
   const historyShown = historyOpen || settled.some((entry) => flagKey(entry) === expanded);
+  const toggleHistory = () => {
+    setHistoryOpen(!historyShown);
+    if (historyShown && !open.some((entry) => flagKey(entry) === expanded)) setExpanded(null);
+  };
   const rows = (entries: ReadonlyArray<GoalFlag>, onChanged?: () => void) =>
     entries.map((entry) => (
       <GoalFlagRow
@@ -60,7 +64,7 @@ export function GoalFlagList({
           <button
             type="button"
             aria-expanded={historyShown}
-            onClick={() => setHistoryOpen(!historyShown)}
+            onClick={toggleHistory}
             className="flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {historyShown ? (

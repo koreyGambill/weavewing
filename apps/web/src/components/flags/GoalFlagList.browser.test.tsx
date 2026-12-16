@@ -26,6 +26,7 @@ import { render } from "../../../test/render";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { messageRevealFromLocation } from "../../lib/assistantCitationNavigation";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 
 const ENV = "env-1" as EnvironmentId;
 const GOAL = "00000000-0000-4000-8000-000000000001" as GroupId;
@@ -199,17 +200,33 @@ it("opens another thread's passage in a tile beside the chat, keeping its route 
   await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
   await userEvent.click(screen.getByRole("button", { name: "Open in thread" }));
 
-  expect(harness.openRelated).toHaveBeenCalledWith(host, flagged, expect.anything());
   await expect
     .poll(() => messageRevealFromLocation(router.state.location.href))
     .toEqual({
       threadId: flagged.threadId,
       messageId: "message-1",
     });
+  await expect.poll(() => harness.openRelated.mock.calls.length).toBe(1);
+  const [opener, opened, options] = harness.openRelated.mock.calls[0]!;
+  expect([opener, opened]).toEqual([host, flagged]);
+  // A tile whose shell arrives late still opens once the reveal has landed.
+  expect((options as { isCurrent: () => boolean }).isCurrent()).toBe(true);
   expect(router.state.location.pathname).toBe("/env-1/thread-a");
   expect(useComposerDraftStore.getState().getComposerDraft(host)?.prompt).toBe(
     "Half-written reply",
   );
+});
+
+it("opens a passage from a page with no thread without opening the side area", async () => {
+  setup([row("F1", "open")]);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  await using screen = await render(list(), { router: "/env-1/thread-a" });
+  await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Open in thread" }));
+  await expect
+    .poll(() => messageRevealFromLocation(screen.router!.state.location.href))
+    .toEqual({ threadId: flagged.threadId, messageId: "message-1" });
+  expect(useToolSidebarStore.getState().open).toBe(false);
 });
 
 it("shows a passage from its copy with Copy and Got it, and nothing to open or mark", async () => {
@@ -256,6 +273,22 @@ it("keeps a received flag open under the fold once it leaves the open list", asy
     .element(screen.getByRole("button", { name: "Received and dismissed 1" }))
     .toHaveAttribute("aria-expanded", "true");
   await expect.element(screen.getByRole("button", { name: "Undo Got it" })).toBeVisible();
+});
+
+it("closes the fold on a click while a flag under it is open", async () => {
+  setup([row("F1", "open")]);
+  await using screen = await render(list(), { router: "/env-1/thread-a" });
+  await userEvent.click(screen.getByRole("button", { name: /F1 Ready to send F1/ }));
+  harness.setShells([shell([row("F1", "received")])]);
+  const fold = screen.getByRole("button", { name: "Received and dismissed 1" });
+  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(fold);
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByRole("button", { name: "Undo Got it" })).not.toBeInTheDocument();
+  await userEvent.click(fold);
+  await expect
+    .element(screen.getByRole("button", { name: /F1 Ready to send F1/ }))
+    .toHaveAttribute("aria-expanded", "false");
 });
 
 it("reads a capped thread's older goal flags only when asked", async () => {

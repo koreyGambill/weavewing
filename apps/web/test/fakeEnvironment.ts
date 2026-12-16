@@ -242,6 +242,7 @@ export interface FakeThread {
       | "visibleItemCount"
       | "waitingCounts"
       | "waitingAnswers"
+      | "waitingFlags"
       | "tags"
       | "settledOverride"
     >

@@ -44,6 +44,7 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   PROJECT_ID,
+  setFakeServerSettings,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
@@ -121,6 +122,8 @@ const setup = Effect.fnUntraced(function* (
     }>;
     /** Saves this lead note on Other goal. */
     otherNotes?: string;
+    /** Gives the lead an open flag tagged with the initiative itself. */
+    initiativeFlag?: boolean;
   } = {},
 ) {
   const previous = getClientSettings();
@@ -156,6 +159,21 @@ const setup = Effect.fnUntraced(function* (
     ...threadWithHistory("lead", 1),
     title: "Lead thread",
     ...(options.requests ? waitingOn(tagged("Q7", "Which release train?", initiativeId)) : {}),
+    ...(options.initiativeFlag
+      ? {
+          shell: {
+            waitingFlags: [
+              {
+                ref: "F1",
+                reason: "Ready to announce the release",
+                state: "open" as const,
+                since: timestamp,
+                targetGroupId: initiativeId,
+              },
+            ],
+          },
+        }
+      : {}),
   };
   const helper = {
     ...threadWithHistory("helper", 1),
@@ -1706,6 +1724,29 @@ it.effect(
         // Only the recorded status says done; the session still running stays in its list.
         await expect.element(done.getByText("Done", { exact: true })).toBeVisible();
         await expect.element(sessions.getByText(/^running · /)).toBeVisible();
+      });
+    }),
+);
+
+it.effect(
+  "lists a flag tagged with the initiative on its page and in its goals, only while waiting cards show",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ initiativeFlag: true });
+      yield* Effect.promise(async () => {
+        setFakeServerSettings({ waitingCardsEnabled: true });
+        const flag = /^F1 Ready to announce the release/;
+        {
+          await using _app = await openApp(fixture.pageUrl);
+          const needsYou = page.getByRole("region", { name: "Needs you" });
+          await expect.element(needsYou.getByRole("button", { name: flag })).toBeVisible();
+        }
+        await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+        await goalsButton().click();
+        const section = page.getByRole("region", { name: "Improve navigation" });
+        await expect.element(section.getByRole("button", { name: flag })).toBeVisible();
+        await act(() => setFakeServerSettings({ waitingCardsEnabled: false }));
+        await expect.element(section.getByRole("button", { name: flag })).not.toBeInTheDocument();
       });
     }),
 );

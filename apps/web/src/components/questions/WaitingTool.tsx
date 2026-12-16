@@ -218,6 +218,8 @@ export function WaitingTool({
   const places = usePlaces();
   const [deferredOpen, setDeferredOpen] = useState(false);
   const [settledOpen, setSettledOpen] = useState(false);
+  // A flag received or dismissed while open stays open under the fold, until the fold is closed.
+  const settledFlagOpen = tab === "flags" && shown.settledFlags.some((row) => row.key === openKey);
   const turnAges = useUserTurnAges(
     [
       ...shown.questions,
@@ -418,8 +420,13 @@ export function WaitingTool({
           {tab === "flags" && shown.settledFlags.length > 0 ? (
             <DeferredRows
               label="Received and dismissed"
-              expanded={settledOpen}
-              onExpandedChange={setSettledOpen}
+              expanded={settledOpen || settledFlagOpen}
+              onExpandedChange={(expanded) => {
+                setSettledOpen(expanded);
+                if (!expanded && settledFlagOpen) {
+                  useWaitingToolStore.setState({ openKey: null, openChoice: null });
+                }
+              }}
               rows={shown.settledFlags}
               openKey={openKey}
               places={places}

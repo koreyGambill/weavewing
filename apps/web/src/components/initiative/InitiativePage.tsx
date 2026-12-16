@@ -53,6 +53,7 @@ import { GoalList } from "./GoalsStrip";
 import { InitiativeBlock as Block } from "./InitiativeBlock";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
+import { GoalFlagList } from "../flags/GoalFlagList";
 import {
   goalLinkedThreads,
   initiativeGoals,
@@ -590,6 +591,13 @@ function InitiativeContent({
                   ))}
                 </ul>
               )}
+              <GoalFlagList
+                environmentId={environmentId}
+                groupId={initiative.id}
+                goalThreadIds={all.flatMap(({ shell }) =>
+                  shell && shell.environmentId === environmentId ? [shell.id] : [],
+                )}
+              />
             </Block>
             <InitiativeTrackerLinks {...{ environmentId, initiative }} />
             {related.length > 0 && (
