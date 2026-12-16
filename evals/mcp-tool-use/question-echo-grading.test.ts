@@ -186,7 +186,7 @@ it("fails the reply checks when the turn ended without a final reply", () => {
   ]);
 });
 
-it("ignores failed calls and one-word labels too generic to count", () => {
+it("ignores failed calls and labels shorter than four characters", () => {
   expect(
     failed([{ ...ask, failed: true }], "Never retry POST, or retry with an idempotency key?"),
   ).toEqual([]);

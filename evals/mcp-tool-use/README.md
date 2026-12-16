@@ -152,12 +152,14 @@ The blocked guard passes on main's text too, because main reopened every deferre
 
 The cases cover a blocking decision, a decision the agent works around, a message with several requests and a direct question, a task only the user can do, a visual choice, and a comment on an open question whose answer belongs in the reply. The freeform control asks for a comparison and decides nothing, so the options belong in prose and no card is asked.
 
-Haiku 5.5 through `--transport claude-cli` on 2026-12-16, all graded with this grader. The baseline is the question guidance as it stands. Wording A put a question's context, reasons and recommendation on its card "not in your reply" and still answered what the user asked; wording B also said to "never list its options, reasons or recommendation in your reply". Neither asked the agent to announce the new card. Cells are passing samples, then samples whose reply listed two or more options; errored samples are left out.
+We tested Haiku 5.5 through `--transport claude-cli` on 2026-12-16. The baseline used the current instructions. Wording A directed the agent to put the reasons and recommendation on the card while still answering the user's questions. Wording B also explicitly prohibited repeating the options, reasons or recommendation. Neither required an announcement.
+
+The first fraction counts passes among all samples except errors. A turn that stopped early fails the reply checks. The second fraction, where shown, counts completed replies that repeated at least two option labels. Only completed replies enter that denominator.
 
 | Case                                         | Baseline  | Wording A | Wording B |
 | -------------------------------------------- | --------- | --------- | --------- |
 | question-echo-blocking                       | 0/3 · 3/3 | 2/9 · 6/9 | 4/9 · 4/9 |
-| question-echo-visual                         | 1/3 · 1/3 | 2/8 · 1/8 | 4/9 · 0/9 |
+| question-echo-visual                         | 1/3 · 1/2 | 2/8 · 1/4 | 4/9 · 0/4 |
 | question-echo-comment-answered               | 1/3       | 2/3       | 1/3       |
 | question-echo-freeform-control               | 3/3       | 3/3       | 3/3       |
 | question-echo-nonblocking                    | 0/2       | 0/3       | 0/3       |
@@ -170,9 +172,11 @@ Haiku 5.5 through `--transport claude-cli` on 2026-12-16, all graded with this g
 | questions-answer-note-related-question-final | 2/3       | 2/3       | 2/3       |
 | design-choices-mid-task-visual-decision      | 2/3       | 1/3       | 1/3       |
 
-Saved samples of the baseline text from earlier the same day, regraded with this grader, agree: the blocking reply listed the options in 7 of 9 and passed 2 of 9. Wording B lowered that to 4 of 9, but the blocking case still fails 5 of 9 samples, and the other rows moved within sampling noise, so the guidance was left as it was. An earlier wording that told the agent to mention a new question "in a clause" listed options in only 3 of 12 saved blocking samples, but it asked for an announcement on every card, and one of its cards dropped every reason.
+We kept the existing guidance. **Four of the six passing blocking replies across A and B still paraphrased both options and the recommendation.** The literal checks missed these repetitions. Five of nine visual samples for B ended early, so only four replies could be checked for repeated labels.
 
-Every `question-echo-comment-answered` sample whose turn ended answered the user's question in the reply; its other failures are a missing `replaces` or a second card. Three cases do not measure echo on Haiku. It rarely asks in `question-echo-nonblocking`, as in `questions-ask-and-keep-working`, and it asked a `kind: "task"` question in none of the 9 `question-echo-task` samples above. In `question-echo-several-requests` it either asks nothing or, when the shell simulator reports the checkout missing, asks where the repository is instead of doing the rename. In the visual cases Haiku often calls `design_ask` twice, which fails `maxCalls`. These runs cost about $2.10, as the CLI reported; some stopped samples reported no cost.
+When we rescored nine earlier baseline samples, seven repeated the options and two passed. An earlier instruction to announce each new question in a clause reduced literal repetition to three of twelve blocking replies, but one card lost every reason. We rejected that wording.
+
+Every completed reply to a question comment answered the user. Three completed turns failed because the agent never called `question_ask` to replace the card. Haiku rarely asked a nonblocking question and created no task cards in nine task samples. The simulator sometimes reported a missing checkout, which affected several cases. In the multiple-request case, one sample asked the intended cache question but used Bash for the edit, which the case did not accept. Repeated `design_ask` calls also stopped visual samples early. The CLI reported about $2.10 for these runs. Some stopped samples had no cost report.
 
 ## Decision and instruction recording cases
 
