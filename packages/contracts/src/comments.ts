@@ -1,7 +1,13 @@
 import * as Schema from "effect/Schema";
 
 import { SideChatAnchor } from "./assistantCitations.ts";
-import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  MessageId,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 /** A thread allocates comment ids in order: `C1`, `C2`, ... The UI shows `C8` as `#8`. */
 export const CommentId = TrimmedNonEmptyString.check(Schema.isPattern(/^C[1-9]\d{0,5}$/)).pipe(
@@ -45,6 +51,21 @@ export const CommentCheck = Schema.Struct({
   forkThreadId: Schema.NullOr(ThreadId),
   /** Why the check is off or failed, in words the card can show. */
   reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+  /** The question or reply the queued, running or last check covers. */
+  ordinal: Schema.optionalKey(NonNegativeInt),
+  /**
+   * The fork message that started the running check. Only a verdict from that turn, or that
+   * turn's end, settles it; a late answer from an earlier turn is refused.
+   */
+  messageId: Schema.optionalKey(MessageId),
+  /** A reply or request that waits for the running check to end. */
+  next: Schema.optionalKey(Schema.Struct({ ordinal: NonNegativeInt, requested: Schema.Boolean })),
+  /** The person asked for this check (Retry or Pop out), so it runs even when checks run on request. */
+  requested: Schema.optionalKey(Schema.Boolean),
+  /** The newest comment change the fork has read; its next turn reads what changed after. */
+  readThrough: Schema.optionalKey(IsoDateTime),
+  /** The running check waits for the person to approve a tool call. */
+  waiting: Schema.optionalKey(Schema.Boolean),
   updatedAt: IsoDateTime,
 });
 export type CommentCheck = typeof CommentCheck.Type;
@@ -91,7 +112,8 @@ export const CommentEntry = Schema.Struct({
   /** The owner thread, so a client can route the entry without its comment. */
   threadId: ThreadId,
   ordinal: NonNegativeInt,
-  kind: Schema.Literals(["question", "reply", "answer"]),
+  /** A note is what a check learned beyond its answer; every note is kept for later checks. */
+  kind: Schema.Literals(["question", "reply", "answer", "note"]),
   author: CommentEntryAuthor,
   /** For an answer, the ordinal of the question or reply it answers. */
   answers: Schema.optionalKey(NonNegativeInt),
@@ -118,6 +140,8 @@ export const CommentChecksMode = Schema.Literals(["always", "on-request", "off"]
 export type CommentChecksMode = typeof CommentChecksMode.Type;
 
 export const COMMENT_ANSWER_POOL_MAX = 5;
+/** A comment takes at most this many replies; each starts a quick answer and a check. */
+export const COMMENT_REPLIES_PER_COMMENT_LIMIT = 50;
 export const CommentAnswerPoolSize = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: COMMENT_ANSWER_POOL_MAX }),
 );

@@ -8,7 +8,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const CommentEntryView = Schema.Struct({
   ordinal: Schema.Int,
-  kind: Schema.Literals(["question", "reply", "answer"]),
+  kind: Schema.Literals(["question", "reply", "answer", "note"]),
   author: Schema.Literals(["user", "quick", "check"]),
   status: Schema.Literals(["streaming", "complete", "failed"]),
   text: Schema.String,

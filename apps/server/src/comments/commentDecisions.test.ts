@@ -69,12 +69,49 @@ function created(): ThreadComments {
   return { comments: decision.comments, entries: decision.entries };
 }
 
-const running = (state: ThreadComments): ThreadComments => ({
+const turn = MessageId.make("fork-turn-1");
+
+const running = (state: ThreadComments, ordinal = 0, messageId = turn): ThreadComments => ({
   ...state,
   comments: state.comments.map((comment): Comment => ({
     ...comment,
-    check: { state: "running", forkThreadId, updatedAt: now },
+    check: { state: "running", forkThreadId, ordinal, messageId, updatedAt: now },
   })),
+});
+
+const verdictCommand = (
+  input: Partial<Extract<CommentCommand, { readonly type: "comment.verdict.record" }>> = {},
+) =>
+  ({
+    type: "comment.verdict.record",
+    commandId,
+    threadId,
+    commentId: CommentId.make("C1"),
+    forkThreadId,
+    messageId: turn,
+    ordinal: 0,
+    verdict: "confirmed",
+    ...input,
+  }) as const;
+
+const apply = (state: ThreadComments, decision: CommentDecision): ThreadComments => ({
+  comments: state.comments.map(
+    (comment) => decision.comments.find((next) => next.id === comment.id) ?? comment,
+  ),
+  entries: [
+    ...state.entries.map(
+      (entry) =>
+        decision.entries.find(
+          (next) => next.commentId === entry.commentId && next.ordinal === entry.ordinal,
+        ) ?? entry,
+    ),
+    ...decision.entries.filter(
+      (next) =>
+        !state.entries.some(
+          (entry) => entry.commentId === next.commentId && entry.ordinal === next.ordinal,
+        ),
+    ),
+  ],
 });
 
 describe("decideCommentCommand", () => {
@@ -182,22 +219,119 @@ describe("decideCommentCommand", () => {
   });
 
   it("accepts a verdict only from the comment's own running check", () => {
-    const verdict = (from: ThreadId) =>
-      ({
-        type: "comment.verdict.record",
+    expect(
+      isCommentDecisionError(
+        decide(verdictCommand({ forkThreadId: ThreadId.make("other") }), running(created())),
+      ),
+    ).toBe(true);
+    expect(isCommentDecisionError(decide(verdictCommand(), created()))).toBe(true);
+    expect(accepted(decide(verdictCommand(), running(created()))).comments[0]?.check.state).toBe(
+      "confirmed",
+    );
+  });
+
+  it("keeps a running check's claim when the person replies, so a late verdict answers its own question", () => {
+    const replied = apply(
+      running(created()),
+      accepted(
+        decide(
+          {
+            type: "comment.reply",
+            commandId,
+            threadId,
+            commentId: CommentId.make("C1"),
+            text: "And then?",
+            depth: "short",
+          },
+          running(created()),
+        ),
+      ),
+    );
+    expect(replied.comments[0]?.check).toMatchObject({
+      state: "running",
+      messageId: turn,
+      ordinal: 0,
+      next: { ordinal: 2, requested: false },
+    });
+    const verdict = accepted(
+      decide(verdictCommand({ verdict: "revised", answer: "Fixed." }), replied),
+    );
+    expect(verdict.entries[0]).toMatchObject({ kind: "answer", answers: 0, supersedes: 1 });
+    expect(verdict.comments[0]?.check).toMatchObject({ state: "queued", ordinal: 2 });
+    expect(verdict.effects).toEqual([{ type: "comment.check", commentId: "C1", ordinal: 2 }]);
+    // The same turn cannot answer again, and no turn can answer for the reply before its claim.
+    const after = apply(replied, verdict);
+    expect(isCommentDecisionError(decide(verdictCommand(), after))).toBe(true);
+    expect(isCommentDecisionError(decide(verdictCommand({ ordinal: 2 }), after))).toBe(true);
+  });
+
+  it("refuses a verdict or run end from any turn but the claimed one", () => {
+    const state = running(created());
+    const earlier = MessageId.make("fork-turn-0");
+    expect(isCommentDecisionError(decide(verdictCommand({ messageId: earlier }), state))).toBe(
+      true,
+    );
+    const settle = (messageId: MessageId) =>
+      decide(
+        {
+          type: "comment.check.settle",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          messageId,
+          outcome: "no-verdict",
+        },
+        state,
+      );
+    expect(accepted(settle(earlier)).comments).toEqual([]);
+    expect(accepted(settle(turn)).comments[0]?.check.state).toBe("no-verdict");
+  });
+
+  it("keeps every note a check writes", () => {
+    const first = running(created());
+    const noted = apply(first, accepted(decide(verdictCommand({ note: "First fact." }), first)));
+    const again = running(noted, 0, MessageId.make("fork-turn-2"));
+    const second = accepted(
+      decide(
+        verdictCommand({ messageId: MessageId.make("fork-turn-2"), note: "Second fact." }),
+        again,
+      ),
+    );
+    const notes = apply(again, second).entries.filter((entry) => entry.kind === "note");
+    expect(notes.map((entry) => entry.text)).toEqual(["First fact.", "Second fact."]);
+  });
+
+  it("caps replies on one comment", () => {
+    let state = created();
+    for (let reply = 0; reply < 50; reply++)
+      state = apply(
+        state,
+        accepted(
+          decide(
+            {
+              type: "comment.reply",
+              commandId,
+              threadId,
+              commentId: CommentId.make("C1"),
+              text: `Reply ${reply}`,
+              depth: "short",
+            },
+            state,
+          ),
+        ),
+      );
+    const over = decide(
+      {
+        type: "comment.reply",
         commandId,
         threadId,
         commentId: CommentId.make("C1"),
-        forkThreadId: from,
-        verdict: "confirmed",
-      }) as const;
-    expect(
-      isCommentDecisionError(decide(verdict(ThreadId.make("other")), running(created()))),
-    ).toBe(true);
-    expect(isCommentDecisionError(decide(verdict(forkThreadId), created()))).toBe(true);
-    expect(
-      accepted(decide(verdict(forkThreadId), running(created()))).comments[0]?.check.state,
-    ).toBe("confirmed");
+        text: "One more",
+        depth: "short",
+      },
+      state,
+    );
+    expect(isCommentDecisionError(over) && over.reason).toMatch(/50 replies/);
   });
 
   it("supersedes the quick answer with a revised one and marks the comment updated", () => {
@@ -205,19 +339,11 @@ describe("decideCommentCommand", () => {
     const quick: CommentEntry = { ...state.entries[1]!, status: "complete", text: "Wrong." };
     const decision = accepted(
       decide(
-        {
-          type: "comment.verdict.record",
-          commandId,
-          threadId,
-          commentId: CommentId.make("C1"),
-          forkThreadId,
-          verdict: "revised",
-          answer: "Right.",
-          note: "The code lives in a.ts.",
-        },
+        verdictCommand({ verdict: "revised", answer: "Right.", note: "The code lives in a.ts." }),
         { ...state, entries: [state.entries[0]!, quick] },
       ),
     );
+    expect(decision.entries[1]).toMatchObject({ kind: "note", text: "The code lives in a.ts." });
     expect(decision.entries[0]).toMatchObject({
       kind: "answer",
       ordinal: 2,

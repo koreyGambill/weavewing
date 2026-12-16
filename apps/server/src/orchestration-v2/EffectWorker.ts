@@ -736,13 +736,7 @@ export const layerExecutor: Layer.Layer<
               ordinal: effect.request.ordinal,
             });
           case "comment.check":
-            return comments.startChecks({
-              threadId: effect.threadId,
-              requested:
-                effect.request.requested === true
-                  ? { commentId: effect.request.commentId }
-                  : undefined,
-            });
+            return comments.startChecks({ threadId: effect.threadId });
           case "delegated-tasks.settle":
             return threads
               .applyDelegateSettlement({

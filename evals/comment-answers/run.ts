@@ -17,9 +17,8 @@ import { Tool } from "effect/ai";
 
 import {
   COMMENT_ANSWERER_SYSTEM_PROMPT,
-  assembleCommentLedger,
   commentPassage,
-  renderCheckPrompt,
+  renderCheckTurn,
   renderConversationForAnswerer,
   renderQuickAnswerPrompt,
 } from "../../apps/server/src/comments/commentPrompts.ts";
@@ -112,14 +111,13 @@ function checkPrompt(entry: CheckCase) {
   const conversation = entry.conversation
     .map((turn) => `[${turn.role}]\n${turn.text}`)
     .join("\n\n");
-  return `Earlier in this conversation:\n\n${conversation}\n\n${renderCheckPrompt({
-    ledger: assembleCommentLedger({
-      comments: [comment],
-      entries: [question, answer],
-      newest: comment.id,
-    }),
+  return `Earlier in this conversation:\n\n${conversation}\n\n${renderCheckTurn({
+    comments: [comment],
+    entries: [question, answer],
     comment,
+    ordinal: 0,
     passage,
+    since: undefined,
   })}`;
 }
 

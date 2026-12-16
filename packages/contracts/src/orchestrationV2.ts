@@ -4417,16 +4417,36 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     entry: CommentEntry,
   }),
+  /** Turns a check off or fails it before it starts. */
   Schema.Struct({
     type: Schema.Literal("comment.check.update"),
     commandId: CommandId,
     threadId: ThreadId,
     commentId: CommentId,
-    state: CommentCheckState,
-    forkThreadId: Schema.optionalKey(ThreadId),
+    state: Schema.Literals(["off", "failed"]),
     reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
     /** Only moves a check that is still in one of these states, so a late update cannot regress it. */
     expectedStates: Schema.optionalKey(Schema.Array(CommentCheckState)),
+  }),
+  /** Claims a queued check for one fork turn, before the turn is sent. */
+  Schema.Struct({
+    type: Schema.Literal("comment.check.start"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    commentId: CommentId,
+    ordinal: NonNegativeInt,
+    forkThreadId: ThreadId,
+    messageId: MessageId,
+    readThrough: IsoDateTime,
+  }),
+  /** Ends a running check whose turn gave no verdict, or marks it waiting for an approval. */
+  Schema.Struct({
+    type: Schema.Literal("comment.check.settle"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    commentId: CommentId,
+    messageId: MessageId,
+    outcome: Schema.Literals(["no-verdict", "failed", "waiting", "resumed"]),
   }),
   /** The check's verdict, recorded through `comment_answer`. */
   Schema.Struct({
@@ -4435,6 +4455,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     commentId: CommentId,
     forkThreadId: ThreadId,
+    /** The fork message whose turn is answering; it must be the running check's. */
+    messageId: MessageId,
+    /** The question or reply the verdict answers; it must be the running check's. */
+    ordinal: NonNegativeInt,
     verdict: Schema.Literals(["confirmed", "revised", "unsure"]),
     answer: Schema.optionalKey(Schema.String),
     note: Schema.optionalKey(CommentNote.fields.text),

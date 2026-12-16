@@ -889,6 +889,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "comment.pop-out":
     case "comment.entry.write":
     case "comment.check.update":
+    case "comment.check.start":
+    case "comment.check.settle":
     case "comment.verdict.record":
       return command.threadId;
     case "thread.fork":
@@ -18932,6 +18934,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "comment.pop-out":
       case "comment.entry.write":
       case "comment.check.update":
+      case "comment.check.start":
+      case "comment.check.settle":
+      case "comment.check.start":
+      case "comment.check.settle":
       case "comment.verdict.record":
         yield* dispatchComment(command, events, effects);
         break;

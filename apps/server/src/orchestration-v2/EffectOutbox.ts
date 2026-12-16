@@ -161,8 +161,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literals(["comment.quick-answer", "comment.check"]),
     commentId: CommentId,
     ordinal: NonNegativeInt,
-    /** The person asked for this check, so it runs even when checks are on request. */
-    requested: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;

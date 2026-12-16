@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import {
   COMMENTS_PER_THREAD_LIMIT,
+  COMMENT_REPLIES_PER_COMMENT_LIMIT,
   CommentId,
   commentNumber,
   type Comment,
@@ -23,7 +24,6 @@ export type CommentEffectRequest = {
   readonly commentId: CommentId;
   /** The question or reply to answer. */
   readonly ordinal: number;
-  readonly requested?: boolean;
 };
 
 export interface CommentDecision {
@@ -49,7 +49,10 @@ const NO_CHANGE: CommentDecision = { comments: [], entries: [], effects: [] };
 /** The question or reply an answer at `ordinal` would answer: the newest one before it. */
 export function latestAskedOrdinal(entries: ReadonlyArray<CommentEntry>): number {
   return entries.reduce(
-    (latest, entry) => (entry.kind === "answer" ? latest : Math.max(latest, entry.ordinal)),
+    (latest, entry) =>
+      entry.kind === "question" || entry.kind === "reply"
+        ? Math.max(latest, entry.ordinal)
+        : latest,
     0,
   );
 }
@@ -137,7 +140,7 @@ export function decideCommentCommand(input: {
       threadId: command.threadId,
       anchor: command.anchor,
       state: "open",
-      check: { state: "queued", forkThreadId: null, updatedAt: now },
+      check: { state: "queued", forkThreadId: null, ordinal: 0, updatedAt: now },
       note: null,
       revisedAt: null,
       createdAt: now,
@@ -184,8 +187,57 @@ export function decideCommentCommand(input: {
     });
   const entries = entriesOf(state, comment.id);
 
+  // A check's turn ended: a reply or request that waited for it is checked next.
+  const afterRun = (
+    check: Comment["check"],
+  ): {
+    readonly check: Comment["check"];
+    readonly effects: ReadonlyArray<CommentEffectRequest>;
+  } => {
+    const { messageId: _messageId, waiting: _waiting, next, ...ended } = check;
+    if (next === undefined || comment.state === "resolved") return { check: ended, effects: [] };
+    const { reason: _reason, requested: _requested, ...queued } = ended;
+    return {
+      check: {
+        ...queued,
+        state: "queued",
+        ordinal: next.ordinal,
+        ...(next.requested ? { requested: true } : {}),
+        updatedAt: now,
+      },
+      effects: [
+        {
+          type: "comment.check",
+          commentId: comment.id,
+          ordinal: next.ordinal,
+        },
+      ],
+    };
+  };
+  const queuedCheck = (ordinal: number, requested: boolean): Comment["check"] => {
+    const {
+      reason: _reason,
+      requested: _requested,
+      waiting: _waiting,
+      next: _next,
+      ...rest
+    } = comment.check;
+    return {
+      ...rest,
+      state: "queued",
+      ordinal,
+      ...(requested ? { requested: true } : {}),
+      updatedAt: now,
+    };
+  };
+
   switch (command.type) {
     case "comment.reply": {
+      const replies = entries.filter((entry) => entry.kind === "reply").length;
+      if (replies >= COMMENT_REPLIES_PER_COMMENT_LIMIT)
+        return new CommentDecisionError({
+          reason: `Comment #${commentNumber(comment.id)} has ${COMMENT_REPLIES_PER_COMMENT_LIMIT} replies, the most it takes. Ask again in a new comment.`,
+        });
       const ordinal = nextOrdinal(entries);
       const reply: CommentEntry = {
         commentId: comment.id,
@@ -199,12 +251,16 @@ export function decideCommentCommand(input: {
         createdAt: now,
         updatedAt: now,
       };
+      // A running check keeps its slot and claim; the reply is checked when it ends.
+      const running = comment.check.state === "running";
       return {
         comments: [
           {
             ...comment,
             state: "open",
-            check: { ...comment.check, state: "queued", updatedAt: now },
+            check: running
+              ? { ...comment.check, next: { ordinal, requested: false }, updatedAt: now }
+              : queuedCheck(ordinal, false),
             updatedAt: now,
           },
         ],
@@ -221,26 +277,27 @@ export function decideCommentCommand(input: {
         ],
         effects: [
           { type: "comment.quick-answer", commentId: comment.id, ordinal },
-          { type: "comment.check", commentId: comment.id, ordinal },
+          ...(running ? [] : [{ type: "comment.check" as const, commentId: comment.id, ordinal }]),
         ],
       };
     }
     case "comment.resolve": {
       if (comment.state === "resolved") return NO_CHANGE;
-      const cancelQueued = comment.check.state === "queued";
+      const { next: _next, ...withoutNext } = comment.check;
       return {
         comments: [
           {
             ...comment,
             state: "resolved",
-            check: cancelQueued
-              ? {
-                  ...comment.check,
-                  state: "off",
-                  reason: "Resolved before the check started.",
-                  updatedAt: now,
-                }
-              : comment.check,
+            check:
+              comment.check.state === "queued"
+                ? {
+                    ...withoutNext,
+                    state: "off",
+                    reason: "Resolved before the check started.",
+                    updatedAt: now,
+                  }
+                : withoutNext,
             updatedAt: now,
           },
         ],
@@ -262,25 +319,13 @@ export function decideCommentCommand(input: {
       // Pop out opens the existing fork; only a comment without one needs a check to start it.
       if (command.type === "comment.pop-out" && comment.check.forkThreadId !== null)
         return NO_CHANGE;
-      const { reason: _reason, ...check } = comment.check;
+      const ordinal = latestAskedOrdinal(entries);
       return {
         comments: [
-          {
-            ...comment,
-            state: "open",
-            check: { ...check, state: "queued", updatedAt: now },
-            updatedAt: now,
-          },
+          { ...comment, state: "open", check: queuedCheck(ordinal, true), updatedAt: now },
         ],
         entries: [],
-        effects: [
-          {
-            type: "comment.check",
-            commentId: comment.id,
-            ordinal: latestAskedOrdinal(entries),
-            requested: true,
-          },
-        ],
+        effects: [{ type: "comment.check", commentId: comment.id, ordinal }],
       };
     }
     case "comment.entry.write": {
@@ -306,7 +351,14 @@ export function decideCommentCommand(input: {
         !command.expectedStates.includes(comment.check.state)
       )
         return NO_CHANGE;
-      const { reason: _reason, ...check } = comment.check;
+      const {
+        reason: _reason,
+        messageId: _messageId,
+        waiting: _waiting,
+        requested: _requested,
+        next: _next,
+        ...check
+      } = comment.check;
       return {
         comments: [
           {
@@ -314,7 +366,6 @@ export function decideCommentCommand(input: {
             check: {
               ...check,
               state: command.state,
-              ...(command.forkThreadId === undefined ? {} : { forkThreadId: command.forkThreadId }),
               ...(command.reason === undefined ? {} : { reason: command.reason }),
               updatedAt: now,
             },
@@ -325,26 +376,41 @@ export function decideCommentCommand(input: {
         effects: [],
       };
     }
-    case "comment.verdict.record": {
-      if (comment.check.forkThreadId !== command.forkThreadId)
-        return new CommentDecisionError({
-          reason: `Only the check started for comment ${comment.id} can answer it.`,
-        });
-      if (comment.check.state !== "running")
-        return new CommentDecisionError({
-          reason: `Comment ${comment.id} already has this check's verdict; answer once per turn.`,
-        });
-      const note =
-        command.note === undefined ? comment.note : { text: command.note, updatedAt: now };
-      if (command.verdict !== "revised") {
+    case "comment.check.start": {
+      if (comment.check.state !== "queued" || comment.check.ordinal !== command.ordinal)
+        return NO_CHANGE;
+      const { reason: _reason, waiting: _waiting, ...check } = comment.check;
+      return {
+        comments: [
+          {
+            ...comment,
+            check: {
+              ...check,
+              state: "running",
+              forkThreadId: command.forkThreadId,
+              messageId: command.messageId,
+              readThrough: command.readThrough,
+              updatedAt: now,
+            },
+            updatedAt: now,
+          },
+        ],
+        entries: [],
+        effects: [],
+      };
+    }
+    case "comment.check.settle": {
+      if (comment.check.state !== "running" || comment.check.messageId !== command.messageId)
+        return NO_CHANGE;
+      if (command.outcome === "waiting" || command.outcome === "resumed") {
+        const { waiting: _waiting, ...check } = comment.check;
         return {
           comments: [
             {
               ...comment,
-              note,
               check: {
-                ...comment.check,
-                state: command.verdict === "confirmed" ? "confirmed" : "no-verdict",
+                ...check,
+                ...(command.outcome === "waiting" ? { waiting: true } : {}),
                 updatedAt: now,
               },
               updatedAt: now,
@@ -354,41 +420,97 @@ export function decideCommentCommand(input: {
           effects: [],
         };
       }
-      const answerText = command.answer?.trim() ?? "";
-      if (answerText.length === 0)
-        return new CommentDecisionError({
-          reason: "A revised verdict needs the corrected answer.",
-        });
-      const asked = latestAskedOrdinal(entries);
-      const previous = entries.findLast(
-        (entry) => entry.kind === "answer" && entry.answers === asked,
-      );
-      const revised: CommentEntry = {
-        commentId: comment.id,
-        threadId: comment.threadId,
-        ordinal: nextOrdinal(entries),
-        kind: "answer",
-        author: { kind: "check", threadId: command.forkThreadId },
-        answers: asked,
-        ...(previous === undefined ? {} : { supersedes: previous.ordinal }),
-        depth: entries.find((entry) => entry.ordinal === asked)?.depth ?? "short",
-        status: "complete",
-        text: answerText,
-        createdAt: now,
+      const after = afterRun({
+        ...comment.check,
+        state: command.outcome,
+        ...(command.outcome === "failed"
+          ? { reason: "The check stopped before it finished." }
+          : {}),
         updatedAt: now,
+      });
+      return {
+        comments: [{ ...comment, check: after.check, updatedAt: now }],
+        entries: [],
+        effects: after.effects,
       };
+    }
+    case "comment.verdict.record": {
+      if (comment.check.forkThreadId !== command.forkThreadId)
+        return new CommentDecisionError({
+          reason: `Only the check started for comment ${comment.id} can answer it.`,
+        });
+      if (
+        comment.check.state !== "running" ||
+        comment.check.messageId !== command.messageId ||
+        comment.check.ordinal !== command.ordinal
+      )
+        return new CommentDecisionError({
+          reason: `This turn is not checking comment ${comment.id} right now; its verdict was already recorded or a newer check replaced it.`,
+        });
+      const asked = command.ordinal;
+      const noteText = command.note?.trim() ?? "";
+      const added: Array<CommentEntry> = [];
+      let ordinal = nextOrdinal(entries);
+      const answerText = command.answer?.trim() ?? "";
+      if (command.verdict === "revised") {
+        if (answerText.length === 0)
+          return new CommentDecisionError({
+            reason: "A revised verdict needs the corrected answer.",
+          });
+        const previous = entries.findLast(
+          (entry) => entry.kind === "answer" && entry.answers === asked,
+        );
+        added.push({
+          commentId: comment.id,
+          threadId: comment.threadId,
+          ordinal: ordinal++,
+          kind: "answer",
+          author: { kind: "check", threadId: command.forkThreadId },
+          answers: asked,
+          ...(previous === undefined ? {} : { supersedes: previous.ordinal }),
+          depth: entries.find((entry) => entry.ordinal === asked)?.depth ?? "short",
+          status: "complete",
+          text: answerText,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      if (noteText !== "")
+        added.push({
+          commentId: comment.id,
+          threadId: comment.threadId,
+          ordinal: ordinal++,
+          kind: "note",
+          author: { kind: "check", threadId: command.forkThreadId },
+          answers: asked,
+          depth: "short",
+          status: "complete",
+          text: noteText,
+          createdAt: now,
+          updatedAt: now,
+        });
+      const after = afterRun({
+        ...comment.check,
+        state:
+          command.verdict === "confirmed"
+            ? "confirmed"
+            : command.verdict === "revised"
+              ? "revised"
+              : "no-verdict",
+        updatedAt: now,
+      });
       return {
         comments: [
           {
             ...comment,
-            note,
-            revisedAt: now,
-            check: { ...comment.check, state: "revised", updatedAt: now },
+            note: noteText === "" ? comment.note : { text: noteText, updatedAt: now },
+            ...(command.verdict === "revised" ? { revisedAt: now } : {}),
+            check: after.check,
             updatedAt: now,
           },
         ],
-        entries: [revised],
-        effects: [],
+        entries: added,
+        effects: after.effects,
       };
     }
   }

@@ -3,7 +3,7 @@
 Measures the text models see when a person comments on a chat message:
 
 - the quick-answer system prompt and turn (`COMMENT_ANSWERER_SYSTEM_PROMPT`, `renderQuickAnswerPrompt`);
-- the check fork's ledger prompt (`assembleCommentLedger`, `renderCheckPrompt`);
+- the check fork's ledger prompt (`assembleCommentLedger`, `renderCheckTurn`);
 - the `comment_answer` and `comment_read` tool definitions.
 
 All of it is imported from `apps/server/src/comments/commentPrompts.ts` and the comments MCP toolkit.
