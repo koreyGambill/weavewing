@@ -62,7 +62,8 @@ import { Textarea } from "../ui/textarea";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Toggle } from "../ui/toggle";
-import { FollowUpSection } from "./FollowUps";
+import { FollowUpSection, useThreadFollowUpList } from "./FollowUps";
+import { shownThreadMarks } from "./bookmarks.logic";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { ToggleGroup, ToggleGroupItem as GroupToggle } from "../ui/toggle-group";
 import {
@@ -109,6 +110,8 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
   const update = useAtomCommand(threadListUpdate, { reportFailure: false });
   const filter = useThreadContextSidebarStore((state) => state.todoFilter);
   const showClosed = useThreadContextSidebarStore((state) => state.todoShowClosed);
+  // The same query FollowUpSection reads, so the empty state agrees with the Marks shown above it.
+  const marksShown = shownThreadMarks(useThreadFollowUpList(threadRef), showClosed).length > 0;
   const newItemRef = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState<ThreadListEntry | null>(null);
   const [busy, setBusy] = useState(false);
@@ -290,10 +293,10 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
         entry.items.length ? (
           <p className="px-1 py-2 text-muted-foreground">
             {filter === "all" ? (
-              "Nothing here. Show done and dropped to see the rest."
+              "No open checklist items. Show done and dropped to see the rest."
             ) : (
               <>
-                Nothing here for this filter.{" "}
+                No checklist items for this filter.{" "}
                 <InlineButton
                   tone="muted"
                   onClick={() => {
@@ -306,7 +309,7 @@ function ThreadListView({ threadRef }: { threadRef: ScopedThreadRef }) {
               </>
             )}
           </p>
-        ) : (
+        ) : marksShown ? null : (
           <Empty size="compact">
             <EmptyMedia variant="icon">
               <ListChecksIcon />

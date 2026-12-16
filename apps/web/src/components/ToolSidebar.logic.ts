@@ -520,7 +520,12 @@ export type LibraryTab = (typeof LIBRARY_TABS)[number];
 export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:links";
 
 /** Context's tabs in their order, named for the sections they replaced so reveals still land. */
-const CONTEXT_TABS = ["details:thread", "details:brief", "details:inspect"] as const;
+const CONTEXT_TABS = [
+  "details:thread",
+  "details:brief",
+  "details:instructions",
+  "details:inspect",
+] as const;
 export type ContextTab = (typeof CONTEXT_TABS)[number];
 
 export const DEFAULT_CONTEXT_TAB: ContextTab = "details:thread";
@@ -769,9 +774,9 @@ const RETIRED_VIEWS: Partial<
   "thread-map": { view: "work-map", section: "work-map:workmap" },
   // Artifacts became Library's second tab, beside Links.
   artifacts: { view: "links", section: "links:artifacts" },
-  // Decisions, which had taken in the thread record, became a tab of Waiting.
-  decisions: { view: "questions", section: "questions:decisions" },
-  "thread-record": { view: "questions", section: "questions:decisions" },
+  // Decisions, which had taken in the thread record, became Context's Instructions.
+  decisions: { view: "details", section: "details:instructions" },
+  "thread-record": { view: "details", section: "details:instructions" },
   // Initiative and Bitwing became Work tabs.
   initiative: { view: "work-map", section: "work-map:initiative" },
   bitwing: { view: "work-map", section: "work-map:bitwing" },
@@ -830,13 +835,13 @@ export type ViewSectionId =
   | `initiative:${string}`
   | `thread-map:${string}`
   | "checklist:answers"
-  | "questions:decisions"
   | "links:links"
   | "links:threads"
   | "links:artifacts"
   | WorkTab
   | "details:thread"
   | "details:brief"
+  | "details:instructions"
   | "details:inspect";
 
 /**
@@ -967,8 +972,6 @@ function migrateRailHidden(value: unknown): ReadonlyArray<ViewId> {
     mapped.delete("details");
   }
   if (!wasWorkHidden(old)) mapped.delete("work-map");
-  // Waiting holds Decisions now, so hiding Decisions alone never hid Waiting.
-  if (!old.has("questions") && !old.has("waiting")) mapped.delete("questions");
   return keepOneThreadView(restoreHiddenViews([...mapped]));
 }
 

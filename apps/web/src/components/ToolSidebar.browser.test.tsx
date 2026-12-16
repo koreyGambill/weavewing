@@ -78,7 +78,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { showWaitingDecisions } from "../../test/waitingDecisions";
+import { showContextInstructions } from "../../test/contextInstructions";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -158,7 +158,7 @@ async function mountApp(
   restore?: () => Promise<void>,
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
 ) {
-  const stack = new AsyncDisposableStack();
+  await using stack = new AsyncDisposableStack();
   const initialSize = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(initialSize.width, initialSize.height));
   await page.viewport(width, 800);
@@ -201,7 +201,7 @@ async function mountApp(
   if (path === undefined) {
     await expect.element(screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
   }
-  return { stack, screen, router };
+  return { stack: stack.move(), screen, router };
 }
 
 // The thread views shortcut, mod+alt+i, with the modifier the app reads on this platform.
@@ -215,35 +215,166 @@ function widthOf(selector: string) {
   return element!.getBoundingClientRect().width;
 }
 
-it("shows the menu's thread in Marks, locked, while a side chat of it is focused", async () => {
-  const main = threadWithHistory("menu-main", 1);
+/** A main thread and a side chat of it, each with one Mark, with a draft in the focused side chat. */
+async function mountSideChatWithMarks(name: string) {
+  const main = threadWithHistory(`${name}-main`, 1);
   const side = {
-    ...threadWithHistory("menu-side", 1),
+    ...threadWithHistory(`${name}-side`, 1),
     sideChatOf: main.id,
     olderSettled: true as const,
   };
-  const { stack, screen } = await mountApp([main, side], 1280);
-  await using _app = stack;
-  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
-  await act(() => useRightPanelStore.getState().openSideChat(mainRef, side.id));
-  await expect
-    .element(screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true }))
-    .toBeVisible();
-  expect(readSelectedThreadRef(mainRef)).toEqual(scopeThreadRef(ENVIRONMENT_ID, side.id));
-  // From the keyboard: a pointer click on the same spot as an earlier test's reads as a double-click.
-  screen
-    .getByRole("button", { name: `Thread actions for ${main.title}` })
-    .element()
-    .focus();
-  await userEvent.keyboard("{Enter}");
-  await userEvent.click(page.getByRole("menuitem", { name: "Marks" }));
-  const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByText(main.title, { exact: true })).toBeVisible();
-  expect(useToolSidebarStore.getState()).toMatchObject({
-    open: true,
-    view: "checklist",
-    locked: mainRef,
+  const mark = (thread: FakeThread, excerpt: string) => ({
+    threadId: thread.id,
+    threadTitle: thread.title,
+    messageId: MessageId.make(`mark-${thread.id}`),
+    role: "assistant" as const,
+    flaggedAt: "2026-01-01T00:00:00.000Z",
+    doneAt: null,
+    todo: true,
+    excerpt,
   });
+  const marks = [mark(main, "Main thread mark"), mark(side, "Side chat mark")];
+  await using fixtures = new AsyncDisposableStack();
+  fixtures.use(
+    answerRpc(WS_METHODS.messageFollowUpsList, (input: { readonly threadId?: ThreadId }) =>
+      Effect.succeed(
+        marks.filter((entry) => input.threadId === undefined || entry.threadId === input.threadId),
+      ),
+    ),
+  );
+  // Each thread's agent checklist, empty, so Marks has a thread view to list its Marks in.
+  fixtures.use(
+    answerRpc(WS_METHODS.threadListRead, (input: { readonly threadId?: ThreadId }) =>
+      Effect.succeed(
+        [main, side]
+          .filter((thread) => input.threadId === undefined || thread.id === input.threadId)
+          .map((thread) => ({
+            threadId: thread.id,
+            threadTitle: thread.title,
+            revision: 1,
+            items: [],
+            summaryNotes: "",
+            childPreamble: "",
+          })),
+      ),
+    ),
+  );
+  const { stack, screen } = await mountApp([main, side], 1280);
+  fixtures.use(stack);
+  const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const sideRef = scopeThreadRef(ENVIRONMENT_ID, side.id);
+  await act(() => useRightPanelStore.getState().openSideChat(mainRef, side.id));
+  const sideComposer = screen.getByRole("textbox", { name: `Message ${side.title}`, exact: true });
+  await userEvent.click(sideComposer);
+  await userEvent.keyboard("Side draft");
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(sideRef)?.prompt).toBe("Side draft"),
+  );
+  expect(readSelectedThreadRef(mainRef)).toEqual(sideRef);
+  const draftKept = async () => {
+    await expect.element(sideComposer).toHaveTextContent("Side draft");
+    expect(useComposerDraftStore.getState().getComposerDraft(sideRef)?.prompt).toBe("Side draft");
+  };
+  return { stack: fixtures.move(), screen, main, side, mainRef, sideRef, draftKept };
+}
+
+async function openMarksFromThreadActions(
+  title: ReturnType<typeof page.getByRole>,
+  open: "keyboard" | "pointer",
+  choose: "keyboard" | "pointer",
+) {
+  if (open === "keyboard") {
+    title.element().focus();
+    await userEvent.keyboard("{Enter}");
+  } else {
+    await userEvent.click(title);
+  }
+  const marksItem = page.getByRole("menuitem", { name: "Marks" });
+  await expect.element(marksItem).toBeVisible();
+  if (choose === "pointer") {
+    await userEvent.click(marksItem);
+    return;
+  }
+  // A keyboard-opened menu starts on its first action.
+  const actions = [
+    ...marksItem.element().closest('[role="menu"]')!.querySelectorAll("button:not(:disabled)"),
+  ];
+  expect(document.activeElement).toBe(actions[0]);
+  await userEvent.keyboard("{ArrowDown}".repeat(actions.indexOf(marksItem.element())));
+  await expect.element(marksItem).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+}
+
+it.each([
+  { open: "keyboard", choose: "pointer" },
+  { open: "keyboard", choose: "keyboard" },
+  { open: "pointer", choose: "pointer" },
+] as const)(
+  "shows the menu's thread in Marks, locked, while a side chat of it is focused (menu opened by $open, Marks chosen by $choose)",
+  async ({ open, choose }) => {
+    const { stack, screen, main, mainRef, sideRef, draftKept } = await mountSideChatWithMarks(
+      `menu-${open}-${choose}`,
+    );
+    await using _app = stack;
+    await openMarksFromThreadActions(
+      screen.getByRole("button", { name: `Thread actions for ${main.title}` }),
+      open,
+      choose,
+    );
+    const panel = screen.getByRole("complementary", { name: "Side panel" });
+    await expect.element(panel.getByText(main.title, { exact: true })).toBeVisible();
+    await expect.element(panel.getByText("Main thread mark")).toBeVisible();
+    expect(panel.getByText("Side chat mark").query()).toBeNull();
+    // The thread's checklist is empty, but with a Mark listed Marks is not empty.
+    expect(panel.getByText(/No todos yet/).query()).toBeNull();
+    await expect.element(panel.getByRole("textbox", { name: "New todo" })).toBeVisible();
+    expect(useToolSidebarStore.getState()).toMatchObject({
+      open: true,
+      view: "checklist",
+      locked: mainRef,
+    });
+    expect(readSelectedThreadRef(mainRef)).toEqual(sideRef);
+    await draftKept();
+  },
+);
+
+it("opens Marks from the toolbar on the focused side chat, and keeps the menu's lock until Unlock", async () => {
+  const { stack, screen, main, mainRef, draftKept } = await mountSideChatWithMarks("menu-exit");
+  await using _app = stack;
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  const toolbarMarks = screen
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Marks", exact: true });
+  const shows = async (thread: "main" | "side") => {
+    const [shown, hidden] =
+      thread === "main"
+        ? ["Main thread mark", "Side chat mark"]
+        : ["Side chat mark", "Main thread mark"];
+    await expect.element(panel.getByText(shown)).toBeVisible();
+    expect(panel.getByText(hidden).query()).toBeNull();
+    expect(useToolSidebarStore.getState()).toMatchObject({
+      open: true,
+      view: "checklist",
+      locked: thread === "main" ? mainRef : null,
+    });
+  };
+  await userEvent.click(toolbarMarks);
+  await shows("side");
+  await userEvent.click(toolbarMarks);
+  await expect.element(panel).not.toBeInTheDocument();
+  await openMarksFromThreadActions(
+    screen.getByRole("button", { name: `Thread actions for ${main.title}` }),
+    "keyboard",
+    "pointer",
+  );
+  await shows("main");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(panel).not.toBeInTheDocument();
+  await userEvent.click(toolbarMarks);
+  await shows("main");
+  await userEvent.click(panel.getByRole("button", { name: "Unlock from thread" }));
+  await shows("side");
+  await draftKept();
 });
 
 it("keeps the chat's details in Context locked to it while a side chat tile has focus", async () => {
@@ -2084,7 +2215,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
 
-it("counts a thread record draft on Decisions, confirms it there and previews its delivery", async () => {
+it("keeps a thread record draft off Collaboration, confirms it in Instructions and previews its delivery", async () => {
   const thread = threadWithHistory("record-thread", 1);
   const proposing: FakeThread = { ...thread, shell: { recordDraftCount: 1 } };
   const draft: ThreadRecordEntry = {
@@ -2160,12 +2291,13 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const rail = app.screen.getByRole("button", { name: "Collaboration", exact: true });
-  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
-  await rail.click();
+  const collaboration = app.screen.getByRole("button", { name: "Collaboration", exact: true });
+  await expect.element(collaboration).toBeVisible();
+  await expect.element(collaboration).toHaveTextContent("");
+  await app.screen.getByRole("button", { name: "Context", exact: true }).click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
-  await showWaitingDecisions(panel);
-  await expect.element(panel.getByText("1 thread record draft awaits you")).toBeVisible();
+  await showContextInstructions(panel);
+  await expect.element(panel.getByText("1 proposed thread record entry")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   const delivery = panel.getByRole("button", { name: /^What the agent receives/ });
   await delivery.click();
@@ -2174,7 +2306,6 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   await panel.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect.element(panel.getByText("Awaiting you")).not.toBeInTheDocument();
   await emitThreadShell(thread);
-  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
   const table = panel.getByRole("table", { name: "Delivered thread record" });
   await expect.element(table.getByRole("cell", { name: "31", exact: true })).toBeVisible();
   await expect.element(table.getByRole("cell", { name: "39", exact: true })).toBeVisible();
@@ -2185,15 +2316,23 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
 
 it("names each kind the Collaboration badge counts, on hover and to screen readers, with names shown or not", async () => {
   const thread = threadWithHistory("badge-breakdown", 1);
-  const deciding: FakeThread = {
+  const waiting = (kind: "question" | "task", ref: string) =>
+    ({ kind, ref, key: ref.toLowerCase(), title: `${ref} title`, state: "open" }) as const;
+  const asking: FakeThread = {
     ...thread,
-    shell: { pendingDecisionCount: 2, recordDraftCount: 1 },
+    shell: {
+      waitingCounts: { question: 1, task: 2 },
+      waiting: [waiting("question", "Q1"), waiting("task", "T1"), waiting("task", "T2")],
+      // Proposed decisions and instructions wait in Context, so the badge leaves them out.
+      pendingDecisionCount: 2,
+      recordDraftCount: 1,
+    },
   };
-  const app = await mountApp([deciding], 1280);
+  const app = await mountApp([asking], 1280);
   await using _app = app.stack;
   const toolbar = app.screen.getByRole("toolbar", { name: "Side panel views" });
   const rail = toolbar.getByRole("button", { name: "Collaboration", exact: true });
-  const breakdown = "2 decisions to confirm, 1 record proposal to review";
+  const breakdown = "1 question, 2 tasks";
   const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
   await expect.element(rail.getByText("3", { exact: true })).toBeVisible();
   await expect.element(rail).toHaveAccessibleDescription(breakdown);
@@ -2209,16 +2348,19 @@ it("names each kind the Collaboration badge counts, on hover and to screen reade
   await vi.waitFor(() => expect(tooltip()).toContain(breakdown));
 });
 
-it("opens Decisions from the command palette when searching for the thread record", async () => {
+it("opens Context's Instructions from the command palette when searching for the thread record", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
   await userEvent.fill(page.getByPlaceholder("Search commands..."), ">thread record");
-  const command = page.getByRole("option", { name: /Open Collaboration on decisions/ });
+  const command = page.getByRole("option", { name: /Open this thread's instructions/ });
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("group", { name: "Decisions controls" })).toBeVisible();
+  await expect
+    .element(panel.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(panel.getByRole("group", { name: "Instructions controls" })).toBeVisible();
 });
 
 const channelTimestamp = "2026-01-01T08:00:00.000Z";

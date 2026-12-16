@@ -34,6 +34,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityUpdateEnvironment,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -475,7 +476,10 @@ export const AntigravityDriver: ProviderDriver<
           executable.harnessPath === null && !profiles.cli.isPrivate
             ? Option.some({
                 executablePath: executable.executablePath,
-                environment: processEnvironment,
+                environment: {
+                  ...processEnvironment,
+                  ...antigravityUpdateEnvironment(executable.source),
+                },
               })
             : Option.none(),
         ),

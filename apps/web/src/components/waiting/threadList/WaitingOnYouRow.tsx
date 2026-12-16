@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { registerCommands } from "../../../shortcuts/dispatcher";
-import { openPendingDecisions } from "../../decisions/decisionReveal";
 import { openThreadQuestions, openWaitingTool } from "../../questions/openThreadQuestions";
 import { buildThreadRouteParams } from "../../../threadRoutes";
 import { useThreadContextSidebarStore } from "../../../threadContextSidebarStore";
@@ -15,18 +14,8 @@ import { Badge } from "../../ui/badge";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../../ui/sheet";
 import { SidebarMenuButton, useSidebar } from "../../ui/sidebar";
 import { toastManager } from "../../ui/toast";
-import {
-  WaitingAnswerIcon,
-  WaitingDecisionIcon,
-  WaitingProposalIcon,
-  WAITING_KIND_ICON,
-} from "../waitingKindIcon";
-import {
-  WAITING_KIND_LABEL,
-  decisionCountLabel,
-  proposalCountLabel,
-  trackedAnswerCountLabel,
-} from "../waitingStrip.logic";
+import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waitingKindIcon";
+import { WAITING_KIND_LABEL, trackedAnswerCountLabel } from "../waitingStrip.logic";
 import { registerWaitingListOpener } from "./waitingListCommand";
 import { useWaitingMachines, useWaitingOnYou } from "./waitingOnYou";
 import {
@@ -219,8 +208,7 @@ export function WaitingThreadsList({
 
 /**
  * Opens a waiting thread on what it waits for: its Questions view for a question, its Checklist's
- * answers for a tracked answer to read, its Checklist for a task, or its Decisions for a decision
- * or record proposal to confirm.
+ * answers for a tracked answer to read, or its Checklist for a task.
  */
 function useOpenWaitingThread(onDone?: () => void) {
   const navigate = useNavigate();
@@ -240,11 +228,8 @@ function useOpenWaitingThread(onDone?: () => void) {
             ? "answer"
             : waits("task")
               ? "task"
-              : thread.decisions > 0 || thread.proposals > 0
-                ? "decision"
-                : null;
+              : null;
     if (target === "question") openThreadQuestions(thread.ref, true);
-    else if (target === "decision") openPendingDecisions(thread.ref, true);
     else if (target !== null)
       useThreadContextSidebarStore.getState().show("checklist", {
         thread: thread.ref,
@@ -322,8 +307,6 @@ function ThreadEntry({
     ...(thread.discussing > 0 ? [`${thread.discussing} discussing`] : []),
     ...(thread.answersToRead ? [trackedAnswerCountLabel(thread.answersToRead, "to read")] : []),
     ...(thread.owedAnswers ? [trackedAnswerCountLabel(thread.owedAnswers, "owed")] : []),
-    ...(thread.decisions > 0 ? [decisionCountLabel(thread.decisions)] : []),
-    ...(thread.proposals > 0 ? [proposalCountLabel(thread.proposals)] : []),
   ].join(", ");
   const total = thread.counts.reduce((sum, entry) => sum + entry.count, 0);
   const more = total - thread.items.reduce((sum, item) => sum + item.rows, 0);
@@ -371,18 +354,6 @@ function ThreadEntry({
       ) : null}
       {thread.owedAnswers ? (
         <span className="shrink-0 text-xs text-muted-foreground">{thread.owedAnswers} owed</span>
-      ) : null}
-      {thread.decisions > 0 ? (
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
-          <WaitingDecisionIcon aria-hidden="true" className="size-3.5" />
-          {thread.decisions}
-        </span>
-      ) : null}
-      {thread.proposals > 0 ? (
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground tabular-nums">
-          <WaitingProposalIcon aria-hidden="true" className="size-3.5" />
-          {thread.proposals}
-        </span>
       ) : null}
     </button>
   );

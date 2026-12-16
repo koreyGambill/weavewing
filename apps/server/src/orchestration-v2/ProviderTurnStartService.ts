@@ -7,7 +7,7 @@ import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
-import { recordToSend } from "../threadRecord/renderThreadRecord.ts";
+import { orderStandingGuidance, recordToSend } from "../threadRecord/renderThreadRecord.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
@@ -33,6 +33,7 @@ import {
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderSwitchSource,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -79,6 +80,13 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
+import {
+  briefUpkeepDue,
+  briefUpkeepNote,
+  conversationTurns,
+  makeBriefUpkeepDeliveries,
+  nearCompaction,
+} from "./briefUpkeep.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -579,6 +587,7 @@ export const layer: Layer.Layer<
     );
     const groups = Option.getOrUndefined(yield* Effect.serviceOption(GroupService));
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
+    const upkeepDeliveries = makeBriefUpkeepDeliveries();
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -3135,6 +3144,7 @@ export const layer: Layer.Layer<
               deliveredRecord,
               deliveredDecisions,
               deliveredGuidanceOrdinal,
+              deliveredUpkeepWindow,
             } = promptFor({ ...promptShape, history: delivery.context });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
@@ -3176,6 +3186,12 @@ export const layer: Layer.Layer<
             );
             // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
             const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
+            if (deliveredUpkeepWindow !== undefined) {
+              upkeepDeliveries.note(runningProviderThread, {
+                attemptId: attempt.id,
+                windowStart: deliveredUpkeepWindow,
+              });
+            }
             yield* Effect.forEach(
               [
                 delivery.delivered,
@@ -3534,7 +3550,27 @@ export const layer: Layer.Layer<
           : "";
       // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
       const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
-      const compactItems = resetContext
+      // A scheduled run has its own prompt, and the opt-in brief refresh is one.
+      const scheduledInput = inputMessages.some(
+        (message) =>
+          message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
+      );
+      // Usage only grows within a window, so the latest report shows whether it crossed.
+      const latestUsage = conversationTurns(projection, providerThread)
+        .filter((turn) => turn.tokenUsage !== undefined)
+        .reduce<OrchestrationV2ProviderTurn | undefined>(
+          (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
+          undefined,
+        );
+      const upkeepWatch =
+        available.lists &&
+        session.providerSession.capabilities.tools.supportsMcpTools &&
+        goalWritesAllowed &&
+        !scheduledInput &&
+        latestUsage !== undefined &&
+        nearCompaction(latestUsage);
+      const readsHistory = resetContext || upkeepWatch;
+      const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
               turnItemTypes: ["compaction"],
@@ -3550,12 +3586,12 @@ export const layer: Layer.Layer<
             )
         : [];
       const compactMessages = new Set(
-        resetContext
+        readsHistory
           ? projection.messages.filter(isCompactionCommandMessage).map(({ id }) => id)
           : [],
       );
       const goalMessages = new Set(
-        resetContext
+        readsHistory
           ? projection.messages
               .filter((message) => parseGoalCommand(message) !== null)
               .map(({ id }) => id)
@@ -3564,7 +3600,7 @@ export const layer: Layer.Layer<
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
-      if (resetContext) {
+      if (readsHistory) {
         // The turn-start projection omits prior ordinary inputs. Only leads need their schedule IDs.
         const scheduledMessages =
           goalContext.checkpoint === ""
@@ -3642,6 +3678,23 @@ export const layer: Layer.Layer<
                 canList: available.questions,
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      // When each of a conversation's compactions finished. Cursor reports none of its own, so its
+      // completed /compact runs mark them.
+      const compactionTimes = (target: OrchestrationV2ProviderThread) => [
+        ...compactItems
+          .filter((item) => item.providerThreadId === target.id)
+          .map((item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)),
+        ...(target.driver === "cursor"
+          ? projection.runs.flatMap((earlier) =>
+              earlier.providerThreadId === target.id &&
+              earlier.status === "completed" &&
+              earlier.completedAt !== null &&
+              compactMessages.has(earlier.userMessageId)
+                ? [DateTime.toEpochMillis(earlier.completedAt)]
+                : [],
+            )
+          : []),
+      ];
       // The one place a prompt is assembled, so history is measured against all that rides with it.
       const promptFor = (input: {
         readonly history: string;
@@ -3679,26 +3732,13 @@ export const layer: Layer.Layer<
                 latest: recordLatest,
                 delivered: deliveryState.recordFingerprint,
               });
-        const record = recordDelivery?.text ?? "";
         // The agent starts without its earlier context: a new conversation, a compaction or a
         // handoff since the boundary prompt.
+        const compactedAt = compactionTimes(input.target);
         const resetSince = (boundary: number) =>
           !sameConversation ||
           boundary === -Infinity ||
-          compactItems.some(
-            (item) =>
-              item.providerThreadId === input.target.id &&
-              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= boundary,
-          ) ||
-          (input.target.driver === "cursor" &&
-            projection.runs.some(
-              (earlier) =>
-                earlier.providerThreadId === input.target.id &&
-                earlier.status === "completed" &&
-                earlier.completedAt !== null &&
-                DateTime.toEpochMillis(earlier.completedAt) >= boundary &&
-                compactMessages.has(earlier.userMessageId),
-            )) ||
+          compactedAt.some((time) => time >= boundary) ||
           getHandoffs().some(
             (handoff) =>
               handoff.targetRunId === run.id ||
@@ -3708,6 +3748,15 @@ export const layer: Layer.Layer<
           input.retryingHandoff === true;
         const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        const upkeep =
+          !upkeepWatch || deferred || input.resume || contextReset
+            ? null
+            : briefUpkeepDue({
+                turns: conversationTurns(projection, input.target),
+                compactedAt,
+                brief,
+                sent: upkeepDeliveries.get(input.target),
+              });
         const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
           ? goalContext.checkpoint
           : goalContext.changes;
@@ -3717,7 +3766,7 @@ export const layer: Layer.Layer<
         const decisionsContext =
           deferred || input.resume || !decisionsDue
             ? ""
-            : [sameConversation ? decisionDelivery.expired : "", decisionDelivery.text]
+            : [sameConversation ? decisionDelivery.ended : "", decisionDelivery.text]
                 .filter((part) => part !== "")
                 .join("\n\n");
         // Inline guidance stays in the agent's history, so it is sent again only to a new
@@ -3729,6 +3778,7 @@ export const layer: Layer.Layer<
           recordLatest > deliveryState.guidanceCovered ||
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
+        // The user's standing guidance comes last, so a reminder never follows an exception.
         const context = [
           historicalBrief,
           input.history,
@@ -3738,9 +3788,13 @@ export const layer: Layer.Layer<
           newestContext,
           questions,
           deferred || input.resume ? "" : goals,
-          guidance,
-          record,
-          decisionsContext,
+          upkeep === null ? "" : briefUpkeepNote(upkeep),
+          orderStandingGuidance({
+            guidance,
+            record: recordDelivery,
+            decisions: decisionsContext,
+            exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
+          }),
         ]
           .filter((part) => part !== "")
           .join("\n\n");
@@ -3756,6 +3810,7 @@ export const layer: Layer.Layer<
               : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
+          deliveredUpkeepWindow: upkeep?.windowStart,
         };
       };
       // A one-character history stands in so the separators history brings are measured too.

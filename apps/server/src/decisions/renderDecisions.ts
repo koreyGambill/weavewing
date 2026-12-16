@@ -53,27 +53,99 @@ function renderDecision(decision: Decision) {
 export const DECISIONS_NONE_IN_FORCE =
   "<weave_decisions>\nNo decisions are in force for this thread any longer; disregard the ones given earlier.\n</weave_decisions>";
 
+/** The most decisions an ended notice names; it counts the rest. */
+export const DECISIONS_NOTICE_MAX_IDS = 20;
+
 /**
- * Tells a conversation, once, which decisions it was given have reached their end date. The
- * wording is quoted so the agent can say which rule ended, framed as no longer applying.
+ * Names ended decisions by id alone, within a fixed size: a decision left out of the block for
+ * room never reaches the agent's context through its notice.
  */
-export function renderDecisionsExpired(decisions: ReadonlyArray<Decision>): string {
-  if (decisions.length === 0) return "";
-  const lines = decisions.map((decision) =>
-    escapeData(
-      `- ${decision.id} ended ${decision.expiry.kind === "date" ? oneLine(decision.expiry.at) : ""}: "${oneLine(decision.text)}"`,
-    ),
-  );
+function endedNotice(
+  tag: string,
+  ids: ReadonlyArray<DecisionId>,
+  named: string,
+  counted: (left: number) => string,
+  after: string,
+  canList: boolean,
+) {
+  if (ids.length === 0) return "";
+  const shown = ids.slice(0, DECISIONS_NOTICE_MAX_IDS);
+  const left = ids.length - shown.length;
+  const check = canList
+    ? "call decision_list to check it is still in force before you act on it."
+    : "ask the user whether it still applies before you act on it.";
   return [
-    "<weave_decisions_expired>",
-    "These decisions you were given reached their end date and no longer apply; stop following them. When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
-    ...lines,
-    "</weave_decisions_expired>",
+    `<${tag}>`,
+    `${named}: ${shown.join(", ")}. ${after}`,
+    ...(left === 0
+      ? []
+      : [
+          `${counted(left)} For a decision you were given earlier that is not named in force here, ${check}`,
+        ]),
+    `</${tag}>`,
   ].join("\n");
+}
+
+const more = (left: number) => `${left} more ${left === 1 ? "decision" : "decisions"}`;
+
+/**
+ * Tells a conversation, once, which decisions it was given have reached their end date, by the
+ * ids it was given them under.
+ */
+export function renderDecisionsExpired(
+  ids: ReadonlyArray<DecisionId>,
+  { canList }: { readonly canList: boolean },
+): string {
+  return endedNotice(
+    "weave_decisions_expired",
+    ids,
+    "These decisions you were given earlier, named by id, reached their end date and no longer apply; stop following them",
+    (left) =>
+      `${more(left)} you were given earlier also reached ${left === 1 ? "its" : "their"} end date.`,
+    "When one would have changed your reply, say in one short sentence that it ended; do not mention one that would not.",
+    canList,
+  );
+}
+
+/**
+ * Tells a conversation, once, which decisions it was given the user has since withdrawn, by the
+ * ids it was given them under. A withdrawn exception leaves the rule it changed in force, so the
+ * notice says so.
+ */
+export function renderDecisionsWithdrawn(
+  ids: ReadonlyArray<DecisionId>,
+  { canList }: { readonly canList: boolean },
+): string {
+  return endedNotice(
+    "weave_decisions_withdrawn",
+    ids,
+    "The user withdrew these decisions you were given earlier, named by id; stop following them, however you first saw them in this conversation",
+    (left) => `The user also withdrew ${more(left)} you were given earlier.`,
+    "Any decision or instruction one of them made an exception to applies again; keep following those still given to you.",
+    canList,
+  );
 }
 
 const morePointer = (left: number) =>
   `${left} more ${left === 1 ? "decision is" : "decisions are"} in force; call decision_list to read them all.`;
+
+/**
+ * Names the temporary decisions too long to show, so a decision they change never reads as
+ * settled. Past its own room it gives only their count.
+ */
+const tooLongNotice = (ids: ReadonlyArray<DecisionId>, canList: boolean, byCount = false) => {
+  const one = ids.length === 1;
+  const [them, they, says] = one ? ["it", "it", "says"] : ["them", "they", "say"];
+  const subject = byCount
+    ? `${ids.length} temporary decisions in force are`
+    : one
+      ? `${ids[0]} is a temporary decision in force that is`
+      : `${ids.join(", ")} are temporary decisions in force that are`;
+  const action = canList
+    ? `call decision_list to read ${them} before you act on anything ${they} could change.`
+    : `you cannot read ${them} here, so tell the user and ask what ${they} ${says} before you act on anything ${they} could change.`;
+  return `- ${subject} too long to show here. ${one ? "It" : "Each"} may change a decision or instruction given here; ${action}`;
+};
 
 /**
  * The decisions block, within its byte cap. Decisions that do not fit are left out, and the
@@ -93,26 +165,51 @@ export function renderDecisionsBlock(
   { canList }: { readonly canList: boolean },
 ): { readonly text: string; readonly shown: ReadonlyArray<DecisionId> } {
   if (decisions.length === 0) return { text: "", shown: [] };
+  // Room goes to temporary exceptions first, and they read last.
   const rendered = decisions.map((decision) => ({
     id: decision.id,
     line: renderDecision(decision),
+    dated: decision.expiry.kind === "date",
   }));
   const frame = bytes(heading) + bytes(closing);
   const total = rendered.reduce((sum, { line }) => sum + bytes(line) + 1, frame);
-  if (total <= DECISIONS_PROMPT_MAX_BYTES)
-    return {
-      text: `${heading}${rendered.map(({ line }) => line).join("\n")}${closing}`,
-      shown: rendered.map(({ id }) => id),
-    };
-  const kept: Array<{ readonly id: DecisionId; readonly line: string }> = [];
-  let used = frame + (canList ? bytes(morePointer(decisions.length)) : 0);
-  for (const entry of rendered) {
-    if (used + bytes(entry.line) + 1 > DECISIONS_PROMPT_MAX_BYTES) continue;
-    kept.push(entry);
-    used += bytes(entry.line) + 1;
+  const overflow = total > DECISIONS_PROMPT_MAX_BYTES;
+  const pointer = overflow && canList ? bytes(morePointer(decisions.length)) : 0;
+  const fit = (entries: typeof rendered, room: number) => {
+    let used = 0;
+    return entries.filter((entry) => {
+      const size = bytes(entry.line) + 1;
+      if (overflow && used + size > room) return false;
+      used += size;
+      return true;
+    });
+  };
+  const datedAll = rendered.filter((entry) => entry.dated);
+  const room = DECISIONS_PROMPT_MAX_BYTES - frame - pointer;
+  let dated = fit(datedAll, room);
+  let notice = "";
+  const datedBytes = () => dated.reduce((sum, { line }) => sum + bytes(line) + 1, 0);
+  // Reserve the count once, then name the omitted decisions if the names fit too.
+  if (dated.length < datedAll.length) {
+    const allIds = datedAll.map(({ id }) => id);
+    const longest = allIds.reduce((a, b) => (a.length > b.length ? a : b));
+    const reserve = Math.max(
+      bytes(tooLongNotice(allIds, canList, true)),
+      bytes(tooLongNotice([longest], canList)),
+    );
+    dated = fit(datedAll, room - reserve - 1);
+    const left = datedAll.filter((entry) => !dated.includes(entry)).map(({ id }) => id);
+    const named = tooLongNotice(left, canList);
+    notice = datedBytes() + bytes(named) + 1 <= room ? named : tooLongNotice(left, canList, true);
   }
+  const standing = fit(
+    rendered.filter((entry) => !entry.dated),
+    room - datedBytes() - (notice === "" ? 0 : bytes(notice) + 1),
+  );
+  const kept = [...standing, ...dated];
   const lines = kept.map(({ line }) => line);
-  if (canList) lines.push(morePointer(decisions.length - kept.length));
+  if (notice !== "") lines.push(notice);
+  if (overflow && canList) lines.push(morePointer(decisions.length - kept.length));
   if (lines.length === 0) return { text: "", shown: [] };
   return { text: `${heading}${lines.join("\n")}${closing}`, shown: kept.map(({ id }) => id) };
 }

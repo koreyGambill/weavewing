@@ -18,7 +18,7 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
-import type { LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
+import type { ContextTab, LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -131,6 +131,9 @@ export interface ViewDefinition {
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;
+    /** The Context tab a tile shows; the side panel keeps its own. */
+    readonly contextTab?: ContextTab;
+    readonly onContextTabChange?: (tab: ContextTab) => void;
   }) => ReactNode;
 }
 
@@ -150,7 +153,7 @@ function threadView<Id extends ThreadViewId>(
     ...(CountHint ? { CountHint } : {}),
     scope: "thread",
     minWidthPx: 280,
-    render: ({ target, host, libraryTab, onLibraryTabChange }) =>
+    render: ({ target, host, libraryTab, onLibraryTabChange, contextTab, onContextTabChange }) =>
       createElement(ThreadViewBody, {
         view: id,
         title,
@@ -158,6 +161,8 @@ function threadView<Id extends ThreadViewId>(
         host: host === "tile" ? "tile" : "panel",
         libraryTab,
         onLibraryTabChange,
+        contextTab,
+        onContextTabChange,
       }),
   };
 }
@@ -176,7 +181,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   details: threadView(
     "details",
-    "What the thread carries and spends: its checklist summary, history and handoff, its brief, and what the agent loaded and spent on context and usage. Its workspace, branch and environments are in Work, and its automations in Automations.",
+    "What the thread carries and spends: its checklist summary, history and handoff, its brief, its instructions, and what the agent loaded and spent on context and usage. Instructions holds the standing instructions and decisions in force, including temporary ones, with their history and what a new thread receives; add, edit, withdraw or restore them there, and confirm any an agent proposed with decision_record or thread_record_add. Its workspace, branch and environments are in Work, and its automations in Automations.",
   ),
   inbox: {
     id: "inbox",
@@ -194,7 +199,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.questions,
     icon: VIEW_ICONS.questions,
     about:
-      "Collaboration with agents in every thread and project: questions to decide, tracked answers to read, tasks only you can do, and decisions and standing instructions agents proposed. Open a row to answer it there; an answer goes into its thread's composer. Decisions shows one thread's standing instructions and decisions in force, their history and its thread record, to confirm, edit or withdraw. Agents ask with question_ask and propose with decision_record and thread_record_add; you answer here.",
+      "Collaboration with agents in every thread and project: questions to decide, tracked answers to read, and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here. A thread's standing instructions and decisions are in its Context.",
     scope: "global",
     minWidthPx: 280,
     PickerCount: WaitingCount,

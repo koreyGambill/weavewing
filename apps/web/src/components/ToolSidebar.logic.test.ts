@@ -168,31 +168,32 @@ describe("side area", () => {
     expect(restoreSideArea(stored)).toMatchObject({ ...basePanel, view: "questions" });
   });
 
-  it("opens a stored Decisions or Thread record panel as Waiting on its Decisions tab", () => {
+  it("opens a stored Decisions or Thread record panel as Context on its Instructions tab", () => {
     // Earlier builds stored both behind Checklist, with their own id in selectedView.
     for (const selectedView of ["decisions", "thread-record"]) {
       const stored = { ...basePanel, view: "checklist", selectedView };
       expect(restoreSideArea(stored)).toMatchObject({
-        view: "questions",
-        revealSection: "questions:decisions",
+        view: "details",
+        contextTab: "details:instructions",
+        revealSection: "details:instructions",
       });
     }
     expect(migrateViewTarget("decisions")).toEqual({
-      view: "questions",
-      section: "questions:decisions",
+      view: "details",
+      section: "details:instructions",
     });
   });
 
-  it("gives a stored Decisions tool place to Waiting once", () => {
+  it("gives a stored Decisions tool place to Context once", () => {
     const groups = restoreToolGroups(
-      [{ id: "g1", label: "", mark: "", tools: ["decisions", "checklist", "questions"] }],
+      [{ id: "g1", label: "", mark: "", tools: ["decisions", "checklist", "details"] }],
       undefined,
     );
-    expect(toolOrderOf(groups).slice(0, 2)).toEqual(["questions", "checklist"]);
-    expect(toolOrderOf(groups).filter((id) => id === "questions")).toHaveLength(1);
+    expect(toolOrderOf(groups).slice(0, 2)).toEqual(["details", "checklist"]);
+    expect(toolOrderOf(groups).filter((id) => id === "details")).toHaveLength(1);
   });
 
-  it("keeps Waiting shown when only the retired Decisions or Thread record was hidden", () => {
+  it("keeps Collaboration and Context shown when only the retired Decisions or Thread record was hidden", () => {
     for (const hidden of [["thread-record"], ["decisions"], ["decisions", "thread-record"]]) {
       expect(restoreSideArea({ ...basePanel, hidden }).hidden).toEqual([]);
       expect(adoptRetiredRail(INITIAL_SIDE_AREA, { hidden }).hidden).toEqual([]);
@@ -561,8 +562,8 @@ describe("side area", () => {
     ["inspect", { view: "details", section: "details:inspect" }],
     ["automations", { view: "automations" }],
     ["waiting", { view: "questions" }],
-    ["thread-record", { view: "questions", section: "questions:decisions" }],
-    ["decisions", { view: "questions", section: "questions:decisions" }],
+    ["thread-record", { view: "details", section: "details:instructions" }],
+    ["decisions", { view: "details", section: "details:instructions" }],
     ["inbox", { view: "inbox" }],
     ["calendar", { view: "calendar" }],
     ["status", { view: "inbox" }],

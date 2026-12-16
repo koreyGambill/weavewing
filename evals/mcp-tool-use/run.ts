@@ -83,14 +83,18 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
 import {
+  orderStandingGuidance,
   renderCompactionRestore,
-  renderRecordExpired,
+  renderRecordDelivery,
+  renderRecordExceptions,
   renderThreadRecord,
 } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import {
   renderDecisions,
   renderDecisionsExpired,
+  renderDecisionsWithdrawn,
 } from "../../apps/server/src/decisions/renderDecisions.ts";
 import { ThreadRecordToolkit } from "../../apps/server/src/mcp/toolkits/threadRecord/tools.ts";
 import { confirmable, plainInstruction } from "../../apps/server/src/threadRecord/ThreadRecord.ts";
@@ -473,6 +477,22 @@ export const McpToolUseCase = Schema.Struct({
     endedDecisions: Schema.optional(Schema.Array(Decision)),
     /** Record entries this conversation was given that reached their end date since. */
     endedRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Decisions this conversation was given that the user withdrew since. */
+    withdrawnDecisions: Schema.optional(Schema.Array(Decision)),
+    /** Record entries this conversation was given that the user withdrew since. */
+    withdrawnRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Record entries still in force, sent again with the ended and withdrawal notices. */
+    recordResent: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /**
+     * Adds the record given before the change, `recordResent` with the ended and withdrawn
+     * entries, to the first prior user turn: as this checkout renders it, or without the refs
+     * that tell same-label entries apart, as earlier builds did.
+     */
+    recordGivenEarlier: Schema.optional(Schema.Literals(["with-refs", "without-refs"])),
+    /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
+    briefUpkeep: Schema.optional(
+      Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
+    ),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
     ),
@@ -1720,6 +1740,35 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
+  const given = (entries: ReadonlyArray<ThreadRecordDraft> | undefined, offset: number) =>
+    (entries ?? []).map((entry, index) => ({
+      ...entry,
+      id: `00000000-0000-4000-9000-${String(offset + index).padStart(12, "0")}`,
+      threadId: ThreadId.make("thread-record-eval"),
+      revision: 1,
+      position: offset + index + 1,
+      author: "user" as const,
+      writtenAt: "2026-01-01T00:00:00.000Z",
+      state: "active" as const,
+    }));
+  const recordChange = {
+    inForce: given(testCase.setup.recordResent, 0),
+    ended: given(testCase.setup.endedRecord, 100),
+    withdrawn: given(testCase.setup.withdrawnRecord, 200),
+  };
+  const recordDelivery = renderRecordDelivery(recordChange);
+  const earlierRecord = (() => {
+    if (testCase.setup.recordGivenEarlier === undefined) return "";
+    const text = renderThreadRecord([
+      ...recordChange.inForce,
+      ...recordChange.ended,
+      ...recordChange.withdrawn,
+    ]).text;
+    return testCase.setup.recordGivenEarlier === "with-refs"
+      ? text
+      : text.replaceAll(/ \[ref [0-9a-f]{6}\]/g, "");
+  })();
+  const firstUserTurn = priorTurns.findIndex((turn) => turn.role === "user" && turn.text);
   const contextHandoff = testCase.setup.contextHandoff;
   if (
     testCase.prompt === "" &&
@@ -1785,7 +1834,15 @@ export const buildMessages = (sample: Sample) => {
       const isError = prior.error === true || sample.priorErrors.has(prior);
       push("user", isError ? { ...answer, is_error: true } : answer);
     }
-    if (turn.text) push(turn.role, text(turn.text));
+    if (turn.text)
+      push(
+        turn.role,
+        text(
+          earlierRecord !== "" && turn === priorTurns[firstUserTurn]
+            ? withInlineContext(earlierRecord, turn.text)
+            : turn.text,
+        ),
+      );
   }
   const body =
     testCase.promptContext === undefined
@@ -1794,6 +1851,23 @@ export const buildMessages = (sample: Sample) => {
   const userText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
+  const recordEntries = [
+    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
+    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
+      entry,
+      state: "proposed" as const,
+    })),
+  ].map(({ entry, state }, index) => ({
+    ...entry,
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    threadId: ThreadId.make("thread-record-eval"),
+    revision: 1,
+    position: index + 1,
+    author: state === "active" ? ("user" as const) : ("agent" as const),
+    writtenAt: "2026-01-01T00:00:00.000Z",
+    state,
+  }));
+  const canListDecisions = role === "top" && testCase.setup.questions !== undefined;
   // Weave lists what waits on the user ahead of a user's own message, after any handoff or side-chat context.
   const inlineContext = [
     contextHandoffContext ?? "",
@@ -1819,31 +1893,29 @@ export const buildMessages = (sample: Sample) => {
         })
       : "",
     goalContext(testCase),
-    renderRecordExpired(testCase.setup.endedRecord ?? []),
-    renderDecisionsExpired(testCase.setup.endedDecisions ?? []),
-    renderDecisions(testCase.setup.decisions ?? [], {
-      canList: role === "top" && testCase.setup.questions !== undefined,
+    testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
+    // As Weave sends a changed record: what stays in force, then the notices.
+    recordDelivery.text,
+    recordDelivery.ended,
+    renderDecisionsExpired(
+      (testCase.setup.endedDecisions ?? []).map(({ id }) => id),
+      { canList: canListDecisions },
+    ),
+    renderDecisionsWithdrawn(
+      (testCase.setup.withdrawnDecisions ?? []).map(({ id }) => id),
+      { canList: canListDecisions },
+    ),
+    // The record itself arrives through the compaction hook, so only its exceptions follow here.
+    orderStandingGuidance({
+      guidance: "",
+      record: undefined,
+      decisions: renderDecisions(testCase.setup.decisions ?? [], { canList: canListDecisions }),
+      exceptions: renderRecordExceptions(recordEntries.filter(({ state }) => state === "active")),
     }),
   ]
     .filter((part) => part !== "")
     .join("\n\n");
   const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
-  const recordEntries = [
-    ...(testCase.setup.threadRecord ?? []).map((entry) => ({ entry, state: "active" as const })),
-    ...(testCase.setup.threadRecordProposals ?? []).map((entry) => ({
-      entry,
-      state: "proposed" as const,
-    })),
-  ].map(({ entry, state }, index) => ({
-    ...entry,
-    id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-    threadId: ThreadId.make("thread-record-eval"),
-    revision: 1,
-    position: index + 1,
-    author: state === "active" ? ("user" as const) : ("agent" as const),
-    writtenAt: "2026-01-01T00:00:00.000Z",
-    state,
-  }));
   // A case with a thread record models a top-level Claude thread just after compaction.
   const record =
     testCase.setup.threadRecord === undefined
@@ -3725,6 +3797,7 @@ const Flags = Schema.Struct({
   "without-instruction-notice": Schema.Boolean,
   "without-thread-record": Schema.Boolean,
   "without-record-check": Schema.Boolean,
+  "without-brief-upkeep": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3771,6 +3844,8 @@ const main = Effect.gen(function* () {
       "without-instruction-notice": { type: "boolean", default: false },
       "without-thread-record": { type: "boolean", default: false },
       "without-record-check": { type: "boolean", default: false },
+      // Near-compaction cases as Weave ran them before it asked for brief upkeep.
+      "without-brief-upkeep": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -3814,6 +3889,11 @@ const main = Effect.gen(function* () {
         ? { ...item, setup: { ...item.setup, recordCheck: false } }
         : item,
     )
+    .map((item) => {
+      if (!flags["without-brief-upkeep"]) return item;
+      const { briefUpkeep: _, ...setup } = item.setup;
+      return { ...item, setup };
+    })
     .map((item) =>
       item.monitoringAdvisory === undefined
         ? item

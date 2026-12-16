@@ -48,6 +48,7 @@ import {
   renderDecisions,
   renderDecisionsBlock,
   renderDecisionsExpired,
+  renderDecisionsWithdrawn,
 } from "./renderDecisions.ts";
 import {
   chooseScope,
@@ -122,10 +123,11 @@ export class Decisions extends Context.Service<
         readonly fingerprint: string;
         readonly compactionOrdinal: number;
         /**
-         * The notice for decisions this conversation was given that have since reached their end
-         * date unchanged; empty when none. It belongs to this conversation alone.
+         * The notices for decisions this conversation was given that have since reached their end
+         * date unchanged or that the user withdrew; empty when none. They belong to this
+         * conversation alone.
          */
-        readonly expired: string;
+        readonly ended: string;
       },
       DecisionError
     >;
@@ -808,7 +810,8 @@ const make = Effect.gen(function* () {
             : "";
       const current = new Set(fingerprint.split(";"));
       const { nowMs } = yield* clock;
-      const ended: Array<Decision> = [];
+      const ended: Array<DecisionId> = [];
+      const withdrawn: Array<DecisionId> = [];
       for (const given of delivered === null || covered === null ? [] : delivered.split(";")) {
         const at = given.indexOf("@");
         const id = given.slice(0, at);
@@ -823,7 +826,8 @@ const make = Effect.gen(function* () {
         const decision = yield* loadIfAny(id);
         if (decision === undefined) continue;
         // A rescope replaces a decision with the same rule at another scope; follow those, so the
-        // rule still ends once here. A replacement with other wording or dates is a new rule.
+        // rule still ends once here. A replacement with other wording or dates is a new rule, and
+        // a rule still in force elsewhere, or rescoped away from this thread, was not withdrawn.
         let rule = decision;
         for (
           let hop = 0;
@@ -834,17 +838,23 @@ const make = Effect.gen(function* () {
           if (next === undefined || !sameRule(next, decision)) break;
           rule = next;
         }
-        if (rule.state === "expired") ended.push(decision);
+        if (rule.state === "expired") ended.push(id);
+        if (rule.state === "withdrawn") withdrawn.push(id);
       }
-      const expired = renderDecisionsExpired(ended);
+      const notices = [
+        renderDecisionsExpired(ended, { canList }),
+        renderDecisionsWithdrawn(withdrawn, { canList }),
+      ]
+        .filter((part) => part !== "")
+        .join("\n\n");
       return {
         text,
         fingerprint,
         compactionOrdinal: latest,
         due:
-          (text !== "" || expired !== "") &&
+          (text !== "" || notices !== "") &&
           (covered === null || latest > covered || delivered !== fingerprint),
-        expired,
+        ended: notices,
       };
     }),
     notePromptDelivery: Effect.fn("Decisions.notePromptDelivery")(function* (

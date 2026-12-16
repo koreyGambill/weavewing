@@ -20,13 +20,12 @@ import { useToolSidebarStore } from "../../toolSidebarStore";
 import {
   ENVIRONMENT_ID,
   answerRpc,
-  emitThreadShell,
   installFakeEnvironment,
-  runningRun,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { openDecisionInPanel } from "./decisionReveal";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -41,6 +40,11 @@ vi.mock(
 );
 
 const TEXT = "Benchmarks run on the shared runner, never on a laptop.";
+
+const threadRef = (thread: { readonly id: ThreadId }) => ({
+  environmentId: ENVIRONMENT_ID,
+  threadId: thread.id,
+});
 
 const awaitingDecision = (threadId: ThreadId, id: string): Decision => ({
   id,
@@ -73,7 +77,7 @@ async function mountThread(thread: ReturnType<typeof threadWithHistory>) {
   return { stack: stack.move(), screen };
 }
 
-it("opens a decision from the composer's Decisions list on its focused card, and drops it from both once confirmed", async () => {
+it("opens a linked decision on its focused card in Context's Instructions, and drops it once confirmed", async () => {
   // The decision was recorded in history the chat has not loaded, so no card shows it.
   const thread = threadWithHistory("pending-decision", 1);
   let d3 = awaitingDecision(thread.id, "D-3");
@@ -103,8 +107,10 @@ it("opens a decision from the composer's Decisions list on its focused card, and
   const { stack, screen } = await mountThread(thread);
   await using _app = stack;
 
-  await screen.getByRole("button", { name: "Decisions: 1 decision to confirm" }).click();
-  await screen.getByRole("button", { name: `Confirm D-3 in Decisions: ${TEXT}` }).click();
+  await expect.element(screen.getByText(thread.title).first()).toBeVisible();
+  // Routine prompts no longer surface it; a link to the decision still opens it.
+  expect(screen.getByRole("button", { name: /^Decisions/ }).query()).toBeNull();
+  act(() => openDecisionInPanel(threadRef(thread), "D-3"));
 
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const card = panel.getByRole("region", { name: "D-3: decision awaiting your confirmation" });
@@ -115,50 +121,20 @@ it("opens a decision from the composer's Decisions list on its focused card, and
   expect(confirms).toEqual([
     { id: "D-3", scope: { kind: "thread" }, expiry: { kind: "replaced" } },
   ]);
-  await expect.element(screen.getByRole("button", { name: /^Decisions:/ })).not.toBeInTheDocument();
   await expect.element(card).not.toBeInTheDocument();
   await expect.element(panel.getByRole("listitem", { name: "D-3, in force" })).toBeVisible();
 
   // Nothing still asks for D-3: History stays open, and no card takes focus.
   // The side panel is narrower than the tab row, so its views are a menu.
-  await panel.getByRole("button", { name: /^Decisions views:/ }).click();
+  await panel.getByRole("button", { name: /^Instructions views:/ }).click();
   await page.getByRole("menuitemradio", { name: "History" }).click();
   await expect
-    .element(panel.getByRole("button", { name: "Decisions views: History" }))
+    .element(panel.getByRole("button", { name: "Instructions views: History" }))
     .toBeVisible();
   expect(panel.element().querySelector("[tabindex='-1']:focus")).toBeNull();
 });
 
-it("reads a chat's decisions when it opens and when its run changes, never on a timer", async () => {
-  const thread = threadWithHistory("decision-reads", 1);
-  let decisions = [awaitingDecision(thread.id, "D-3")];
-  let reads = 0;
-  using _list = answerRpc(WS_METHODS.decisionsList, () =>
-    Effect.sync(() => {
-      reads += 1;
-      return { decisions, scopes: [], replaced: [] };
-    }),
-  );
-  const { stack, screen } = await mountThread(thread);
-  await using _app = stack;
-  await expect
-    .element(screen.getByRole("button", { name: "Decisions: 1 decision to confirm" }))
-    .toBeVisible();
-
-  // The agent records another decision in a new turn.
-  decisions = [...decisions, awaitingDecision(thread.id, "D-4")];
-  await emitThreadShell(threadWithHistory("decision-reads", 2));
-  await expect
-    .element(screen.getByRole("button", { name: "Decisions: 2 decisions to confirm" }))
-    .toBeVisible();
-
-  const settled = reads;
-  using _timers = fakeTimers();
-  await act(() => vi.advanceTimersByTime(60_000));
-  expect(reads).toBe(settled);
-});
-
-it("focuses the decision picked in the composer's Decisions list while the Decisions panel is already open", async () => {
+it("focuses a second linked decision while Instructions is already open", async () => {
   const thread = threadWithHistory("open-panel-decision", 1);
   const decisions = [awaitingDecision(thread.id, "D-3"), awaitingDecision(thread.id, "D-4")];
   const scopes = [{ scope: { kind: "thread" as const }, threadCount: 1 }];
@@ -177,45 +153,15 @@ it("focuses the decision picked in the composer's Decisions list while the Decis
   const { stack, screen } = await mountThread(thread);
   await using _app = stack;
 
-  await screen.getByRole("button", { name: "Decisions: 2 decisions to confirm" }).click();
-  await screen.getByRole("button", { name: /^Confirm D-3 in Decisions/ }).click();
+  await expect.element(screen.getByText(thread.title).first()).toBeVisible();
+  act(() => openDecisionInPanel(threadRef(thread), "D-3"));
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect
     .element(panel.getByRole("region", { name: "D-3: decision awaiting your confirmation" }))
     .toBeVisible();
 
-  await screen.getByRole("button", { name: /^Confirm D-4 in Decisions/ }).click();
+  act(() => openDecisionInPanel(threadRef(thread), "D-4"));
   const d4 = panel.getByRole("region", { name: "D-4: decision awaiting your confirmation" });
   await expect.element(d4).toBeVisible();
   expect(document.activeElement).toBe(d4.element().parentElement);
-});
-
-it("reads an open run's decisions at most once per tick however often its shell updates", async () => {
-  const idle = threadWithHistory("decision-burst", 1);
-  const running = {
-    ...idle,
-    runs: [...idle.runs, runningRun(idle.id, "decision-burst-run-1", 2, "decision-burst-user-1")],
-  };
-  let reads = 0;
-  using _list = answerRpc(WS_METHODS.decisionsList, () =>
-    Effect.sync(() => {
-      reads += 1;
-      return { decisions: [awaitingDecision(idle.id, "D-3")], scopes: [], replaced: [] };
-    }),
-  );
-  const { stack, screen } = await mountThread(running);
-  await using _app = stack;
-  await expect
-    .element(screen.getByRole("button", { name: "Decisions: 1 decision to confirm" }))
-    .toBeVisible();
-
-  const before = reads;
-  // The open run streams: its shell updates five times without a new run.
-  for (const step of [1, 2, 3, 4, 5]) {
-    const title = `Thread decision-burst, update ${step}`;
-    await emitThreadShell({ ...running, title });
-    await expect.element(screen.getByText(title).first()).toBeVisible();
-  }
-  // At most the 5-second tick may land during the burst, never one read per update.
-  expect(reads - before).toBeLessThanOrEqual(1);
 });

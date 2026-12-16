@@ -30,7 +30,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
-import { showWaitingDecisions } from "../../../test/waitingDecisions";
+import { showContextInstructions } from "../../../test/contextInstructions";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -90,7 +90,7 @@ async function mountRecordThread(thread: ReturnType<typeof threadWithHistory>) {
   await router.load();
   // AppRoot supplies its router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  const rail = screen.getByRole("button", { name: "Collaboration", exact: true });
+  const rail = screen.getByRole("button", { name: "Context", exact: true });
   await expect.element(rail).toBeVisible();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   return { stack: stack.move(), rail, panel };
@@ -104,11 +104,11 @@ const emptyOverview = {
   newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
 };
 
-/** Opens Waiting's Decisions on its Thread record tab, through the tab list or the narrow tab menu. */
+/** Opens Context's Instructions on its Thread record tab, through the tab list or the narrow tab menu. */
 async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typeof rail) {
   await rail.click();
-  await showWaitingDecisions(panel);
-  const picker = panel.getByRole("button", { name: /^Decisions views:/ });
+  await showContextInstructions(panel);
+  const picker = panel.getByRole("button", { name: /^Instructions views:/ });
   const tab = panel.getByRole("tab", { name: /^Thread record/ });
   await vi.waitFor(() => expect(picker.query() ?? tab.query()).not.toBeNull());
   if (tab.query()?.checkVisibility()) {
@@ -119,7 +119,7 @@ async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typ
   }
 }
 
-it("shows the thread's pushed record draft count on the Waiting rail without reading the record", async () => {
+it("keeps the thread's pushed record draft count off the Collaboration rail without reading the record", async () => {
   const { thread } = recordThread("record-badge");
   let reads = 0;
   using _entries = answerRpc(WS_METHODS.threadRecordRead, () =>
@@ -129,14 +129,13 @@ it("shows the thread's pushed record draft count on the Waiting rail without rea
     }),
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
-  const { stack, rail } = await mountRecordThread({ ...thread, shell: { recordDraftCount: 1 } });
+  const { stack } = await mountRecordThread({ ...thread, shell: { recordDraftCount: 1 } });
   await using _app = stack;
-  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
-
-  await emitThreadShell({ ...thread, shell: { recordDraftCount: 2 } });
-  await expect.element(rail.getByText("2", { exact: true })).toBeVisible();
-  await emitThreadShell(thread);
-  await expect.element(rail.getByText("2", { exact: true })).not.toBeInTheDocument();
+  const collaboration = page.getByRole("button", { name: "Collaboration", exact: true });
+  await expect.element(collaboration).toBeVisible();
+  await expect.element(page.getByText(thread.title).first()).toBeVisible();
+  await vi.waitFor(() => emitThreadShell({ ...thread, shell: { recordDraftCount: 2 } }));
+  await expect.element(collaboration).toHaveTextContent("");
   expect(reads).toBe(0);
 });
 
@@ -153,7 +152,7 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
   stack.defer(() => preferences.setUtc(preferences.utc));
   await act(() => preferences.setUtc(false));
   await openRecordTab(rail, panel);
-  const actions = panel.getByRole("button", { name: "Decisions actions", exact: true });
+  const actions = panel.getByRole("button", { name: "Instructions actions", exact: true });
   const utc = page.getByRole("menuitemcheckbox", { name: "Show times in UTC" });
   await actions.click();
   await expect.element(utc).toHaveAttribute("aria-checked", "false");
@@ -181,7 +180,7 @@ it("counts the record's rows, including drafts, and updates the count when filte
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 360 }));
   await openRecordTab(rail, panel);
   await expect
-    .element(panel.getByRole("button", { name: "Decisions views: Thread record 1" }))
+    .element(panel.getByRole("button", { name: "Instructions views: Thread record 1" }))
     .toBeVisible();
   await expect
     .element(panel.getByRole("cell", { name: "Standing instructions", exact: true }))
@@ -190,7 +189,7 @@ it("counts the record's rows, including drafts, and updates the count when filte
   await page.getByRole("menuitemradio", { name: "Expired" }).click();
   await expect.element(panel.getByText("No expired entries.")).toBeVisible();
   await expect
-    .element(panel.getByRole("button", { name: "Decisions views: Thread record 0" }))
+    .element(panel.getByRole("button", { name: "Instructions views: Thread record 0" }))
     .toBeVisible();
 });
 
@@ -386,9 +385,9 @@ it("keeps the copy action at the right edge of a wide record strip", async () =>
   await using _app = stack;
   await rail.click();
   await panel.getByRole("button", { name: "Maximize side panel" }).click();
-  await showWaitingDecisions(panel);
+  await showContextInstructions(panel);
   await panel.getByRole("tab", { name: /^Thread record/ }).click();
-  const strip = panel.getByRole("group", { name: "Decisions controls" });
+  const strip = panel.getByRole("group", { name: "Instructions controls" });
   const copy = strip.getByRole("button", { name: "Copy delivered record" });
   await expect.element(copy).toBeVisible();
   await vi.waitFor(() => {
@@ -419,12 +418,12 @@ it("fits the record controls, token estimate, and table in a 300 px panel", asyn
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
   await openRecordTab(rail, panel);
 
-  const strip = panel.getByRole("group", { name: "Decisions controls" });
+  const strip = panel.getByRole("group", { name: "Instructions controls" });
   const controls = [
-    strip.getByRole("button", { name: "Decisions views: Thread record 1" }),
+    strip.getByRole("button", { name: "Instructions views: Thread record 1" }),
     strip.getByRole("button", { name: "Search record entries" }),
     strip.getByRole("button", { name: "Filter record entries" }),
-    strip.getByRole("button", { name: "Decisions actions" }),
+    strip.getByRole("button", { name: "Instructions actions" }),
   ];
   const meter = panel.getByText("About 354 tokens", { exact: true });
   const table = panel.getByRole("table", { name: "Record entries" });

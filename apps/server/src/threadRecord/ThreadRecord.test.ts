@@ -338,9 +338,10 @@ it.effect(
         "user",
       );
       const preview = yield* record.preview(threadId);
-      expect(preview.entries.map(({ entry }) => entry.id)).toEqual([active.id, decision.id]);
+      // The dated entry is a temporary exception, so it is delivered after the standing one.
+      expect(preview.entries.map(({ entry }) => entry.id)).toEqual([decision.id, active.id]);
       expect(preview.text).toContain(preview.entries.map(({ text }) => text).join(""));
-      expect(preview.entries[0]?.text).toContain(draft.text);
+      expect(preview.entries[1]?.text).toContain(draft.text);
       expect(preview.estimatedTokens).toBe(
         preview.headerTokens +
           preview.entries.reduce((sum, entry) => sum + entry.estimatedTokens, 0),

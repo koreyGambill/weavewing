@@ -6,7 +6,6 @@ import { useEffect, useId, useLayoutEffect, useState, type ReactNode } from "rea
 
 import { useSaveQuestionDraft } from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
-import { openPendingDecisions } from "../decisions/decisionReveal";
 import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative/GoalsStrip";
 import { openWaitingTile } from "../questions/openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "../questions/questionComposer";
@@ -15,11 +14,7 @@ import { ComposerMarksList, useActiveMarks } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
-import {
-  WAITING_KIND_ICON,
-  WaitingAnswerIcon,
-  WaitingDecisionIcon,
-} from "../waiting/waitingKindIcon";
+import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon";
 import {
   actionableWaitingGroups,
   localControlTabs,
@@ -39,13 +34,12 @@ const TAB_ICON: Record<LocalControlKind, ReactNode> = {
   questions: <WAITING_KIND_ICON.question />,
   answers: <WaitingAnswerIcon />,
   tasks: <WAITING_KIND_ICON.task />,
-  decisions: <WaitingDecisionIcon />,
   marks: <FlagIcon />,
 };
 
 /**
  * Buttons above the composer for what this thread asks the user to act on: questions, answers to
- * read, tasks, decisions and Marks. Each opens one area above the row with that kind's actionable
+ * read, tasks and Marks. Each opens one area above the row with that kind's actionable
  * items; Goals, from the row below, opens there too. With nothing to act on, no row.
  */
 export function ComposerLocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
@@ -67,8 +61,6 @@ function LocalControls({ waiting }: { readonly waiting: ThreadWaiting }) {
   useEffect(() => () => dropComposerLocalArea(threadRef), [threadRef]);
   const tabs = localControlTabs({
     summary: waiting.summary,
-    decisions: waiting.decisionCount,
-    proposals: waiting.proposals,
     marks: marks.length,
   });
   const available = (kind: LocalAreaKind) =>
@@ -231,34 +223,6 @@ function LocalArea({
         </ComposerLocalArea>
       );
     }
-    case "decisions":
-      return (
-        <ComposerLocalArea
-          id={id}
-          label="Decisions"
-          regionLabel="Decisions in this thread"
-          icon={TAB_ICON.decisions}
-          actions={
-            <Button size="xs" variant="outline" onClick={() => openPendingDecisions(threadRef)}>
-              Open Decisions
-            </Button>
-          }
-          onClose={onClose}
-        >
-          <WaitingItemsList
-            threadRef={threadRef}
-            label="Decisions"
-            headings={false}
-            groups={[]}
-            workspace={waiting.workspace}
-            unlisted={0}
-            hasQuestions={false}
-            decisions={waiting.decisions}
-            decisionCount={waiting.decisionCount}
-            proposals={waiting.proposals}
-          />
-        </ComposerLocalArea>
-      );
     case "marks":
       return (
         <ComposerLocalArea

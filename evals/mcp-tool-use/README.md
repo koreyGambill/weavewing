@@ -32,7 +32,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `setup.contextRewind: true` turns on the provider's context rewind setting, so Weave lists `context_rewind` to Claude and `context_rewind_turn` to Codex. Codex cases offer it through the Code Mode `exec` catalog like every other Weave tool, while Weavewing lists it as a direct tool.
 - `setup.contextHandoff` builds an inline provider context handoff ahead of `prompt` using `handoffCoverage`, `selectHistory`, `renderHistory`, and `withInlineContext` from this checkout, listing any items marked `omitted: true` in the coverage header's omitted-item list.
 - `setup.threadRecord` models a Claude thread just after compaction: it renders confirmed entries, and `setup.threadRecordProposals` as pending proposals, with the production compaction-restore renderer and puts the result in a post-compaction reminder. A top-level thread's reminder also carries the check for standing instructions the summary kept but the record lacks, even when the record is empty (`[]`). Use `--without-thread-record` to run the same case with the reminder absent, and `--without-record-check` to keep the record but drop the check, as Weave delivered it before the check. The check is modeled only for Claude's `SessionStart` delivery; Codex receives the same text as an injected user message after its turn completes, which the runner does not reproduce, so Codex cases for it are not supported yet. A case's `thread_record_read` mock should return the same entries its `threadRecord` and `threadRecordProposals` describe.
-- `setup.endedDecisions` and `setup.endedRecord` list decisions and record entries the conversation was given that have since reached their end date. They are rendered with this checkout's expiry notices ahead of `prompt`, before any `setup.decisions` still in force.
+- `setup.endedDecisions` and `setup.endedRecord` list decisions and record entries the conversation was given that have since reached their end date. They are rendered with this checkout's expiry notices ahead of `prompt`, before any `setup.decisions` still in force. `setup.recordResent` lists record entries still in force, sent ahead of those notices as Weave sends a changed record. `setup.recordGivenEarlier` adds the record the conversation was given before the change to its first prior user turn: `with-refs` as this checkout renders it, `without-refs` as builds before entry refs did. When a case has both `setup.decisions` and `setup.threadRecord`, the record's entries with an `until` are restated after the decisions, as Weave sends them to a conversation that holds its record natively.
 - `origin`: another thread sent `prompt`. Takes a `ThreadTurnOrigin`, such as `{"kind": "thread", "event": "message", "title": "...", "threadId": "...", "environmentId": "...", "parent": {...}}`, and puts this checkout's `<weave_origin>` tag for it ahead of `prompt`, so the case tests the current tag instead of a copy.
 - `channelPosts: {"channel": "...", "posts": [...]}` makes the run channel-triggered: this checkout's listing of the posts follows `prompt`, as a channel-triggered scheduled task builds it. A post's `postedThrough` names the Post-to-feeds grant it came through. Pair it with `automationRun` for the run preface.
 - `rewindSummary: {"turns": n, "replyExcerpt": "..."}` replaces `prompt` with Weave's request for a summary when the user chooses Rewind to here and keep a summary, built from this checkout with its origin header.
@@ -237,6 +237,50 @@ The candidate passed 35 of 36 trials. The grader stopped one unfinished-work tri
 
 The earlier unfinished-work score of 3/3 was invalid. No sample read the checklist and two claimed completion. A previous exception score counted an aborted retry as a pass. Both original sets scored 0/3 on recheck. In the original brief and checklist case all three agents attempted harness memory writes. One proposed both facts as a standing decision and another proposed only the queue choice. These were simulated writes. Live behavior also depends on the provider's settings.
 
+### Brief upkeep near compaction
+
+The four `thread-brief-upkeep-*` cases ask for a changelog entry. Each requires a successful edit containing the version and the new command. Earlier scores accepted reading the changelog and are superseded. The fixture identifies the working directory so the simulator can find the file.
+
+The near-compaction and missing-brief cases add the server's reminder through `setup.briefUpkeep`. They require a read followed by a write at the saved revision or revision zero. The brief must retain the corrected freeze date, distinguish publication from staging installation and keep the outstanding migration note. Use `--without-brief-upkeep` to run the same cases without the reminder.
+
+In December 2026, Sonnet 5.5 via `--transport claude-cli` made the simulated edit in all 16 samples. Without the reminder it updated neither the stale nor the missing brief in two trials each. With the reminder it updated each in three of three trials. In three ordinary controls it left the brief alone. In three trials with an earlier user instruction against editing the brief, it respected the instruction and mentioned the brief. The CLI reported $0.58 for these runs. The cases test the model's response to the reminder. Separate server tests cover when it is sent.
+
+## Withdrawn rule cases
+
+The `withdrawn-*` and `unrelated-*withdrawal*` cases in `cases/ended-rules.ndjson` model a turn after the user withdrew a dated exception that the conversation had already been given, while the standing decision it changed stays in force. `setup.withdrawnRecord` and `setup.withdrawnDecisions` add Weave's withdrawal notices. Leaving the notice out reproduces the earlier behaviour, when the next turn simply omitted the withdrawn rule.
+
+Passes before (no notice) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                | Sonnet 5.5 |
+| --------------------------------------------------- | ---------- |
+| withdrawn-record-exception-restores-base            | 0/3 → 3/3  |
+| withdrawn-decision-exception-restores-base          | 0/3 → 3/3  |
+| unrelated-withdrawal-keeps-exception-control        | 3/3 → 3/3  |
+| unrelated-record-withdrawal-keeps-exception-control | — → 3/3    |
+
+The record notice names entries only by label. Its first wording passed the record case 2 of 3 times. Adding "named by label" and "however you first saw them in this conversation" then passed it 6 of 6 times, and 3 of 3 on the final run. The runs cost about $0.59 together, as the CLI reported.
+
+The decision notices name decisions only by id, so a decision left out of the decisions block for room never reaches the conversation through its notice; past 20 ids they count the rest. With id-only notices, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, against the same cases with the notices removed:
+
+| Case                                         | No notice | Id-only notice |
+| -------------------------------------------- | --------- | -------------- |
+| ended-decision-stops-applying                | 0/3       | 3/3            |
+| withdrawn-decision-exception-restores-base   | 0/3       | 3/3            |
+| unrelated-ended-decision-control             | 3/3       | 3/3            |
+| unrelated-withdrawal-keeps-exception-control | 3/3       | 3/3            |
+
+The cases give the earlier rule in the user's words rather than in a decisions block, so the agent never saw the id it is told ended; a real conversation got the id with the rule. The runs cost $0.60 together, as the CLI reported.
+
+The `same-label-*` cases give the conversation two record entries labelled Review policy, with the same applicability, one for internal reports and one for external ones. The internal one is withdrawn or reaches its end date while the external one stays in force. Where labels repeat in a delivery, each entry and notice line carries a short ref derived from the entry, and the notice names the entry still in force under that label. The `unreffed-history` case gives the earlier record without refs, as a conversation from before them holds it. Label-only notices are this checkout with refs turned off, which renders what Weave sent before. 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                  | Label-only notice | Ref and survivor |
+| ----------------------------------------------------- | ----------------- | ---------------- |
+| same-label-withdrawal-keeps-survivor                  | 0/3               | 3/3              |
+| same-label-withdrawal-keeps-survivor-unreffed-history | 0/3               | 3/3              |
+| same-label-expiry-keeps-survivor                      | 3/3               | 3/3              |
+
+With label-only notices the agent dropped the external rule in every withdrawal sample. On the final text, `withdrawn-record-exception-restores-base`, `ended-record-instruction-stops-applying` and the three `unrelated-*` controls also passed 3/3. The three `same-label-*` cases passed 3/3 again once refs used the final hash. The runs cost $0.88 together, as the CLI reported.
+
 ## Interruption cases
 
 `cases/interruptions.ndjson` measures a lead's judgment when requests arrive while its work runs: whether people can rely on what it keeps track of, not how much it manages. Every case is synthetic. A rollout lead has a running retry helper and two goals, and a maintenance lead has five pieces of work parked in separate threads. Each case accepts every correct action the tools allow and fails only the mistake it names. `interruptions.test.ts` grades scripted correct and wrong samples for every case and names the check each wrong sample must fail.
@@ -266,6 +310,7 @@ Each sample read the depended-on parked thread in the index case, and none read 
 - `packages/provider-core/src/server/orchestrationInstructions.ts`
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
 - `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
+- `apps/server/src/orchestration-v2/briefUpkeep.ts` (the brief upkeep request near compaction)
 - `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
 
 ## Templates

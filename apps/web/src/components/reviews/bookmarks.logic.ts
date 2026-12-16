@@ -150,6 +150,12 @@ export const isBookmarkTodo = (bookmark: MessageFollowUp) => bookmark.todo ?? tr
 export const isOpenBookmarkTodo = (bookmark: MessageFollowUp) =>
   isBookmarkTodo(bookmark) && bookmark.doneAt === null;
 
+/** The to-dos one thread's Marks lists: open ones, and done ones too while done are shown. */
+export const shownThreadMarks = (bookmarks: ReadonlyArray<MessageFollowUp>, showDone: boolean) =>
+  bookmarks.filter(
+    (bookmark) => isBookmarkTodo(bookmark) && (showDone || bookmark.doneAt === null),
+  );
+
 /** What a bookmark's menus offer, in order; to-do changes need a server with bookmarks. */
 export function bookmarkMenuActions(bookmark: MessageFollowUp): ReadonlyArray<{
   readonly label: string;

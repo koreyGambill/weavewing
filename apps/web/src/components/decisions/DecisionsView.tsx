@@ -62,7 +62,7 @@ import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
 import {
   clearDecisionFocusRequest,
   clearRecordEntryFocusRequest,
-  focusDecision,
+  type DecisionFocusRequest,
   useDecisionFocusRequest,
   useRecordEntryFocusRequest,
 } from "./decisionReveal";
@@ -124,8 +124,16 @@ function failureToast(title: string, result: AtomCommandResult<unknown, unknown>
 /**
  * A thread's decisions in three views: what applies from its next turn, grouped by reach; its
  * history, newest first; and the decisions block a new thread in its project would start with.
+ * `takesReveals` marks the side panel's visible view, the one that shows and releases what another
+ * surface asked the panel to show.
  */
-export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function DecisionsView({
+  threadRef,
+  takesReveals,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly takesReveals: boolean;
+}) {
   const { environmentId, threadId } = threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canWithdraw = useAtomValue(decisionsWithdraw.permissionAtom(environmentId));
@@ -151,13 +159,23 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const [tab, setTab] = useState<DecisionsViewTab>("in-force");
   const [adding, setAdding] = useState<"decision" | "instruction" | null>(null);
   const [changing, setChanging] = useState<DecisionChange | null>(null);
-  const focusRequest = useDecisionFocusRequest(threadRef);
+  const revealRequest = useDecisionFocusRequest(threadRef, takesReveals);
+  // History's Review stays in this view, so another view on the thread keeps its own place.
+  const [review, setReview] = useState<DecisionFocusRequest | null>(null);
+  const focusRequest =
+    review !== null && (revealRequest === null || review.at >= revealRequest.at)
+      ? review
+      : revealRequest;
+  const clearFocusRequest = () => {
+    if (focusRequest === review) setReview(null);
+    else clearDecisionFocusRequest(threadRef);
+  };
   const focusId =
     focusRequest !== null && awaiting.some(({ id }) => id === focusRequest.id)
       ? focusRequest.id
       : null;
   if ((focusId !== null || focusRequest?.id === null) && tab !== "in-force") setTab("in-force");
-  const entryFocusId = useRecordEntryFocusRequest(threadRef);
+  const entryFocusId = useRecordEntryFocusRequest(threadRef, takesReveals);
   const recordOverview = query.data?.record;
   // An entry in force or awaiting shows in In force; any other entry, or one from a server
   // without record entries in its overview, shows in the Thread record tab.
@@ -199,29 +217,32 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   const listRead = { at: list.dataUpdatedAt, busy: list.isPending || list.error !== null };
   const refreshOverview = query.refresh;
   const refreshList = list.refresh;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store Waiting shares; data read before it was made is re-read, and data read after it that does not list the decision as awaiting retires it, so it never lingers to grab focus later
+  // Data read before the request is re-read; data read after it that does not list the decision
+  // as awaiting settles it, so it never lingers to grab focus later.
+  const focusStale =
+    focusRequest !== null && overviewData !== null && overviewRead.at < focusRequest.at;
+  const listStale =
+    focusRequest !== null &&
+    focusRequest.id !== null &&
+    overviewData?.awaiting.includes(focusRequest.id) === true &&
+    listRead.at < focusRequest.at;
+  const focusSettled =
+    focusRequest !== null && focusId === null && overviewData !== null && !focusStale && !listStale;
+  if (focusSettled && focusRequest === review) setReview(null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store other surfaces share, so stale data is re-read and a settled request released there
   useEffect(() => {
-    if (focusRequest === null || focusId !== null || overviewData === null) return;
-    if (overviewRead.at < focusRequest.at) {
-      if (!overviewRead.busy) refreshOverview();
-      return;
-    }
-    if (
-      focusRequest.id !== null &&
-      overviewData.awaiting.includes(focusRequest.id) &&
-      listRead.at < focusRequest.at
-    ) {
-      if (!listRead.busy) refreshList();
-      return;
-    }
-    clearDecisionFocusRequest(threadRef);
+    if (focusId !== null) return;
+    if (focusStale && !overviewRead.busy) refreshOverview();
+    else if (!focusStale && listStale && !listRead.busy) refreshList();
+    else if (focusSettled && focusRequest === revealRequest) clearDecisionFocusRequest(threadRef);
   }, [
-    focusRequest,
     focusId,
-    overviewData,
-    overviewRead.at,
+    focusStale,
+    listStale,
+    focusSettled,
+    focusRequest,
+    revealRequest,
     overviewRead.busy,
-    listRead.at,
     listRead.busy,
     refreshOverview,
     refreshList,
@@ -301,6 +322,8 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   // A tab the user picks wins over a request to show a card.
   const chooseTab = (value: DecisionsViewTab) => {
     setTab(value);
+    setReview(null);
+    if (!takesReveals) return;
     clearDecisionFocusRequest(threadRef);
     clearRecordEntryFocusRequest(threadRef);
   };
@@ -319,11 +342,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   return (
     <Tabs.Root value={tab} onValueChange={chooseTab} className="@container/side-tool min-w-0">
       <SideToolStrip
-        name="Decisions"
+        name="Instructions"
         wideActions
         views={
           <SideToolTabs
-            label="Decisions views"
+            label="Instructions views"
             value={tab}
             onChange={(value) => chooseTab(value as DecisionsViewTab)}
             tabs={[
@@ -472,33 +495,35 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                     <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
                       <span className="min-w-0 flex-1">
                         {recordDrafts === 1
-                          ? "1 thread record draft awaits you"
-                          : `${recordDrafts} thread record drafts await you`}
+                          ? "1 proposed thread record entry"
+                          : `${recordDrafts} proposed thread record entries`}
                       </span>
                       <Button size="xs" variant="outline" onClick={() => chooseTab("record")}>
                         Review
                       </Button>
                     </p>
                   )}
-                  {(awaiting.length === 0 || !list.data) &&
-                  (overview.record?.proposed.length ?? 0) === 0 ? null : (
-                    <AwaitingSection
-                      decisions={list.data ? awaiting : []}
-                      proposals={overview.record?.proposed ?? []}
-                      focusId={focusId}
-                      onFocused={() => clearDecisionFocusRequest(threadRef)}
-                      entryFocusId={entryTab === "in-force" ? entryFocusId : null}
-                      onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
-                      scopes={list.data?.scopes ?? overview.scopes}
-                      replaced={list.data?.replaced ?? []}
-                      threadRef={threadRef}
-                      onChanged={() => {
-                        list.refresh();
-                        refreshRecord();
-                      }}
-                    />
-                  )}
                 </>
+              }
+              trailing={
+                (awaiting.length === 0 || !list.data) &&
+                (overview.record?.proposed.length ?? 0) === 0 ? null : (
+                  <AwaitingSection
+                    decisions={list.data ? awaiting : []}
+                    proposals={overview.record?.proposed ?? []}
+                    focusId={focusId}
+                    onFocused={clearFocusRequest}
+                    entryFocusId={entryTab === "in-force" ? entryFocusId : null}
+                    onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
+                    scopes={list.data?.scopes ?? overview.scopes}
+                    replaced={list.data?.replaced ?? []}
+                    threadRef={threadRef}
+                    onChanged={() => {
+                      list.refresh();
+                      refreshRecord();
+                    }}
+                  />
+                )
               }
               groups={groups}
               applying={applying}
@@ -543,7 +568,7 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
               onRestored={query.refresh}
               onReview={(decision) => {
                 setTab("in-force");
-                focusDecision(threadRef, decision.id);
+                setReview({ id: decision.id, at: Date.now() });
               }}
             />
             <RecordHistory
@@ -594,10 +619,10 @@ function AwaitingSection({
     ...proposals.map((entry) => ({ thread: threadRef, at: entry.writtenAt })),
   ]);
   return (
-    <section aria-label="Awaiting you">
+    <section aria-label="Proposed">
       <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
-          Awaiting you{" "}
+          Proposed{" "}
           <span className="tabular-nums opacity-75">{decisions.length + proposals.length}</span>
         </span>
         <span className="shrink-0 font-normal">applies once confirmed</span>
@@ -659,6 +684,7 @@ function InForce({
   overview,
   threadRef,
   leading,
+  trailing,
   groups,
   applying,
   withdrawn,
@@ -685,8 +711,10 @@ function InForce({
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
-  /** Add decision and the decisions awaiting the user, above what applies. */
+  /** The add forms, above what applies. */
   readonly leading: ReactNode;
+  /** What the agent proposed and awaits the user, below what applies, so it never crowds it. */
+  readonly trailing: ReactNode;
   readonly groups: ReadonlyArray<DecisionReachGroup>;
   readonly applying: ReadonlyArray<Decision>;
   readonly withdrawn: ReadonlySet<string>;
@@ -717,10 +745,8 @@ function InForce({
     return (
       <div className="text-xs">
         {leading}
-        <SideToolEmpty>
-          No decisions apply to this thread yet. A decision applies once you confirm it, here or for
-          this thread’s project.
-        </SideToolEmpty>
+        <SideToolEmpty>No instructions apply to this thread yet.</SideToolEmpty>
+        {trailing}
       </div>
     );
   const summary = inForceSummary(applying, overview, threadRef.threadId);
@@ -735,7 +761,7 @@ function InForce({
         <span className="font-medium text-foreground">{inForceHeadline(summary)}</span> from this
         thread’s next turn
         {summary.fromOtherThreads > 0 ? ` · ${summary.fromOtherThreads} from other threads` : ""}
-        {summary.awaiting > 0 ? ` · ${summary.awaiting} awaiting you` : ""}
+        {summary.awaiting > 0 ? ` · ${summary.awaiting} proposed` : ""}
       </p>
       {groups.map((group) => (
         <section key={group.kind} aria-label={group.label}>
@@ -866,6 +892,7 @@ function InForce({
           </ul>
         </section>
       ))}
+      {trailing}
     </div>
   );
 }

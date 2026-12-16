@@ -33,8 +33,10 @@ import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Decisions from "./Decisions.ts";
 import {
   DECISIONS_NONE_IN_FORCE,
+  DECISIONS_NOTICE_MAX_IDS,
   DECISIONS_PROMPT_MAX_BYTES,
   renderDecisions,
+  renderDecisionsBlock,
 } from "./renderDecisions.ts";
 
 const layer = Decisions.layer.pipe(
@@ -79,6 +81,9 @@ const submitted = (
   sentInMessageId: MessageId.make("message-answer"),
   ...question,
 });
+
+/** Whether an ended or withdrawn notice names this decision in its list of ids. */
+const namesDecision = (notice: string, id: string) => new RegExp(`[:,] ${id}[,.]`).test(notice);
 
 const createThread = Effect.fn("Decisions.test.createThread")(function* (
   threadId: ThreadId,
@@ -490,7 +495,7 @@ it.effect("names a delivered decision once when its date passes, and no other", 
     yield* decisions.confirm({ id: kept.id });
 
     const fresh = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
-    expect(fresh.expired).toBe("");
+    expect(fresh.ended).toBe("");
     yield* decisions.notePromptDelivery(key, fresh);
     yield* decisions.withdraw({ id: corrected });
 
@@ -503,14 +508,200 @@ it.effect("names a delivered decision once when its date passes, and no other", 
     yield* TestClock.adjust("1 second");
     const acknowledged = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
 
-    expect(before.expired).toBe("");
-    expect(atEnd.expired).toContain(`- ${opus} ended`);
-    expect(atEnd.expired).toContain(`- ${shared} ended`);
-    expect(atEnd.expired).not.toContain(corrected);
+    const expiredNotice = (ended: string) => ended.split("<weave_decisions_withdrawn>")[0]!;
+    expect(expiredNotice(before.ended)).toBe("");
+    expect(namesDecision(atEnd.ended, opus)).toBe(true);
+    expect(namesDecision(atEnd.ended, shared)).toBe(true);
+    expect(expiredNotice(atEnd.ended)).not.toContain(corrected);
     expect(atEnd.text).not.toMatch(/Use Opus|Ship on Fridays/);
     expect(atEnd.text).toContain(`- ${kept.id} `);
-    expect(acknowledged).toMatchObject({ due: false, expired: "" });
+    expect(acknowledged).toMatchObject({ due: false, ended: "" });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "names a withdrawn exception once, as given, while the base and other decisions stay",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const threadId = ThreadId.make("decision-withdraw-reader");
+      const sourceId = ThreadId.make("decision-withdraw-source");
+      const key = {
+        providerThreadId: ProviderThreadId.make("decision-withdraw-conversation"),
+        nativeThreadId: "native",
+      };
+      yield* createThread(threadId);
+      yield* createThread(sourceId);
+      const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+      const project = { kind: "project" as const, projectId: ProjectId.make("project"), label: "" };
+      const confirmed = (
+        text: string,
+        options: { readonly dated?: boolean; readonly thread?: ThreadId } = {},
+      ) =>
+        Effect.gen(function* () {
+          const { id } = yield* decisions.create({
+            ...proposal(options.thread ?? threadId),
+            text,
+            ...(options.dated === false ? {} : { expiry: { kind: "date" as const, at: until } }),
+          });
+          return yield* decisions.confirm({
+            id,
+            ...(options.thread === undefined ? {} : { scope: project }),
+          });
+        });
+      const base = yield* confirmed("End reports green.", { dated: false });
+      // Past the block's byte cap, so it is left out of the block while still in force.
+      const overflow = yield* confirmed("字".repeat(1_000), { dated: false });
+      const blue = yield* confirmed("End reports blue.");
+      const other = yield* confirmed("Use Opus for reviews.");
+      const frozen = yield* confirmed("Freeze merges.");
+      const narrowed = yield* confirmed("Narrowed rule.", { thread: sourceId });
+      const read = decisions.promptDelivery({ ...key, threadId, canList: true });
+      const first = yield* read;
+      expect(first.text).not.toContain(`- ${overflow.id} `);
+      yield* decisions.notePromptDelivery(key, first);
+
+      yield* decisions.withdraw({ id: blue.id });
+      const rescoped = yield* decisions.rescope({
+        id: frozen.id,
+        from: frozen.scope,
+        scope: project,
+        widening: { threadCount: 2 },
+      });
+      yield* decisions.withdraw({ id: rescoped.id });
+      // Rescoped away from this thread and still in force where it applies: not withdrawn.
+      yield* decisions.rescope({
+        id: narrowed.id,
+        from: narrowed.scope,
+        scope: { kind: "thread" },
+      });
+
+      const next = yield* read;
+      expect(next.due).toBe(true);
+      expect(next.ended).toMatch(/^<weave_decisions_withdrawn>\n/);
+      expect(next.ended).toContain(`: ${blue.id}, ${frozen.id}. `);
+      expect(next.ended).not.toMatch(/End reports|Freeze merges|until/);
+      for (const id of [base.id, overflow.id, other.id, narrowed.id, rescoped.id])
+        expect(namesDecision(next.ended, id)).toBe(false);
+      expect(next.text).toContain(`- ${base.id} `);
+      expect(next.text).toContain(`- ${other.id} `);
+      expect(next.text).not.toMatch(/End reports blue|Freeze merges|Narrowed rule/);
+      // A turn the provider never accepted acknowledges nothing, so a retry names them again.
+      expect((yield* read).ended).toBe(next.ended);
+
+      yield* decisions.notePromptDelivery(key, next);
+      expect(yield* read).toMatchObject({ due: false, ended: "" });
+
+      // Withdrawn and then compacted, the decision is still named once on the next turn.
+      yield* decisions.withdraw({ id: other.id });
+      yield* decisions.resetPromptDelivery(key);
+      const afterReset = (yield* read).ended;
+      expect(afterReset).toContain(`: ${other.id}. `);
+      expect(namesDecision(afterReset, blue.id)).toBe(false);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "names a withdrawn decision left out of the block by id alone, with and without decision_list",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      for (const canList of [true, false]) {
+        const threadId = ThreadId.make(`decision-withdraw-omitted-${canList}`);
+        const key = {
+          providerThreadId: ProviderThreadId.make(`decision-withdraw-omitted-${canList}`),
+          nativeThreadId: "native",
+        };
+        yield* createThread(threadId);
+        const base = yield* decisions.create({ ...proposal(threadId), text: "End reports green." });
+        yield* decisions.confirm({ id: base.id });
+        const omitted = yield* decisions.create({
+          ...proposal(threadId),
+          text: "字".repeat(1_000),
+          condition: "条".repeat(1_000),
+        });
+        yield* decisions.confirm({ id: omitted.id });
+        const read = decisions.promptDelivery({ ...key, threadId, canList });
+        const first = yield* read;
+        expect(first.text).not.toContain("字");
+        yield* decisions.notePromptDelivery(key, first);
+
+        yield* decisions.withdraw({ id: omitted.id });
+        const next = yield* read;
+
+        expect(next.due).toBe(true);
+        expect(next.ended).toContain(`: ${omitted.id}. `);
+        expect(next.ended).not.toMatch(/字|条/);
+        expect(new TextEncoder().encode(next.ended).byteLength).toBeLessThan(600);
+        expect(next.text).toContain(`- ${base.id} `);
+        expect(next.text).not.toMatch(/字|条/);
+      }
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "bounds a bulk withdrawal or expiry notice, counting decisions past its limit, until acknowledged",
+  () =>
+    Effect.gen(function* () {
+      const decisions = yield* Decisions.Decisions;
+      const total = DECISIONS_NOTICE_MAX_IDS + 5;
+      for (const canList of [true, false]) {
+        const threadId = ThreadId.make(`decision-bulk-${canList}`);
+        const key = {
+          providerThreadId: ProviderThreadId.make(`decision-bulk-${canList}`),
+          nativeThreadId: "native",
+        };
+        yield* createThread(threadId);
+        const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 10 }));
+        const base = yield* decisions.create({ ...proposal(threadId), text: "End reports green." });
+        yield* decisions.confirm({ id: base.id });
+        const confirmedAll = (text: string) =>
+          Effect.forEach(Array.from({ length: total }), (_, index) =>
+            Effect.gen(function* () {
+              const { id } = yield* decisions.create({
+                ...proposal(threadId),
+                text: `${text} ${index} ${"字".repeat(200)}`,
+                expiry: { kind: "date", at: until },
+              });
+              yield* decisions.confirm({ id });
+              return id;
+            }),
+          );
+        const withdrawn = yield* confirmedAll("Withdrawn");
+        const lapsing = yield* confirmedAll("Lapsing");
+        const read = decisions.promptDelivery({ ...key, threadId, canList });
+        yield* decisions.notePromptDelivery(key, yield* read);
+
+        for (const id of withdrawn) yield* decisions.withdraw({ id });
+        yield* TestClock.adjust("10 seconds");
+        const next = yield* read;
+
+        const [expired, withdrawal] = next.ended.split("\n\n");
+        expect(expired).toContain(`: ${lapsing.slice(0, DECISIONS_NOTICE_MAX_IDS).join(", ")}. `);
+        expect(expired).toContain("5 more decisions you were given earlier also reached their end");
+        expect(withdrawal).toContain(
+          `: ${withdrawn.slice(0, DECISIONS_NOTICE_MAX_IDS).join(", ")}. `,
+        );
+        expect(withdrawal).toContain("The user also withdrew 5 more decisions");
+        for (const notice of [expired!, withdrawal!])
+          expect(notice).toContain(
+            canList ? "call decision_list to check" : "ask the user whether it still applies",
+          );
+        for (const id of [
+          ...withdrawn.slice(DECISIONS_NOTICE_MAX_IDS),
+          ...lapsing.slice(DECISIONS_NOTICE_MAX_IDS),
+        ])
+          expect(namesDecision(next.ended, id)).toBe(false);
+        expect(next.ended).not.toMatch(/字|Withdrawn \d|Lapsing \d/);
+        expect(new TextEncoder().encode(next.ended).byteLength).toBeLessThan(2_000);
+        expect(next.text).toContain(`- ${base.id} `);
+        expect(next.text).not.toMatch(/字/);
+        // A turn the provider never accepted acknowledges nothing, so a retry names them again.
+        expect((yield* read).ended).toBe(next.ended);
+        yield* decisions.notePromptDelivery(key, next);
+        expect(yield* read).toMatchObject({ due: false, ended: "" });
+      }
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps what a conversation was given across a compact command's reset", () =>
@@ -539,7 +730,7 @@ it.effect("keeps what a conversation was given across a compact command's reset"
     const afterReset = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
 
     expect(afterReset).toMatchObject({ due: true, text: DECISIONS_NONE_IN_FORCE });
-    expect(afterReset.expired).toContain(`- ${id} ended`);
+    expect(namesDecision(afterReset.ended, id)).toBe(true);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -574,7 +765,7 @@ it.effect("delivers an expiry notice even when no decision block fits beside it"
 
     expect(next.text).toBe("");
     expect(next.due).toBe(true);
-    expect(next.expired).toContain(`- ${dated.id} ended`);
+    expect(namesDecision(next.ended, dated.id)).toBe(true);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -623,9 +814,9 @@ it.effect("names a decision that ends after only its scope changed, not one repl
     const next = yield* decisions.promptDelivery({ ...key, threadId, canList: true });
 
     expect(rescoped.replaces).toBe(widened.id);
-    expect(next.expired).toContain(`- ${widened.id} ended`);
-    expect(next.expired).not.toContain(superseded.id);
-    expect(next.expired).not.toContain(replacement.id);
+    expect(namesDecision(next.ended, widened.id)).toBe(true);
+    expect(namesDecision(next.ended, superseded.id)).toBe(false);
+    expect(namesDecision(next.ended, replacement.id)).toBe(false);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -1158,7 +1349,17 @@ it("caps the decisions block and points to decision_list for the rest", () => {
     createdAt: now,
     updatedAt: now,
   }));
-  const text = renderDecisions(many, { canList: true });
+  const temporary: Decision = {
+    ...many[0]!,
+    expiry: { kind: "date", at: "2030-03-15T18:00:00Z" },
+  };
+  const text = renderDecisions([temporary, ...many.slice(1)], { canList: true });
+  expect(
+    text
+      .split("\n")
+      .filter((line) => line.startsWith("- D-"))
+      .at(-1),
+  ).toContain("- D-1 (");
   expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
   expect(text).toMatch(
     /\d+ more decisions are in force; call decision_list to read them all\.\n<\/weave_decisions>$/,
@@ -1247,6 +1448,88 @@ it("refuses invisible characters in decision wording and strips any already stor
   );
   expect(rendered).toContain("): Ship it now.\n");
   expect(rendered).toContain('The user\'s condition: "only here"');
+});
+
+it("renders dated decisions after every standing decision", () => {
+  const now = "2026-12-09T00:00:00.000Z";
+  const decision = (id: string, text: string, expiry: Decision["expiry"]): Decision => ({
+    id,
+    text,
+    scope: { kind: "thread" },
+    expiry,
+    source: { threadId: ThreadId.make("order") },
+    state: "confirmed",
+    createdAt: now,
+    updatedAt: now,
+  });
+  const text = renderDecisions(
+    [
+      decision("D-1", "Skip the full suite.", { kind: "date", at: "2026-12-31T00:00:00Z" }),
+      decision("D-2", "Run the full suite before landing.", { kind: "replaced" }),
+      decision("D-3", "Keep commits small.", { kind: "replaced" }),
+    ],
+    { canList: true },
+  );
+  expect(text.split("\n").filter((line) => line.startsWith("- D-"))).toEqual([
+    expect.stringContaining("D-2"),
+    expect.stringContaining("D-3"),
+    expect.stringContaining("D-1"),
+  ]);
+});
+
+it("names a temporary decision too long to show, with and without decision_list", () => {
+  const now = "2026-12-09T00:00:00.000Z";
+  const decision = (id: string, text: string, expiry: Decision["expiry"]): Decision => ({
+    id,
+    text,
+    scope: { kind: "thread" },
+    expiry,
+    source: { threadId: ThreadId.make("too-long") },
+    state: "confirmed",
+    createdAt: now,
+    updatedAt: now,
+  });
+  const long = decision("D-1", `Skip the full suite. ${"<step> ".repeat(140)}`, {
+    kind: "date",
+    at: "2026-12-31T00:00:00Z",
+  });
+  const tooLong = decision("D-4", `Skip the lint step. ${"<step> ".repeat(140)}`, {
+    kind: "date",
+    at: "2026-12-31T00:00:00Z",
+  });
+  const fits = decision("D-3", "Pause releases.", { kind: "date", at: "2026-12-31T00:00:00Z" });
+  const standing = decision("D-2", "Run the full suite before landing.", { kind: "replaced" });
+  const size = (text: string) => new TextEncoder().encode(text).byteLength;
+
+  const listed = renderDecisionsBlock([long, standing], { canList: true });
+  expect(listed.shown).toEqual(["D-2"]);
+  expect(size(listed.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+  expect(listed.text).toContain(
+    "- D-1 is a temporary decision in force that is too long to show here. It may change a decision or instruction given here; call decision_list to read it before you act on anything it could change.",
+  );
+  expect(listed.text.indexOf("D-2 (")).toBeLessThan(listed.text.indexOf("- D-1 is"));
+
+  const unlisted = renderDecisionsBlock([long, standing], { canList: false });
+  expect(unlisted.shown).toEqual(["D-2"]);
+  expect(unlisted.text).toContain(
+    "you cannot read it here, so tell the user and ask what it says before you act on anything it could change.",
+  );
+  expect(unlisted.text).not.toContain("call decision_list");
+
+  const mixed = renderDecisionsBlock([long, fits, standing, tooLong], { canList: true });
+  expect(mixed.shown).toEqual(["D-2", "D-3"]);
+  expect(mixed.text).toContain("- D-1, D-4 are temporary decisions in force that are too long");
+  expect(size(mixed.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+
+  const crowded = Array.from({ length: 200 }, (_, index) =>
+    decision(`D-${1000 + index}`, index < 3 ? "x" : "<".repeat(600), fits.expiry),
+  );
+  for (const canList of [true, false]) {
+    const result = renderDecisionsBlock(crowded, { canList });
+    expect(result.shown).toEqual(["D-1000", "D-1001", "D-1002"]);
+    expect(result.text).toContain("197 temporary decisions in force");
+    expect(size(result.text)).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
+  }
 });
 
 it("names a decision's reach in fixed words, never the agent-editable project title", () => {

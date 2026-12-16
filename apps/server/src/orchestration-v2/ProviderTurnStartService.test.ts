@@ -28,6 +28,7 @@ import {
   type ThreadBrief,
   ThreadId,
   ProjectId,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
   waitingMirror,
@@ -84,6 +85,7 @@ import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSes
 import type { McpProviderSessionConfig } from "@weave/provider-core/server/mcpSession";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
+import { briefUpkeepNote } from "./briefUpkeep.ts";
 import * as EventSink from "./EventSink.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -545,6 +547,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly threadRecord?: string;
+  readonly recordExceptions?: string;
   readonly brief?: ThreadBrief;
   readonly unreadableWorkspace?: boolean;
   readonly recordDriver?: string;
@@ -555,6 +558,8 @@ function makeLocalCommandHarness(input: {
   /** The adapter carries channel guidance itself. */
   readonly nativeGuidance?: boolean;
   readonly noMcpSession?: boolean;
+  /** The provider session cannot attach MCP tools. */
+  readonly noMcpTools?: boolean;
   /** The thread has no MCP session until turn start opens one, as after a server restart. */
   readonly coldMcpSession?: boolean;
   readonly delegated?: boolean;
@@ -563,15 +568,15 @@ function makeLocalCommandHarness(input: {
     readonly latest: number;
     /** The fingerprint the conversation last acknowledged; null before fingerprints. */
     readonly fingerprint?: string | null;
-    /** The notice for delivered entries that have since ended. */
-    readonly expired?: string;
+    /** The notices for delivered entries that have since ended or been withdrawn. */
+    readonly ended?: string;
   };
   /** The decisions block Weave would deliver, and whether it is due in this conversation. */
   readonly decisions?: {
     readonly text: string;
     readonly due: boolean;
     readonly fingerprint: string;
-    readonly expired?: string;
+    readonly ended?: string;
   };
   readonly waiting?: OrchestrationV2ThreadProjection["thread"]["waiting"];
   /** The thread's MCP session holds the `questions` capability. */
@@ -1268,6 +1273,10 @@ function makeLocalCommandHarness(input: {
         ...CodexProviderCapabilitiesV2.context,
         deliversChannelGuidance: input.nativeGuidance === true,
       },
+      tools: {
+        ...CodexProviderCapabilitiesV2.tools,
+        ...(input.noMcpTools === true ? { supportsMcpTools: false } : {}),
+      },
       turns: {
         ...CodexProviderCapabilitiesV2.turns,
         ...(input.nativeGoals === undefined ? {} : { supportsNativeGoals: input.nativeGoals }),
@@ -1308,7 +1317,7 @@ function makeLocalCommandHarness(input: {
       : Effect.succeed(input.goalContext ?? { checkpoint: "", changes: "" }),
   );
   const decisionDelivery = vi.fn<Decisions.Decisions["Service"]["promptDelivery"]>(() =>
-    Effect.succeed({ expired: "", ...input.decisions!, compactionOrdinal: 3 }),
+    Effect.succeed({ ended: "", ...input.decisions!, compactionOrdinal: 3 }),
   );
   const sideChatThread = {
     ...providerThread,
@@ -1545,8 +1554,10 @@ function makeLocalCommandHarness(input: {
           promptRecord: () =>
             Effect.succeed({
               text: input.threadRecord ?? "",
+              standing: input.threadRecord ?? "",
+              exceptions: input.recordExceptions ?? "",
               fingerprint: fingerprintOf(input.threadRecord ?? ""),
-              expired: input.recordBefore?.expired ?? "",
+              ended: input.recordBefore?.ended ?? "",
             }),
           promptDeliveryState: ({ replayCompactions }) =>
             Effect.succeed({
@@ -2752,6 +2763,561 @@ effectIt.effect.each([
   }),
 );
 
+/** A provider turn of an earlier ordinary run; `attempt` names one this service started. */
+interface UpkeepTurn {
+  readonly ordinal: number;
+  readonly at: string;
+  readonly usedTokens: number;
+  readonly attempt?: number;
+  readonly status?: OrchestrationV2ProviderTurn["status"];
+  /** Replaces the reported usage; null for a turn that reported none. */
+  readonly usage?: Partial<NonNullable<OrchestrationV2ProviderTurn["tokenUsage"]>> | null;
+  readonly contextBreakdown?: OrchestrationV2ProviderTurn["contextBreakdown"];
+  /** The native conversation the attempt ran in, when not the provider thread's current one. */
+  readonly native?: string;
+  readonly rolledBack?: boolean;
+  readonly subagent?: boolean;
+  /** The run was the user's `/compact`. */
+  readonly compact?: boolean;
+}
+
+const upkeepAttemptId = (turn: UpkeepTurn) =>
+  RunAttemptId.make(`upkeep-attempt-${turn.attempt ?? `past-${turn.ordinal}`}`);
+const upkeepRunId = (turn: UpkeepTurn) =>
+  RunId.make(`upkeep-run-${turn.attempt ?? `past-${turn.ordinal}`}`);
+
+/** The thread's earlier runs and provider turns, with the current run on `attempt`. */
+const upkeepProjection = (
+  initial: OrchestrationV2ThreadProjection,
+  turns: ReadonlyArray<UpkeepTurn>,
+  attempt: number,
+  compactedAt?: string,
+): OrchestrationV2ThreadProjection => {
+  const run = initial.runs[0]!;
+  const baseAttempt = initial.attempts.find(({ id }) => id === run.activeAttemptId)!;
+  const providerThread = initial.providerThreads[0]!;
+  const currentAttempt = RunAttemptId.make(`upkeep-attempt-${attempt}`);
+  const currentNative = providerThread.nativeThreadRef?.nativeId ?? "upkeep-native";
+  return {
+    ...initial,
+    runs: [
+      ...turns.map((turn) => ({
+        ...run,
+        id: upkeepRunId(turn),
+        ordinal: turn.ordinal,
+        status: turn.rolledBack
+          ? ("rolled_back" as const)
+          : turn.status === "interrupted"
+            ? ("interrupted" as const)
+            : ("completed" as const),
+        completedAt: DateTime.makeUnsafe(turn.at),
+        activeAttemptId: upkeepAttemptId(turn),
+        userMessageId: MessageId.make(`upkeep-message-${turn.ordinal}`),
+      })),
+      { ...run, ordinal: turns.length + 1, activeAttemptId: currentAttempt },
+    ],
+    attempts: [
+      ...turns.map((turn) => ({
+        ...baseAttempt,
+        id: upkeepAttemptId(turn),
+        runId: upkeepRunId(turn),
+        nativeThreadId: turn.native ?? currentNative,
+      })),
+      { ...baseAttempt, id: currentAttempt },
+    ],
+    messages: [
+      ...initial.messages,
+      ...turns.flatMap((turn) =>
+        turn.compact
+          ? [
+              {
+                ...initial.messages[0]!,
+                id: MessageId.make(`upkeep-message-${turn.ordinal}`),
+                text: "/compact",
+              },
+            ]
+          : [],
+      ),
+    ],
+    providerTurns: turns.map((turn) => ({
+      id: ProviderTurnId.make(`upkeep-turn-${turn.ordinal}`),
+      providerThreadId: providerThread.id,
+      nodeId: turn.subagent ? NodeId.make("upkeep-subagent") : run.rootNodeId!,
+      runAttemptId: upkeepAttemptId(turn),
+      nativeTurnRef: null,
+      ordinal: turn.ordinal,
+      status: turn.status ?? "completed",
+      startedAt: DateTime.makeUnsafe(turn.at),
+      completedAt: DateTime.makeUnsafe(turn.at),
+      ...(turn.usage === null
+        ? {}
+        : {
+            tokenUsage: {
+              usedTokens: turn.usedTokens,
+              maxTokens: 200_000,
+              updatedAt: turn.at,
+              ...turn.usage,
+            },
+          }),
+      ...(turn.contextBreakdown === undefined ? {} : { contextBreakdown: turn.contextBreakdown }),
+    })),
+    turnItems:
+      compactedAt === undefined
+        ? []
+        : [
+            {
+              id: TurnItemId.make("upkeep-compaction"),
+              type: "compaction",
+              providerThreadId: providerThread.id,
+              driver: providerThread.driver,
+              threadId: run.threadId,
+              runId: run.id,
+              nodeId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: null,
+              status: "completed",
+              startedAt: DateTime.makeUnsafe(compactedAt),
+              completedAt: DateTime.makeUnsafe(compactedAt),
+              updatedAt: DateTime.makeUnsafe(compactedAt),
+            },
+          ],
+  };
+};
+
+const upkeepHarness = (
+  runtimePolicy?: Record<string, unknown>,
+  options: { readonly driver?: string; readonly noMcpTools?: boolean } = {},
+) =>
+  makeLocalCommandHarness({
+    text: "Continue the release.",
+    goalContext: { checkpoint: "", changes: "" },
+    threadRecord: "",
+    recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    ...(options.driver === undefined ? {} : { recordDriver: options.driver }),
+    ...(options.noMcpTools === true ? { noMcpTools: true } : {}),
+    ...(runtimePolicy === undefined ? {} : { runtimePolicy: runtimePolicy as never }),
+  });
+
+const withUpkeep = (percent: number) =>
+  withInlineContext(briefUpkeepNote({ percent, missing: true }), "Continue the release.");
+
+effectIt.effect.each([
+  { name: "an ordinary turn after the crossing", expected: true },
+  { name: "a plan turn", runtimePolicy: { interactionMode: "plan" }, expected: false },
+  {
+    name: "a read-only turn",
+    runtimePolicy: { sandboxPolicy: { type: "readOnly" } },
+    expected: false,
+  },
+] as const)("asks to refresh a missing brief near compaction on $name", (input) =>
+  Effect.gen(function* () {
+    const harness = upkeepHarness("runtimePolicy" in input ? input.runtimePolicy : undefined);
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.expected) {
+      expect(prompt).toBe(withUpkeep(80));
+    } else {
+      expect(prompt).not.toContain("<weave_brief_upkeep>");
+    }
+  }),
+);
+
+effectIt.effect("asks for brief upkeep ahead of the user's standing guidance", () =>
+  Effect.gen(function* () {
+    const exception =
+      "<weave_thread_record>Until Friday, skip the full suite.</weave_thread_record>";
+    const record = `<weave_thread_record>Run the full suite.</weave_thread_record>\n\n${exception}`;
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: record,
+      recordExceptions: exception,
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      withInlineContext(
+        `${briefUpkeepNote({ percent: 80, missing: true })}\n\n${record}`,
+        "Continue the release.",
+      ),
+    );
+  }),
+);
+
+effectIt.effect("never asks for brief upkeep on a scheduled run", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      scheduledTaskId: ScheduledTaskId.make("task:brief"),
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).not.toContain("<weave_brief_upkeep>");
+  }),
+);
+
+effectIt.effect(
+  "asks for brief upkeep until a turn that carried it completes in the same compaction window",
+  () => {
+    const harness = upkeepHarness();
+    const initial = harness.projection();
+    const run = initial.runs[0]!;
+    return Effect.gen(function* () {
+      const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      const turns: Array<UpkeepTurn> = [
+        { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+      ];
+      let compactedAt: string | undefined;
+      const turn = Effect.fn(function* (attempt: number, mode: "default" | "plan" = "default") {
+        harness.setProjection(upkeepProjection(initial, turns, attempt, compactedAt));
+        harness.resolveRuntimePolicy.mockImplementation(({ thread }) =>
+          Effect.succeed({
+            cwd: thread.worktreePath ?? "/tmp/native-account-command",
+            runtimeMode: thread.runtimeMode ?? "full-access",
+            interactionMode: mode,
+          }),
+        );
+        harness.startTurn.mockClear();
+        yield* service.start({ threadId: run.threadId, runId: run.id });
+        return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      });
+      const ended = (
+        attempt: number,
+        status: OrchestrationV2ProviderTurn["status"],
+        usedTokens: number,
+      ) =>
+        turns.push({
+          ordinal: turns.length + 1,
+          at: `2026-12-01T${11 + turns.length}:00:00Z`,
+          usedTokens,
+          attempt,
+          status,
+        });
+
+      expect(yield* turn(1, "plan")).toBe("Continue the release.");
+      ended(1, "completed", 165_000);
+      expect(yield* turn(2)).toBe(withUpkeep(83));
+      ended(2, "interrupted", 170_000);
+      expect(yield* turn(3)).toBe(withUpkeep(85));
+      ended(3, "completed", 172_000);
+      expect(yield* turn(4)).toBe("Continue the release.");
+      ended(4, "completed", 174_000);
+
+      // After a compaction, a past ordinary turn already restored context in the new window.
+      compactedAt = "2026-12-01T15:30:00Z";
+      turns.push({ ordinal: turns.length + 1, at: "2026-12-01T16:00:00Z", usedTokens: 30_000 });
+      expect(yield* turn(5)).toBe("Continue the release.");
+      ended(5, "completed", 168_000);
+      expect(yield* turn(6)).toBe(withUpkeep(84));
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+const measuredContext = (fields: {
+  readonly autoCompactEnabled: boolean;
+  readonly autoCompactThreshold?: number;
+}) => ({
+  measuredAt: "2026-12-01T11:00:00Z",
+  totalTokens: 125_000,
+  windowTokens: 200_000,
+  ...fields,
+  categories: {
+    systemPrompt: 0,
+    tools: 0,
+    mcp: 0,
+    instructions: 0,
+    skills: 0,
+    agents: 0,
+    conversation: 125_000,
+    other: 0,
+  },
+  deferredTokens: 0,
+  mcpServers: [],
+});
+
+effectIt.effect.each<{
+  readonly name: string;
+  readonly turns: ReadonlyArray<UpkeepTurn>;
+  readonly noMcpTools?: boolean;
+  readonly percent: number | null;
+}>([
+  {
+    name: "asks at three quarters of a compaction window Claude was given below the model's",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 140_000,
+        usage: { maxTokens: 1_000_000, autoCompactThreshold: 167_000 },
+      },
+    ],
+    percent: 84,
+  },
+  {
+    name: "asks at three quarters of the threshold Claude measured",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 125_000,
+        contextBreakdown: measuredContext({
+          autoCompactEnabled: true,
+          autoCompactThreshold: 160_000,
+        }),
+      },
+    ],
+    percent: 78,
+  },
+  {
+    name: "asks at three quarters of a Codex limit on the whole context",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 130_000,
+        usage: {
+          maxTokens: 258_400,
+          codexCompactionConfig: {
+            limit: 160_000,
+            scope: "total",
+            sessionStartedAt: "2026-12-01T10:00:00Z",
+            launchOverride: null,
+          },
+        },
+      },
+    ],
+    percent: 81,
+  },
+  {
+    name: "stays quiet when Claude reports auto-compaction off",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 190_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+    ],
+    percent: null,
+  },
+  {
+    name: "keeps Claude's measured threshold when a streaming turn is interrupted",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 130_000,
+        contextBreakdown: measuredContext({
+          autoCompactEnabled: true,
+          autoCompactThreshold: 167_000,
+        }),
+      },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 135_000, status: "interrupted" },
+    ],
+    percent: 81,
+  },
+  {
+    name: "keeps auto-compaction off when the next measurement times out",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 180_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 185_000 },
+    ],
+    percent: null,
+  },
+  {
+    name: "does not carry a measured threshold into a different model window",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 100_000,
+        contextBreakdown: measuredContext({
+          autoCompactEnabled: true,
+          autoCompactThreshold: 167_000,
+        }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 140_000,
+        usage: { maxTokens: 1_000_000 },
+      },
+    ],
+    percent: null,
+  },
+  {
+    name: "does not carry disabled auto-compaction into a new Claude session",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 180_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T10:00:00Z", launchWindow: null },
+        },
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 180_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T11:30:00Z", launchWindow: null },
+        },
+      },
+    ],
+    percent: 90,
+  },
+  {
+    name: "stays quiet after a new Claude session disables compaction",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 198_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T10:00:00Z", launchWindow: null },
+        },
+        contextBreakdown: measuredContext({ autoCompactEnabled: true }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 180_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T11:30:00Z", launchWindow: null },
+        },
+      },
+    ],
+    percent: null,
+  },
+  {
+    name: "uses only the current Claude session for the peak usage",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 198_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T10:00:00Z", launchWindow: null },
+        },
+        contextBreakdown: measuredContext({ autoCompactEnabled: true }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 180_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T11:30:00Z", launchWindow: null },
+        },
+      },
+    ],
+    percent: 90,
+  },
+  {
+    name: "ignores usage from the conversation the provider thread used before",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 170_000, native: "earlier-native" },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 0, usage: null, status: "failed" },
+    ],
+    percent: null,
+  },
+  {
+    name: "ignores usage from a rewound run",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 20_000 },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 180_000, rolledBack: true },
+    ],
+    percent: null,
+  },
+  {
+    name: "ignores usage a subagent reported",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 20_000 },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 190_000, subagent: true },
+    ],
+    percent: null,
+  },
+  {
+    name: "stays quiet when the provider session cannot attach the brief tools",
+    turns: [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+    noMcpTools: true,
+    percent: null,
+  },
+])("$name", (input) =>
+  Effect.gen(function* () {
+    const harness = upkeepHarness(undefined, { noMcpTools: input.noMcpTools === true });
+    harness.setProjection(upkeepProjection(harness.projection(), input.turns, 1));
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      input.percent === null ? "Continue the release." : withUpkeep(input.percent),
+    );
+  }),
+);
+
+effectIt.effect("asks for brief upkeep again in a Cursor window that began with /compact", () => {
+  const harness = upkeepHarness(undefined, { driver: "cursor" });
+  const initial = harness.projection();
+  const run = initial.runs[0]!;
+  return Effect.gen(function* () {
+    const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    const turns: Array<UpkeepTurn> = [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+    ];
+    const turn = Effect.fn(function* (attempt: number) {
+      harness.setProjection(upkeepProjection(initial, turns, attempt));
+      harness.startTurn.mockClear();
+      yield* service.start({ threadId: run.threadId, runId: run.id });
+      return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    });
+
+    expect(yield* turn(1)).toBe(withUpkeep(80));
+    turns.push({ ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 165_000, attempt: 1 });
+    turns.push({
+      ordinal: 3,
+      at: "2026-12-01T13:00:00Z",
+      usedTokens: 0,
+      usage: null,
+      compact: true,
+    });
+    turns.push({ ordinal: 4, at: "2026-12-01T14:00:00Z", usedTokens: 30_000 });
+    turns.push({ ordinal: 5, at: "2026-12-01T15:00:00Z", usedTokens: 160_000 });
+    expect(yield* turn(2)).toBe(withUpkeep(80));
+  }).pipe(Effect.provide(harness.layer));
+});
+
 effectIt.effect(
   "drops goal curation context instead of failing turn start when groups read fails",
   () =>
@@ -2880,7 +3446,7 @@ effectIt.effect.each([
         expect(prompt).toBe(withInlineContext(text, "Continue the release."));
         expect(harness.noteDecisionDelivery).toHaveBeenCalledWith(expect.anything(), {
           ...decisions,
-          expired: "",
+          ended: "",
           compactionOrdinal: 3,
         });
       }
@@ -2890,12 +3456,12 @@ effectIt.effect.each([
 effectIt.effect("tells the conversation that received a decision once it has ended", () =>
   Effect.gen(function* () {
     const expired =
-      '<weave_decisions_expired>\n- D-1 ended 2026-12-14T00:00:00Z: "Use Opus."\n</weave_decisions_expired>';
+      "<weave_decisions_expired>\nThese decisions you were given earlier reached their end date: D-1.\n</weave_decisions_expired>";
     const turn = (decisions: {
       readonly text: string;
       readonly due: boolean;
       readonly fingerprint: string;
-      readonly expired: string;
+      readonly ended: string;
     }) =>
       Effect.gen(function* () {
         const harness = makeLocalCommandHarness({
@@ -2911,11 +3477,11 @@ effectIt.effect("tells the conversation that received a decision once it has end
         return harness.startTurn.mock.calls[0]?.[0].message.text;
       });
 
-    expect(yield* turn({ text: decisionsBlock, due: true, fingerprint: "D-2@x", expired })).toBe(
-      withInlineContext(`${expired}\n\n${decisionsBlock}`, "Continue the release."),
-    );
     expect(
-      yield* turn({ text: DECISIONS_NONE_IN_FORCE, due: true, fingerprint: "", expired }),
+      yield* turn({ text: decisionsBlock, due: true, fingerprint: "D-2@x", ended: expired }),
+    ).toBe(withInlineContext(`${expired}\n\n${decisionsBlock}`, "Continue the release."));
+    expect(
+      yield* turn({ text: DECISIONS_NONE_IN_FORCE, due: true, fingerprint: "", ended: expired }),
     ).toBe(withInlineContext(`${expired}\n\n${DECISIONS_NONE_IN_FORCE}`, "Continue the release."));
   }),
 );
@@ -2968,7 +3534,7 @@ effectIt.effect(
         threadRecord: string,
         fingerprint: string | null,
         extra: {
-          readonly expired?: string;
+          readonly ended?: string;
           readonly latest?: number;
         } = {},
       ) =>
@@ -3037,7 +3603,12 @@ effectIt.effect("names an ended entry once, with the record or with its clearing
           notes: harness.notePromptDelivery.mock.calls.map(([, ordinal, sent]) => [ordinal, sent]),
         };
       });
-    const given = { covered: 4, latest: 4, fingerprint: "entries before the end date", expired };
+    const given = {
+      covered: 4,
+      latest: 4,
+      fingerprint: "entries before the end date",
+      ended: expired,
+    };
 
     expect(yield* turn(remaining, given)).toEqual({
       prompt: withInlineContext(`${remaining}\n\n${expired}`, "Continue the release."),
@@ -3051,7 +3622,7 @@ effectIt.effect("names an ended entry once, with the record or with its clearing
       notes: [[4, ""]],
     });
     // After a compaction the record goes again, but the notice only with a delivery naming it.
-    expect(yield* turn(remaining, { ...given, latest: 9, expired: "" })).toEqual({
+    expect(yield* turn(remaining, { ...given, latest: 9, ended: "" })).toEqual({
       prompt: withInlineContext(remaining, "Continue the release."),
       notes: [[9, fingerprintOf(remaining)]],
     });

@@ -312,7 +312,7 @@ it("keeps link controls and rows within the host and groups references from mess
   await selector.click();
   await page.getByRole("menuitemradio", { name: "Pull requests 2" }).click();
   await expect
-    .element(table.getByRole("cell", { name: /ExampleOrg\/Long-Project-Name #439/ }))
+    .element(table.getByRole("cell", { name: /exampleorg\/long-project-name #439/ }))
     .toBeVisible();
   await expect.element(table.getByRole("link", { name: inheritedUrl })).toBeVisible();
   expect(table.getByRole("link", { name: url }).elements()).toHaveLength(1);

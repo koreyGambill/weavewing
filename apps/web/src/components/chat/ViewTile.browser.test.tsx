@@ -36,6 +36,7 @@ import { useDropdownTerminalStore } from "~/dropdownTerminalStore";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { useClosedViewStore } from "~/closedViewStore";
 import { initiativeSection } from "../initiative/openInitiative";
+import { placeDroppedView } from "./viewTileActions";
 import { useViewDragStore } from "~/views/viewDragStore";
 import { canPromoteToTile, viewDefinition } from "~/views/viewRegistry";
 import {
@@ -90,6 +91,7 @@ async function mountApp(
   useToolSidebarStore.setState({
     open: false,
     view: "details",
+    contextTab: "details:thread",
     width: 300,
     pinned: false,
     locked: null,
@@ -979,4 +981,66 @@ it("says a restored Bitwing tile is unavailable without reading Bitwing, and kee
     ]),
   );
   expect(tickets.started).toEqual([]);
+});
+
+it("carries Context's tab into a tile and back, keeping the tile's choice its own", async () => {
+  const { stack, screen } = await mountApp(THREADS);
+  await using _app = stack;
+  const lockedId = `view:details:${ENVIRONMENT_ID}:${elsewhere.id}`;
+  const contextTabIn = (tabId: string, name: string) =>
+    page
+      .elementLocator(
+        document.querySelector<HTMLElement>(
+          `[data-tile-content="${tabId}"] [aria-label="Context tabs"]`,
+        )!,
+      )
+      .getByRole("tab", { name, exact: true });
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({ type: "show", view: "details", section: "details:instructions" });
+    side.dispatch({ type: "lock", thread: refOf(elsewhere) });
+  });
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
+  await expect.element(panel).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-tile-content="${lockedId}"]`)).not.toBeNull(),
+  );
+  await expect
+    .element(contextTabIn(lockedId, "Instructions"))
+    .toHaveAttribute("aria-selected", "true");
+
+  await userEvent.click(contextTabIn(lockedId, "Usage"));
+  await expect.element(contextTabIn(lockedId, "Usage")).toHaveAttribute("aria-selected", "true");
+  expect(useToolSidebarStore.getState().contextTab).toBe("details:instructions");
+
+  const tile = screen.getByRole("region", {
+    name: `Tile: Context · ${elsewhere.title}`,
+    exact: true,
+  });
+  await userEvent.click(tile.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Move to side panel" }));
+  await expect.element(panel).toBeVisible();
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    view: "details",
+    locked: refOf(elsewhere),
+    contextTab: "details:inspect",
+  });
+  await expect
+    .element(panel.getByRole("tab", { name: "Usage", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+
+  // A drop opens the tile on the panel's tab too.
+  await act(() => {
+    const side = useToolSidebarStore.getState();
+    side.dispatch({ type: "selectContextTab", tab: "details:brief" });
+    side.dispatch({ type: "lock", thread: null });
+  });
+  await act(() => placeDroppedView(refOf(here), { viewId: "details", thread: null }, () => {}));
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-tile-content="view:details"]')).not.toBeNull(),
+  );
+  await expect
+    .element(contextTabIn("view:details", "Brief"))
+    .toHaveAttribute("aria-selected", "true");
 });

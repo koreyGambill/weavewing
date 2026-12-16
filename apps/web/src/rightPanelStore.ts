@@ -33,7 +33,7 @@ import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
-import type { ViewId, ViewTab } from "./components/ToolSidebar.logic";
+import type { ContextTab, ViewId, ViewTab } from "./components/ToolSidebar.logic";
 import {
   normalizeStoredViewTabId,
   persistViewSurface,
@@ -147,6 +147,8 @@ export type RightPanelSurface =
       threadRef?: ScopedThreadRef;
       /** The initiative an Initiative tile shows while open; never stored, so it ends with the tile. */
       initiative?: `initiative:${string}`;
+      /** The tab a Context tile shows while open; never stored, so a reload shows Thread again. */
+      contextTab?: ContextTab;
     };
 
 const RIGHT_PANEL_STORAGE_KEY = "weave:right-panel-state:v2";
@@ -307,6 +309,8 @@ interface RightPanelStoreState {
     surfaceId: string,
     initiative: `initiative:${string}` | null,
   ) => void;
+  /** Shows `tab` in the open Context tile `surfaceId`. */
+  setViewContextTab: (ref: ScopedThreadRef, surfaceId: string, tab: ContextTab) => void;
   openTerminal: (
     ref: ScopedThreadRef,
     terminalId: string,
@@ -462,12 +466,12 @@ export function pullRequestSurface(target: {
 }
 
 /**
- * A pending link belongs to the click that made it, and a tile's chosen initiative to the open
- * tile, not to a reload or a reopen.
+ * A pending link belongs to the click that made it, and a tile's chosen initiative or Context tab
+ * to the open tile, not to a reload or a reopen.
  */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
-  if (surface.kind === "view" && surface.initiative !== undefined) {
-    const { initiative: _chosen, ...rest } = surface;
+  if (surface.kind === "view") {
+    const { initiative: _chosen, contextTab: _tab, ...rest } = surface;
     return rest;
   }
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
@@ -1435,6 +1439,20 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ...current,
             surfaces: current.surfaces.map((surface) =>
               surface.id === surfaceId ? next : surface,
+            ),
+          }));
+        }),
+      setViewContextTab: (ref, surfaceId, tab) =>
+        set((state) => {
+          const threadKey = hostThreadKey(scopedThreadKey(ref));
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.id === surfaceId,
+          );
+          if (existing?.kind !== "view" || existing.contextTab === tab) return state;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId ? { ...existing, contextTab: tab } : surface,
             ),
           }));
         }),

@@ -14,7 +14,7 @@ import {
   userTurnAgeLabel,
 } from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon, ScaleIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -27,7 +27,6 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { useToolSidebarStore } from "../../toolSidebarStore";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useProjects, useThreadShell } from "../../state/entities";
 import {
@@ -44,8 +43,6 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "../../threadRoute
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { TrackedAnswerBody } from "../answers/ThreadAnswerCard";
 import { useUpdateTrackedAsk } from "../answers/trackedAnswers-web-state";
-import { focusDecision } from "../decisions/decisionReveal";
-import { DecisionsView } from "../decisions/DecisionsView";
 import { CheckedLabel } from "../ToolFilterMenuTrigger";
 import { SideToolEmpty, SideToolStrip, SideToolTabs } from "../SideToolFrame";
 import { ThreadTaskCard } from "../tasks/ThreadTaskCard";
@@ -68,7 +65,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useWaitingMachines } from "../waiting/threadList/waitingOnYou";
 import { TurnAgeLabel } from "../waiting/TurnAgeLabel";
 import { WaitingAnswerIcon, WAITING_KIND_ICON } from "../waiting/waitingKindIcon";
-import { decisionCountLabel, proposalCountLabel } from "../waiting/waitingStrip.logic";
 import { keepWaitingOpenOn } from "./openThreadQuestions";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
@@ -89,7 +85,6 @@ import {
   WAITING_TABS,
   waitingTabCount,
   waitingFilterThreads,
-  type WaitingDecisionThread,
   type WaitingRowTab,
   type WaitingTab,
   type WaitingToolRow,
@@ -99,7 +94,6 @@ const TAB_LABELS: Record<WaitingTab, string> = {
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
-  decisions: "Decisions",
 };
 
 const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
@@ -114,10 +108,6 @@ const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
   tasks: {
     title: "No tasks are waiting on you",
     hint: "Work an agent asks only you to do appears here.",
-  },
-  decisions: {
-    title: "No decisions are waiting on you",
-    hint: "Decisions and standing instructions agents propose in any thread appear here.",
   },
 };
 
@@ -143,10 +133,9 @@ const toggleRow = (key: string) =>
 type DetailKeys = (key: string) => boolean;
 
 /**
- * What waits on you: questions, tracked answers, tasks and decisions, opening on `threadRef` or
- * every thread. A question's answer goes into its thread's composer. Decisions acts only on the
- * one thread the filter names, so a change never lands on the wrong thread; once every
- * environment's settings say waiting cards are off, it is the only tab.
+ * What waits on you: questions, tracked answers and tasks, opening on `threadRef` or every thread.
+ * A question's answer goes into its thread's composer. Standing instructions and decisions live in
+ * each thread's Context, not here.
  */
 export function WaitingTool({
   threadRef,
@@ -175,17 +164,7 @@ export function WaitingTool({
   const { awake, snoozed } = useSnoozedThreadsSplit(lists);
   const showSnoozed = useWaitingToolStore((state) => state.showSnoozed);
   const storedTab = useWaitingToolStore((state) => state.tab);
-  const shownTabs: ReadonlyArray<WaitingTab> = questionsOff ? ["decisions"] : WAITING_TABS;
-  const tab = shownTabs.includes(storedTab) ? storedTab : "decisions";
-  const revealDecisions = useToolSidebarStore(
-    (state) => state.revealSection === "questions:decisions",
-  );
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a side area restored from a build with a Decisions view asks for this tab once, then releases the request
-  useEffect(() => {
-    if (!revealDecisions) return;
-    selectWaitingTab("decisions");
-    useToolSidebarStore.getState().consumeRevealSection("questions:decisions");
-  }, [revealDecisions]);
+  const tab = WAITING_TABS.includes(storedTab) ? storedTab : "questions";
   const scope = usePanelThreadScopes((state) => state.questions);
   const currentKey = threadRef === null ? null : scopedThreadKey(threadRef);
   const scopedRef = scopedThreadRef(scope, threadRef);
@@ -197,7 +176,7 @@ export function WaitingTool({
   const everyThread = showSnoozed ? lists : awake;
   const shown = threadKey === null ? everyThread : filterWaitingLists(lists, threadKey);
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
-  const rows = tab === "decisions" ? [] : shown[tab];
+  const rows = shown[tab];
   // A row the list no longer shows, after a thread switch say, is not open.
   const listed = tab === "questions" ? [...rows, ...shown.deferred] : rows;
   const openKey =
@@ -221,8 +200,6 @@ export function WaitingTool({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    // Decisions' own editors take every key, Escape included.
-    if (tab === "decisions" && isEditableFocused(event.target)) return;
     if (event.key !== "Escape" && isEditableFocused(event.target)) return;
     const lower = event.key.toLowerCase();
     if (event.key === "Escape") {
@@ -247,7 +224,7 @@ export function WaitingTool({
     if (detailKeysRef.current?.(event.key)) event.preventDefault();
   };
 
-  const tabs = shownTabs.map((value) => ({
+  const tabs = WAITING_TABS.map((value) => ({
     value,
     label: TAB_LABELS[value],
     count: waitingTabCount(shown, value),
@@ -365,23 +342,13 @@ export function WaitingTool({
           }
         />
         <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
-          {tab === "decisions" ? (
-            scopedRef !== null ? (
-              <DecisionsView key={threadKey} threadRef={scopedRef} />
-            ) : (
-              <DecisionThreads
-                rows={shown.decisions}
-                currentKey={currentKey}
-                places={places}
-                questionsOff={questionsOff}
-                hiddenSnoozed={hiddenSnoozed}
-              />
-            )
-          ) : rows.length === 0 ? (
+          {rows.length === 0 ? (
             <SideToolEmpty>
               <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
               {hiddenSnoozed > 0 ? (
                 <ShowSnoozedButton count={hiddenSnoozed} />
+              ) : questionsOff ? (
+                "Turn on agent questions for an environment in Settings to see questions, answers and tasks here."
               ) : threadKey === null ? (
                 EMPTY[tab].hint
               ) : (
@@ -426,93 +393,6 @@ export function WaitingTool({
         ) : null}
       </Tabs.Root>
     </div>
-  );
-}
-
-/**
- * Every thread with decisions or record proposals awaiting you, from the counts its summary
- * streams. Choosing one names it in the filter, which shows its decisions to act on.
- */
-function DecisionThreads({
-  rows,
-  currentKey,
-  places,
-  questionsOff,
-  hiddenSnoozed,
-}: {
-  readonly rows: ReadonlyArray<WaitingDecisionThread>;
-  readonly currentKey: string | null;
-  readonly places: (row: Pick<WaitingToolRow, "thread" | "projectId">) => string;
-  /** No environment has waiting cards on, so this tab is all Waiting shows. */
-  readonly questionsOff: boolean;
-  /** Decisions and proposals of snoozed threads left out of `rows`. */
-  readonly hiddenSnoozed: number;
-}) {
-  return (
-    <>
-      {rows.length === 0 ? (
-        <SideToolEmpty>
-          <span className="block font-medium text-foreground">{EMPTY.decisions.title}</span>
-          {hiddenSnoozed > 0 ? <ShowSnoozedButton count={hiddenSnoozed} /> : EMPTY.decisions.hint}
-          {currentKey === null ? null : (
-            <Button
-              size="xs"
-              variant="link"
-              className="block"
-              onClick={() => chooseWaitingScope(CURRENT_THREAD_SCOPE)}
-            >
-              Show this thread’s decisions
-            </Button>
-          )}
-        </SideToolEmpty>
-      ) : (
-        <ul className="divide-y divide-border border-b border-border">
-          {rows.map((row) => {
-            const counts = [
-              row.decisions > 0 ? decisionCountLabel(row.decisions) : null,
-              row.proposals > 0 ? proposalCountLabel(row.proposals) : null,
-            ].filter((part) => part !== null);
-            const place = places(row);
-            return (
-              <li key={row.threadKey}>
-                <button
-                  type="button"
-                  aria-label={`${row.threadTitle}: ${counts.join(", ")}`}
-                  onClick={() => {
-                    focusDecision(row.thread, null);
-                    chooseWaitingScope(
-                      row.threadKey === currentKey
-                        ? CURRENT_THREAD_SCOPE
-                        : { kind: "thread", thread: row.thread },
-                    );
-                  }}
-                  className="flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                >
-                  <span className="flex w-full min-w-0 items-baseline gap-1.5">
-                    <ScaleIcon
-                      aria-hidden
-                      className="size-3.5 shrink-0 self-center text-muted-foreground"
-                    />
-                    <ThreadTitle thread={row.thread} className="min-w-0 flex-1 self-center">
-                      {row.threadTitle}
-                    </ThreadTitle>
-                  </span>
-                  <span className="min-w-0 truncate ps-5 text-xs text-muted-foreground">
-                    {[...counts, place].filter(Boolean).join(" · ")}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {questionsOff ? (
-        <p className="px-3 py-2 text-xs text-muted-foreground">
-          Turn on agent questions for an environment in Settings to see questions, answers and tasks
-          here too.
-        </p>
-      ) : null}
-    </>
   );
 }
 

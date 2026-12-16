@@ -185,6 +185,21 @@ reminder** (every 20 turns, unless `question_ask` was used). Both run in the thr
 triggered them and watch all projects; the editor opens filled in, and nothing is created until
 you save.
 
+Without any automation, a thread whose context passes three quarters of the point its provider
+compacts at gets one request, inside its next ordinary turn, to refresh a thread brief that is
+missing or older than that point. No extra turn runs. Scheduled runs, plan and read-only turns,
+and the turn that restores context after a compaction never carry it, so the next turn that can
+gets it instead. A turn that carried it but was interrupted or failed is followed by another
+request, and after the server restarts a brief that is still stale is asked for once more. The
+request yields to your instructions, so an agent you told to leave the brief alone does. It
+counts only the main agent's usage in the provider's current conversation, and measures it
+against the compaction point the provider reported, or the model's window when it reported none.
+It never comes when the provider reports automatic compaction off, when the provider cannot
+attach Weave's tools, or for providers that report usage only for the whole thread rather than
+per turn, such as the ACP-based ones. The **Refresh thread brief** automation at 80% keeps
+running as you set it: when its run saves the brief first, no request follows, and when your
+next message comes first, both ask.
+
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a
 quiet channel costs nothing, and the script stays outside Weavewing and ends with
@@ -306,7 +321,7 @@ In a review automation, choose **Context use** and select Claude Haiku. New
 context reviews start paused. Enable one to opt in, or
 run it once manually. Each run reviews recent context records with a 3,000-token
 output limit and a $0.05 budget. Suggestions appear as proposed Workspace
-decisions. Accept or reject them before asking an agent to change instructions,
+decisions under **Context → Instructions**. Accept or reject them before asking an agent to change instructions,
 skills or knowledge. The reviewer never edits those files itself.
 
 ## Webhook automations

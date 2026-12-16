@@ -25,9 +25,8 @@ export function ChecklistCount({ target, mark }: ViewCountProps) {
 }
 
 /**
- * Questions, tasks, decisions to confirm and record proposals to review in every thread not
- * snoozed, whether or not the tool shows snoozed threads; answers to read are left out, since
- * they hold up no agent. Amber while a question stops a thread.
+ * Questions and tasks in every thread not snoozed, whether or not the tool shows snoozed threads;
+ * answers to read are left out, since they hold up no agent. Amber while a question stops a thread.
  */
 export function WaitingCount({ mark }: ViewCountProps) {
   const { count, blocking } = waitingBadge(

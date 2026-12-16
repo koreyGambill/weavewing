@@ -43,6 +43,8 @@ const BRIEF_TEXT = [
 ].join("\n");
 const DECISION_TEXT = "Tickets lives inside Work; the toolbar gets no Tickets slot.";
 const OVERRIDE_TEXT = "Hold the Work deploy until the release window opens.";
+const EXCEPTION_LABEL = "Demo toolbar slot";
+const EXCEPTION_TEXT = "For the demo build only, show a Tickets shortcut in the toolbar.";
 
 const brief = (at: string): ThreadBrief => ({
   text: BRIEF_TEXT,
@@ -147,6 +149,19 @@ const runSequence = (seed: boolean) =>
                 label: "Tickets placement",
                 text: DECISION_TEXT,
                 appliesTo: "navigation",
+              },
+            },
+            "user",
+          );
+          yield* record.add(
+            {
+              threadId,
+              entry: {
+                kind: "instruction",
+                label: EXCEPTION_LABEL,
+                text: EXCEPTION_TEXT,
+                appliesTo: "navigation",
+                until: DateTime.formatIso(DateTime.add(now, { seconds: 10 })),
               },
             },
             "user",
@@ -299,17 +314,33 @@ it.effect(
       const prompt = (turn: number) => seeded[turn - 1]!.text;
       for (const turn of [1, 2, 4, 6, 7, 8, 10]) assert.equal(prompt(turn), userTexts[turn - 1]);
 
+      // The user's temporary exceptions close the guidance, after every standing rule.
+      const exceptionsLast = (text: string) => {
+        const decisionsAt = text.indexOf("<weave_decisions>");
+        assert.isAbove(
+          text.indexOf(OVERRIDE_TEXT, decisionsAt),
+          text.indexOf(DECISION_TEXT, decisionsAt),
+        );
+        const tail = text.slice(text.lastIndexOf("</weave_decisions>"));
+        assert.include(tail, EXCEPTION_TEXT);
+        assert.notInclude(tail, DECISION_TEXT);
+        assert.lengthOf(text.split(EXCEPTION_TEXT), 2);
+      };
+
       // The first turn after seeding carries the record and decisions, but not the brief.
       assert.include(prompt(3), "<weave_thread_record>");
       assert.include(prompt(3), `D-1 (applies to this thread, until replaced): ${DECISION_TEXT}`);
       assert.include(prompt(3), OVERRIDE_TEXT);
       assert.notInclude(prompt(3), "<weave_thread_brief>");
+      exceptionsLast(prompt(3));
 
-      // After a compaction the brief returns with the decisions; Claude restores its record natively.
+      // After a compaction the brief returns with the decisions; Claude restores its record
+      // natively, so only its exception is restated after them.
       assert.include(prompt(5), "<weave_thread_brief>");
       assert.include(prompt(5), "not deployed");
       assert.include(prompt(5), DECISION_TEXT);
-      assert.notInclude(prompt(5), "<weave_thread_record>");
+      assert.notInclude(prompt(5), "Tickets placement");
+      exceptionsLast(prompt(5));
 
       // A restart that resumes the same native conversation resends nothing.
       assert.equal(seeded[6]!.nativeThreadId, seeded[5]!.nativeThreadId);
@@ -317,9 +348,14 @@ it.effect(
       // The ended decision is announced once and leaves the decisions in force.
       const [expired, inForce] = prompt(9).split("<weave_decisions>");
       assert.include(expired, "<weave_decisions_expired>");
-      assert.include(expired, OVERRIDE_TEXT);
+      // Named by id alone, as the decisions block gave it.
+      assert.include(expired, ": D-2. ");
+      assert.notInclude(expired, OVERRIDE_TEXT);
       assert.include(inForce, DECISION_TEXT);
       assert.notInclude(inForce, OVERRIDE_TEXT);
       assert.notInclude(prompt(9), "<weave_thread_brief>");
+      // The ended exception is announced by label and never restated.
+      assert.include(prompt(9), `"${EXCEPTION_LABEL}" ended`);
+      assert.notInclude(prompt(9), EXCEPTION_TEXT);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

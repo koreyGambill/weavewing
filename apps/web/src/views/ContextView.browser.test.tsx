@@ -1,8 +1,11 @@
 import { EnvironmentId, ThreadId, type ThreadBrief, type ThreadWorkspace } from "@weave/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../test/render";
+import { openPendingDecisions } from "../components/decisions/decisionReveal";
+import type { ContextTab } from "../components/ToolSidebar.logic";
 import { DraftId } from "../composerDraftStore";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -30,6 +33,12 @@ vi.mock(import("../components/ThreadToolViews"), async () => {
     }) as never,
   };
 });
+// Instructions' own behavior has its tests; here it only says which thread it was given.
+vi.mock(import("../components/decisions/DecisionsView"), () => ({
+  DecisionsView: ({ threadRef }: { threadRef: { threadId: string } }) => (
+    <p>Instructions of {threadRef.threadId}</p>
+  ),
+}));
 vi.mock(import("../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
@@ -60,6 +69,12 @@ const brief: ThreadBrief = {
   sourceRunId: null,
   sourceRunAt: null,
 };
+
+/** A tile holds its Context tab outside the view, as a tile surface does. */
+function ContextTile() {
+  const [tab, setTab] = useState<ContextTab>();
+  return <ContextView threadRef={threadRef} host="tile" tab={tab} onTabChange={setTab} />;
+}
 
 function setup() {
   mounts.thread = 0;
@@ -99,7 +114,7 @@ it("releases the hidden details slot without losing an unsaved brief", async () 
   const editor = field.element();
   await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
   await expect.element(screen.getByText("Usage body")).toBeVisible();
-  expect(editor).not.toBeVisible();
+  await vi.waitFor(() => expect(editor).not.toBeVisible());
   await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
   await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
   await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
@@ -108,6 +123,22 @@ it("releases the hidden details slot without losing an unsaved brief", async () 
   expect(screen.getByText("Details of context-tabs").query()).toBeNull();
   expect(mounts).toEqual({ thread: 2, usage: 1 });
   expect(useToolSidebarStore.getState().contextTab).toBe("details:brief");
+});
+
+it("holds the thread's instructions in a tab, where a link to its decisions lands", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await expect
+    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "false");
+  expect(screen.getByText("Instructions of context-tabs").query()).toBeNull();
+  await act(() => openPendingDecisions(threadRef));
+  await expect
+    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Instructions of context-tabs")).toBeVisible();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "details" });
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
 
 it("reveals a requested tab over the remembered one and releases the request", async () => {
@@ -128,7 +159,7 @@ it("reveals a requested tab over the remembered one and releases the request", a
 
 it("keeps a tile's tab its own and leaves panel reveals to the panel", async () => {
   setup();
-  await using screen = await render(<ContextView threadRef={threadRef} host="tile" />);
+  await using screen = await render(<ContextTile />);
   await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
   expect(useToolSidebarStore.getState().contextTab).toBe("details:thread");
   await act(() =>
@@ -169,3 +200,24 @@ it("shows a draft's usage without tabs and releases a usage reveal", async () =>
   expect(screen.getByRole("tablist").query()).toBeNull();
   await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
+
+it.each([280, 300, 420])(
+  "keeps labels and icons within their Context tabs at %i px",
+  async (width) => {
+    setup();
+    await using screen = await render(
+      <div style={{ width }}>
+        <ContextView threadRef={threadRef} host="panel" />
+      </div>,
+    );
+    for (const name of ["Thread", "Brief", "Instructions", "Usage"]) {
+      const tab = screen.getByRole("tab", { name }).element();
+      const bounds = tab.getBoundingClientRect();
+      const content = document.createRange();
+      content.selectNodeContents(tab);
+      const label = content.getBoundingClientRect();
+      expect(label.left).toBeGreaterThanOrEqual(bounds.left - 0.5);
+      expect(label.right).toBeLessThanOrEqual(bounds.right + 0.5);
+    }
+  },
+);

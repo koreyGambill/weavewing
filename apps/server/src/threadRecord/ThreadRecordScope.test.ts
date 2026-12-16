@@ -522,11 +522,12 @@ it.effect("delivers every instruction that reaches a thread whole, without propo
     const after = yield* record.preview(reader);
 
     expect(before.text).toContain(longText);
+    // A dated exception follows even the rules other threads apply here.
     expect(before.entries.map(({ entry }) => entry.label)).toEqual([
       "Long",
-      "Dated",
       "Project rule",
       "Everywhere rule",
+      "Dated",
     ]);
     expect(before.text).not.toContain("Pending idea");
     expect(restored).toBe(before.text);
@@ -601,16 +602,236 @@ it.effect("names only delivered entries that reached their end date unchanged", 
     const atEnd = yield* record.promptRecord(reader, delivered);
     const acknowledged = yield* record.promptRecord(reader, atEnd.fingerprint);
 
-    expect(before.expired).toBe("");
-    expect(atEnd.expired).toContain('"Use Opus" ended');
-    expect(atEnd.expired).toContain('"Project model" ended');
-    expect(atEnd.expired).not.toContain("Use Opus.");
-    expect(atEnd.expired).not.toMatch(/Revised|Withdrawn|Later|Unseen/);
+    const expiredNotice = (ended: string) => ended.split("<weave_record_withdrawn>")[0]!;
+    expect(expiredNotice(before.ended)).toBe("");
+    expect(expiredNotice(atEnd.ended)).toContain('"Use Opus" ended');
+    expect(expiredNotice(atEnd.ended)).toContain('"Project model" ended');
+    expect(atEnd.ended).not.toContain("Use Opus.");
+    expect(expiredNotice(atEnd.ended)).not.toMatch(/Revised|Withdrawn|Later|Unseen/);
     expect(atEnd.text).not.toMatch(/Use Opus|Project model/);
     expect(atEnd.text).toContain("Later");
-    expect(acknowledged.expired).toBe("");
+    expect(acknowledged.ended).toBe("");
     expect(own.until).toBe(until);
     expect(later.state).toBe("active");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("names a withdrawn exception once, as given, while the base and other entries stay", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("withdraw-reader");
+    const source = yield* createThread("withdraw-source");
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+    const add = (threadId: ThreadId, label: string, text: string, dated = true) =>
+      record.add(
+        { threadId, entry: { ...draft, label, text, ...(dated ? { until } : {}) } },
+        "user",
+      );
+    const widen = (entry: ThreadRecordEntry) =>
+      record.rescope(
+        {
+          threadId: source,
+          id: entry.id,
+          expectedRevision: entry.revision,
+          scope: projectScope("project-a"),
+          widening: { threadCount: 2 },
+        },
+        "user",
+      );
+    yield* add(reader, "Report sign-off", "End reports green.", false);
+    const blue = yield* add(reader, "Demo sign-off", "End reports blue.");
+    const other = yield* add(reader, "Opus reviews", "Use Opus for reviews.");
+    const renamed = yield* add(reader, "Old label", "Old wording.");
+    const shared = yield* widen(yield* add(source, "Shared freeze", "Freeze merges."));
+    const narrowed = yield* widen(yield* add(source, "Narrowed", "Narrowed wording."));
+    const key = { providerThreadId: ProviderThreadId.make("withdraw"), nativeThreadId: "native" };
+    const nextPrompt = Effect.gen(function* () {
+      const state = yield* record.promptDeliveryState({
+        ...key,
+        threadId: reader,
+        replayCompactions: false,
+      });
+      return yield* record.promptRecord(reader, state.recordFingerprint);
+    });
+    yield* record.notePromptDelivery(key, 0, (yield* nextPrompt).fingerprint);
+
+    yield* record.retire({ threadId: reader, id: blue.id, expectedRevision: 1 }, "user");
+    const revised = yield* record.revise(
+      {
+        threadId: reader,
+        id: renamed.id,
+        expectedRevision: 1,
+        entry: { ...draft, label: "New label", text: "New wording.", until },
+      },
+      "user",
+    );
+    yield* record.retire(
+      { threadId: reader, id: renamed.id, expectedRevision: revised.revision },
+      "user",
+    );
+    yield* record.retire(
+      { threadId: source, id: shared.id, expectedRevision: shared.revision },
+      "user",
+    );
+    // Rescoped away from the reader, still in force where it applies: not withdrawn.
+    yield* record.rescope(
+      {
+        threadId: source,
+        id: narrowed.id,
+        expectedRevision: narrowed.revision,
+        scope: { kind: "thread" },
+      },
+      "user",
+    );
+
+    const next = yield* nextPrompt;
+    const withdrawn = next.ended.slice(next.ended.indexOf("<weave_record_withdrawn>"));
+    expect(next.ended).not.toContain("<weave_record_expired>");
+    expect(withdrawn).toContain(`- "Demo sign-off" (until ${until})`);
+    expect(withdrawn).toContain('- "Old label"');
+    expect(withdrawn).toContain('- "Shared freeze"');
+    expect(next.ended).not.toMatch(/Report sign-off|Opus reviews|New label|Narrowed/);
+    expect(next.ended).not.toMatch(/End reports|wording|Freeze merges/);
+    expect(next.text).toContain("End reports green.");
+    expect(next.text).toContain("Use Opus for reviews.");
+    expect(next.text).not.toMatch(/End reports blue|Old wording|New wording|Freeze merges/);
+    // A turn the provider never accepted acknowledges nothing, so a retry names them again.
+    expect((yield* nextPrompt).ended).toBe(next.ended);
+
+    yield* record.notePromptDelivery(key, 0, next.fingerprint);
+    expect((yield* nextPrompt).ended).toBe("");
+
+    // Withdrawn before a compaction restore, the entry is still named once on the next turn.
+    yield* record.retire({ threadId: reader, id: other.id, expectedRevision: 1 }, "user");
+    const restore = yield* record.compactionRestore(reader, { check: false });
+    yield* record.noteRestoreDelivery(key, restore.fingerprint);
+    expect(restore.text).not.toContain("Opus reviews");
+    const afterRestore = (yield* nextPrompt).ended;
+    expect(afterRestore.match(/- "Opus reviews" \(until /g)).toHaveLength(1);
+    expect(afterRestore).not.toContain("Demo sign-off");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("tells same-label entries apart by ref when one is withdrawn or ends", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("same-label-reader");
+    const now = yield* DateTime.now;
+    const soon = DateTime.formatIso(DateTime.add(now, { seconds: 10 }));
+    const later = DateTime.formatIso(DateTime.add(now, { days: 1 }));
+    const policy = (text: string, until: string) =>
+      record.add(
+        {
+          threadId: reader,
+          entry: { ...draft, label: "Review policy", appliesTo: "Reports", text, until },
+        },
+        "user",
+      );
+    const internal = yield* policy("Internal reports skip the legal review.", later);
+    yield* policy("External reports need a legal review.", later);
+    const dated = yield* policy("Reports during the audit go to the auditor.", soon);
+    yield* record.add({ threadId: reader, entry: draft }, "user");
+    const key = { providerThreadId: ProviderThreadId.make("same"), nativeThreadId: "native" };
+    const nextPrompt = Effect.gen(function* () {
+      const state = yield* record.promptDeliveryState({
+        ...key,
+        threadId: reader,
+        replayCompactions: false,
+      });
+      return yield* record.promptRecord(reader, state.recordFingerprint);
+    });
+    const first = yield* nextPrompt;
+    const refBefore = (text: string, wording: string) =>
+      text.match(new RegExp(`Review policy \\[ref ([0-9a-f]{6})\\][^<]*${wording}`))?.[1];
+    const internalRef = refBefore(first.text, "Internal reports");
+    const externalRef = refBefore(first.text, "External reports");
+    const datedRef = refBefore(first.text, "during the audit");
+    expect(new Set([internalRef, externalRef, datedRef]).size).toBe(3);
+    expect(externalRef).toBeDefined();
+    // An unrelated label stays as it was, so a record without repeats costs nothing more.
+    expect(first.text).toContain("Standing instruction: Reports\n");
+    yield* record.notePromptDelivery(key, 0, first.fingerprint);
+
+    yield* record.retire({ threadId: reader, id: internal.id, expectedRevision: 1 }, "user");
+    const afterWithdrawal = yield* nextPrompt;
+    expect(afterWithdrawal.ended).toContain(
+      `- "Review policy" [ref ${internalRef}] (until ${later}); [ref ${externalRef}], [ref ${datedRef}] under the same label are different entries and still apply`,
+    );
+    expect(afterWithdrawal.text).toContain(`Review policy [ref ${externalRef}]`);
+    expect(afterWithdrawal.text).toContain("External reports need a legal review.");
+    expect(afterWithdrawal.text).not.toContain("Internal reports");
+    expect(afterWithdrawal.ended).not.toMatch(/Internal reports|legal review|auditor/);
+    expect(afterWithdrawal.ended).not.toContain(reader);
+    expect(afterWithdrawal.ended).not.toContain(internal.id);
+    yield* record.notePromptDelivery(key, 0, afterWithdrawal.fingerprint);
+    expect((yield* nextPrompt).ended).toBe("");
+
+    yield* TestClock.adjust("11 seconds");
+    const afterExpiry = yield* nextPrompt;
+    expect(afterExpiry.ended).toContain(
+      `- "Review policy" [ref ${datedRef}] ended ${dated.until}; [ref ${externalRef}] under the same label is a different entry and still applies`,
+    );
+    expect(afterExpiry.ended).not.toContain(internalRef);
+    expect(afterExpiry.text).toContain(`Review policy [ref ${externalRef}]`);
+    expect(afterExpiry.text).not.toContain("auditor");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("names a withdrawn entry by the newest label the conversation was given", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("withdraw-restored-reader");
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 }));
+    yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Base", text: "End reports green." } },
+      "user",
+    );
+    const entry = yield* record.add(
+      { threadId: reader, entry: { ...draft, label: "Old label", text: "Old wording.", until } },
+      "user",
+    );
+    const key = {
+      providerThreadId: ProviderThreadId.make("withdraw-restored"),
+      nativeThreadId: "native",
+    };
+    const nextPrompt = Effect.gen(function* () {
+      const state = yield* record.promptDeliveryState({
+        ...key,
+        threadId: reader,
+        replayCompactions: false,
+      });
+      return yield* record.promptRecord(reader, state.recordFingerprint);
+    });
+    yield* record.notePromptDelivery(key, 0, (yield* nextPrompt).fingerprint);
+    const revise = (label: string, expectedRevision: number) =>
+      record.revise(
+        {
+          threadId: reader,
+          id: entry.id,
+          expectedRevision,
+          entry: { ...draft, label, text: `${label} wording.`, until },
+        },
+        "user",
+      );
+
+    // The compaction restore gives the conversation the revised entry; a later revision it never
+    // sees must not name it.
+    const restored = yield* revise("New label", entry.revision);
+    const restore = yield* record.compactionRestore(reader, { check: false });
+    yield* record.noteRestoreDelivery(key, restore.fingerprint);
+    const unseen = yield* revise("Unseen label", restored.revision);
+    yield* record.retire(
+      { threadId: reader, id: entry.id, expectedRevision: unseen.revision },
+      "user",
+    );
+
+    const next = yield* nextPrompt;
+    expect(next.ended).toContain(`- "New label" (until ${until})`);
+    expect(next.ended).not.toMatch(/Old label|Unseen|wording|Base/);
+    expect(next.text).toContain("End reports green.");
+    expect((yield* nextPrompt).ended).toBe(next.ended);
+    yield* record.notePromptDelivery(key, 0, next.fingerprint);
+    expect((yield* nextPrompt).ended).toBe("");
   }).pipe(Effect.provide(layer)),
 );
 
@@ -646,8 +867,8 @@ it.effect("names an entry that ends after only its scope changed", () =>
     });
     yield* TestClock.adjust("10 seconds");
 
-    expect((yield* record.promptRecord(threadId, delivered)).expired).toContain('"Use Opus" ended');
-    const notice = (yield* record.promptRecord(threadId, afterCompact.recordFingerprint)).expired;
+    expect((yield* record.promptRecord(threadId, delivered)).ended).toContain('"Use Opus" ended');
+    const notice = (yield* record.promptRecord(threadId, afterCompact.recordFingerprint)).ended;
     expect(notice.match(/"Use Opus" ended/g)).toHaveLength(1);
   }).pipe(Effect.provide(layer)),
 );
@@ -712,6 +933,8 @@ it.effect("keeps what a conversation holds through a compaction restore until it
     yield* TestClock.adjust("10 seconds");
     const afterRestore = yield* nextTurn(given);
     expect(afterRestore).toContain('"Use Opus" ended');
+    expect(afterRestore).toContain("<weave_record_withdrawn>");
+    expect(afterRestore).toContain('- "Added"');
     expect(afterRestore).toContain(THREAD_RECORD_NONE_IN_FORCE);
 
     // Withdrawn before the compaction: the restore carries nothing, the next turn still clears.
@@ -724,7 +947,9 @@ it.effect("keeps what a conversation holds through a compaction restore until it
     );
     yield* record.retire({ threadId, id: kept.id, expectedRevision: kept.revision }, "user");
     expect((yield* restore(withdrawnThread)).text).toBe("");
-    expect(yield* nextTurn(withdrawnThread)).toBe(THREAD_RECORD_NONE_IN_FORCE);
+    const cleared = yield* nextTurn(withdrawnThread);
+    expect(cleared).toContain('- "Kept"');
+    expect(cleared?.endsWith(THREAD_RECORD_NONE_IN_FORCE)).toBe(true);
 
     // Delivered before fingerprints: the next turn still replays, whatever the restore carried.
     const legacy = conversation("legacy");
