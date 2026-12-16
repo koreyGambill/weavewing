@@ -94,7 +94,11 @@ describe("Antigravity process environment", () => {
     };
     const original = { ...baseEnv };
     const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+      installation: {
+        executablePath: "/release/acp",
+        harnessPath: "/release/harness",
+        source: "path",
+      },
       profile,
       cwd: "/project",
       baseEnv,
@@ -120,7 +124,7 @@ describe("Antigravity process environment", () => {
 
   it("runs the agy CLI as `agy acp` with a private profile's own app data directory", () => {
     const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy", harnessPath: null },
+      installation: { executablePath: "/usr/bin/agy", harnessPath: null, source: "path" },
       profile,
       cwd: "/project",
       baseEnv: { PATH: "/usr/bin", ANTIGRAVITY_HARNESS_PATH: "/stale/harness" },
@@ -138,9 +142,23 @@ describe("Antigravity process environment", () => {
     expect(spawn.env).toMatchObject({ GEMINI_HOME: profile.geminiHome, PATH: "/usr/bin" });
   });
 
+  it("stops only the managed agy CLI from replacing its own executable", () => {
+    const spawnFor = (source: "override" | "managed" | "path") =>
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/managed/antigravity", harnessPath: null, source },
+        profile,
+        cwd: "/project",
+        baseEnv: { PATH: "/usr/bin" },
+      });
+
+    expect(spawnFor("managed").env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: "1" });
+    expect(spawnFor("path").env).not.toHaveProperty("AGY_CLI_DISABLE_AUTO_UPDATE");
+    expect(spawnFor("override").env).not.toHaveProperty("AGY_CLI_DISABLE_AUTO_UPDATE");
+  });
+
   it("shares the CLI sign-in with the CLI's own app data and storage, still without ambient credentials", () => {
     const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy", harnessPath: null },
+      installation: { executablePath: "/usr/bin/agy", harnessPath: null, source: "path" },
       profile: shared,
       cwd: "/project",
       baseEnv: {
@@ -162,12 +180,12 @@ describe("Antigravity process environment", () => {
   it("runs the CLI's paste-code sign-in against the same profile as its sessions", () => {
     for (const target of [shared, profile]) {
       const session = buildAntigravityAcpSpawnInput({
-        installation: { executablePath: "/usr/bin/agy", harnessPath: null },
+        installation: { executablePath: "/usr/bin/agy", harnessPath: null, source: "path" },
         profile: target,
         cwd: "/project",
       });
       const login = buildAntigravityAcpSpawnInput({
-        installation: { executablePath: "/usr/bin/agy", harnessPath: null },
+        installation: { executablePath: "/usr/bin/agy", harnessPath: null, source: "path" },
         profile: target,
         cwd: "/project",
         login: true,
@@ -181,7 +199,11 @@ describe("Antigravity process environment", () => {
     const baseEnv = { PATH: "/usr/bin", GOOGLE_API_KEY: "ambient-key" };
     const spawnFor = (auth: AntigravityAuthConfig) =>
       buildAntigravityAcpSpawnInput({
-        installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+        installation: {
+          executablePath: "/release/acp",
+          harnessPath: "/release/harness",
+          source: "path",
+        },
         profile,
         cwd: "/project",
         baseEnv,
@@ -229,6 +251,7 @@ describe("Antigravity process environment", () => {
       installation: {
         executablePath: "C:\\release\\agy_acp_server.exe",
         harnessPath: "C:\\release\\localharness_external.exe",
+        source: "path" as const,
       },
       profile: windowsProfile,
       cwd: "C:\\project",
@@ -396,7 +419,11 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
     );
     return buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+      installation: {
+        executablePath: "/release/acp",
+        harnessPath: "/release/harness",
+        source: "path",
+      },
       profile,
       cwd: directory,
       baseEnv,

@@ -436,10 +436,19 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   return profile;
 });
 
+/**
+ * The agy CLI replaces its own executable when it updates, which breaks the managed install's
+ * recorded size and leaves Weavewing reporting it incomplete. Weavewing updates that copy itself.
+ */
+export function antigravityUpdateEnvironment(source: "override" | "managed" | "path") {
+  return source === "managed" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "1" } : {};
+}
+
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: {
     readonly executablePath: string;
     readonly harnessPath: string | null;
+    readonly source: "override" | "managed" | "path";
   };
   readonly profile: AntigravityProfile;
   readonly cwd: string;
@@ -473,6 +482,7 @@ export function buildAntigravityAcpSpawnInput(input: {
         input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
         input.runtimeTempDirectory,
       ),
+      ...antigravityUpdateEnvironment(input.installation.source),
       ...(input.installation.harnessPath === null
         ? {}
         : { ANTIGRAVITY_HARNESS_PATH: input.installation.harnessPath }),
