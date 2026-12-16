@@ -25,7 +25,6 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type { PresentedEnvironmentProject } from "../home/homeThreadList";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { EnvironmentThreadSearchMatch } from "@weave/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
@@ -114,7 +113,7 @@ import {
 } from "./settleFinishedDelegates";
 import { ThreadWaitingBadge } from "./waiting/ThreadWaitingBadge";
 import { useThreadWaitDetail } from "./useThreadWaitDetail";
-import { waitingBadgeLabel } from "./waiting/waitingStrip.logic";
+import { threadUserAttention, waitingBadgeLabel } from "./waiting/waitingStrip.logic";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
@@ -744,8 +743,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const pr = useThreadPr(thread);
   const { layout: rowLayout, placements, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
-  // Decisions show where waiting cards are off; a setting still loading reads as on.
-  const attention = threadWaitingAttention(
+  // A waiting-cards setting still loading reads as on.
+  const attention = threadUserAttention(
     thread,
     useWaitingCardsEnabled(thread.environmentId) !== false,
   );
@@ -1738,8 +1737,8 @@ export function RecentThreadRow(
   const pr = useThreadPr(thread);
   const { layout: rowLayout, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
-  // Decisions show where waiting cards are off; a setting still loading reads as on.
-  const attention = threadWaitingAttention(
+  // A waiting-cards setting still loading reads as on.
+  const attention = threadUserAttention(
     thread,
     useWaitingCardsEnabled(thread.environmentId) !== false,
   );

@@ -6,16 +6,16 @@ import { useMemo, useState } from "react";
 
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { threadRecordRead } from "../../../state/thread-record";
-import { mergeRecordPages } from "./recordProposals.logic";
+import { mergeRecordPages } from "./recordEntries.logic";
 
 const FIRST_PAGE: ReadonlyArray<number> = [0];
 
 /**
- * The thread record's proposals across the pages loaded so far, read only while `enabled`. Load
+ * The thread record's entries in force and proposals across the pages loaded so far, read only while `enabled`. Load
  * more appends the next page; refresh rereads every loaded page, so resolving one proposal keeps
- * the later pages' proposals listed.
+ * the later pages' entries listed.
  */
-export function useRecordProposals(threadRef: ScopedThreadRef, enabled: boolean) {
+export function useRecordEntries(threadRef: ScopedThreadRef, enabled: boolean) {
   const { environmentId, threadId } = threadRef;
   const threadKey = `${environmentId}:${threadId}`;
   const [pagination, setPagination] = useState({ threadKey, cursors: FIRST_PAGE });
@@ -40,12 +40,13 @@ export function useRecordProposals(threadRef: ScopedThreadRef, enabled: boolean)
     [pageAtoms, threadKey],
   );
   const results = useAtomValue(pagesAtom);
-  const { proposals, next } = mergeRecordPages(
+  const { active, proposals, next } = mergeRecordPages(
     results.map((result) => AsyncResult.getOrElse(result, () => null)),
   );
   const failed = results.find((result) => result._tag === "Failure");
   const failure = failed?._tag === "Failure" ? Cause.squash(failed.cause) : null;
   return {
+    active,
     proposals,
     hasMore: next !== null,
     isPending: results.some((result) => result.waiting),

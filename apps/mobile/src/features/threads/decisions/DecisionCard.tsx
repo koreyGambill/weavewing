@@ -432,7 +432,7 @@ export function AwaitingDecisionCard(props: {
 }
 
 /** A settled decision in one quiet row; it expands to its full wording and condition. */
-function SettledDecisionRow(props: {
+export function SettledDecisionRow(props: {
   readonly decision: Decision;
   /** The decision this card recorded, when `decision` has since replaced it. */
   readonly recordedAs: string | undefined;

@@ -77,13 +77,13 @@ const here = { environmentId: EnvironmentId.make("laptop"), threadId: ThreadId.m
 const there = { environmentId: EnvironmentId.make("desktop"), threadId: ThreadId.make("there") };
 const elsewhere = { environmentId: EnvironmentId.make("laptop"), threadId: ThreadId.make("away") };
 const LATER = "2999-01-01T00:00:00.000Z";
-const attention = (decisions: number) => ({
+const attention = (tasks: number) => ({
   questions: 0,
-  tasks: 0,
+  tasks,
   answers: 0,
-  decisions,
+  decisions: 0,
   proposals: 0,
-  total: decisions,
+  total: tasks,
 });
 
 async function render(
@@ -120,10 +120,10 @@ it("names each row's machine while more than one machine is enabled", async () =
   ]);
   const { container, unmount } = await render();
   try {
-    expect(container.textContent).toContain("Laptop · 1 decision");
-    expect(container.textContent).toContain("Desktop · 2 decisions");
+    expect(container.textContent).toContain("Laptop · 1 task");
+    expect(container.textContent).toContain("Desktop · 2 tasks");
     expect(rowButton(container, "Ship docs")?.getAttribute("aria-label")).toBe(
-      "Ship docs on Desktop: 2 waiting on you: 2 decisions",
+      "Ship docs on Desktop: 2 waiting on you: 2 tasks",
     );
   } finally {
     await unmount();
@@ -136,7 +136,7 @@ it("leaves machine names out with one machine", async () => {
   ];
   const { container, unmount } = await render();
   try {
-    expect(rowButton(container, "Ship docs")?.textContent).toContain("2 decisions");
+    expect(rowButton(container, "Ship docs")?.textContent).toContain("2 tasks");
     expect(rowButton(container, "Ship docs")?.textContent).not.toContain("·");
   } finally {
     await unmount();
@@ -250,7 +250,7 @@ describe("the thread list's Waiting on you entry", () => {
       );
       await act(async () => show?.click());
       expect(rowButton(container, "Dozing")?.getAttribute("aria-label")).toBe(
-        "Dozing: snoozed, 4 waiting on you: 4 decisions",
+        "Dozing: snoozed, 4 waiting on you: 4 tasks",
       );
     } finally {
       await unmount();
