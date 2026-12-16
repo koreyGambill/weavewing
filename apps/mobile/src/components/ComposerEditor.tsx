@@ -205,15 +205,15 @@ export function ComposerEditor({
         onPasteContext={(clipboard) => void pasteContext(clipboard)}
         context={draft.context}
         onContextPress={(selection) => {
-          if (chipsInert) {
-            onInertChipPress?.();
-            return;
-          }
           const questionId = onOpenQuestion
             ? composerQuestionChipId(selection.source, draft.context)
             : null;
           if (questionId !== null) {
             onOpenQuestion?.(questionId);
+            return;
+          }
+          if (chipsInert) {
+            onInertChipPress?.();
             return;
           }
           const path = composerMentionPath(selection.source, draft.context);
