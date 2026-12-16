@@ -79,8 +79,9 @@ newer question links back with **Replaces Qn**.
 Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
 beside the chat. The hourglass on the right opens the same tool.
-Its three tabs show **Questions**, **Answers** to read and **Tasks**. Rows with a timestamp show how many messages you sent in that thread
-since the question, task or answer appeared. **This turn** means you have not sent
+Use **Questions**, **Answers**, **Tasks** and **Flagged** to find an exchange.
+Rows with a timestamp show how many messages you sent in that thread
+since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
@@ -95,6 +96,16 @@ only when you send your message. The Collaboration badge counts questions and ta
 in every thread, not answers; hover it to see each kind. Standing instructions
 and decisions, including ones an agent proposes, live in the thread's
 **Context → Instructions** and add nothing to the badge. It turns amber while a question blocks its thread.
+
+In **Flagged**, an agent can point out a passage worth keeping, such as a reply
+ready to forward. Open the flag to read or copy the passage. **Got it** records
+that you received it without sending a message or starting a turn. **Dismiss**
+sets it aside. Both actions keep the passage in **Received and dismissed** on
+the web or in **History** on mobile. Only **Save to Marks** adds a personal
+bookmark. Flags stay out of the task count. When a passage the agent wrote
+never reached the thread, for example because its turn was stopped, the flag
+shows the copy saved when it was flagged. You can copy it and choose **Got it**,
+but it has no place in the thread to open or save to Marks.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.

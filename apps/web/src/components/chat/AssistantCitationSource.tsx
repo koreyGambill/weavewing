@@ -10,6 +10,7 @@ import {
   resolveAssistantCitationRange,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
+import { markdownQuoteSelector } from "~/lib/markdownQuoteSelector";
 import { toastManager } from "../ui/toast";
 import { observeResize } from "~/lib/observeResize";
 import { useMessageBookmarks } from "../reviews/FollowUps";
@@ -23,6 +24,21 @@ const CITATION_HIGHLIGHT_TOTAL_MS =
   1.5 * CITATION_PULSE_DURATION_MS + CITATION_HIGHLIGHT_HOLD_MS + CITATION_HIGHLIGHT_FADE_MS;
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 const CITATION_HIGHLIGHT_PEAK = 0.45;
+/**
+ * Finds a quote in a message's rendered text. A quote saved against the message's Markdown, as a
+ * flagged passage is, is read through that Markdown first, since its text and context keep the
+ * markup the rendering drops.
+ */
+function messageQuote(
+  anchor: Parameters<typeof resolveAssistantCitationRange>[1],
+  markdown: string | undefined,
+) {
+  const rendered = markdown === undefined ? null : markdownQuoteSelector(markdown, anchor);
+  return (root: HTMLElement) =>
+    (rendered && resolveAssistantCitationRange(root, rendered)) ??
+    resolveAssistantCitationRange(root, anchor);
+}
+
 const COMMENT_HIGHLIGHT_NAME = "weave-assistant-citation-comment";
 const BOOKMARK_HIGHLIGHT_NAME = "weave-bookmark";
 
@@ -35,10 +51,14 @@ const BOOKMARK_HIGHLIGHT_NAME = "weave-bookmark";
 function observeBookmarkedPassages(
   root: HTMLElement,
   bookmarks: ReadonlyArray<MessageFollowUp>,
+  markdown: string | undefined,
   onPlace: (placed: ReadonlyArray<PlacedPassage>) => void,
 ) {
   const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
   if (typeof Highlight === "undefined" || !registry) return () => {};
+  const anchored = bookmarks.flatMap((bookmark) =>
+    bookmark.anchor ? [{ bookmark, quote: messageQuote(bookmark.anchor, markdown) }] : [],
+  );
   let placed: PlacedPassage[] = [];
   const unmark = () => {
     const highlight = registry.get(BOOKMARK_HIGHLIGHT_NAME);
@@ -48,8 +68,8 @@ function observeBookmarkedPassages(
   };
   const place = () => {
     unmark();
-    placed = bookmarks.flatMap((bookmark) => {
-      const range = bookmark.anchor && resolveAssistantCitationRange(root, bookmark.anchor);
+    placed = anchored.flatMap(({ bookmark, quote }) => {
+      const range = quote(root);
       return range ? [{ bookmark, range }] : [];
     });
     onPlace(placed);
@@ -168,13 +188,16 @@ function observeAssistantCitationSource({
   itemKey,
   request,
   list,
+  markdown,
 }: {
   root: HTMLElement;
   itemKey: string;
   request: AssistantCitationTarget;
   list: LegendListRef | null;
+  markdown: string | undefined;
 }) {
   const activation = request.activationRef.current;
+  const quote = isMessageReveal(request.citation) ? null : messageQuote(request.citation, markdown);
   if (activation.dismissed) return;
   const scrollNode = list?.getScrollableNode() ?? root.closest(".messages-timeline-scroll");
   if (!(scrollNode instanceof HTMLElement)) return;
@@ -229,9 +252,7 @@ function observeAssistantCitationSource({
       const index = state.indexByKey(itemKey);
       if (index === undefined || !(state.sizeAtIndex(index) > 0)) return;
     }
-    const range = isMessageReveal(request.citation)
-      ? wholeMessageRange(root)
-      : resolveAssistantCitationRange(root, request.citation);
+    const range = quote ? quote(root) : wholeMessageRange(root);
     const rect = (range ?? root).getBoundingClientRect();
     if (rect.height <= 0 || scrollNode.clientHeight <= 0) {
       clear();
@@ -418,9 +439,15 @@ export function AssistantCitationSource({
   bookmarkable = false,
   sideChatSource = false,
   commentable = false,
+  markdown,
   children,
 }: {
   messageId: MessageId;
+  /**
+   * The message's Markdown as stored, which flagged passages quote; their offsets and context
+   * count its markup.
+   */
+  markdown?: string;
   /** False for user messages: bookmarks can reveal them, but their text is not quotable. */
   citable?: boolean;
   /** A message the server stores, so it and its passages can be bookmarked. */
@@ -441,18 +468,18 @@ export function AssistantCitationSource({
     const root = rootRef.current;
     const list = listRef.current;
     if (!root || !request || request.citation.messageId !== messageId) return;
-    return observeAssistantCitationSource({ root, itemKey, request, list });
-  }, [itemKey, listRef, messageId, request]);
+    return observeAssistantCitationSource({ root, itemKey, request, list, markdown });
+  }, [itemKey, listRef, markdown, messageId, request]);
   const bookmarks = useMessageBookmarks(bookmarkable ? (threadRef ?? null) : null, messageId);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this message's bookmarked passages with the CSS highlight registry while it is mounted
   useEffect(() => {
     const root = rootRef.current;
     const passages = bookmarks.filter((bookmark) => bookmark.anchor !== undefined);
     if (!root || passages.length === 0) return;
-    return observeBookmarkedPassages(root, passages, (placed) => {
+    return observeBookmarkedPassages(root, passages, markdown, (placed) => {
       placedRef.current = placed;
     });
-  }, [bookmarks]);
+  }, [bookmarks, markdown]);
   const hasPassages = bookmarks.some((bookmark) => bookmark.anchor !== undefined);
 
   return (

@@ -28,7 +28,7 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
           new Set([
             ...(capabilities.has("questions")
               ? []
-              : [...QUESTION_TOOL_NAMES, ...DECISION_TOOL_NAMES, "answer_give"]),
+              : [...QUESTION_TOOL_NAMES, ...DECISION_TOOL_NAMES, "answer_give", "flag_for_user"]),
             ...(capabilities.has("context-rewind") ? [] : CONTEXT_REWIND_TOOL_NAMES),
             ...(capabilities.has("context-rewind-turn") ? [] : CONTEXT_REWIND_TURN_TOOL_NAMES),
             ...(capabilities.has("mcp-on-request") ? [] : MCP_SERVER_REQUEST_TOOL_NAMES),

@@ -324,8 +324,7 @@ type ThreadGoalsShell = Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom"
 
 /**
  * The goals a thread shows beside its composer: those of the open initiatives it leads, or, for a
- * helper, the one open goal it is a member of. Only a top-level thread leads; a subagent or
- * delegated thread helps. Null when it has neither.
+ * helper, the one open goal it is a member of. A fork can lead its own initiative.
  */
 export type ThreadGoalsView =
   | {
@@ -340,6 +339,18 @@ export type ThreadGoalsView =
       readonly lead: ScopedThreadRef;
     };
 
+function isGoalHelper(thread: ThreadGoalsShell) {
+  return thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+}
+
+export function canLeadInitiative(thread: ThreadGoalsShell) {
+  return (
+    !isGoalHelper(thread) &&
+    !thread.lineage.sideChat &&
+    (thread.lineage.parentThreadId == null || thread.lineage.relationshipToParent === "fork")
+  );
+}
+
 export function threadGoals(
   projection: GroupProjection,
   ref: ScopedThreadRef,
@@ -351,20 +362,13 @@ export function threadGoals(
         group.kind === "initiative" && group.status !== "done" && sameThread(group.leadThread, ref),
     )
     .sort((a, b) => a.order - b.order);
-  const isSubagent =
-    thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
-  if (
-    initiatives.length > 0 &&
-    !isSubagent &&
-    !thread.lineage.sideChat &&
-    thread.lineage.parentThreadId == null
-  ) {
+  if (initiatives.length > 0 && canLeadInitiative(thread)) {
     const goals = initiatives.flatMap((initiative) =>
       initiativeGoalTree(projection.groups, initiative).map(({ goal }) => goal),
     );
     return goals.length === 0 ? null : { kind: "lead", initiatives, goals };
   }
-  if (!isSubagent) return null;
+  if (!isGoalHelper(thread)) return null;
   const goal = projection.groups.find(
     (group) =>
       group.kind === "goal" &&

@@ -117,6 +117,7 @@ import {
   QuestionToolkit,
 } from "../../apps/server/src/mcp/toolkits/questions/tools.ts";
 import { AnswerToolkit } from "../../apps/server/src/mcp/toolkits/answers/tools.ts";
+import { FlagToolkit } from "../../apps/server/src/mcp/toolkits/flags/tools.ts";
 import { GuideToolkit } from "../../apps/server/src/mcp/toolkits/guide/tools.ts";
 import * as Guide from "../../apps/server/src/guide/Guide.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
@@ -849,6 +850,7 @@ const weaveSourceTools: ReadonlyArray<Tool.Any> = [
   ThreadRecordToolkit,
   DecisionToolkit,
   AnswerToolkit,
+  FlagToolkit,
   GuideToolkit,
   ContextRewindToolkit,
   McpServerRequestToolkit,
@@ -949,7 +951,8 @@ const visibleWeave = (options: {
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
           !DECISION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
-          tool.name !== `${WEAVE_PREFIX}answer_give`)) &&
+          tool.name !== `${WEAVE_PREFIX}answer_give` &&
+          tool.name !== `${WEAVE_PREFIX}flag_for_user`)) &&
       (options.contextRewind === true ||
         !CONTEXT_REWIND_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length))) &&
       (options.contextRewindTurn === true ||

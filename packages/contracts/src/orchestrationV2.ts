@@ -60,6 +60,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { WaitingCounts, WaitingItemSummary } from "./waitingItems.ts";
+import { ThreadFlagWaitingRow } from "./threadFlags.ts";
 import { TrackedAnswerWaitingRow, TrackedAsk } from "./trackedAnswers.ts";
 import {
   ThreadMcpServer,
@@ -797,6 +798,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   waiting: Schema.optional(Schema.Array(WaitingItemSummary)),
   waitingCounts: Schema.optional(WaitingCounts),
   waitingAnswers: Schema.optional(Schema.Array(TrackedAnswerWaitingRow)),
+  /** Passages agents flagged for the user, capped; absent until the thread's first one. */
+  waitingFlags: Schema.optional(Schema.Array(ThreadFlagWaitingRow)),
   trackedAnswersRevision: Schema.optional(NonNegativeInt),
   trackedAsks: Schema.optional(Schema.Array(TrackedAsk)),
   /** Agent proposals the thread record holds for the user to confirm. Absent until the first. */
@@ -852,6 +855,7 @@ export function withoutWaitingMirror<T extends OrchestrationV2AppThread>(
   | "waiting"
   | "waitingCounts"
   | "waitingAnswers"
+  | "waitingFlags"
   | "trackedAnswersRevision"
   | "trackedAsks"
   | "recordDraftCount"
@@ -861,6 +865,7 @@ export function withoutWaitingMirror<T extends OrchestrationV2AppThread>(
     waiting: _waiting,
     waitingCounts: _waitingCounts,
     waitingAnswers: _waitingAnswers,
+    waitingFlags: _waitingFlags,
     trackedAnswersRevision: _trackedAnswersRevision,
     trackedAsks: _trackedAsks,
     recordDraftCount: _recordDraftCount,
@@ -2860,6 +2865,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Items waiting on the user per kind, exact past the cap. */
   waitingCounts: Schema.optional(WaitingCounts),
   waitingAnswers: Schema.optional(Schema.Array(TrackedAnswerWaitingRow)),
+  /** Passages agents flagged for the user, capped. Absent until the first and from older servers. */
+  waitingFlags: Schema.optional(Schema.Array(ThreadFlagWaitingRow)),
   /** Agent proposals in the thread record waiting for the user. Absent when none and from older servers. */
   recordDraftCount: Schema.optional(NonNegativeInt),
   /** Decisions this thread proposed that await the user. Absent when none and from older servers. */
@@ -4478,6 +4485,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     items: Schema.Array(WaitingItemSummary),
     answers: Schema.optional(Schema.Array(TrackedAnswerWaitingRow)),
     answersRevision: Schema.optional(NonNegativeInt),
+    flags: Schema.optional(Schema.Array(ThreadFlagWaitingRow)),
   }),
   /** Replaces the thread's count of record proposals with what the record holds now. */
   Schema.Struct({
