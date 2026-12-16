@@ -18,12 +18,15 @@ import {
   automationRelationLabel,
 } from "./composerRowChips.logic";
 import { type ComposerAgentSessionGroup, composerAgentSessions } from "./composerRowItems";
+import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const AGENT_GROUP_LABEL: Record<ComposerAgentSessionGroup, string> = {
   running: "Running",
   previous: "Previous",
   failed: "Failed",
 };
+
+const AGENT_TABS = ["running", "previous", "failed", "related"] as const;
 
 const AGENT_STATUS_LABEL: Record<OrchestrationV2Subagent["status"], string> = {
   idle: "Idle",
@@ -36,30 +39,39 @@ const AGENT_STATUS_LABEL: Record<OrchestrationV2Subagent["status"], string> = {
   interrupted: "Interrupted",
 };
 
-/** The thread's delegated agents: working, previous and failed, each opening its own thread. */
+/**
+ * The thread's delegated agents: working, previous and failed, each opening its own thread. Its
+ * parent, forks and side chats sit under Related, apart from the agents' counts, and open in a
+ * tile beside the chat.
+ */
 export function AgentsQuickLook({
   id,
   threadRef,
   tab,
   agents,
+  hasRelated,
 }: {
   readonly id: string;
   readonly threadRef: ScopedThreadRef;
   readonly tab: string | null;
   readonly agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
+  /** The thread has a parent, a fork or a side chat. */
+  readonly hasRelated: boolean;
 }) {
   const [query, setQuery] = useState("");
   const sessions = composerAgentSessions(agents);
   const groups = ["running", "previous", "failed"] as const;
   const current =
-    groups.find((group) => group === tab) ??
+    AGENT_TABS.find((entry) => entry === tab) ??
     groups.find((group) => sessions[group].length > 0) ??
-    "running";
+    (hasRelated ? "related" : "running");
   const needle = query.trim().toLowerCase();
   const rows =
-    current === "previous" && needle !== ""
-      ? sessions.previous.filter(({ name }) => name.toLowerCase().includes(needle))
-      : sessions[current];
+    current === "related"
+      ? []
+      : current === "previous" && needle !== ""
+        ? sessions.previous.filter(({ name }) => name.toLowerCase().includes(needle))
+        : sessions[current];
   return (
     <ComposerLocalArea
       threadRef={threadRef}
@@ -70,15 +82,18 @@ export function AgentsQuickLook({
       tabs={{
         label: "Agent sessions",
         value: current,
-        items: groups.map((group) => ({
-          value: group,
-          label: (
-            <>
-              {AGENT_GROUP_LABEL[group]}
-              <span className="ms-1 font-semibold tabular-nums">{sessions[group].length}</span>
-            </>
-          ),
-        })),
+        items: [
+          ...groups.map((group) => ({
+            value: group,
+            label: (
+              <>
+                {AGENT_GROUP_LABEL[group]}
+                <span className="ms-1 font-semibold tabular-nums">{sessions[group].length}</span>
+              </>
+            ),
+          })),
+          { value: "related", label: "Related" },
+        ],
       }}
       onOpenInPanel={() =>
         useThreadContextSidebarStore
@@ -98,7 +113,20 @@ export function AgentsQuickLook({
           />
         </div>
       ) : null}
-      {rows.length === 0 ? (
+      {current === "related" ? (
+        <ThreadRelationshipsPanel
+          environmentId={threadRef.environmentId}
+          threadId={threadRef.threadId}
+          showLineage
+          showSideChats
+          showAgents={false}
+          empty={
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">
+              No parent, forks or side chats.
+            </p>
+          }
+        />
+      ) : rows.length === 0 ? (
         <p className="px-2 py-1.5 text-xs text-muted-foreground">
           {needle !== "" && current === "previous"
             ? "No previous agents match."

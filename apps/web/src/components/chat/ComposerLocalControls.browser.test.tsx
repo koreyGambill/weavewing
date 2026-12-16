@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  THREAD_FLAG_ROWS_LIMIT,
   type DecisionList,
   type MessageFollowUp,
   type MessageFollowUpUpdateInput,
@@ -8,6 +9,9 @@ import {
   NodeId,
   ProviderSessionId,
   RuntimeRequestId,
+  type ThreadFlag,
+  type ThreadFlagWaitingRow,
+  type ThreadUpdateFlagInput,
   TurnItemId,
   WS_METHODS,
 } from "@weave/contracts";
@@ -828,4 +832,132 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
     bookmarkId: "later",
   });
   await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
+});
+
+const flagRow = (
+  ref: string,
+  state: ThreadFlagWaitingRow["state"],
+  reason = `Reply ${ref} ready to forward`,
+): ThreadFlagWaitingRow => ({ ref, reason, state, since: "2026-01-01T00:00:00.000Z" });
+const storedFlag = (row: ThreadFlagWaitingRow): ThreadFlag => ({
+  id: row.ref,
+  reason: row.reason,
+  source: { kind: "passage" },
+  createdAt: row.since,
+  runId: null,
+});
+// Nothing here asks or tasks the user; an agent flagged one passage and the user got another.
+const flagged: FakeThread = {
+  ...threadWithHistory("local-flagged", 1),
+  title: "Flagged thread",
+  shell: { waitingFlags: [flagRow("F2", "open"), flagRow("F1", "received", "Earlier summary")] },
+};
+
+it("opens a thread with only flags on Flagged, with a quiet signal and the flag's own actions", async () => {
+  const updates: Array<ThreadUpdateFlagInput> = [];
+  using _environment = installFakeEnvironment([flagged]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  using _source = answerRpc(WS_METHODS.threadFlagSource, () =>
+    Effect.succeed({
+      flag: storedFlag(flagged.shell!.waitingFlags![0]!),
+      text: "Thanks, the release ships Friday.",
+      fromCopy: true,
+    }),
+  );
+  using _update = answerRpc(WS_METHODS.threadUpdateFlag, (input: ThreadUpdateFlagInput) => {
+    updates.push(input);
+    return Effect.succeed({
+      ...storedFlag(flagged.shell!.waitingFlags![0]!),
+      receivedAt: "2026-01-02T00:00:00.000Z",
+    });
+  });
+  await using _app = await mountApp(flagged.id);
+
+  // A flag holds up no agent: no button above the composer and no number below it.
+  const collaboration = page.getByRole("button", { name: "Collaboration (1 flagged)" });
+  await expect.element(collaboration).toBeVisible();
+  expect(collaboration.element().textContent).toBe("");
+  expect(document.querySelector(ITEMS_ROW)).toBeNull();
+
+  await collaboration.click();
+  const collaborationArea = area("Collaboration in this thread");
+  await expect
+    .element(collaborationArea.getByRole("tab", { name: /^Flagged\s*1$/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await collaborationArea.getByRole("button", { name: /^F2 Reply F2 ready to forward/ }).click();
+  await expect
+    .element(collaborationArea.getByText("Thanks, the release ships Friday."))
+    .toBeVisible();
+  await collaborationArea.getByRole("button", { name: "Got it", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(updates).toEqual([{ threadId: flagged.id, id: "F2", action: "receive" }]),
+  );
+  await expect
+    .element(collaborationArea.getByRole("button", { name: /Received and dismissed/ }))
+    .toBeVisible();
+
+  await collaborationArea.getByRole("button", { name: "Open in panel" }).click();
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
+  );
+  expect(useWaitingToolStore.getState().tab).toBe("flags");
+});
+
+it("offers a full flag list's older flags instead of calling Flagged empty", async () => {
+  const full: FakeThread = {
+    ...flagged,
+    shell: {
+      waitingFlags: Array.from({ length: THREAD_FLAG_ROWS_LIMIT }, (_, index) =>
+        flagRow(`F${index + 1}`, "received"),
+      ),
+    },
+  };
+  using _environment = installFakeEnvironment([full]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp(full.id);
+
+  // Nothing is open, so the control stays plain and Collaboration opens on Questions.
+  const collaboration = () =>
+    document.querySelector<HTMLElement>('[data-composer-row-item="collaboration"] button');
+  await vi.waitFor(() => expect(collaboration()?.getAttribute("aria-label")).toBe("Collaboration"));
+  await userEvent.click(collaboration()!);
+  const collaborationArea = area("Collaboration in this thread");
+  await collaborationArea.getByRole("tab", { name: "Flagged", exact: true }).click();
+  await expect.element(collaborationArea.getByText("Nothing is flagged")).not.toBeInTheDocument();
+  await collaborationArea
+    .getByRole("button", { name: `Received and dismissed ${THREAD_FLAG_ROWS_LIMIT}` })
+    .click();
+  await expect.element(collaborationArea.getByText("Older flags in Flagged thread")).toBeVisible();
+  await expect
+    .element(collaborationArea.getByRole("button", { name: "Show", exact: true }))
+    .toBeVisible();
+});
+
+it("keeps a thread's side chats under Agents' Related tab, apart from its agent counts", async () => {
+  const parent: FakeThread = { ...threadWithHistory("local-parent", 1), title: "Parent thread" };
+  const side: FakeThread = {
+    ...threadWithHistory("local-side", 1),
+    title: "Side question",
+    sideChatOf: parent.id,
+  };
+  using _environment = installFakeEnvironment([parent, side]);
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  using _panels = {
+    [Symbol.dispose]: () => useRightPanelStore.getState().removeThread(parentRef),
+  };
+  await using _app = await mountApp(parent.id);
+
+  // No agent was delegated, so Agents shows no count but stays reachable.
+  const agents = page.getByRole("button", { name: "Agents: related chats" });
+  await expect.element(agents).toBeVisible();
+  await agents.click();
+  const agentsArea = area("Agents in this thread");
+  await expect
+    .element(agentsArea.getByRole("tab", { name: "Related" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(agentsArea.getByRole("tab", { name: /^Running\s*0$/ })).toBeVisible();
+  await agentsArea.getByRole("button", { name: /Side question/ }).click();
+  // The side chat opens in a tile beside the chat, showing its own conversation.
+  await expect.element(page.getByText(/^Answer 0 for local-side/)).toBeVisible();
 });

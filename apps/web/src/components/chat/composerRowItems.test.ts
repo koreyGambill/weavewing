@@ -1,3 +1,4 @@
+import { ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +7,7 @@ import {
   type ComposerRowItemMeasurement,
   type ComposerRowItemWidth,
   composerRowItemWidth,
+  hasRelatedChats,
   resolveComposerRowHiddenIds,
   summarizeComposerRowAgents,
 } from "./composerRowItems";
@@ -262,5 +264,58 @@ describe("summarizeComposerRowAgents", () => {
         { status: "cancelled" },
       ]),
     ).toMatchObject({ label: "3 past", description: "Agents: 1 done, 2 past" });
+  });
+});
+
+describe("hasRelatedChats", () => {
+  const SELF = ThreadId.make("self");
+  const shell = (
+    id: string,
+    parentThreadId: string | null,
+    lineage: { relationshipToParent?: "fork" | "subagent"; sideChat?: true } = {},
+  ) => ({
+    id: ThreadId.make(id),
+    forkedFrom: null,
+    lineage: {
+      rootThreadId: ThreadId.make("root"),
+      parentThreadId: parentThreadId === null ? null : ThreadId.make(parentThreadId),
+      relationshipToParent: lineage.relationshipToParent ?? null,
+      ...(lineage.sideChat ? { sideChat: true } : {}),
+    },
+  });
+  it.each([
+    { name: "no relation", shells: [shell("self", null)], expected: false },
+    {
+      name: "a parent",
+      shells: [shell("self", "root", { relationshipToParent: "fork" })],
+      expected: true,
+    },
+    {
+      name: "the thread that delegated it",
+      shells: [shell("self", "root", { relationshipToParent: "subagent" })],
+      expected: true,
+    },
+    {
+      name: "a fork",
+      shells: [shell("self", null), shell("fork", "self", { relationshipToParent: "fork" })],
+      expected: true,
+    },
+    {
+      name: "a side chat",
+      shells: [shell("self", null), shell("side", "self", { sideChat: true })],
+      expected: true,
+    },
+    {
+      name: "only delegated agents",
+      shells: [shell("self", null), shell("child", "self", { relationshipToParent: "subagent" })],
+      expected: false,
+    },
+    {
+      name: "only another thread's child",
+      shells: [shell("self", null), shell("other", "elsewhere")],
+      expected: false,
+    },
+  ])("is $expected for a thread with $name", ({ shells, expected }) => {
+    expect(hasRelatedChats(SELF, shells)).toBe(expected);
   });
 });

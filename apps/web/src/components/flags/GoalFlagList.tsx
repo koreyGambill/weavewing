@@ -2,11 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   goalCappedFlagThreads,
   goalFlags,
+  threadFlagRowsCapped,
   type GoalFlag,
   type GoalFlagThread,
 } from "@weave/client-runtime/state/thread-flags";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  ThreadFlagWaitingRow,
+  ThreadId,
+} from "@weave/contracts";
 import { ChevronDownIcon, ChevronRightIcon, FlagIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -32,11 +38,73 @@ export function GoalFlagList({
   readonly goalThreadIds: ReadonlyArray<ThreadId>;
 }) {
   const index = useAtomValue(goalFlagIndexAtom);
-  const listed = goalFlags(index, environmentId, groupId);
-  const capped = goalCappedFlagThreads(index, environmentId, groupId, goalThreadIds);
+  return (
+    <FlagList
+      listed={goalFlags(index, environmentId, groupId)}
+      capped={goalCappedFlagThreads(index, environmentId, groupId, goalThreadIds)}
+      groupId={groupId}
+      showThread
+    />
+  );
+}
+
+/**
+ * One thread's flagged passages, as its shell lists them, with the same rows, fold and actions as
+ * a goal's. A full shell offers its older flags on request, so an empty list never hides them.
+ */
+export function ThreadFlagList({
+  thread,
+  title,
+  flags,
+  empty,
+}: {
+  readonly thread: ScopedThreadRef;
+  readonly title: string;
+  readonly flags: ReadonlyArray<ThreadFlagWaitingRow>;
+  /** Shown when the thread has no flag at all. */
+  readonly empty: ReactNode;
+}) {
+  return (
+    <FlagList
+      listed={flags.map((flag) => ({ thread, threadTitle: title, flag }))}
+      capped={
+        threadFlagRowsCapped(flags)
+          ? [
+              {
+                environmentId: thread.environmentId,
+                id: thread.threadId,
+                title,
+                archivedAt: null,
+                waitingFlags: flags,
+              },
+            ]
+          : []
+      }
+      showThread={false}
+      empty={empty}
+    />
+  );
+}
+
+function FlagList({
+  listed,
+  capped,
+  groupId,
+  showThread,
+  empty = null,
+}: {
+  readonly listed: ReadonlyArray<GoalFlag>;
+  /** Threads whose shell may leave older flags out, each read only when the user asks. */
+  readonly capped: ReadonlyArray<GoalFlagThread>;
+  /** Keeps only this goal's older flags. */
+  readonly groupId?: string;
+  /** Rows name their thread, for a list that spans threads. */
+  readonly showThread: boolean;
+  readonly empty?: ReactNode;
+}) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  if (listed.length === 0 && capped.length === 0) return null;
+  if (listed.length === 0 && capped.length === 0) return empty;
   const open = listed.filter((entry) => entry.flag.state === "open");
   const settled = listed.filter((entry) => entry.flag.state !== "open");
   // A flag received or dismissed while open stays open under the fold, until the fold is closed.
@@ -50,6 +118,7 @@ export function GoalFlagList({
       <GoalFlagRow
         key={flagKey(entry)}
         entry={entry}
+        showThread={showThread}
         expanded={expanded === flagKey(entry)}
         onToggle={() => setExpanded(expanded === flagKey(entry) ? null : flagKey(entry))}
         {...(onChanged === undefined ? {} : { onChanged })}
@@ -82,7 +151,7 @@ export function GoalFlagList({
                 <EarlierGoalFlags
                   key={`${thread.environmentId}:${thread.id}`}
                   thread={thread}
-                  groupId={groupId}
+                  {...(groupId === undefined ? {} : { groupId })}
                   listed={listed}
                   rows={rows}
                 />
@@ -103,7 +172,7 @@ function EarlierGoalFlags({
   rows,
 }: {
   readonly thread: GoalFlagThread;
-  readonly groupId: string;
+  readonly groupId?: string;
   readonly listed: ReadonlyArray<GoalFlag>;
   readonly rows: (entries: ReadonlyArray<GoalFlag>, onChanged?: () => void) => ReactNode;
 }) {
@@ -113,7 +182,7 @@ function EarlierGoalFlags({
     <EarlierFlags
       thread={ref}
       title={thread.title}
-      groupId={groupId}
+      {...(groupId === undefined ? {} : { groupId })}
       listed={listed
         .filter((entry) => scopedThreadKey(entry.thread) === key)
         .map((entry) => entry.flag)}
@@ -132,11 +201,13 @@ function EarlierGoalFlags({
 
 function GoalFlagRow({
   entry,
+  showThread,
   expanded,
   onToggle,
   onChanged,
 }: {
   readonly entry: GoalFlag;
+  readonly showThread: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly onChanged?: () => void;
@@ -158,8 +229,7 @@ function GoalFlagRow({
         <span className="min-w-0 flex-1">
           <span className="block break-words text-foreground">{`${flag.ref} ${flag.reason}`}</span>
           <span className="block truncate text-muted-foreground">
-            {threadTitle}
-            {" · "}
+            {showThread ? `${threadTitle} · ` : null}
             {flag.state === "received"
               ? "Got it · "
               : flag.state === "dismissed"

@@ -78,7 +78,9 @@ newer question links back with **Replaces Qn**.
 
 Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. The hourglass under the composer opens
-a quick look above your draft. **Open in panel** opens the selected tab in
+a quick look above your draft, with the same tabs as the panel. Open flags add a
+small dot to the hourglass rather than to its number, and a thread with nothing
+else waiting opens on **Flagged**. **Open in panel** opens the selected tab in
 **Collaboration** beside the chat. You can also open Collaboration with the
 hourglass on the right. The panel has **Questions**, **Answers**, **Tasks**
 and **Flagged** tabs.

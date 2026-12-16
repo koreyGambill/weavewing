@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useId, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { useQuietThreadShell } from "~/state/entities";
+import { useQuietThreadShell, useThreadRelationshipShells } from "~/state/entities";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
 import { useThreadGoals } from "../initiative/GoalsStrip";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
@@ -16,6 +16,7 @@ import {
   COMPOSER_ROW_PRIORITY,
   type ComposerRowAgentsSummary,
   type ComposerRowItem,
+  hasRelatedChats,
   summarizeComposerRowAgents,
 } from "./composerRowItems";
 import { useComposerRowChipItems } from "./threadComposerRowChips";
@@ -29,13 +30,18 @@ const AGENT_DOT_CLASS: Record<ComposerRowAgentsSummary["tone"], string> = {
   idle: "bg-muted-foreground/50",
 };
 
-/** The Agents control: the status of the thread's delegated agents, opening their quick look. */
+/**
+ * The Agents control: the status of the thread's delegated agents, opening their quick look. A
+ * thread with only a parent, forks or side chats shows the icon alone.
+ */
 function ComposerRowAgents(props: {
-  summary: ComposerRowAgentsSummary;
+  summary: ComposerRowAgentsSummary | null;
   threadRef: ScopedThreadRef;
   agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
+  hasRelated: boolean;
 }) {
   const { summary, threadRef } = props;
+  const description = summary?.description ?? "Agents: related chats";
   const { open, toggle } = useComposerLocalArea(threadRef);
   const areaId = useId();
   const expanded = open?.kind === "agents";
@@ -45,26 +51,36 @@ function ComposerRowAgents(props: {
         <TooltipTrigger render={<span className="flex" />}>
           <ComposerControl
             size="xs"
-            aria-label={summary.description}
+            aria-label={description}
             aria-expanded={expanded}
             aria-controls={expanded ? areaId : undefined}
             onClick={(event) => toggle("agents", event.currentTarget)}
           >
             <BotIcon />
-            <span
-              aria-hidden
-              className={cn("size-1.5 rounded-full", AGENT_DOT_CLASS[summary.tone])}
-            />
-            <span aria-hidden className="tabular-nums">
-              {summary.count}
-            </span>
+            {summary === null ? null : (
+              <>
+                <span
+                  aria-hidden
+                  className={cn("size-1.5 rounded-full", AGENT_DOT_CLASS[summary.tone])}
+                />
+                <span aria-hidden className="tabular-nums">
+                  {summary.count}
+                </span>
+              </>
+            )}
           </ComposerControl>
         </TooltipTrigger>
-        <TooltipPopup>{summary.description}</TooltipPopup>
+        <TooltipPopup>{description}</TooltipPopup>
       </Tooltip>
       <ComposerQuickLookPortal threadRef={threadRef} kind="agents">
         {(tab) => (
-          <AgentsQuickLook id={areaId} threadRef={threadRef} tab={tab} agents={props.agents} />
+          <AgentsQuickLook
+            id={areaId}
+            threadRef={threadRef}
+            tab={tab}
+            agents={props.agents}
+            hasRelated={props.hasRelated}
+          />
         )}
       </ComposerQuickLookPortal>
     </>
@@ -73,7 +89,8 @@ function ComposerRowAgents(props: {
 
 /**
  * Opens or closes Collaboration in the quick look: what this thread waits on the user for, by
- * kind, with its full history a click away in the Collaboration panel.
+ * kind, with its full history a click away in the Collaboration panel. Open flags hold up no
+ * agent, so they add a quiet dot rather than to the count.
  */
 function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
   const { open, toggle } = useComposerLocalArea(threadRef);
@@ -82,8 +99,15 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
     threadRef.environmentId,
   );
   const waiting = shell === null ? 0 : threadWaitingAttention(shell, waitingCardsOn).total;
+  const flagged = waitingCardsOn
+    ? (shell?.waitingFlags?.filter((flag) => flag.state === "open").length ?? 0)
+    : 0;
   const expanded = open?.kind === "collaboration";
-  const label = `Collaboration${waiting > 0 ? ` (${waiting} waiting)` : ""}`;
+  const counts = [
+    waiting > 0 ? `${waiting} waiting` : null,
+    flagged > 0 ? `${flagged} flagged` : null,
+  ].filter((part) => part !== null);
+  const label = `Collaboration${counts.length > 0 ? ` (${counts.join(", ")})` : ""}`;
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex" />}>
@@ -99,9 +123,10 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
               {waiting}
             </span>
           ) : null}
+          {flagged > 0 ? <span aria-hidden className="size-1.5 rounded-full bg-info" /> : null}
         </ComposerControl>
       </TooltipTrigger>
-      <TooltipPopup>Questions, answers and tasks</TooltipPopup>
+      <TooltipPopup>Questions, answers, tasks and flags</TooltipPopup>
     </Tooltip>
   );
 }
@@ -168,17 +193,23 @@ export function useThreadComposerRowItems(input: {
   });
   const { threadRef } = input;
   const hasGoals = useThreadGoals(threadRef) !== null;
+  const relationshipShells = useThreadRelationshipShells(threadRef);
   if (threadRef === null) return chips;
   const agents = summarizeComposerRowAgents(input.agents);
+  const hasRelated = hasRelatedChats(threadRef.threadId, relationshipShells);
   return [
     {
       id: "agents",
       priority: null,
-      hidden: agents === null,
-      renderRowItem: () =>
-        agents ? (
-          <ComposerRowAgents summary={agents} threadRef={threadRef} agents={input.agents} />
-        ) : null,
+      hidden: agents === null && !hasRelated,
+      renderRowItem: () => (
+        <ComposerRowAgents
+          summary={agents}
+          threadRef={threadRef}
+          agents={input.agents}
+          hasRelated={hasRelated}
+        />
+      ),
       renderMenuRow: () => (
         <QuickLookMenuRow
           threadRef={threadRef}

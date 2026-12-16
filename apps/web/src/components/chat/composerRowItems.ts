@@ -1,4 +1,8 @@
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent } from "@weave/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+} from "@weave/contracts";
 import type { ReactNode } from "react";
 
 import type { PopoverPopup } from "../ui/popover";
@@ -248,6 +252,32 @@ export function summarizeComposerRowAgents(
     count,
     description: `Agents: ${parts.join(", ")}`,
   };
+}
+
+type RelatedChatShell = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "forkedFrom" | "lineage" | "delegatedFrom"
+>;
+
+const parentOf = (thread: RelatedChatShell) =>
+  thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : thread.lineage.parentThreadId;
+
+/**
+ * Whether the thread has a parent, a fork or a side chat, which its Agents quick look lists apart
+ * from its delegated agents. `shells` are the thread's relationship shells, itself among them.
+ */
+export function hasRelatedChats(
+  threadId: OrchestrationV2ThreadShell["id"],
+  shells: ReadonlyArray<RelatedChatShell>,
+): boolean {
+  return shells.some((thread) =>
+    thread.id === threadId
+      ? parentOf(thread) !== null || thread.delegatedFrom != null
+      : parentOf(thread) === threadId &&
+        thread.lineage.relationshipToParent !== "subagent" &&
+        thread.lineage.commentAnswerer !== true &&
+        thread.lineage.comment === undefined,
+  );
 }
 
 export type ComposerAgentSessionGroup = "running" | "previous" | "failed";

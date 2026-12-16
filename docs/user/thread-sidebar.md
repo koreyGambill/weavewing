@@ -680,7 +680,10 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-On web and desktop, use **Agents** to follow work delegated to subagents.
+On web and desktop, use **Agents** to follow work delegated to subagents. Its quick look
+lists running, previous and failed agents, and its **Related** tab lists the thread's parent,
+forks and side chats, each opening in a tile beside the chat. **Agents** shows whenever the
+thread has either, and counts only agents.
 A subagent started with a role, such as `review` or `implementation`, shows it as
 a small label in its parent's rows, in **Links**, and in its own header.
 On mobile, open a subagent from its conversation card or tap **Agents** beside the composer. On iOS

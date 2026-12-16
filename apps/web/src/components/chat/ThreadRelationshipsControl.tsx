@@ -492,6 +492,8 @@ export function ThreadRelationshipsPanel(props: {
   readonly empty?: ReactNode;
   readonly showLineage: boolean;
   readonly showSideChats: boolean;
+  /** False leaves delegated agents to a view that lists them, keeping parents and forks. */
+  readonly showAgents?: boolean;
 }) {
   const headingId = useId();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
@@ -668,6 +670,7 @@ export function ThreadRelationshipsPanel(props: {
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
+  const showAgents = props.showAgents ?? true;
   const {
     related = [],
     active = [],
@@ -678,16 +681,18 @@ export function ThreadRelationshipsPanel(props: {
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
     if (edge.kind !== "subagent" || isParent) return "related";
+    if (!showAgents) return "agents";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
+  const subagents = showAgents ? (projection?.subagents ?? []) : [];
   const { remoteActive = [], remotePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
+    subagents
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
       .map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const { nativeActive = [], nativePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
+    subagents
       .filter((agent) => agent.childThreadId === null && agent.remoteChild === undefined)
       .map((native) => ({ native })),
     ({ native }) => (isFinishedAgentStatus(native.status) ? "nativePrevious" : "nativeActive"),
@@ -713,9 +718,8 @@ export function ThreadRelationshipsPanel(props: {
     },
   ];
   const runningCount =
-    (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) + active.filter(({ edge }) => edge.status === "running").length;
+    subagents.filter((agent) => agent.childThreadId === null && agent.status === "running").length +
+    active.filter(({ edge }) => edge.status === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;

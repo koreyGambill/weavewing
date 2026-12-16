@@ -1,11 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadQuestionHasDraft } from "@weave/client-runtime/state/thread-questions";
 import type { MessageFollowUp, ScopedThreadRef } from "@weave/contracts";
 import { FlagIcon, HourglassIcon } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
-import { useSaveQuestionDraft } from "../../state/threadQuestions";
+import { useQuietThreadShell } from "../../state/entities";
+import { useSaveQuestionDraft, waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { ThreadFlagList } from "../flags/GoalFlagList";
 import { ThreadGoalsArea, useThreadGoals, type ThreadGoals } from "../initiative/GoalsStrip";
 import { openThreadQuestions, openWaitingTile } from "../questions/openThreadQuestions";
 import { WAITING_TABS, type WaitingTab } from "../questions/waitingTool.logic";
@@ -256,11 +259,13 @@ const COLLABORATION_TAB_LABEL: Record<WaitingTab, string> = {
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
+  flags: "Flagged",
 };
 
 /**
- * Collaboration in the quick look: what this thread waits on, by kind. Its history, including
- * what is snoozed, owed or done, opens in the Collaboration panel on the same tab.
+ * Collaboration in the quick look: what this thread waits on, by kind, and the passages agents
+ * flagged here. Its history, including what is snoozed, owed or done, opens in the Collaboration
+ * panel on the same tab.
  */
 function CollaborationArea({
   id,
@@ -273,12 +278,23 @@ function CollaborationArea({
   readonly tab: string | null;
   readonly waiting: ThreadWaiting | null;
 }) {
-  const current: WaitingTab = WAITING_TABS.find((entry) => entry === tab) ?? "questions";
   const summary = waiting?.summary ?? null;
+  const shell = useQuietThreadShell(threadRef);
+  // Flags follow the waiting-cards setting, as in the Collaboration panel.
+  const flagsShown = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(threadRef.environmentId);
+  const flags = flagsShown ? (shell?.waitingFlags ?? []) : [];
   const count = (kind: WaitingTab) =>
     kind === "answers"
       ? (summary?.answersToRead ?? 0)
-      : (summary?.counts.find((entry) => entry.kind === kind.slice(0, -1))?.count ?? 0);
+      : kind === "flags"
+        ? flags.filter((flag) => flag.state === "open").length
+        : (summary?.counts.find((entry) => entry.kind === kind.slice(0, -1))?.count ?? 0);
+  // With nothing else here, open flags are what Collaboration opens on.
+  const current: WaitingTab =
+    WAITING_TABS.find((entry) => entry === tab) ??
+    (count("flags") > 0 && WAITING_TABS.every((kind) => kind === "flags" || count(kind) === 0)
+      ? "flags"
+      : "questions");
   return (
     <ComposerLocalArea
       threadRef={threadRef}
@@ -295,7 +311,15 @@ function CollaborationArea({
             <>
               {COLLABORATION_TAB_LABEL[value]}
               {count(value) > 0 ? (
-                <span className="ms-1 font-semibold tabular-nums">{count(value)}</span>
+                // Flags hold up no agent, so their count stays quiet.
+                <span
+                  className={cn(
+                    "ms-1 tabular-nums",
+                    value === "flags" ? "text-muted-foreground" : "font-semibold",
+                  )}
+                >
+                  {count(value)}
+                </span>
               ) : null}
             </>
           ),
@@ -308,7 +332,24 @@ function CollaborationArea({
       }
       onOpenInPanel={() => openThreadQuestions(threadRef, false, { tab: current })}
     >
-      {waiting === null || count(current) === 0 ? (
+      {current === "flags" ? (
+        <div className="px-2 py-1.5">
+          {flagsShown ? (
+            <ThreadFlagList
+              thread={threadRef}
+              title={shell?.title ?? ""}
+              flags={flags}
+              empty={
+                <p className="text-xs text-muted-foreground">Nothing is flagged for you here.</p>
+              }
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Flags show here while waiting cards are on in Settings.
+            </p>
+          )}
+        </div>
+      ) : waiting === null || count(current) === 0 ? (
         <p className="px-2 py-1.5 text-xs text-muted-foreground">
           Nothing in {COLLABORATION_TAB_LABEL[current].toLowerCase()} waits on you here. Open the
           panel for its history.
@@ -317,9 +358,9 @@ function CollaborationArea({
         <QuestionsList waiting={waiting} />
       ) : current === "answers" ? (
         <AnswersList waiting={waiting} />
-      ) : (
+      ) : current === "tasks" ? (
         <TasksList waiting={waiting} />
-      )}
+      ) : null}
     </ComposerLocalArea>
   );
 }
