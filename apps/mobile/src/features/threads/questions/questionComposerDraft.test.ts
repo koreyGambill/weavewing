@@ -11,10 +11,15 @@ import {
   type ThreadQuestion,
 } from "@weave/contracts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
+import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import { describe, expect, it } from "vite-plus/test";
 
 import { referencedComposerContext } from "../../../lib/composerContext";
-import { composerQuestionRecords, withComposerQuestionRecords } from "./questionComposerDraft";
+import {
+  composerQuestionChipId,
+  composerQuestionRecords,
+  withComposerQuestionRecords,
+} from "./questionComposerDraft";
 
 const question = (overrides: Partial<ThreadQuestion> = {}): ThreadQuestion => ({
   id: "Q1",
@@ -124,5 +129,22 @@ describe("withComposerQuestionRecords", () => {
     const next = withComposerQuestionRecords(draft, synced!)!;
     expect(next.text).toBe("Thanks");
     expect(next.context).toBeUndefined();
+  });
+});
+
+describe("composerQuestionChipId", () => {
+  it("names the question an answer chip or Discuss reference stands for, and nothing else", () => {
+    const answer = answerOf();
+    const discuss = waitingItemDiscussRecord({
+      itemKind: "question",
+      key: "Q2",
+      ref: "Q2",
+      title: "Which cache?",
+    });
+    const context = { version: 1 as const, records: [answer, discuss, mention] };
+    expect(composerQuestionChipId(formatComposerContextReference(answer), context)).toBe("Q1");
+    expect(composerQuestionChipId(formatComposerContextReference(discuss), context)).toBe("Q2");
+    expect(composerQuestionChipId(formatComposerContextReference(mention), context)).toBeNull();
+    expect(composerQuestionChipId(formatComposerContextReference(answer), undefined)).toBeNull();
   });
 });

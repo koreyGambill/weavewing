@@ -3,8 +3,6 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-import type { QuestionCardActions } from "./ThreadQuestionCard";
-
 const harness = vi.hoisted(() => ({
   questions: [] as ReadonlyArray<Record<string, unknown>>,
   inComposer: new Map<string, "answer" | "discuss">(),
@@ -14,6 +12,7 @@ const harness = vi.hoisted(() => ({
   saved: null as { revision: number; questions: ReadonlyArray<Record<string, unknown>> } | null,
   duringFlush: null as (() => void) | null,
   events: [] as string[],
+  addRequiresReopen: new Map<string, boolean>(),
 }));
 
 vi.mock("react-native", () => ({
@@ -85,6 +84,10 @@ vi.mock("./questionComposer", () => ({
     harness.events.push(`remove ${id}`);
     harness.inComposer.delete(id);
   },
+  removeQuestionResponseFromComposer: (_ref: unknown, id: string) => {
+    harness.events.push(`remove ${id}`);
+    harness.inComposer.delete(id);
+  },
   syncQuestionRecordsInComposer: () => harness.events.push("sync"),
 }));
 vi.mock("./questionDrafts", () => ({
@@ -100,35 +103,46 @@ vi.mock("./questionDrafts", () => ({
     },
   }),
 }));
-// The card's own answer and defer paths are covered by its tests; here each just reports back.
+// The card's own actions are covered by its tests; here each changes what it would and reports back.
 vi.mock("./ThreadQuestionCard", () => ({
   ThreadQuestionCard: (props: {
     questionId: string;
-    onAddedToComposer: () => void;
+    addRequiresReopen?: boolean;
+    onAddedToComposer?: () => void;
     onSetAside: () => void;
-    renderFrame?: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
-  }) =>
-    props.renderFrame === undefined ? (
-      <p data-card={props.questionId}>Closed {props.questionId}</p>
-    ) : (
-      props.renderFrame(<p data-card={props.questionId}>Card {props.questionId}</p>, {
-        answer: async () => {
-          harness.inComposer.set(props.questionId, "answer");
-          props.onAddedToComposer();
-          return true;
-        },
-        canAnswer: true,
-        defer: async () => {
-          harness.questions = harness.questions.map((entry) =>
-            entry.id === props.questionId ? { ...entry, state: "deferred" } : entry,
-          );
-          props.onSetAside();
-          return true;
-        },
-        canDefer: true,
-        inComposer: harness.inComposer.get(props.questionId) === "answer",
-      })
-    ),
+    renderFrame?: (body: ReactNode, footer: ReactNode) => ReactNode;
+  }) => {
+    if (props.renderFrame === undefined)
+      return <p data-card={props.questionId}>Closed {props.questionId}</p>;
+    harness.addRequiresReopen.set(props.questionId, props.addRequiresReopen === true);
+    const staged = harness.inComposer.get(props.questionId) === "answer";
+    return props.renderFrame(
+      <p data-card={props.questionId}>Card {props.questionId}</p>,
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            harness.questions = harness.questions.map((entry) =>
+              entry.id === props.questionId ? { ...entry, state: "deferred" } : entry,
+            );
+            props.onSetAside();
+          }}
+        >
+          Snooze
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            staged
+              ? harness.inComposer.delete(props.questionId)
+              : harness.inComposer.set(props.questionId, "answer")
+          }
+        >
+          {staged ? "Cancel" : "Add to message"}
+        </button>
+      </>,
+    );
+  },
 }));
 
 import { ThreadQuestionQueue } from "./ThreadQuestionQueue";
@@ -205,14 +219,17 @@ async function renderQueue(input: {
     );
     return render();
   };
-  const press = (label: string) =>
-    act(async () =>
+  // The composer and workspace stores render the queue again after each change.
+  const press = async (label: string) => {
+    await act(async () =>
       [...container.querySelectorAll("button")]
         .find(
           (button) => button.textContent === label || button.getAttribute("aria-label") === label,
         )
         ?.click(),
     );
+    await render();
+  };
   const cards = () =>
     [...container.querySelectorAll("[data-card]")].map((card) => card.getAttribute("data-card"));
   const swipe = (direction: "previous" | "next") => act(async () => harness.swipe?.(direction));
@@ -245,57 +262,92 @@ it("shows one open question at a time and leaves answered and deferred ones out"
   expect(queue.onShowOthers).toHaveBeenCalledOnce();
 });
 
-it("answers in a row, skipping one, then sends the answers once from the review", async () => {
+it("stays on a question once it is added, until the arrows or a swipe move on", async () => {
   await using queue = await renderQueue({});
-  await queue.press("Skip");
+  await queue.press("Add to message");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect(queue.button("Cancel")).toBeDefined();
+  expect(queue.container.textContent).toContain("1 of 3");
+  expect(queue.container.textContent).toContain("1 in message · 2 open");
+  await queue.press("Next question");
   expect(queue.cards()).toEqual(["Q3"]);
-  expect(queue.container.textContent).toContain("2 of 3");
-  await queue.press("Add · next");
+  await queue.swipe("next");
   expect(queue.cards()).toEqual(["Q5"]);
-  await queue.press("Add · next");
+  expect(queue.button("Skip")).toBeUndefined();
+  expect(queue.onSend).not.toHaveBeenCalled();
+});
+
+it("keeps the question shown when Cancel takes its answer back out", async () => {
+  await using queue = await renderQueue({});
+  await queue.press("Add to message");
+  await queue.press("Cancel");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect(harness.inComposer.size).toBe(0);
+  expect(queue.container.textContent).toContain("3 open");
+});
+
+it("sends the added answers from the review the arrows reach", async () => {
+  await using queue = await renderQueue({});
+  await queue.press("Add to message");
+  await queue.press("Next question");
+  await queue.press("Next question");
+  await queue.press("Add to message");
+  await queue.press("Review answers");
   expect(queue.cards()).toEqual([]);
   expect(queue.container.textContent).toContain("Ready to send");
-  expect(queue.container.textContent).toContain("Prompt Q3");
+  expect(queue.container.textContent).toContain("Prompt Q2");
   expect(queue.container.textContent).toContain("Choice Q5");
-  expect(queue.container.textContent).not.toContain("Prompt Q2");
+  expect(queue.container.textContent).not.toContain("Prompt Q3");
   expect(queue.container.textContent).toContain("1 question is still open.");
   await queue.press("Send 2 answers");
   expect(queue.onSend).toHaveBeenCalledOnce();
   expect(queue.onSent).toHaveBeenCalledOnce();
 });
 
-it("returns from the review to the skipped questions", async () => {
+it("returns from the review to the first question still open", async () => {
   await using queue = await renderQueue({});
-  await queue.press("Skip");
-  await queue.press("Skip");
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.swipe("next");
+  await queue.swipe("next");
+  await queue.swipe("next");
   await queue.press("Answer");
-  expect(queue.cards()).toEqual(["Q2"]);
+  expect(queue.cards()).toEqual(["Q3"]);
 });
 
-it("lifts the question and its actions above the keyboard with one offset", async () => {
+it("lifts the question and its pinned actions above the keyboard with one offset", async () => {
   await using queue = await renderQueue({});
   const avoiding = queue.container.querySelector("[data-avoids-keyboard]");
   const buttons = [...(avoiding?.querySelectorAll("button") ?? [])].map(
     (button) => button.textContent,
   );
-  expect(buttons).toEqual(expect.arrayContaining(["Defer", "Skip", "Add · next"]));
+  expect(buttons).toEqual(["Snooze", "Add to message"]);
   expect(avoiding?.querySelector('[data-card="Q2"]')).not.toBeNull();
   expect(queue.container.querySelector('[data-keyboard-insets="true"]')).toBeNull();
 });
 
-it("moves on once a question is deferred", async () => {
+it("keeps a snoozed question shown, takes its answer out, and asks for Reopen before adding", async () => {
   await using queue = await renderQueue({});
-  await queue.press("Defer");
+  expect(harness.addRequiresReopen.get("Q2")).toBe(true);
+  await queue.press("Add to message");
+  await queue.press("Snooze");
+  expect(queue.cards()).toEqual(["Q2"]);
+  expect(harness.inComposer.has("Q2")).toBe(false);
+  expect(queue.container.textContent).toContain("2 open");
+  await queue.press("Next question");
+  expect(queue.cards()).toEqual(["Q3"]);
+  await queue.press("Previous question");
+  expect(queue.disabled("Previous question")).toBe(true);
   expect(queue.cards()).toEqual(["Q3"]);
 });
 
 it("keeps the review open with the reason when the message does not send", async () => {
-  await using queue = await renderQueue({ onSend: async () => "Starting compaction…" });
-  await queue.press("Add · next");
-  await queue.press("Add · next");
-  await queue.press("Add · next");
-  await queue.press("Send 3 answers");
+  await using queue = await renderQueue({
+    onSend: async () => "Starting compaction…",
+    startQuestionId: "Q5",
+  });
+  await queue.press("Add to message");
+  await queue.press("Review answers");
+  await queue.press("Send 1 answer");
   expect(queue.onSent).not.toHaveBeenCalled();
   expect(queue.container.textContent).toContain(
     "Starting compaction… Your answers stay in the message.",
@@ -308,66 +360,46 @@ it("opens on the question it was asked to start from", async () => {
   expect(queue.container.textContent).toContain("3 of 3");
 });
 
-it("moves back and forth between neighbouring questions without answering or sending", async () => {
-  await using queue = await renderQueue({});
-  await queue.press("Add · next");
-  expect(queue.cards()).toEqual(["Q3"]);
-  expect(queue.container.textContent).toContain("1 in message · 2 open");
-  await queue.press("Previous question");
-  expect(queue.cards()).toEqual(["Q2"]);
-  expect(queue.container.textContent).toContain("Update · next");
-  expect(queue.disabled("Previous question")).toBe(true);
-  await queue.swipe("next");
-  expect(queue.cards()).toEqual(["Q3"]);
-  await queue.swipe("previous");
-  expect(queue.cards()).toEqual(["Q2"]);
-  expect([...harness.inComposer.keys()]).toEqual(["Q2"]);
-  expect(queue.container.textContent).toContain("1 of 3");
-  expect(queue.onSend).not.toHaveBeenCalled();
-});
-
 it("swipes past the last question to the review and back, and still sends from it", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q5" });
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.swipe("next");
   expect(queue.container.textContent).toContain("Ready to send");
   await queue.swipe("previous");
   expect(queue.cards()).toEqual(["Q5"]);
-  expect(queue.container.textContent).toContain("Update · next");
+  expect(queue.button("Cancel")).toBeDefined();
   await queue.press("Review answers");
-  expect(queue.cards()).toEqual([]);
   expect(queue.disabled("Next question")).toBe(true);
   await queue.press("Send 1 answer");
   expect(queue.onSend).toHaveBeenCalledOnce();
 });
 
-it("counts sent questions apart from open ones and leaves deferred ones out", async () => {
+it("shows a sent question's outcome with no actions of its own, and counts it apart", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q1" });
-  expect(queue.cards()).toEqual(["Q1"]);
   expect(queue.container.textContent).toContain("Closed Q1");
   expect(queue.container.textContent).toContain("1 of 4");
   expect(queue.container.textContent).toContain("3 open · 1 sent");
-  await queue.press("Next");
+  expect(queue.button("Next")).toBeUndefined();
+  expect(queue.button("Add to message")).toBeUndefined();
+  await queue.press("Next question");
   expect(queue.cards()).toEqual(["Q2"]);
 });
 
 it.each([
-  { action: "Add · next", title: "2 of 3", counts: "1 in message · 1 open · 1 sent" },
-  { action: "Skip", title: "2 of 3", counts: "2 open · 1 sent" },
-  { action: "Defer", title: "1 of 2", counts: "1 open · 1 sent" },
+  { action: null, counts: "2 open · 1 sent" },
+  { action: "Add to message", counts: "2 open · 1 sent" },
+  { action: "Snooze", counts: "2 open · 1 sent" },
 ])(
-  "keeps the next question in place when another device answers it after $action",
-  async ({ action, title, counts }) => {
+  "keeps the shown question in place when another device answers it after $action",
+  async ({ action, counts }) => {
     await using queue = await renderQueue({});
-    await queue.press(action);
-    expect(queue.cards()).toEqual(["Q3"]);
-    await queue.changeElsewhere("Q3", { state: "answered" });
-    expect(queue.container.textContent).toContain("Closed Q3");
-    expect(queue.container.textContent).toContain(title);
+    if (action !== null) await queue.press(action);
+    await queue.changeElsewhere("Q2", { state: "answered" });
+    expect(queue.container.textContent).toContain("Closed Q2");
+    expect(queue.container.textContent).toContain("1 of 3");
     expect(queue.container.textContent).toContain(counts);
-    expect(queue.disabled("Previous question")).toBe(action === "Defer");
-    expect(queue.disabled("Next question")).toBe(false);
-    await queue.press("Next");
-    expect(queue.cards()).toEqual(["Q5"]);
+    await queue.press("Next question");
+    expect(queue.cards()).toEqual(["Q3"]);
   },
 );
 
@@ -386,16 +418,17 @@ it("keeps the shown and sibling questions counted when they close elsewhere", as
   expect(queue.container.textContent).not.toContain("open");
 });
 
-it("sends no answer to a question deferred here or elsewhere, in the review or the message", async () => {
+it("sends no answer to a question snoozed here or deferred elsewhere, in the review or the message", async () => {
   await using queue = await renderQueue({});
-  await queue.press("Add · next");
-  await queue.press("Add · next");
-  await queue.press("Previous question");
-  expect(queue.cards()).toEqual(["Q3"]);
-  await queue.press("Defer");
+  await queue.press("Add to message");
+  await queue.press("Next question");
+  await queue.press("Add to message");
+  await queue.press("Snooze");
   expect(harness.inComposer.has("Q3")).toBe(false);
-  await queue.press("Add · next");
+  await queue.press("Next question");
+  await queue.press("Add to message");
   await queue.changeElsewhere("Q2", { state: "deferred" });
+  await queue.press("Review answers");
   expect(queue.container.textContent).not.toContain("Prompt Q2");
   expect(queue.container.textContent).not.toContain("Prompt Q3");
   await queue.press("Send 1 answer");
@@ -404,10 +437,9 @@ it("sends no answer to a question deferred here or elsewhere, in the review or t
 
 it("shows an edit still saving in the review, saves it before sending, and stops when it fails", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q5" });
-  await queue.press("Add · next");
+  await queue.press("Add to message");
   harness.pending.set("Q5", { chosenOptionIds: ["Q5-a"], notes: "Edited note" });
   harness.saves = false;
-  await queue.press("Previous question");
   await queue.press("Review answers");
   expect(queue.container.textContent).toContain("Edited note");
   await queue.press("Send 1 answer");
@@ -424,10 +456,10 @@ it("holds the review in place while the answers send", async () => {
   let finish = (_refusal: string | null) => {};
   await using queue = await renderQueue({
     onSend: () => new Promise((resolve) => (finish = resolve)),
+    startQuestionId: "Q5",
   });
-  await queue.press("Skip");
-  await queue.press("Skip");
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.press("Review answers");
   await queue.press("Send 1 answer");
   expect(queue.button("Answer")?.disabled).toBe(true);
   expect(queue.disabled("Previous question")).toBe(true);
@@ -444,7 +476,8 @@ it("lists and sends answers added from every question to deferred and agent-with
     inComposer: ["Q4", "Q6", "Q7"],
     startQuestionId: "Q5",
   });
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.press("Review answers");
   expect(queue.container.textContent).toContain("Prompt Q4");
   expect(queue.container.textContent).toContain("Prompt Q6");
   expect(queue.container.textContent).not.toContain("Prompt Q7");
@@ -464,7 +497,7 @@ it("keeps a deferred question's answer when its save fails, and sends it once sa
   await using queue = await renderQueue({ inComposer: ["Q4"], startQuestionId: "Q5" });
   harness.pending.set("Q4", { chosenOptionIds: [], notes: "Deferred note" });
   harness.saves = false;
-  await queue.press("Skip");
+  await queue.press("Review answers");
   expect(queue.container.textContent).toContain("Deferred note");
   await queue.press("Send 1 answer");
   expect(queue.onSend).not.toHaveBeenCalled();
@@ -478,7 +511,8 @@ it("keeps a deferred question's answer when its save fails, and sends it once sa
 
 it("stops the send when a listed question is deferred while the answers save", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q5" });
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.press("Review answers");
   harness.saved = {
     revision: 2,
     questions: harness.questions.map((entry) =>
@@ -499,7 +533,8 @@ it("stops the send when a listed question is deferred while the answers save", a
 
 it("stops the send when another answer reaches the message while the answers save", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q5" });
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.press("Review answers");
   harness.duringFlush = () => harness.inComposer.set("Q4", "answer");
   await queue.press("Send 1 answer");
   expect(queue.onSend).not.toHaveBeenCalled();
@@ -510,11 +545,15 @@ it("stops the send when another answer reaches the message while the answers sav
   expect(queue.onSent).toHaveBeenCalledOnce();
 });
 
-it("keeps an answer when opened directly on a deferred question", async () => {
+it("adds and keeps an answer when opened directly on a deferred question", async () => {
   await using queue = await renderQueue({ startQuestionId: "Q4" });
-  await queue.press("Add · next");
+  expect(harness.addRequiresReopen.get("Q4")).toBe(false);
+  await queue.press("Add to message");
+  expect(queue.cards()).toEqual(["Q4"]);
+  await queue.press("Next question");
   expect(queue.cards()).toEqual(["Q5"]);
-  await queue.press("Add · next");
+  await queue.press("Add to message");
+  await queue.press("Review answers");
   expect(queue.container.textContent).toContain("Prompt Q4");
   await queue.press("Send 2 answers");
   expect(harness.events.at(-1)).toBe("send Q4,Q5");

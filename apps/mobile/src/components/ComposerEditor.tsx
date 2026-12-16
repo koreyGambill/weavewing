@@ -31,6 +31,7 @@ import { useModelMentions } from "../state/model-mentions";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 import { useLinkedEnvironments } from "../state/peerLinks";
+import { composerQuestionChipId } from "../features/threads/questions/questionComposerDraft";
 import { ComposerContextSheet } from "./ComposerContextSheet";
 import { AppText as Text } from "./ui/AppText";
 import {
@@ -47,6 +48,8 @@ export type ComposerEditorProps = NativeComposerEditorProps & {
   readonly onOpenAttachment?: (attachment: ComposerDocumentAttachment) => void;
   readonly chipsInert?: boolean;
   readonly onInertChipPress?: () => void;
+  /** Opens the agent question an answer chip or Discuss reference stands for. */
+  readonly onOpenQuestion?: (questionId: string) => void;
 };
 
 export function ComposerEditor({
@@ -57,6 +60,7 @@ export function ComposerEditor({
   onOpenAttachment,
   chipsInert,
   onInertChipPress,
+  onOpenQuestion,
   ...props
 }: ComposerEditorProps) {
   const draft = useComposerDraft(draftKey ?? null);
@@ -203,6 +207,13 @@ export function ComposerEditor({
         onContextPress={(selection) => {
           if (chipsInert) {
             onInertChipPress?.();
+            return;
+          }
+          const questionId = onOpenQuestion
+            ? composerQuestionChipId(selection.source, draft.context)
+            : null;
+          if (questionId !== null) {
+            onOpenQuestion?.(questionId);
             return;
           }
           const path = composerMentionPath(selection.source, draft.context);

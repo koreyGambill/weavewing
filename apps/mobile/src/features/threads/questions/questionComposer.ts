@@ -1,11 +1,18 @@
 import {
+  composerAnsweredQuestionIds,
+  composerQuestionAnswersForSend,
   syncComposerQuestionAnswers,
+  threadQuestionAnswerRecord,
   threadQuestionsInComposer,
   withComposerQuestionAnswer,
   withoutComposerQuestionAnswer,
   withoutThreadQuestionRecords,
 } from "@weave/client-runtime/state/thread-questions";
-import type { ArtifactAnswerContextRecord, ThreadWorkspace } from "@weave/contracts";
+import type {
+  ArtifactAnswerContextRecord,
+  ThreadQuestion,
+  ThreadWorkspace,
+} from "@weave/contracts";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import {
@@ -14,7 +21,9 @@ import {
   useComposerDraft,
 } from "../../../state/use-composer-drafts";
 import type { QuestionThreadRef } from "../../../state/thread-questions";
+import { removeWaitingItemDiscuss } from "../waiting/waitingItemDiscuss";
 import { composerQuestionRecords, withComposerQuestionRecords } from "./questionComposerDraft";
+import { questionDraft } from "./questionDrafts";
 
 const draftKeyOf = (threadRef: QuestionThreadRef) =>
   scopedThreadKey(threadRef.environmentId, threadRef.threadId);
@@ -84,4 +93,61 @@ export function syncQuestionRecordsInComposer(
 /** Takes every question answer and discussion out of the composer; other context stays. */
 export function removeQuestionRecordsFromComposer(threadRef: QuestionThreadRef) {
   setQuestionRecords(threadRef, (records) => withoutThreadQuestionRecords(records));
+}
+
+/**
+ * Puts the question's saved draft in the composer as its one answer chip, in place of an older
+ * Discuss reference; a note with no pick is an ordinary answer. False when there is nothing to send.
+ */
+export function addQuestionResponseToComposer(
+  threadRef: QuestionThreadRef,
+  question: ThreadQuestion,
+): boolean {
+  const record = threadQuestionAnswerRecord(threadRef.threadId, question);
+  if (record === null) return false;
+  addQuestionRecordToComposer(threadRef, record);
+  removeWaitingItemDiscuss(draftKeyOf(threadRef), "question", question.id);
+  return true;
+}
+
+/** Takes the question's answer or Discuss reference out of the composer; its draft stays. */
+export function removeQuestionResponseFromComposer(
+  threadRef: QuestionThreadRef,
+  questionId: string,
+) {
+  removeQuestionRecordFromComposer(threadRef, questionId);
+  removeWaitingItemDiscuss(draftKeyOf(threadRef), "question", questionId);
+}
+
+/**
+ * Saves the draft of every question the composer answers and rewrites its chips to what saved,
+ * so the message never carries an answer older than the card. Resolves why the message must not
+ * send, such as a failed save or a question that closed meanwhile, or null once it may.
+ */
+export async function settleComposerQuestionAnswers(
+  threadRef: QuestionThreadRef,
+  workspace: Pick<ThreadWorkspace, "revision" | "questions"> | null,
+): Promise<string | null> {
+  const before = composerQuestionRecords(getComposerDraftSnapshot(draftKeyOf(threadRef)).context);
+  const answered = composerAnsweredQuestionIds(threadRef.threadId, before);
+  if (answered.length === 0) return null;
+  const flushed = await Promise.all(
+    answered.map((questionId) => questionDraft(threadRef, questionId).flush()),
+  );
+  const unsaved = answered.filter((_, index) => flushed[index] === null);
+  if (unsaved.length > 0)
+    return `${unsaved.join(", ")} ${unsaved.length === 1 ? "is" : "are"} not saved. Try again once the connection is back.`;
+  const newest = flushed.reduce<Pick<ThreadWorkspace, "revision" | "questions"> | null>(
+    (latest, flush) =>
+      flush?.saved != null && flush.saved.revision > (latest?.revision ?? -1)
+        ? flush.saved
+        : latest,
+    workspace,
+  );
+  const current = composerQuestionRecords(getComposerDraftSnapshot(draftKeyOf(threadRef)).context);
+  const { records, closed } = composerQuestionAnswersForSend(threadRef.threadId, current, newest);
+  if (closed.length > 0)
+    return `${closed.join(", ")} no longer ${closed.length === 1 ? "takes its" : "take their"} answer. Change or remove the chip, then send again.`;
+  setQuestionRecords(threadRef, () => records);
+  return null;
 }

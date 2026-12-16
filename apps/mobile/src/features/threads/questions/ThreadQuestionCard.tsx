@@ -5,6 +5,7 @@ import {
   questionNoteDiscussBlock,
   replacedQuestionNote,
   THREAD_QUESTION_NOTE_MAX_CHARS,
+  threadQuestionSnoozeLabel,
   withCarriedNote,
 } from "@weave/client-runtime/state/thread-question-card";
 import {
@@ -21,6 +22,7 @@ import {
   threadQuestionTitle,
   type ThreadQuestion,
   type ThreadQuestionSentNote,
+  type ThreadQuestionSnoozeWake,
 } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState, type ReactNode } from "react";
@@ -29,6 +31,7 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import { Menu } from "../../../components/ui/Menu";
 import { Notice } from "../../../components/ui/Notice";
 import { cn } from "../../../lib/cn";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
@@ -44,13 +47,17 @@ import { QuestionText } from "../PendingUserInputCard";
 import {
   QUESTION_STATUS_LABELS,
   closedQuestionOutcome,
+  QUESTION_SNOOZE_CHOICES,
   questionAfterSave,
+  snoozeChoiceWake,
   toggleQuestionOption,
   type QuestionDraft,
 } from "./questionCard.logic";
 import {
   addQuestionRecordToComposer,
+  addQuestionResponseToComposer,
   removeQuestionRecordFromComposer,
+  removeQuestionResponseFromComposer,
   useQuestionsInComposer,
 } from "./questionComposer";
 import { holdQuestionDraft, questionDraft, questionDraftRefusal } from "./questionDrafts";
@@ -75,21 +82,14 @@ export interface ThreadQuestionCardProps {
   /** Runs once the server took a Defer or Dismiss of the question. */
   readonly onSetAside?: () => void;
   /**
-   * Lays out an open question's body, which keeps Dismiss and Discuss, and its other actions in
-   * place of the card, such as a queue screen that pins its own buttons. Closed questions keep
-   * their one-line row.
+   * Lays out an open question in place of the card, such as a queue screen: `body` scrolls, and
+   * `footer` holds the note and Snooze, Dismiss and Add to message, to pin within reach. Add and
+   * Cancel only stage or unstage its one chip, which then follows its edits. Closed questions
+   * keep their one-line row.
    */
-  readonly renderFrame?: (body: ReactNode, actions: QuestionCardActions) => ReactNode;
-}
-
-/** What a framed question card lets its frame do and show. */
-export interface QuestionCardActions {
-  /** Puts the answer in the composer, replacing one it held; false when it could not. */
-  readonly answer: () => Promise<boolean>;
-  readonly canAnswer: boolean;
-  readonly defer: () => Promise<boolean>;
-  readonly canDefer: boolean;
-  readonly inComposer: boolean;
+  readonly renderFrame?: (body: ReactNode, footer: ReactNode) => ReactNode;
+  /** In a frame, a deferred question must be reopened before Add to message takes it. */
+  readonly addRequiresReopen?: boolean;
 }
 
 /**
@@ -109,6 +109,7 @@ export function ThreadQuestionCard(props: ThreadQuestionCardProps) {
       onAddedToComposer={props.onAddedToComposer}
       onSetAside={props.onSetAside}
       renderFrame={props.renderFrame}
+      addRequiresReopen={props.addRequiresReopen ?? false}
       question={question}
       replaces={threadQuestionReplaced(workspace.questions, question.id)}
       sentNotes={sentNotes.filter((entry) => entry.questionId === question.id)}
@@ -228,6 +229,31 @@ export function OptionRow(props: {
   );
 }
 
+/** Snooze, which opens its wake choices and snoozes the question with the one picked. */
+function SnoozeButton(props: {
+  readonly questionId: string;
+  readonly disabled: boolean;
+  readonly onSnooze: (wake: ThreadQuestionSnoozeWake) => void;
+}) {
+  if (props.disabled) return <Button fullWidth label="Snooze" disabled onPress={() => {}} />;
+  return (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`Snooze ${props.questionId}`}
+      actions={QUESTION_SNOOZE_CHOICES.map((choice) => ({ id: choice.id, title: choice.title }))}
+      onPressAction={({ nativeEvent }) => {
+        const wake = snoozeChoiceWake(nativeEvent.event, new Date());
+        if (wake !== null) props.onSnooze(wake);
+      }}
+    >
+      <View className="min-h-12 w-full flex-row items-center justify-center rounded-full bg-secondary px-4">
+        <Text className="font-weave-medium text-secondary-foreground">Snooze</Text>
+      </View>
+    </Menu>
+  );
+}
+
 /** What a design option without a mock adds to its row: marks, cost and why. */
 function DesignOptionDetails({ option }: { readonly option: DesignOptionView }) {
   return (
@@ -269,6 +295,7 @@ function QuestionCard(props: {
   readonly onAddedToComposer: (() => void) | undefined;
   readonly onSetAside: (() => void) | undefined;
   readonly renderFrame: ThreadQuestionCardProps["renderFrame"];
+  readonly addRequiresReopen: boolean;
 }) {
   const { threadRef, question } = props;
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
@@ -322,6 +349,7 @@ function QuestionCard(props: {
     question.visual !== undefined ||
     (designs?.some((option) => option.mockAttachmentId !== null) ?? false);
   const draftError = `${question.id}'s draft did not save. Try again once the connection is back.`;
+  const staged = inComposer === "answer";
 
   const toggle = (optionId: string) => {
     const next = toggleQuestionOption(question, chosenOptionIds, optionId);
@@ -355,13 +383,21 @@ function QuestionCard(props: {
     if (flushed === null) setError(refusedError());
     return flushed;
   };
-  const changeState = async (state: "open" | "deferred" | "withdrawn") => {
+  const changeState = async (
+    state: "open" | "deferred" | "withdrawn",
+    snooze?: { readonly wake: ThreadQuestionSnoozeWake },
+  ) => {
     setBusy(true);
     setError(null);
     await flush();
     const result = await update({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, id: question.id, state },
+      input: {
+        threadId: threadRef.threadId,
+        id: question.id,
+        state,
+        ...(snooze === undefined ? {} : { snooze }),
+      },
     });
     setBusy(false);
     if (!AsyncResult.isSuccess(result)) {
@@ -385,6 +421,14 @@ function QuestionCard(props: {
     addQuestionRecordToComposer(threadRef, record);
     props.onAddedToComposer?.();
     return true;
+  };
+  // Stages the saved draft as the question's one chip; its later edits then update that chip.
+  const addToMessage = async () => {
+    setBusy(true);
+    setError(null);
+    const latest = questionAfterSave(question, props.revision, await flush());
+    setBusy(false);
+    if (latest !== null) addQuestionResponseToComposer(threadRef, latest);
   };
   const stopDiscussing = () => {
     removeWaitingItemDiscuss(draftKey, "question", question.id);
@@ -471,15 +515,17 @@ function QuestionCard(props: {
     );
   }
 
-  const body = (
+  const heading = (
+    <View className="flex-row items-start gap-2">
+      <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
+        <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
+        {question.prompt}
+      </Text>
+      <StatusBadge status={status} />
+    </View>
+  );
+  const details = (
     <>
-      <View className="flex-row items-start gap-2">
-        <Text selectable className="min-w-0 flex-1 font-weave-bold text-base text-foreground">
-          <Text className="text-foreground-muted">{threadQuestionRefLabel(question)} </Text>
-          {question.prompt}
-        </Text>
-        <StatusBadge status={status} />
-      </View>
       {question.details ? (
         <QuestionText
           markdown={question.details}
@@ -537,37 +583,51 @@ function QuestionCard(props: {
           The agent withdrew this. You can still answer it.
         </Text>
       ) : null}
-      <TextInput
-        accessibilityLabel={`Note for ${question.id}`}
-        maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
-        placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
-        value={notes}
-        editable={canAct && editable}
-        multiline
-        className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
-        onChangeText={(next) => {
-          setPendingNotes(next);
-          edit({ notes: next }, NOTE_SAVE_DELAY_MS);
-        }}
-        onBlur={() => void flush()}
-      />
+    </>
+  );
+  const noteField = (className?: string) => (
+    <TextInput
+      accessibilityLabel={`Note for ${question.id}`}
+      maxLength={THREAD_QUESTION_NOTE_MAX_CHARS}
+      placeholder={question.options.length > 0 ? "Add a note…" : "Your answer…"}
+      value={notes}
+      editable={canAct && editable}
+      multiline
+      className={cn(
+        "min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground",
+        className,
+      )}
+      onChangeText={(next) => {
+        setPendingNotes(next);
+        edit({ notes: next }, NOTE_SAVE_DELAY_MS);
+      }}
+      onBlur={() => void flush()}
+    />
+  );
+  const carryNote =
+    carriedNote !== null && props.replaces !== null ? (
+      <View className="flex-row">
+        <Button
+          label={`Use note from ${props.replaces.id}`}
+          accessibilityHint={`Adds the note you left on ${props.replaces.id} to this one`}
+          disabled={!usable}
+          onPress={() => {
+            const next = withCarriedNote(notes, carriedNote);
+            setPendingNotes(next);
+            edit({ notes: next });
+          }}
+        />
+      </View>
+    ) : null;
+  const body = (
+    <>
+      {heading}
+      {details}
+      {noteField()}
       {discussBlock !== null && !agentWithdrew ? (
         <Text className="font-sans text-xs text-foreground-muted">{discussBlock}</Text>
       ) : null}
-      {carriedNote !== null && props.replaces !== null ? (
-        <View className="flex-row">
-          <Button
-            label={`Use note from ${props.replaces.id}`}
-            accessibilityHint={`Adds the note you left on ${props.replaces.id} to this one`}
-            disabled={!usable}
-            onPress={() => {
-              const next = withCarriedNote(notes, carriedNote);
-              setPendingNotes(next);
-              edit({ notes: next });
-            }}
-          />
-        </View>
-      ) : null}
+      {carryNote}
     </>
   );
   const dismissButton = (
@@ -610,24 +670,78 @@ function QuestionCard(props: {
   const canAnswer = usable && canUseComposer && hasDraft;
 
   if (props.renderFrame !== undefined) {
+    const deferred = question.state === "deferred";
+    const reopenFirst = props.addRequiresReopen && deferred;
+    const canAdd = usable && canUseComposer && (staged || (hasDraft && !reopenFirst));
     return props.renderFrame(
       <>
-        {body}
-        {agentWithdrew ? null : (
-          <View className="flex-row flex-wrap items-center gap-2">
-            {dismissButton}
-            {discussButton}
-          </View>
-        )}
+        {heading}
+        {deferred ? (
+          <Text className="font-sans text-xs text-foreground-muted">
+            {threadQuestionSnoozeLabel(question.snooze?.wake)}
+          </Text>
+        ) : null}
+        {details}
+        {carryNote}
         {footnotes}
       </>,
-      {
-        answer: toComposer,
-        canAnswer,
-        defer: () => changeState("deferred"),
-        canDefer: usable && !agentWithdrew && question.state === "open",
-        inComposer: inComposer === "answer",
-      },
+      <View className="gap-2">
+        {noteField("max-h-28")}
+        <View className="flex-row gap-2">
+          <View className="flex-1">
+            {deferred ? (
+              <Button
+                fullWidth
+                label="Reopen"
+                accessibilityLabel={`Reopen ${question.id}`}
+                disabled={!usable || agentWithdrew}
+                onPress={() => void changeState("open")}
+              />
+            ) : (
+              <SnoozeButton
+                questionId={question.id}
+                disabled={!usable || agentWithdrew}
+                onSnooze={(wake) => void changeState("deferred", { wake })}
+              />
+            )}
+          </View>
+          <View className="flex-1">
+            <Button
+              fullWidth
+              label="Dismiss"
+              accessibilityLabel={`Dismiss ${question.id}`}
+              accessibilityHint="Closes it without answering. The agent will see that you dismissed it when you next send a message."
+              disabled={!usable || agentWithdrew}
+              onPress={() => void changeState("withdrawn")}
+            />
+          </View>
+          <View className="flex-[1.5]">
+            <Button
+              fullWidth
+              tone={staged || !canAdd ? "secondary" : "primary"}
+              label={staged ? "Cancel" : "Add to message"}
+              accessibilityLabel={
+                staged
+                  ? `Take ${question.id} out of your message`
+                  : `Add ${question.id} to your message`
+              }
+              accessibilityHint={
+                staged
+                  ? "Your choices and note stay on the question"
+                  : reopenFirst
+                    ? "Reopen it to add it to your message"
+                    : "Stays on this question. Later edits update the message."
+              }
+              disabled={!canAdd}
+              onPress={() =>
+                staged
+                  ? removeQuestionResponseFromComposer(threadRef, question.id)
+                  : void addToMessage()
+              }
+            />
+          </View>
+        </View>
+      </View>,
     );
   }
 

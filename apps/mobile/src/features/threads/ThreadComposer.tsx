@@ -309,6 +309,8 @@ export interface ThreadComposerProps {
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   /** Lets a surface outside the composer send its draft as the send button would. */
   readonly sendRef?: RefObject<ComposerSendHandle | null>;
+  /** Opens an agent question from its answer chip, at that question. */
+  readonly onOpenQuestion?: (questionId: string) => void;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -1128,6 +1130,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   }}
                   onOpenAttachment={openDraftDocument}
+                  {...(props.onOpenQuestion === undefined
+                    ? {}
+                    : {
+                        onOpenQuestion: (questionId: string) => {
+                          Keyboard.dismiss();
+                          props.onOpenQuestion?.(questionId);
+                        },
+                      })}
                   chipsInert={!isExpanded}
                   onInertChipPress={() => inputRef.current?.focus()}
                   ref={inputRef}

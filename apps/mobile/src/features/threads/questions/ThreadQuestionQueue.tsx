@@ -22,6 +22,7 @@ import { closedQuestionOutcome } from "./questionCard.logic";
 import {
   questionAnswersInComposer,
   removeQuestionRecordFromComposer,
+  removeQuestionResponseFromComposer,
   syncQuestionRecordsInComposer,
   useQuestionsInComposer,
 } from "./questionComposer";
@@ -38,7 +39,11 @@ import {
 import { QuestionQueueSwipe } from "./QuestionQueueSwipe";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
-/** Swipes and arrows only navigate. Review also includes answers added from All questions. */
+/**
+ * One question at a time, with its note and Snooze, Dismiss and Add to message pinned below it.
+ * Only swipes and the arrows move between questions; adding, editing, snoozing or dismissing
+ * keeps the question shown. Review also includes answers added from All questions.
+ */
 export function ThreadQuestionQueue(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
@@ -88,8 +93,6 @@ export function ThreadQuestionQueue(props: {
   const previousStep = adjacentQueueStep(stepIds, here, "previous");
   const nextStep = adjacentQueueStep(stepIds, here, "next");
 
-  const next = (fromId: string) =>
-    setAt(nextQueuedQuestion(order, waiting, answered, fromId) ?? "review");
   // Only moves: whatever the question held, chosen, typed or in the message, stays as it was.
   const goTo = (target: string | "review" | null) => {
     if (target === null || sending) return;
@@ -159,7 +162,7 @@ export function ThreadQuestionQueue(props: {
   );
 
   if (current !== undefined) {
-    const frame = (body: ReactNode, footer: ReactNode) => (
+    const frame = (body: ReactNode, footer: ReactNode | null) => (
       <View className="flex-1">
         {header}
         {/* The footer rides above the keyboard with the body. The scroll view adds no keyboard
@@ -175,16 +178,18 @@ export function ThreadQuestionQueue(props: {
               {body}
             </ScrollView>
           </QuestionQueueSwipe>
-          <View
-            className="flex-row gap-2 border-t border-border px-4 pt-3"
-            style={{ paddingBottom: Math.max(12, insets.bottom) }}
-          >
-            {footer}
-          </View>
+          {footer === null ? null : (
+            <View
+              className="border-t border-border px-4 pt-3"
+              style={{ paddingBottom: Math.max(12, insets.bottom) }}
+            >
+              {footer}
+            </View>
+          )}
         </KeyboardAvoidingView>
       </View>
     );
-    // A question sent or answered elsewhere shows its outcome; the queue only moves on from it.
+    // A closed question shows its outcome and Reopen; the arrows and swipes move on from it.
     if (closedQuestionOutcome(current) !== null)
       return frame(
         <ThreadQuestionCard
@@ -194,26 +199,8 @@ export function ThreadQuestionQueue(props: {
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
         />,
-        <View className="flex-1">
-          <Button
-            fullWidth
-            tone="primary"
-            label={nextStep === "review" ? "Review" : "Next"}
-            disabled={nextStep === null}
-            onPress={() => goTo(nextStep)}
-          />
-        </View>,
+        null,
       );
-    const skip = (
-      <View className="flex-1">
-        <Button
-          fullWidth
-          label="Skip"
-          accessibilityHint="Leaves this question open and shows the next one"
-          onPress={() => next(current.id)}
-        />
-      </View>
-    );
     return (
       <ThreadQuestionCard
         // A fresh card per question; its draft lives in the shared saver, so leaving it loses nothing.
@@ -222,41 +209,11 @@ export function ThreadQuestionQueue(props: {
         questionId={current.id}
         workspaceRoot={props.workspaceRoot}
         composerActionsDisabled={props.composerActionsDisabled}
-        onAddedToComposer={() => next(current.id)}
-        onSetAside={() => {
-          // Set aside means it is not answered now, so its answer leaves the message too.
-          removeQuestionRecordFromComposer(props.threadRef, current.id);
-          next(current.id);
-        }}
-        renderFrame={(body, actions) =>
-          frame(
-            <View className="gap-3">{body}</View>,
-            <>
-              <View className="flex-1">
-                <Button
-                  fullWidth
-                  label="Defer"
-                  accessibilityLabel={`Defer ${current.id}`}
-                  accessibilityHint="Sets it aside; the agent may raise it again"
-                  disabled={!actions.canDefer}
-                  onPress={() => void actions.defer()}
-                />
-              </View>
-              {skip}
-              <View className="flex-1">
-                <Button
-                  fullWidth
-                  tone="primary"
-                  label={actions.inComposer ? "Update · next" : "Add · next"}
-                  accessibilityLabel={`Answer ${current.id} and show the next question`}
-                  accessibilityHint="Adds the answer to your next message"
-                  disabled={!actions.canAnswer}
-                  onPress={() => void actions.answer()}
-                />
-              </View>
-            </>,
-          )
-        }
+        // Review leaves out a question set aside while the queue was open, so it is reopened first.
+        addRequiresReopen={seen.has(current.id)}
+        // Set aside means it is not answered now, so its answer leaves the message too.
+        onSetAside={() => removeQuestionResponseFromComposer(props.threadRef, current.id)}
+        renderFrame={(body, footer) => frame(<View className="gap-3">{body}</View>, footer)}
       />
     );
   }
