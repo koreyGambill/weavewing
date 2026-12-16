@@ -143,9 +143,9 @@ export function ThreadToolsControl(props: {
   const label = toolsLabel(provider, thread.toolOverrides);
   const sending = apply?.status === "sending";
 
-  const onStage = (value: ThreadToolOverrides, droppedUnsaved = stage?.droppedUnsaved ?? false) => {
+  const onStage = (value: ThreadToolOverrides, droppedUnsaved?: boolean) => {
     if (sending) return;
-    setStage({ scope, value, droppedUnsaved });
+    setStage({ scope, value, droppedUnsaved: droppedUnsaved ?? stage?.droppedUnsaved ?? false });
     setApply(null);
   };
 
