@@ -42,9 +42,10 @@ import {
   PanelRight,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
-  Columns2Icon,
   PinIcon,
   SquarePlus,
+  SquareSplitHorizontalIcon,
+  SquareStackIcon,
   X,
 } from "lucide-react";
 import {
@@ -920,16 +921,11 @@ function SideArea({
           </Tooltip>
           {wide && !floating && !maximized ? (
             <HeaderToggle
-              label="Overlay"
-              hint={
-                takesRoom
-                  ? "Overlay off. Turn on to cover part of the chat with the side panel."
-                  : "Overlay on. Turn off to give the side panel its own space beside the chat."
-              }
-              pressed={!takesRoom}
+              label={takesRoom ? "Overlay panel" : "Dock panel"}
+              hint={takesRoom ? "Overlay panel" : "Dock panel"}
               onClick={() => dispatch({ type: "takeRoom" })}
             >
-              <Columns2Icon />
+              {takesRoom ? <SquareStackIcon /> : <SquareSplitHorizontalIcon />}
             </HeaderToggle>
           ) : null}
           {wide && (
@@ -1006,7 +1002,7 @@ function SideArea({
 function HeaderToggle(props: {
   label: string;
   hint: string;
-  pressed: boolean;
+  pressed?: boolean;
   disabled?: boolean;
   onClick: () => void;
   children: ReactNode;

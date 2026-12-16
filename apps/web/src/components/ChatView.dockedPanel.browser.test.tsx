@@ -178,16 +178,17 @@ it("narrows the chat beside a side panel that takes real room, without doubling 
       }),
   };
   const panel = page.getByRole("complementary", { name: "Side panel" });
-  const overlay = panel.getByRole("button", { name: "Overlay" });
-  await expect.element(overlay).toHaveAttribute("aria-pressed", "true");
+  const dock = panel.getByRole("button", { name: "Dock panel" });
   await vi.waitFor(() =>
     expect(panel.element().getBoundingClientRect().left).toBeLessThan(
       messageText.element().getBoundingClientRect().right,
     ),
   );
 
-  await overlay.click();
-  await expect.element(overlay).toHaveAttribute("aria-pressed", "false");
+  await dock.click();
+  const overlay = panel.getByRole("button", { name: "Overlay panel" });
+  await expect.element(overlay).toBeVisible();
+  await expect.element(dock).not.toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem("weavewing_tool_sidebar")!).state.takesRoom).toBe(true);
   const composer = document.querySelector<HTMLElement>('[data-workspace-area="composer"]')!;
   await vi.waitFor(() => {
