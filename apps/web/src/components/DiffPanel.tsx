@@ -1,4 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
@@ -8,6 +9,7 @@ import {
 import { safeErrorLogAttributes } from "@weave/client-runtime/errors";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
+  isListedThreadLineage,
   type ReviewBranchCommitsResult,
   type ScopedThreadRef,
   type RunId,
@@ -240,6 +242,16 @@ export default function DiffPanel({
   const routeThreadRef = useThreadRouteRef();
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const activeThread = useQuietThreadShell(routeThreadRef);
+  const serverConfigs = useServerConfigs();
+  // Comments made on these lines belong to the main thread whose diff this is.
+  const commentThreadRef =
+    routeThreadRef !== null &&
+    activeThread !== undefined &&
+    activeThread !== null &&
+    isListedThreadLineage(activeThread.lineage) &&
+    serverConfigs.get(routeThreadRef.environmentId)?.environment.capabilities.comments === true
+      ? routeThreadRef
+      : null;
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null);
   const { canReadFiles } = fileAccess;
   const activeProjectId = activeThread?.projectId ?? null;
@@ -1436,6 +1448,8 @@ export default function DiffPanel({
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
+                    commentThreadRef={commentThreadRef}
+                    onRendered={flushCodeView}
                     renderHeaderFilenameSuffix={(fileDiff) => {
                       const path = resolveFileDiffPath(fileDiff);
                       const state = fileStates.get(path);
@@ -1490,7 +1504,6 @@ export default function DiffPanel({
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,
-                      onPostRender: flushCodeView,
                       ...(currentLoadDiffFiles ? { loadDiffFiles } : {}),
                     }}
                   />
