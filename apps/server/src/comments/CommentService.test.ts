@@ -103,6 +103,10 @@ const withService = <A, E>(
     readonly base?: CommentBase;
     readonly git?: object;
     readonly identities?: object;
+    readonly state?: ThreadComments;
+    readonly settings?: object;
+    /** Check and rebuild turns started today; absent reads as unknown, which counts as over the cap. */
+    readonly todayCount?: number;
   },
   test: (harness: {
     readonly service: Comments.CommentService["Service"];
@@ -113,7 +117,7 @@ const withService = <A, E>(
   }) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
-    let state: ThreadComments = {
+    let state: ThreadComments = input.state ?? {
       comments: [claimed],
       entries: [question],
       ...(input.base === undefined ? {} : { bases: [input.base] }),
@@ -170,7 +174,7 @@ const withService = <A, E>(
           ),
       } as never),
       Layer.succeed(ServerSettingsService, {
-        getSettings: Effect.succeed({ commentChecks: "on-request" }),
+        getSettings: Effect.succeed(input.settings ?? { commentChecks: "on-request" }),
       } as never),
       Layer.succeed(ProviderInstanceRegistry, { listInstances: Effect.succeed([]) } as never),
       Layer.succeed(SqlClient.SqlClient, ((strings: TemplateStringsArray) =>
@@ -180,7 +184,9 @@ const withService = <A, E>(
                 Effect.as(input.recoverFork === true ? [{ fork_thread_id: forkId }] : []),
               ),
             )
-          : Effect.succeed([])) as never),
+          : strings.join("").includes("COUNT(*)") && input.todayCount !== undefined
+            ? Effect.succeed([{ count: input.todayCount }])
+            : Effect.succeed([])) as never),
       SecureRandom.layerWebCrypto,
       Layer.succeed(ProjectStoreV2, {} as never),
       Layer.succeed(RepositoryIdentityResolver, (input.identities ?? {}) as never),
@@ -427,4 +433,74 @@ it.effect(
         }),
     );
   },
+);
+
+// Five comments whose checks settled, enough for a rebuild at the lowest threshold.
+const settled: ThreadComments = {
+  comments: [1, 2, 3, 4, 5].map(
+    (number) =>
+      ({
+        ...claimed,
+        id: CommentId.make(`C${number}`),
+        anchor: {
+          kind: "message",
+          messageId: MessageId.make("message-1"),
+          text: "the passage",
+          start: 0,
+          end: 11,
+          prefix: "",
+          suffix: "",
+        },
+        check: { state: "confirmed", forkThreadId: null, updatedAt: now },
+      }) as unknown as Comment,
+  ),
+  entries: [1, 2, 3, 4, 5].map((number) => ({
+    ...question,
+    commentId: CommentId.make(`C${number}`),
+  })),
+};
+const startedRebuild = (dispatched: ReadonlyArray<CommentCommand>) =>
+  dispatched.some((command) => command.type === "comment-base.rebuild.start");
+
+it.effect("starts no automatic rebuild while checks run on request", () =>
+  withService(
+    {
+      runs: [],
+      state: settled,
+      settings: { commentChecks: "on-request", commentRebuildAfter: 5 },
+    },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.startChecks({ threadId: ownerId });
+        assert.isFalse(startedRebuild(dispatched));
+      }),
+  ),
+);
+
+it.effect("starts an automatic rebuild when checks always run and the cap has room", () =>
+  withService(
+    {
+      runs: [],
+      state: settled,
+      settings: { commentChecks: "always", commentRebuildAfter: 5 },
+      todayCount: 0,
+    },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.startChecks({ threadId: ownerId });
+        assert.isTrue(startedRebuild(dispatched));
+      }),
+  ),
+);
+
+it.effect("starts no automatic rebuild once the thread reached its daily cap", () =>
+  // The stubbed count query returns no row, which reads as over the cap.
+  withService(
+    { runs: [], state: settled, settings: { commentChecks: "always", commentRebuildAfter: 5 } },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.startChecks({ threadId: ownerId });
+        assert.isFalse(startedRebuild(dispatched));
+      }),
+  ),
 );

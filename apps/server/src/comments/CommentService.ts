@@ -616,7 +616,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // Counts every check turn started today, requested ones included. A count it cannot read is
+  // Counts every check and rebuild turn started today, requested ones included. A count it cannot read is
   // treated as over the cap, so a broken query never lets checks run unbounded.
   const checksStartedToday = Effect.fn("CommentService.checksStartedToday")(
     function* (ownerThreadId: ThreadId) {
@@ -626,7 +626,10 @@ const make = Effect.gen(function* () {
         FROM orchestration_v2_projection_runs AS run
         JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
         WHERE json_extract(thread.payload_json, '$.lineage.parentThreadId') = ${ownerThreadId}
-          AND json_extract(thread.payload_json, '$.lineage.comment.commentId') IS NOT NULL
+          AND (
+            json_extract(thread.payload_json, '$.lineage.comment.commentId') IS NOT NULL
+            OR json_extract(thread.payload_json, '$.lineage.commentBase.baseId') IS NOT NULL
+          )
           AND run.requested_at >= ${day}
       `;
       return rows[0]?.count ?? Number.POSITIVE_INFINITY;
@@ -1088,7 +1091,14 @@ const make = Effect.gen(function* () {
       yield* rebuildLock.withPermits(1)(
         Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-          if (settings.commentChecks === "off" && !input.requested) return;
+          // Automatic rebuilds follow automatic checks; on request or off, only the person starts
+          // one. Each is a paid turn, so it counts against the daily cap like a check.
+          if (!input.requested && settings.commentChecks !== "always") return;
+          if (
+            !input.requested &&
+            (yield* checksStartedToday(input.threadId)) >= DAILY_CHECKS_PER_THREAD
+          )
+            return;
           const state = yield* commentsOf(input.threadId);
           const bases = state.bases ?? [];
           if (bases.some((base) => base.status === "rebuilding")) return;
