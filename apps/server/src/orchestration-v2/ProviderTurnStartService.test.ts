@@ -57,6 +57,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -135,11 +136,12 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (
   worktreesDir = managedWorktreesDir,
   worktreeProvider: "weave" | "xwing" | "off" = "weave",
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest({ worktreeProvider }),
+    ServerSettings.layerTest({ ...settings, worktreeProvider }),
   );
 
 function startWithMissingWorktree(
@@ -242,6 +244,7 @@ function startWithMissingWorktree(
                 ),
         } as never),
         layerWorktreeLocation(managedWorktreesDir, worktreeProvider),
+        SqlitePersistence.layerMemory,
         Layer.mock(GitWorkflow.GitWorkflowService)({
           pruneWorktrees,
           createWorktree,
@@ -613,6 +616,9 @@ function makeLocalCommandHarness(input: {
   /** When the user last wrote before this run's 12:00 message. */
   readonly previousUserMessageAt?: string;
   readonly logoutFailure?: string;
+  readonly briefRefreshThresholdPercent?: number | null;
+  /** Enabled automations that fire in the thread when its context crosses 80%. */
+  readonly contextAutomations?: ReadonlyArray<{ readonly prompt: string }>;
   readonly openFailure?: unknown;
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
@@ -1619,7 +1625,37 @@ function makeLocalCommandHarness(input: {
         }),
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(
+          input.worktreesDir,
+          undefined,
+          input.briefRefreshThresholdPercent === undefined
+            ? {}
+            : { briefRefreshThresholdPercent: input.briefRefreshThresholdPercent },
+        ),
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id,
+                title, default_provider, runtime_mode, interaction_mode, created_at, updated_at,
+                payload_json)
+              VALUES (${threadId}, 'project-native-account-command', 'Thread', 'codex',
+                'full-access', 'default', '2026-12-01T00:00:00.000Z',
+                '2026-12-01T00:00:00.000Z', '{}')`;
+            for (const [index, task] of (input.contextAutomations ?? []).entries()) {
+              const schedule = { type: "event", event: "run_ended", contextPercent: 80 };
+              yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled,
+                  schedule_json, project_id, thread_id, workspace_strategy_json,
+                  model_selection_json, runtime_mode, interaction_mode, created_by,
+                  creation_source, created_at, updated_at, last_run_status, run_count,
+                  thread_mode)
+                VALUES (${`task:context-${index}`}, 'Context automation', ${task.prompt}, 1,
+                  ${JSON.stringify(schedule)}, 'project-native-account-command', NULL, '{"type":"root"}',
+                  '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default', 'user',
+                  'web', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', 'never', 0,
+                  'triggering_thread')`;
+            }
+          }),
+        ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
@@ -2929,6 +2965,69 @@ effectIt.effect.each([
     } else {
       expect(prompt).not.toContain("<weave_brief_upkeep>");
     }
+  }),
+);
+
+effectIt.effect.each([
+  { name: "at a lower configured threshold", usedTokens: 130_000, percent: 60, expected: 65 },
+  { name: "below the default threshold", usedTokens: 130_000, expected: null },
+  { name: "when turned off", usedTokens: 190_000, percent: null, expected: null },
+] as const)("asks for brief upkeep only past the configured threshold: $name", (input) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      ...("percent" in input ? { briefRefreshThresholdPercent: input.percent } : {}),
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: input.usedTokens }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.expected === null) {
+      expect(prompt).not.toContain("<weave_brief_upkeep>");
+    } else {
+      expect(prompt).toBe(withUpkeep(input.expected));
+    }
+  }),
+);
+
+effectIt.effect.each([
+  {
+    name: "leaves the brief to an automation that refreshes it in this thread",
+    prompt: "Context crossed 80%. Refresh the brief with thread_brief_read and thread_brief_write.",
+    expected: false,
+  },
+  {
+    name: "still asks when the thread's context automation does something else",
+    prompt: "Update this thread's record with the current goal and next step.",
+    expected: true,
+  },
+] as const)("$name", (input) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      contextAutomations: [{ prompt: input.prompt }],
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    expect(prompt.includes("<weave_brief_upkeep>")).toBe(input.expected);
   }),
 );
 

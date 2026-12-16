@@ -966,6 +966,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["comment quick answer warm sessions pool haiku"],
   },
   {
+    id: "brief-refresh-threshold",
+    title: "Brief refresh request",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["thread brief handoff compaction context percent threshold refresh upkeep"],
+  },
+  {
     id: "thread-title-instructions",
     title: "Thread title instructions",
     to: "/settings/threads",

@@ -1,4 +1,7 @@
-import { compactionConnectionGeneration } from "@weave/contracts/settings";
+import {
+  compactionConnectionGeneration,
+  DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT,
+} from "@weave/contracts/settings";
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
@@ -59,6 +62,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -72,6 +76,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as DevelopmentEnvironmentDiscovery from "../developmentEnvironments/DevelopmentEnvironmentDiscovery.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { briefRefreshAutomationWatches } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
@@ -544,6 +549,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
+  | SqlClient.SqlClient
   | McpProviderSessions.McpProviderSessions
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
@@ -570,6 +576,7 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const sql = yield* SqlClient.SqlClient;
     const textGeneration = yield* Effect.serviceOption(TextGeneration.TextGeneration);
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -3562,13 +3569,28 @@ export const layer: Layer.Layer<
           (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
           undefined,
         );
+      const upkeepPercent = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.briefRefreshThresholdPercent),
+        Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
+      );
+      const upkeepShare = upkeepPercent === null ? null : upkeepPercent / 100;
       const upkeepWatch =
+        upkeepShare !== null &&
         available.lists &&
         session.providerSession.capabilities.tools.supportsMcpTools &&
         goalWritesAllowed &&
         !scheduledInput &&
         latestUsage !== undefined &&
-        nearCompaction(latestUsage);
+        nearCompaction(latestUsage, upkeepShare) &&
+        // A brief refresh the user scheduled for this thread replaces the built-in request.
+        !(yield* briefRefreshAutomationWatches(projection.thread.id).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to read brief refresh automations", { cause }).pipe(
+              Effect.as(false),
+            ),
+          ),
+        ));
       const readsHistory = resetContext || upkeepWatch;
       const compactItems = readsHistory
         ? yield* projectionStore
@@ -3756,6 +3778,7 @@ export const layer: Layer.Layer<
                 compactedAt,
                 brief,
                 sent: upkeepDeliveries.get(input.target),
+                share: upkeepShare ?? 1,
               });
         const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
           ? goalContext.checkpoint

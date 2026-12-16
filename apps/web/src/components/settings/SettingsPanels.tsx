@@ -604,6 +604,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.commentAnswerPoolSize !== DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize
       ? ["Comment answer sessions"]
       : []),
+    ...(settings.briefRefreshThresholdPercent !==
+    DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent
+      ? ["Brief refresh request"]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? ["Unpin confirmation"]
       : []),
@@ -726,6 +730,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       incomingCardSummaries: DEFAULT_UNIFIED_SETTINGS.incomingCardSummaries,
       commentChecks: DEFAULT_UNIFIED_SETTINGS.commentChecks,
       commentAnswerPoolSize: DEFAULT_UNIFIED_SETTINGS.commentAnswerPoolSize,
+      briefRefreshThresholdPercent: DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
@@ -763,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   };
 }
 
+const BRIEF_REFRESH_THRESHOLD_CHOICES = [50, 60, 70, 75, 80, 85, 90];
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 function AutoSettleDaysInput({
@@ -2298,6 +2304,61 @@ export function ThreadsSettingsPanel() {
                 ).map((size) => (
                   <SelectItem key={size} hideIndicator value={size}>
                     {size}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["briefRefreshThresholdPercent"]}
+          {...searchableSetting("brief-refresh-threshold")}
+          description="When context passes this share of the point the provider compacts at, the next turn asks the agent to refresh a stale thread brief. A Refresh thread brief automation that runs in the thread takes its place."
+          resetAction={
+            settings.briefRefreshThresholdPercent !==
+            DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent ? (
+              <SettingResetButton
+                label="brief refresh request"
+                onClick={() =>
+                  updateSettings({
+                    briefRefreshThresholdPercent:
+                      DEFAULT_UNIFIED_SETTINGS.briefRefreshThresholdPercent,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={
+                settings.briefRefreshThresholdPercent === null
+                  ? "off"
+                  : String(settings.briefRefreshThresholdPercent)
+              }
+              onValueChange={(value) => {
+                if (value === "off") {
+                  updateSettings({ briefRefreshThresholdPercent: null });
+                  return;
+                }
+                const percent = Number(value);
+                if (BRIEF_REFRESH_THRESHOLD_CHOICES.includes(percent)) {
+                  updateSettings({ briefRefreshThresholdPercent: percent });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Brief refresh request">
+                <SelectValue>
+                  {(value: string) => (value === "off" ? "Off" : `At ${value}%`)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="off">
+                  Off
+                </SelectItem>
+                {BRIEF_REFRESH_THRESHOLD_CHOICES.map((percent) => (
+                  <SelectItem key={percent} hideIndicator value={String(percent)}>
+                    {`At ${percent}%`}
                   </SelectItem>
                 ))}
               </SelectPopup>

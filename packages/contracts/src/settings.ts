@@ -113,6 +113,13 @@ export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
+/** Percent of the compaction point at which an agent is asked to refresh a stale brief. */
+export const BriefRefreshThresholdPercent = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 99 }),
+);
+export type BriefRefreshThresholdPercent = typeof BriefRefreshThresholdPercent.Type;
+export const DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT: BriefRefreshThresholdPercent = 75;
+
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
     minimum: MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -2002,6 +2009,13 @@ export const ServerSettings = Schema.Struct({
   ),
   /** How many warm sessions answer comments at once, across threads. */
   commentAnswerPoolSize: CommentAnswerPoolSize.pipe(Schema.withDecodingDefault(Effect.succeed(3))),
+  /**
+   * When a thread nears compaction, the share of the compaction point at which its next ordinary
+   * turn asks the agent to refresh a stale brief; null turns the request off.
+   */
+  briefRefreshThresholdPercent: Schema.NullOr(BriefRefreshThresholdPercent).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT)),
+  ),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_GENERATION_MODEL_SELECTION)),
   ),
@@ -2463,6 +2477,7 @@ export const ServerSettingsPatch = Schema.Struct({
   incomingCardSummaries: Schema.optionalKey(Schema.Boolean),
   commentChecks: Schema.optionalKey(CommentChecksMode),
   commentAnswerPoolSize: Schema.optionalKey(CommentAnswerPoolSize),
+  briefRefreshThresholdPercent: Schema.optionalKey(Schema.NullOr(BriefRefreshThresholdPercent)),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   textGenerationFollowsThread: Schema.optionalKey(Schema.Boolean),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),

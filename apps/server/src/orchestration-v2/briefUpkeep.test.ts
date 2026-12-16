@@ -126,13 +126,40 @@ describe("briefUpkeepDue", () => {
       turns: [turn(1, null), turn(2, null)],
       expected: null,
     },
-  ])("$name", ({ turns, brief, sent, compactedAt, expected }) => {
+    {
+      name: "asks at a lower configured threshold",
+      turns: [turn(1, 120_000)],
+      share: 0.5,
+      expected: { percent: 60, missing: true, windowStart: -Infinity },
+    },
+    {
+      name: "stays quiet below a higher configured threshold",
+      turns: [turn(1, 160_000)],
+      share: 0.9,
+      expected: null,
+    },
+    {
+      name: "stays quiet after a raised threshold when the request already completed",
+      turns: [turn(2, 160_000), turn(3, 185_000)],
+      sent: sentOn(3),
+      share: 0.9,
+      expected: null,
+    },
+    {
+      name: "stays quiet after a lowered threshold when the brief was saved since its crossing",
+      turns: [turn(2, 110_000), turn(3, 160_000)],
+      brief: briefAt(3),
+      share: 0.5,
+      expected: null,
+    },
+  ])("$name", ({ turns, brief, sent, compactedAt, share, expected }) => {
     expect(
       briefUpkeepDue({
         turns,
         compactedAt: compactedAt ?? [],
         brief: brief ?? null,
         sent,
+        share: share ?? 0.75,
       }),
     ).toEqual(expected);
   });

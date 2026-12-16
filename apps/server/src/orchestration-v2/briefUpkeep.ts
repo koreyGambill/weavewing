@@ -8,9 +8,6 @@ import {
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
-/** Share of the compaction point at which a brief saved earlier in the window is worth refreshing. */
-const BRIEF_UPKEEP_SHARE = 0.75;
-
 export interface BriefUpkeepDue {
   /** Context used, as a percent of the point the provider compacts at. */
   readonly percent: number;
@@ -77,9 +74,9 @@ const usageShare = (turn: OrchestrationV2ProviderTurn) => {
     : turn.tokenUsage.usedTokens / limit;
 };
 
-/** Whether a turn's usage has reached {@link BRIEF_UPKEEP_SHARE} of its compaction point. */
-export const nearCompaction = (turn: OrchestrationV2ProviderTurn) =>
-  (usageShare(turn) ?? 0) >= BRIEF_UPKEEP_SHARE;
+/** Whether a turn's usage has reached `share` of its compaction point. */
+export const nearCompaction = (turn: OrchestrationV2ProviderTurn, share: number) =>
+  (usageShare(turn) ?? 0) >= share;
 
 /**
  * The root agent's turns in a provider thread's current native conversation, leaving out runs
@@ -150,8 +147,8 @@ export function conversationTurns(
 
 /**
  * Whether an ordinary turn should ask the agent to refresh the brief before compaction: usage in
- * the window since the latest compaction crossed {@link BRIEF_UPKEEP_SHARE}, the brief predates the
- * crossing, and no attempt that carried the request in this window has completed.
+ * the window since the latest compaction crossed `share` of the compaction point, the brief
+ * predates the crossing, and no attempt that carried the request in this window has completed.
  */
 export function briefUpkeepDue(input: {
   /** The conversation's root turns, from {@link conversationTurns}. */
@@ -161,6 +158,8 @@ export function briefUpkeepDue(input: {
   readonly brief: Pick<ThreadBrief, "updatedAt"> | null;
   /** The latest request this conversation accepted. */
   readonly sent: BriefUpkeepSent | undefined;
+  /** The configured share of the compaction point, such as 0.75. */
+  readonly share: number;
 }): BriefUpkeepDue | null {
   const windowStart = Math.max(-Infinity, ...input.compactedAt);
   // The turn that compacted reported usage from before it, so the window starts after it.
@@ -169,7 +168,7 @@ export function briefUpkeepDue(input: {
       (turn) => turn.startedAt !== null && DateTime.toEpochMillis(turn.startedAt) > windowStart,
     )
     .toSorted((left, right) => left.ordinal - right.ordinal);
-  const crossing = window.find(nearCompaction);
+  const crossing = window.find((turn) => nearCompaction(turn, input.share));
   if (crossing?.startedAt == null) return null;
   const crossedAt = DateTime.toEpochMillis(crossing.startedAt);
   if (input.brief !== null && Date.parse(input.brief.updatedAt) >= crossedAt) return null;

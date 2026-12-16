@@ -610,6 +610,37 @@ const decodeRow = Effect.fnUntraced(
     ),
 );
 
+/**
+ * Whether an enabled automation refreshes this thread's brief once its context crosses a
+ * threshold: a turn-ended task with a context percent, run in the thread that triggered it, whose
+ * prompt writes the brief. Built-in brief upkeep leaves the brief to such a task.
+ */
+export const briefRefreshAutomationWatches = Effect.fn(
+  "ScheduledTaskService.briefRefreshAutomationWatches",
+)(function* (threadId: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<ScheduledTaskRow>`
+    SELECT * FROM scheduled_tasks
+    WHERE enabled = 1 AND thread_mode = 'triggering_thread'
+      AND json_extract(schedule_json, '$.type') = 'event'
+      AND json_extract(schedule_json, '$.event') = 'run_ended'
+      AND json_extract(schedule_json, '$.contextPercent') IS NOT NULL
+      AND instr(prompt, 'thread_brief_write') > 0
+  `.pipe(NodeSqliteClient.readOnly);
+  const tasks: Array<EventTriggers.CandidateTask> = [];
+  for (const row of rows) {
+    const decoded = yield* Effect.result(decodeRow(row));
+    if (Result.isSuccess(decoded) && decoded.success.schedule.type === "event") {
+      tasks.push({
+        id: decoded.success.id,
+        schedule: decoded.success.schedule,
+        disabledThreadIds: decoded.success.disabledThreadIds ?? [],
+      });
+    }
+  }
+  return yield* EventTriggers.watchesThreadContext(threadId, tasks);
+});
+
 export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(function* (
   now: DateTime.DateTime,
 ) {

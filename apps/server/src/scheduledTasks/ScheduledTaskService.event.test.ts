@@ -1832,3 +1832,48 @@ it.effect("a tool reminder keeps its tool when an older client saves it", () =>
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("a brief refresh automation watches only the threads its context trigger fires in", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:b");
+    yield* insertThread("thread:elsewhere", "project:other");
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const watches = (threadId: string) =>
+          ScheduledTaskService.briefRefreshAutomationWatches(ThreadId.make(threadId));
+        const contextTask = (prompt: string) =>
+          decode({
+            ...input,
+            prompt,
+            threadMode: "triggering_thread",
+            schedule: {
+              type: "event",
+              event: "run_ended",
+              projectIds: ["project:test"],
+              contextPercent: 80,
+            },
+          });
+        yield* service.upsert(
+          yield* contextTask("Update this thread's record with the current goal."),
+        );
+        expect(yield* watches("thread:a")).toBe(false);
+        const { task } = yield* service.upsert(
+          yield* contextTask("Refresh the brief: thread_brief_read, then thread_brief_write."),
+        );
+        expect(yield* watches("thread:a")).toBe(true);
+        expect(yield* watches("thread:elsewhere")).toBe(false);
+        yield* service.setThreadEnabled({
+          id: task.id,
+          threadId: ThreadId.make("thread:a"),
+          enabled: false,
+        });
+        expect(yield* watches("thread:a")).toBe(false);
+        expect(yield* watches("thread:b")).toBe(true);
+        yield* service.setEnabled({ id: task.id, enabled: false });
+        expect(yield* watches("thread:b")).toBe(false);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
