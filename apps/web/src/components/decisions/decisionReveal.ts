@@ -20,7 +20,9 @@ const useDecisionFocusStore = create<{
   readonly requests: Readonly<Record<string, DecisionFocusRequest>>;
   /** Thread record entries asked for, by scoped thread key: an entry UUID per thread. */
   readonly entries: Readonly<Record<string, string>>;
-}>(() => ({ requests: {}, entries: {} }));
+  /** Scoped thread keys whose Overrides was asked to open on History. */
+  readonly history: ReadonlySet<string>;
+}>(() => ({ requests: {}, entries: {}, history: new Set() }));
 
 /**
  * Opens Context's Overrides on `ref`, so its review and editing act on that thread. Pass
@@ -86,6 +88,29 @@ function clearEntryRequest(key: string) {
     if (!(key in entries)) return { entries };
     const { [key]: _cleared, ...rest } = entries;
     return { entries: rest };
+  });
+}
+
+/** Opens Context's Overrides on the thread's History, where agents' override changes are listed. */
+export function openOverrideHistory(threadRef: ScopedThreadRef) {
+  const key = scopedThreadKey(threadRef);
+  useDecisionFocusStore.setState(({ history }) => ({ history: new Set([...history, key]) }));
+  openThreadInstructions(threadRef);
+}
+
+/** Whether the thread's visible Overrides was asked to open on History, until it clears it. */
+export function useOverrideHistoryRequest(threadRef: ScopedThreadRef, active: boolean): boolean {
+  const key = scopedThreadKey(threadRef);
+  return useDecisionFocusStore((state) => active && state.history.has(key));
+}
+
+export function clearOverrideHistoryRequest(threadRef: ScopedThreadRef) {
+  const key = scopedThreadKey(threadRef);
+  useDecisionFocusStore.setState(({ history }) => {
+    if (!history.has(key)) return { history };
+    const next = new Set(history);
+    next.delete(key);
+    return { history: next };
   });
 }
 

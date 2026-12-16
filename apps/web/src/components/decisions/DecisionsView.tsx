@@ -57,12 +57,15 @@ import {
   RecordProposalCard,
   WithdrawnRecordRow,
 } from "./RecordEntryRows";
+import { OverrideActivityHistory } from "../threadRecord/OverrideReceipts";
 import { useThreadRecordTab } from "../threadRecord/ThreadRecordTab";
 import {
   clearDecisionFocusRequest,
+  clearOverrideHistoryRequest,
   clearRecordEntryFocusRequest,
   type DecisionFocusRequest,
   useDecisionFocusRequest,
+  useOverrideHistoryRequest,
   useRecordEntryFocusRequest,
 } from "./decisionReveal";
 import {
@@ -188,6 +191,13 @@ export function DecisionsView({
         ? "in-force"
         : "record";
   if (entryTab !== null && tab !== entryTab) setTab(entryTab);
+  const historyRequested = useOverrideHistoryRequest(threadRef, takesReveals);
+  if (historyRequested && focusId === null && entryTab === null && tab !== "history")
+    setTab("history");
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the request lives in a store the composer's Overrides block shares, so this view releases it once it shows History
+  useEffect(() => {
+    if (historyRequested) clearOverrideHistoryRequest(threadRef);
+  }, [historyRequested, threadRef]);
   const record = useThreadRecordTab({
     threadRef,
     focusEntryId: entryTab === "record" ? entryFocusId : null,
@@ -415,6 +425,11 @@ export function DecisionsView({
       {tab === "record" ? (
         // The record has its own store, so it shows even when decisions can't be read.
         <Tabs.Panel value="record">{record.body}</Tabs.Panel>
+      ) : tab === "history" && !overview ? (
+        // Agents' override changes come from the record too, so they show before decisions load.
+        <Tabs.Panel value="history">
+          <OverrideActivityHistory threadRef={threadRef} onChanged={refreshRecord} />
+        </Tabs.Panel>
       ) : !canRead ? (
         <SideToolEmpty>This connection can’t read decisions.</SideToolEmpty>
       ) : !overview ? (
@@ -532,6 +547,7 @@ export function DecisionsView({
             />
           </Tabs.Panel>
           <Tabs.Panel value="history">
+            <OverrideActivityHistory threadRef={threadRef} onChanged={refreshRecord} />
             <History
               threadRef={threadRef}
               onRestored={query.refresh}

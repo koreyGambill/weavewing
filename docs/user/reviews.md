@@ -134,6 +134,17 @@ edit, discard or reject, and **Show history** for ones replaced, withdrawn,
 discarded or expired; an override ended early shows there as withdrawn.
 Neither the composer row nor **Waiting on you** counts them.
 
+When an agent applies, changes or ends an override that reaches the thread, an
+**Overrides** block above the composer says so: **Agent applied override**,
+**Agent updated override** or **Agent deleted override**, with the agent's reason,
+which thread's agent did it, its scope and end (an environment-wide one reads
+**All projects in this environment**), and each changed field before and
+after. **Undo** reverses one change while nothing has changed it since; otherwise
+the block says why it can't. The block asks nothing of you and adds to no count.
+Dismiss it to hide those changes on that device; on mobile a dismissal lasts
+until the app restarts. Every change stays under **History** in
+**Context → Overrides**, or **Show history** in the mobile **Overrides**.
+
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you
 pick. To change or cancel a reminder, open **Marks** beside the chat or choose

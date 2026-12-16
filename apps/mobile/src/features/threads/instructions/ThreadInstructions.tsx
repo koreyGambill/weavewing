@@ -29,6 +29,7 @@ import {
 } from "../../../state/thread-record";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { AwaitingDecisionCard, SettledDecisionRow } from "../decisions/DecisionCard";
+import { OverrideActivityHistory } from "./OverrideReceipts";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
 
@@ -270,10 +271,13 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           label={showHistory ? "Hide history" : "Show history"}
           size="compact"
           tone="text"
-          accessibilityHint="Lists overrides and guidance that were replaced, withdrawn, discarded or expired"
+          accessibilityHint="Lists agents' override changes, and overrides and guidance that were replaced, withdrawn, discarded or expired"
           onPress={() => setShowHistory(!showHistory)}
         />
       </View>
+      {showHistory ? (
+        <OverrideActivityHistory threadRef={props.threadRef} onChanged={refreshRecord} />
+      ) : null}
       {showHistory ? (
         <InstructionHistory
           threadRef={props.threadRef}

@@ -6,6 +6,7 @@ import {
 import * as Effect from "effect/Effect";
 import type { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { threadRunSignal } from "../../state/threadRunSignal";
 
 const refreshOptions = { staleTimeMs: 0, idleTtlMs: 0, refreshIntervalMs: 5_000 };
 
@@ -21,6 +22,19 @@ export const threadRecordPreview = createEnvironmentRpcQueryAtomFamily(connectio
   ...refreshOptions,
 });
 
+/**
+ * The override changes agents made that reach a thread, newest first. It reads on mount, when the
+ * thread's run starts or ends and while it runs, which is when its agent writes, and after an undo
+ * here; never on a timer for an idle chat.
+ */
+export const threadRecordActivity = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "thread-record:activity",
+  tag: WS_METHODS.threadRecordActivity,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId, input }) => threadRunSignal(environmentId, input.threadId),
+});
+
 function refreshRecord(
   {
     environmentId,
@@ -31,9 +45,10 @@ function refreshRecord(
   },
   registry: AtomRegistry.AtomRegistry,
 ) {
-  return Effect.sync(() =>
-    registry.refresh(threadRecordPreview({ environmentId, input: { threadId } })),
-  );
+  return Effect.sync(() => {
+    registry.refresh(threadRecordPreview({ environmentId, input: { threadId } }));
+    registry.refresh(threadRecordActivity({ environmentId, input: { threadId } }));
+  });
 }
 
 export const threadRecordRevise = createEnvironmentRpcCommand(connectionAtomRuntime, {
