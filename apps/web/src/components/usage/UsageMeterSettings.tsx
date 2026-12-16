@@ -1,5 +1,6 @@
 import { ACCENT_COLORS } from "@weave/client-runtime/accent-colors";
 import { PlusIcon, XIcon } from "lucide-react";
+import { useRef } from "react";
 
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -12,11 +13,12 @@ import {
   MAX_LIMIT_STEPS,
   SIDEBAR_METER_STYLES,
   sidebarMeterStyle,
+  sortLimitSteps,
   type LimitColorStep,
   type SidebarMeterStyle,
   updateLimitStep,
 } from "./sidebarUsageLimits.logic";
-import { useSidebarUsagePins } from "./sidebarUsagePins";
+import { useLimitMeasure, useSidebarUsagePins } from "./sidebarUsagePins";
 
 const STYLE_LABEL: Record<SidebarMeterStyle, string> = {
   numbers: "Numbers",
@@ -36,11 +38,19 @@ function Swatch({ color }: { readonly color: string }) {
   );
 }
 
-/** How every sidebar meter is drawn, and the colour steps all meters and limit rows share. */
+/**
+ * How every sidebar meter is drawn, and the colour steps all meters and limit rows share. Steps are
+ * stored as shares used and edited in whichever measure the limits show.
+ */
 export function UsageMeterSettings() {
   const [pins, setPins] = useSidebarUsagePins();
+  const measure = useLimitMeasure();
   const style = sidebarMeterStyle(pins);
   const steps = limitSteps(pins);
+  const shown = (usedPercent: number) => (measure === "left" ? 100 - usedPercent : usedPercent);
+  // An open colour picker takes focus into a portal outside the list, and its row must not move
+  // while it is open.
+  const pickerOpen = useRef(false);
   const setSteps = (next: ReadonlyArray<LimitColorStep>) =>
     setPins((current) => ({ ...current, steps: next }));
   const lowest = steps.reduce<number | null>(
@@ -83,36 +93,51 @@ export function UsageMeterSettings() {
           Add step
         </Button>
       </div>
-      <ul aria-label="Colour steps" className="flex flex-col gap-1">
+      {/* Sorting waits until focus leaves the list, so a row never moves under the cursor. */}
+      <ul
+        aria-label="Colour steps"
+        className="flex flex-col gap-1"
+        onBlur={(event) => {
+          if (pickerOpen.current || event.currentTarget.contains(event.relatedTarget)) return;
+          setPins((current) => ({ ...current, steps: sortLimitSteps(limitSteps(current)) }));
+        }}
+      >
         {steps.map((step, index) => (
           // oxlint-disable-next-line react/no-array-index-key -- rows are positional; editing a percent must not remount its field
           <li key={index} data-limit-step-row="" className="flex items-center gap-1.5">
-            <span className="text-muted-foreground">From</span>
+            <span className="text-muted-foreground">
+              {measure === "left" ? "At or under" : "From"}
+            </span>
             <NumberField
-              value={step.usedPercent}
+              value={shown(step.usedPercent)}
               min={0}
               max={100}
               step={1}
               size="sm"
               className="w-14 shrink-0"
               onValueChange={(next) => {
-                if (next !== null) setSteps(updateLimitStep(steps, index, { usedPercent: next }));
+                if (next !== null) {
+                  setSteps(updateLimitStep(steps, index, { usedPercent: shown(next) }));
+                }
               }}
             >
               <NumberFieldGroup>
                 <NumberFieldInput
-                  aria-label={`Step ${index + 1} percent used`}
+                  aria-label={`Step ${index + 1} percent ${measure}`}
                   size={3}
                   className="text-right"
                 />
               </NumberFieldGroup>
             </NumberField>
-            <span className="text-muted-foreground">%</span>
+            <span className="text-muted-foreground">{measure === "left" ? "% left" : "%"}</span>
             <Select
               items={ACCENT_COLORS.map((accent) => ({ value: accent.name, label: accent.name }))}
               value={step.color}
               onValueChange={(value) => {
                 if (value) setSteps(updateLimitStep(steps, index, { color: value }));
+              }}
+              onOpenChange={(open) => {
+                pickerOpen.current = open;
               }}
             >
               <SelectTrigger
@@ -157,7 +182,11 @@ export function UsageMeterSettings() {
         ))}
       </ul>
       <span className="text-muted-foreground">
-        {lowest === null ? "Every meter is green." : `Green below ${lowest}%.`}
+        {lowest === null
+          ? "Every meter is green."
+          : measure === "left"
+            ? `Green above ${100 - lowest}% left.`
+            : `Green below ${lowest}%.`}
       </span>
     </div>
   );

@@ -24,6 +24,8 @@ import {
   moveAccount,
   orderAccounts,
   sidebarLimitReading,
+  sortLimitSteps,
+  limitPercent,
   togglePin,
 } from "./sidebarUsageLimits.logic";
 
@@ -193,4 +195,26 @@ it("uses the newest weekly observation even when another report has a later sess
       { checkedAt: "2026-11-19T14:00:00Z", windows: [newerWeekly] },
     ),
   ).toMatchObject([{ window: newerWeekly, staleAt: Date.UTC(2026, 10, 19, 15) }]);
+});
+
+it("orders colour steps from the lowest share used, keeping equal steps in place", () => {
+  expect(
+    sortLimitSteps([
+      { usedPercent: 90, color: "Red" },
+      { usedPercent: 60, color: "Teal" },
+      { usedPercent: 60, color: "Blue" },
+      { usedPercent: 50, color: "Yellow" },
+    ]),
+  ).toEqual([
+    { usedPercent: 50, color: "Yellow" },
+    { usedPercent: 60, color: "Teal" },
+    { usedPercent: 60, color: "Blue" },
+    { usedPercent: 90, color: "Red" },
+  ]);
+});
+
+it("rounds a limit after inverting it, so used and left agree with every surface", () => {
+  expect(limitPercent(89.5, "used")).toBe(90);
+  expect(limitPercent(89.5, "left")).toBe(11);
+  expect(limitPercent(120, "left")).toBe(0);
 });

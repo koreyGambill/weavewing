@@ -11,6 +11,10 @@ const READING_FRESH_MS = 60 * 60 * 1_000;
 export const SIDEBAR_METER_STYLES = ["numbers", "bars", "cubes", "rings"] as const;
 export type SidebarMeterStyle = (typeof SIDEBAR_METER_STYLES)[number];
 
+/** Whether every usage limit reads as the share used or the share left. */
+export const LIMIT_MEASURES = ["used", "left"] as const;
+export type LimitMeasure = (typeof LIMIT_MEASURES)[number];
+
 /**
  * From `usedPercent` up, a limit draws in `color`, a name from the accent palette. Below the
  * lowest step it draws in the base colour. The one home for usage limit colours: every sidebar
@@ -93,17 +97,37 @@ export function limitAccountLabel(account: LimitAccount): string {
  * The sidebar meter choices. `null`, or no `pinned` list, means the user never chose which accounts
  * show, so every account does. No `order` keeps the accounts' own order, provider icons show
  * unless `showIcons` is false, and no `style` or `steps` means rings coloured by the default steps.
+ * No `measure` shows the share left. Colour steps always read the share used, whichever shows.
  */
 export type SidebarUsagePins = {
   readonly pinned?: ReadonlyArray<string> | undefined;
   readonly order?: ReadonlyArray<string> | undefined;
   readonly showIcons?: boolean | undefined;
   readonly style?: SidebarMeterStyle | undefined;
+  readonly measure?: LimitMeasure | undefined;
   readonly steps?: ReadonlyArray<LimitColorStep> | undefined;
 } | null;
 
 export function sidebarMeterStyle(pins: SidebarUsagePins): SidebarMeterStyle {
   return pins?.style ?? "rings";
+}
+
+export function limitMeasure(pins: SidebarUsagePins): LimitMeasure {
+  return pins?.measure ?? "left";
+}
+
+/**
+ * A limit's share under the chosen measure, rounded after inverting so every surface shows the same
+ * whole number for one reading.
+ */
+export function limitPercent(usedPercent: number, measure: LimitMeasure): number {
+  const used = Math.max(0, Math.min(100, usedPercent));
+  return Math.round(measure === "left" ? 100 - used : used);
+}
+
+/** Where the even-pace tick sits, from the share of the window's time left. */
+export function paceMarkPercent(timeLeftPercent: number, measure: LimitMeasure): number {
+  return measure === "left" ? timeLeftPercent : 100 - timeLeftPercent;
 }
 
 export function limitSteps(pins: SidebarUsagePins): ReadonlyArray<LimitColorStep> {
@@ -121,6 +145,13 @@ export function addLimitStep(steps: ReadonlyArray<LimitColorStep>): ReadonlyArra
     ...steps,
     { usedPercent: steps.length === 0 ? 50 : Math.min(100, highest + 5), color: color.name },
   ];
+}
+
+/** Steps from the lowest share used up, so the list reads in order once an edit settles. */
+export function sortLimitSteps(
+  steps: ReadonlyArray<LimitColorStep>,
+): ReadonlyArray<LimitColorStep> {
+  return steps.toSorted((left, right) => left.usedPercent - right.usedPercent);
 }
 
 export function updateLimitStep(

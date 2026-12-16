@@ -15,7 +15,6 @@ import {
   type LimitPace,
   paceOf,
   paceRemainingPercent,
-  remainingPercent,
   type ResetCreditChoice,
   resetCreditChoices,
 } from "@weave/shared/usageLimits";
@@ -40,9 +39,18 @@ import {
 } from "../ui/alert-dialog";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { Toggle } from "../ui/toggle";
+import { ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { UsageSidebarPins } from "./UsageSidebarPins";
+import {
+  LIMIT_MEASURES,
+  type LimitMeasure,
+  limitPercent,
+  paceMarkPercent,
+} from "./sidebarUsageLimits.logic";
+import { useLimitMeasure, useSidebarUsagePins } from "./sidebarUsagePins";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
@@ -120,20 +128,24 @@ function WindowBar({
   color,
   window,
   now,
+  measure,
 }: {
   readonly color: string;
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
+  readonly measure: LimitMeasure;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const remaining = remainingPercent(window);
+  const shown = limitPercent(window.usedPercent, measure);
   const timeLeft = paceRemainingPercent(window, now);
-  const [barRef, paceMark] = usePaceMark(timeLeft);
+  const [barRef, paceMark] = usePaceMark(
+    timeLeft === null ? null : paceMarkPercent(timeLeft, measure),
+  );
   const resetsIn = formatResetsIn(window, now);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)
     : null;
-  const summary = `${window.label}: ${remaining}% left${
+  const summary = `${window.label}: ${shown}% ${measure}${
     timeLeft === null ? "" : `, ${timeLeft}% of the window left`
   }${resetsIn ? `, ${resetsIn}` : ""}`;
 
@@ -153,10 +165,10 @@ function WindowBar({
         {/* Clip both layers so the gap exposes even a translucent composer surface. */}
         <div className="absolute inset-0" style={paceMark?.gap}>
           <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
-          {remaining > 0 ? (
+          {shown > 0 ? (
             <div
               className="absolute inset-y-1.5 left-0 rounded-full"
-              style={{ width: `${remaining}%`, backgroundColor: color }}
+              style={{ width: `${shown}%`, backgroundColor: color }}
             />
           ) : null}
         </div>
@@ -171,10 +183,13 @@ function WindowBar({
       <TooltipPopup side="top">
         <div className="flex flex-col gap-0.5">
           <span className="text-foreground">
-            {remaining}% left{timeLeft !== null ? ` · ${timeLeft}% of the window left` : ""}
+            {shown}% {measure}
+            {timeLeft !== null ? ` · ${timeLeft}% of the window left` : ""}
           </span>
           {timeLeft !== null ? (
-            <span className="text-muted-foreground">The line is where even spending would be.</span>
+            <span className="text-muted-foreground">
+              The line marks how far through the window you are.
+            </span>
           ) : null}
           {resetsAt ? (
             <span className="text-muted-foreground">
@@ -202,6 +217,7 @@ export function LimitWindows({
   readonly compact?: boolean;
 }) {
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
+  const measure = useLimitMeasure();
   return (
     <div
       className={
@@ -225,10 +241,10 @@ export function LimitWindows({
                 {window.label}
               </span>
               <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
-                {remainingPercent(window)}% left
+                {limitPercent(window.usedPercent, measure)}% {measure}
               </span>
             </span>
-            <WindowBar color={color} window={window} now={now} />
+            <WindowBar color={color} window={window} now={now} measure={measure} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
@@ -359,6 +375,36 @@ export function ResetCredits({
   );
 }
 
+const MEASURE_LABEL: Record<LimitMeasure, string> = { used: "Used", left: "Left" };
+
+/** Switches every usage limit surface between the share used and the share left. */
+export function LimitMeasureToggle() {
+  const [pins, setPins] = useSidebarUsagePins();
+  const measure = useLimitMeasure();
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs">
+      <span className="text-muted-foreground">Show limits as</span>
+      <ToggleGroup
+        aria-label="Show limits as"
+        size="segmented-compact"
+        value={[measure]}
+        onValueChange={(value) => {
+          const picked = LIMIT_MEASURES.find((option) => option === value[0]);
+          if (picked && picked !== pins?.measure) {
+            setPins((current) => ({ ...current, measure: picked }));
+          }
+        }}
+      >
+        {LIMIT_MEASURES.map((option) => (
+          <Toggle key={option} value={option}>
+            {MEASURE_LABEL[option]}
+          </Toggle>
+        ))}
+      </ToggleGroup>
+    </div>
+  );
+}
+
 /** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
@@ -401,6 +447,7 @@ export function UsageLimitsSection({
   );
   return (
     <div className="flex flex-col gap-6">
+      <LimitMeasureToggle />
       <UsageSidebarPins />
       <UsageLimitsPooled presentations={selected} now={now} />
     </div>

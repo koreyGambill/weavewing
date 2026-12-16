@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   UsageLimitSourceId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +27,7 @@ import {
   limitsAgeNote,
   paceOf,
   paceRemainingPercent,
+  runOutOf,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
@@ -271,6 +273,134 @@ describe("pace", () => {
     expect(paceOf(window, now)).toBe("under");
     expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
     expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+  });
+});
+
+describe("runOutOf", () => {
+  it("projects the run-out from the average rate since the window opened", () => {
+    // 80% in three hours leaves 20%, which lasts 45 minutes at that rate.
+    expect(runOutOf({ ...window, usedPercent: 80 }, now)).toEqual({
+      kind: "at",
+      at: now + 45 * 60_000,
+    });
+  });
+
+  it("measures from the reading's own time when it is newer than the caller's clock", () => {
+    // 80% by 12:50 is 230 minutes of spend; the last 20% lasts 57.5 minutes from then.
+    const observedAt = Date.parse("2026-09-03T12:50:00.000Z");
+    expect(
+      runOutOf({ ...window, usedPercent: 80, observedAt: "2026-09-03T12:50:00.000Z" }, now),
+    ).toEqual({ kind: "at", at: observedAt + 57.5 * 60_000 });
+  });
+
+  it("lasts when the window resets before the projected run-out", () => {
+    const until = Date.parse(window.resetsAt);
+    expect(runOutOf(window, now)).toEqual({ kind: "lasts", until });
+    expect(runOutOf({ ...window, usedPercent: 0 }, now)).toEqual({ kind: "lasts", until });
+  });
+
+  it("is out at the cap and makes no claim without a clock, early in a window, or past its reset", () => {
+    expect(runOutOf({ ...window, usedPercent: 100 }, now)).toEqual({
+      kind: "out",
+      until: Date.parse(window.resetsAt),
+    });
+    expect(runOutOf({ ...window, windowDurationMins: undefined }, now)).toBeNull();
+    const fiveMinutesIn = "2026-09-03T16:55:00.000Z";
+    expect(runOutOf({ ...window, resetsAt: fiveMinutesIn }, now)).toBeNull();
+    expect(runOutOf({ ...window, usedPercent: 0, resetsAt: fiveMinutesIn }, now)).toBeNull();
+    expect(
+      runOutOf({ ...window, usedPercent: 100, resetsAt: "2026-09-03T11:00:00.000Z" }, now),
+    ).toBeNull();
+  });
+
+  it("makes no claim once a cached reading's projected run-out has passed", () => {
+    // 90% two hours in runs out at 12:13:20; by 13:00 the reading no longer says.
+    const reading = { ...window, usedPercent: 90, resetsAt: "2026-09-03T15:00:00.000Z" };
+    const checkedAt = "2026-09-03T12:00:00.000Z";
+    expect(runOutOf(reading, Date.parse("2026-09-03T12:05:00.000Z"), checkedAt)).toEqual({
+      kind: "at",
+      at: Date.parse("2026-09-03T12:13:20.000Z"),
+    });
+    expect(runOutOf(reading, Date.parse("2026-09-03T13:00:00.000Z"), checkedAt)).toBeNull();
+  });
+
+  it("projects a pool from its accounts' combined headroom and rate", () => {
+    const account = (
+      key: string,
+      session: Partial<ServerProviderUsageWindow>,
+      ...others: ServerProviderUsageWindow[]
+    ): LimitAccount => ({
+      key,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: key,
+      email: undefined,
+      plan: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: null,
+      redeem: null,
+      limits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [{ ...window, ...session }, ...others],
+      },
+    });
+    const runOut = (...accounts: LimitAccount[]) =>
+      collectLimitPools(accounts, now)[0]?.windows[0]?.runOut;
+    const early = "2026-09-03T13:00:00.000Z";
+
+    // 22.5 and 30 points an hour together spend the last 20 points in under 23 minutes.
+    expect(
+      runOut(account("a", { usedPercent: 90, resetsAt: early }), account("b", { usedPercent: 90 })),
+    ).toEqual({ kind: "at", at: now + (20 / 52.5) * 3_600_000 });
+    // 80 points at 33 an hour outlast the first account's refill at 13:00.
+    expect(
+      runOut(account("a", { usedPercent: 80, resetsAt: early }), account("b", { usedPercent: 40 })),
+    ).toEqual({ kind: "lasts", until: Date.parse(early) });
+    // The idle account resets first, so its unknown refill decides, whatever comes after.
+    expect(
+      runOut(
+        account("a", { usedPercent: 0, resetsAt: "2026-09-03T12:30:00.000Z" }),
+        account("b", { usedPercent: 80, resetsAt: early }),
+      ),
+    ).toBeNull();
+    // An unclocked account with headroom keeps a spent one from reading as out.
+    expect(
+      runOut(
+        account("a", { usedPercent: 100 }),
+        account("b", { usedPercent: 0, windowDurationMins: undefined }),
+      ),
+    ).toBeNull();
+    // An idle account's reset refills whatever the pool spends from it first, which the reading
+    // cannot say, so a run-out past it is no claim; one before it stands.
+    expect(
+      runOut(
+        account("a", { usedPercent: 0, resetsAt: "2026-09-03T12:30:00.000Z" }),
+        account("b", { usedPercent: 95, resetsAt: "2026-09-03T15:30:00.000Z" }),
+      ),
+    ).toBeNull();
+    expect(
+      runOut(
+        account("a", { usedPercent: 0, resetsAt: "2026-09-03T15:00:00.000Z" }),
+        account("b", { usedPercent: 95, resetsAt: "2026-09-03T15:30:00.000Z" }),
+      )?.kind,
+    ).toBe("at");
+    // A weekly cap read as spent before its reset passed says nothing about the session now.
+    expect(
+      runOut(
+        account(
+          "a",
+          { usedPercent: 40 },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            windowDurationMins: 7 * 24 * 60,
+            resetsAt: "2026-09-03T11:00:00.000Z",
+          },
+        ),
+      ),
+    ).toBeNull();
   });
 });
 

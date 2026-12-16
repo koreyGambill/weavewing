@@ -23,12 +23,16 @@ import {
   limitAccountLabel,
   orderAccounts,
   showsProviderIcons,
+  limitMeasure,
   limitStepColor,
   limitStepFor,
   limitSteps,
+  limitPercent,
   sidebarLimitReading,
   sidebarMeterStyle,
   type LimitColorStep,
+  type LimitMeasure,
+  type SidebarLimitReading,
   type SidebarMeterStyle,
 } from "../usage/sidebarUsageLimits.logic";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
@@ -45,7 +49,7 @@ const CUBES = 4;
 // Cubes fill from the bottom row up, left to right; the grid lays them out top row first.
 const CUBE_FILL_ORDER = [2, 3, 0, 1];
 
-function RingMeter({ usedPercent }: { readonly usedPercent: number }) {
+function RingMeter({ percent }: { readonly percent: number }) {
   return (
     <svg viewBox="0 0 14 14" className={RING_CLASS} aria-hidden>
       <circle
@@ -65,28 +69,28 @@ function RingMeter({ usedPercent }: { readonly usedPercent: number }) {
         strokeWidth={RING_STROKE}
         stroke="currentColor"
         pathLength={100}
-        strokeDasharray={`${usedPercent} 100`}
+        strokeDasharray={`${percent} 100`}
         transform={`rotate(-90 ${RING_CENTER} ${RING_CENTER})`}
       />
     </svg>
   );
 }
 
-function BarMeter({ usedPercent }: { readonly usedPercent: number }) {
+function BarMeter({ percent }: { readonly percent: number }) {
   return (
     <span className="relative block h-3.5 w-1.75 overflow-hidden rounded-xs bg-muted-foreground/25">
       <span
         data-limit-fill=""
         className="absolute inset-x-0 bottom-0 bg-current"
-        style={{ height: `${usedPercent}%` }}
+        style={{ height: `${percent}%` }}
       />
     </span>
   );
 }
 
-/** Each cube is a quarter; one fills per quarter reached, rounded, and any use fills the first. */
-function CubeMeter({ usedPercent }: { readonly usedPercent: number }) {
-  const filled = usedPercent > 0 ? Math.max(1, Math.round(usedPercent / (100 / CUBES))) : 0;
+/** Each cube is a quarter; one fills per quarter reached, rounded, and any share fills the first. */
+function CubeMeter({ percent }: { readonly percent: number }) {
+  const filled = percent > 0 ? Math.max(1, Math.round(percent / (100 / CUBES))) : 0;
   return (
     <span className="grid size-3.5 grid-cols-2 gap-0.5">
       {Array.from({ length: CUBES }, (_, cell) => (
@@ -103,8 +107,8 @@ function CubeMeter({ usedPercent }: { readonly usedPercent: number }) {
   );
 }
 
-function NumberMeter({ usedPercent }: { readonly usedPercent: number }) {
-  return <span className="text-2xs leading-none font-semibold tabular-nums">{usedPercent}%</span>;
+function NumberMeter({ percent }: { readonly percent: number }) {
+  return <span className="text-2xs leading-none font-semibold tabular-nums">{percent}%</span>;
 }
 
 /** The unread state of each style: a dashed outline of its shape, or a dash for numbers. */
@@ -142,10 +146,12 @@ function LimitMeter({
   account,
   style,
   steps,
+  measure,
 }: {
   readonly account: LimitAccount;
   readonly style: SidebarMeterStyle;
   readonly steps: ReadonlyArray<LimitColorStep>;
+  readonly measure: LimitMeasure;
 }) {
   const reading = sidebarLimitReading(account.limits);
   const stale = useDeadlinePassed(reading?.staleAt ?? null);
@@ -158,6 +164,7 @@ function LimitMeter({
   }
   const step = limitStepFor(reading.usedPercent, steps);
   const color = limitStepColor(step);
+  const percent = limitPercent(reading.window.usedPercent, measure);
   return (
     <span
       data-limit-meter={style}
@@ -167,13 +174,13 @@ function LimitMeter({
       style={color ? { color } : undefined}
     >
       {style === "rings" ? (
-        <RingMeter usedPercent={reading.usedPercent} />
+        <RingMeter percent={percent} />
       ) : style === "bars" ? (
-        <BarMeter usedPercent={reading.usedPercent} />
+        <BarMeter percent={percent} />
       ) : style === "cubes" ? (
-        <CubeMeter usedPercent={reading.usedPercent} />
+        <CubeMeter percent={percent} />
       ) : (
-        <NumberMeter usedPercent={reading.usedPercent} />
+        <NumberMeter percent={percent} />
       )}
     </span>
   );
@@ -182,9 +189,11 @@ function LimitMeter({
 function LimitSummaryRow({
   account,
   now,
+  measure,
 }: {
   readonly account: LimitAccount;
   readonly now: number;
+  readonly measure: LimitMeasure;
 }) {
   const reading = sidebarLimitReading(account.limits);
   const stale = reading !== null && now >= reading.staleAt;
@@ -197,7 +206,7 @@ function LimitSummaryRow({
     <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5">
       <span className="truncate font-medium text-foreground">{limitAccountLabel(account)}</span>
       <span className="text-end text-foreground tabular-nums">
-        {reading ? `${reading.usedPercent}% used` : "Unavailable"}
+        {reading ? measuredLabel(reading, measure) : "Unavailable"}
       </span>
       <span className="col-span-2 text-muted-foreground">
         {reading
@@ -215,21 +224,31 @@ function LimitSummaryRow({
   );
 }
 
-function LimitSummary({ accounts }: { readonly accounts: ReadonlyArray<LimitAccount> }) {
+function LimitSummary({
+  accounts,
+  measure,
+}: {
+  readonly accounts: ReadonlyArray<LimitAccount>;
+  readonly measure: LimitMeasure;
+}) {
   const now = minuteTickMs(useNowMinute());
   return (
     <div className="flex w-64 max-w-[calc(100vw-3rem)] flex-col gap-2 p-3 text-xs">
       <span className="text-sm font-medium text-foreground">Usage limits</span>
       <ul className="flex flex-col gap-2">
         {accounts.map((account) => (
-          <LimitSummaryRow key={account.key} account={account} now={now} />
+          <LimitSummaryRow key={account.key} account={account} now={now} measure={measure} />
         ))}
       </ul>
     </div>
   );
 }
 
-function chartLabel(accounts: ReadonlyArray<LimitAccount>): string {
+function measuredLabel(reading: SidebarLimitReading, measure: LimitMeasure): string {
+  return `${limitPercent(reading.window.usedPercent, measure)}% ${measure}`;
+}
+
+function chartLabel(accounts: ReadonlyArray<LimitAccount>, measure: LimitMeasure): string {
   const readings = accounts.flatMap((account) => {
     const reading = sidebarLimitReading(account.limits);
     return reading ? [{ account, reading }] : [];
@@ -242,7 +261,7 @@ function chartLabel(accounts: ReadonlyArray<LimitAccount>): string {
   const unknown = accounts.length - readings.length;
   const parts = [
     worst
-      ? `${limitAccountLabel(worst.account)} ${worst.reading.window.label} ${worst.reading.usedPercent}% used`
+      ? `${limitAccountLabel(worst.account)} ${worst.reading.window.label} ${measuredLabel(worst.reading, measure)}`
       : "unavailable",
     worst && unknown > 0 ? `${unknown} unavailable` : null,
   ];
@@ -278,6 +297,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
   const icons = showsProviderIcons(pins);
   const style = sidebarMeterStyle(pins);
   const steps = limitSteps(pins);
+  const measure = limitMeasure(pins);
 
   const toggleUsage = () => {
     // A second show request would keep the panel open and also cancel the outside-click dismissal.
@@ -309,7 +329,7 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
               <Button
                 variant="ghost"
                 size="xs"
-                aria-label={chartLabel(pinned)}
+                aria-label={chartLabel(pinned, measure)}
                 aria-expanded={usageOpen}
                 onClick={toggleUsage}
               />
@@ -331,13 +351,13 @@ export function SidebarUsageLimits({ onOpen }: { readonly onOpen?: () => void })
                       iconClassName="size-3"
                     />
                   ) : null}
-                  <LimitMeter account={account} style={style} steps={steps} />
+                  <LimitMeter account={account} style={style} steps={steps} measure={measure} />
                 </span>
               ))}
             </span>
           </PreviewCardTrigger>
           <PreviewCardPopup side="top" align="start">
-            <LimitSummary accounts={pinned} />
+            <LimitSummary accounts={pinned} measure={measure} />
           </PreviewCardPopup>
         </PreviewCard>
       </span>
