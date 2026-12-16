@@ -61,8 +61,14 @@ export function ContextView({
       onValueChange={selectTab}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className="shrink-0 px-2.5 pt-2 pb-1.5">
-        <Tabs.List aria-label="Context tabs" className={cn(VIEW_TAB_LIST_CLASS, "w-full *:flex-1")}>
+      <div className="@container/context-tabs shrink-0 px-2.5 pt-2 pb-1.5">
+        <Tabs.List
+          aria-label="Context tabs"
+          className={cn(
+            VIEW_TAB_LIST_CLASS,
+            "w-full flex-wrap *:flex-auto @max-[23rem]/context-tabs:[&_svg]:hidden",
+          )}
+        >
           <Tabs.Tab
             value="details:thread"
             data-view-tab="details:thread"

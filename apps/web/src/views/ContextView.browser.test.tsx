@@ -192,3 +192,24 @@ it("shows a draft's usage without tabs and releases a usage reveal", async () =>
   expect(screen.getByRole("tablist").query()).toBeNull();
   await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
+
+it.each([280, 300, 420])(
+  "keeps labels and icons within their Context tabs at %i px",
+  async (width) => {
+    setup();
+    await using screen = await render(
+      <div style={{ width }}>
+        <ContextView threadRef={threadRef} host="panel" />
+      </div>,
+    );
+    for (const name of ["Thread", "Brief", "Instructions", "Usage"]) {
+      const tab = screen.getByRole("tab", { name }).element();
+      const bounds = tab.getBoundingClientRect();
+      const content = document.createRange();
+      content.selectNodeContents(tab);
+      const label = content.getBoundingClientRect();
+      expect(label.left).toBeGreaterThanOrEqual(bounds.left - 0.5);
+      expect(label.right).toBeLessThanOrEqual(bounds.right + 0.5);
+    }
+  },
+);

@@ -722,10 +722,7 @@ function InForce({
     return (
       <div className="text-xs">
         {leading}
-        <SideToolEmpty>
-          No decisions apply to this thread yet. A decision applies once you confirm it, here or for
-          this thread’s project.
-        </SideToolEmpty>
+        <SideToolEmpty>No instructions apply to this thread yet.</SideToolEmpty>
         {trailing}
       </div>
     );

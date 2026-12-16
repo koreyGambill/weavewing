@@ -708,7 +708,7 @@ it("says plainly when there is nothing in each view", async () => {
   await using _screen = await render(view());
 
   await expect
-    .element(page.getByText("No decisions apply to this thread yet.", { exact: false }))
+    .element(page.getByText("No instructions apply to this thread yet.", { exact: false }))
     .toBeVisible();
   await page.getByRole("tab", { name: /History/ }).click();
   await expect.element(page.getByText("No decisions yet.", { exact: false })).toBeVisible();
