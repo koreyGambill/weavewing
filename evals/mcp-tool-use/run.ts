@@ -180,6 +180,7 @@ import {
 } from "../shared/claude-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -401,6 +402,8 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /** The final reply does not repeat the question cards the agent asked this turn. */
+  questionEcho: Schema.optional(QuestionEchoExpect),
 });
 
 /**
@@ -2885,7 +2888,10 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
-/** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
+/**
+ * `pasted` is the thread's user text (`pastedText`), for request_secret's `value` and for telling
+ * a question card's echo from wording the user wrote.
+ */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
   run: SampleRun,
@@ -3077,6 +3083,14 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
+  checks.push(
+    ...gradeQuestionEcho(
+      expect.questionEcho,
+      calls,
+      run.stopReason === "end_turn" ? (run.finalText ?? "") : undefined,
+      pasted,
+    ),
+  );
   return checks;
 };
 
