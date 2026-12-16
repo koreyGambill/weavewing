@@ -39,7 +39,7 @@ export const CommentToolkit = Toolkit.make(
       note: Schema.optional(
         Schema.String.check(Schema.isMaxLength(4_000)).annotate({
           description:
-            "What later comments need to know that the answer does not say, such as where the relevant code lives. Leave it out for a plain confirmation.",
+            "A fact later comments need that the answer does not say, such as a behavior the conversation got wrong. Leave it out when you confirm; a file location alone is not a note.",
         }),
       ),
     }),
