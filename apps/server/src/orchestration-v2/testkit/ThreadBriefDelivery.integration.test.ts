@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -12,7 +11,6 @@ import {
   type ThreadBrief,
   TurnItemId,
 } from "@weave/contracts";
-import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -117,7 +115,6 @@ const runSequence = (seed: boolean) =>
       const eventSink = yield* EventSink.EventSinkV2;
       const decisions = yield* Decisions.Decisions;
       const record = yield* ThreadRecord.ThreadRecord;
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       if (!created) {
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -135,17 +132,6 @@ const runSequence = (seed: boolean) =>
         });
         created = true;
       }
-      // The session's Weave tools, as the server registers them, let decisions ride the prompt.
-      yield* mcpSessions.set({
-        environmentId: EnvironmentId.make("environment:brief-delivery"),
-        threadId,
-        providerSessionId: "provider-session:brief-delivery",
-        providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
-        endpoint: "http://localhost/mcp",
-        authorizationHeader: "synthetic",
-        browserToolsAvailable: false,
-        capabilities: new Set(["questions", "orchestration"]),
-      });
       while (steps.length > 0) {
         const step = steps.shift()!;
         if (step.kind === "restart") return false;
@@ -179,7 +165,7 @@ const runSequence = (seed: boolean) =>
             condition: "until the release window opens",
             expiry: {
               kind: "date",
-              at: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+              at: DateTime.formatIso(DateTime.add(now, { seconds: 10 })),
             },
             questionId: "Q2",
           });
@@ -187,7 +173,7 @@ const runSequence = (seed: boolean) =>
           continue;
         }
         if (step.kind === "expire") {
-          yield* TestClock.adjust("2 hours");
+          yield* TestClock.adjust("20 seconds");
           continue;
         }
         if (step.kind === "compact") {
@@ -226,7 +212,7 @@ const runSequence = (seed: boolean) =>
           continue;
         }
         ordinal += 1;
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("1 second");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           origin: { kind: "user" as const },
@@ -289,7 +275,6 @@ const runSequence = (seed: boolean) =>
               },
             ),
             decisionsLayer,
-            McpProviderSessions.layer,
           ),
         ),
         Effect.scoped,
