@@ -64,6 +64,8 @@ import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as MessageSummaryService from "./MessageSummaryService.ts";
 import * as CommentService from "../comments/CommentService.ts";
+import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -445,7 +447,15 @@ const layerMessageSummaryProvided = MessageSummaryService.layer.pipe(
 );
 export const layerCommentServiceProvided = CommentService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerThreadManagementProvided, layerOrchestratorProvided, ProjectionStore.layer),
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerOrchestratorProvided,
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      RepositoryIdentityResolver.layer,
+      PullRequestReviewGuides.layer,
+      GitVcsDriver.layer,
+    ),
   ),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(

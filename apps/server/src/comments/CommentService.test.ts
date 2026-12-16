@@ -1,8 +1,10 @@
 import {
+  CommentBaseId,
   CommentId,
   MessageId,
   ThreadId,
   type Comment,
+  type CommentBase,
   type CommentEntry,
   type OrchestrationV2AppThread,
   type ThreadComments,
@@ -18,6 +20,12 @@ import * as Stream from "effect/Stream";
 
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
+import { PullRequestReviewGuideRepository } from "../persistence/PullRequestReviewGuides.ts";
+import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -32,8 +40,23 @@ const now = "2026-12-16T00:00:00.000Z";
 const ownerId = ThreadId.make("thread-owner");
 const forkId = ThreadId.make("thread-fork");
 const claimedTurn = MessageId.make("fork-turn-claimed");
-const owner = { id: ownerId, deletedAt: null } as unknown as OrchestrationV2AppThread;
-const fork = { id: forkId, deletedAt: null } as unknown as OrchestrationV2AppThread;
+const owner = {
+  id: ownerId,
+  deletedAt: null,
+  projectId: "project-1",
+  worktreePath: "/workspace",
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ownerId },
+} as unknown as OrchestrationV2AppThread;
+const fork = {
+  id: forkId,
+  deletedAt: null,
+  lineage: {
+    parentThreadId: ownerId,
+    relationshipToParent: "fork",
+    rootThreadId: ownerId,
+    sideChat: true,
+  },
+} as unknown as OrchestrationV2AppThread;
 
 const question = {
   commentId: CommentId.make("C1"),
@@ -76,6 +99,8 @@ const withService = <A, E>(
   input: {
     readonly runs: ReadonlyArray<Run>;
     readonly recoverFork?: boolean;
+    /** The rebuild the fork runs, when the fork is a rebuild rather than a check. */
+    readonly base?: CommentBase;
   },
   test: (harness: {
     readonly service: Comments.CommentService["Service"];
@@ -86,7 +111,11 @@ const withService = <A, E>(
   }) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
-    let state: ThreadComments = { comments: [claimed], entries: [question] };
+    let state: ThreadComments = {
+      comments: [claimed],
+      entries: [question],
+      ...(input.base === undefined ? {} : { bases: [input.base] }),
+    };
     const dispatched: Array<CommentCommand> = [];
     const recovery = yield* Deferred.make<Fiber.Fiber<unknown>>();
     const running = input.runs.find((run) => run.status === "running");
@@ -108,12 +137,18 @@ const withService = <A, E>(
             state = {
               comments: decision.comments.length === 0 ? state.comments : decision.comments,
               entries: [...state.entries, ...decision.entries],
+              bases:
+                decision.bases === undefined || decision.bases.length === 0
+                  ? (state.bases ?? [])
+                  : decision.bases,
             };
             return Effect.succeed({ storedEvents: decision.comments });
           }),
       } as never),
       Layer.succeed(ProjectionStoreV2, {
         getCommentByForkThread: () => Effect.sync(() => state.comments[0] ?? null),
+        getCommentBaseByForkThread: () =>
+          Effect.sync(() => state.bases?.find((base) => base.forkThreadId === forkId) ?? null),
         getThreadComments: () => Effect.sync(() => state),
         getRunningTurnContext: () =>
           Effect.succeed({
@@ -141,6 +176,12 @@ const withService = <A, E>(
             )
           : Effect.succeed([])) as never),
       SecureRandom.layerWebCrypto,
+      Layer.succeed(ProjectStoreV2, {} as never),
+      Layer.succeed(RepositoryIdentityResolver, {} as never),
+      Layer.succeed(PullRequestReviewGuideRepository, {} as never),
+      Layer.succeed(GitVcsDriver, {} as never),
+      Layer.succeed(FileSystem.FileSystem, {} as never),
+      Path.layer,
     );
     const context = yield* Layer.build(Comments.layer.pipe(Layer.provide(deps)));
     const service = yield* Comments.CommentService.pipe(Effect.provide(context));
@@ -217,5 +258,91 @@ it.effect("keeps a check's slot after a restart while its claimed run is still l
         assert.equal(check().messageId, claimedTurn);
         assert.equal(check().state, "running");
       }),
+  ),
+);
+
+const rebuilding = {
+  id: CommentBaseId.make("B1"),
+  threadId: ownerId,
+  status: "rebuilding",
+  digest: "",
+  absorbing: [{ commentId: CommentId.make("C1"), through: 0 }],
+  forkThreadId: forkId,
+  messageId: claimedTurn,
+  guides: [],
+  attempts: 1,
+  createdAt: now,
+  updatedAt: now,
+} as unknown as CommentBase;
+
+it.effect("records a rebuild only from the turn that claimed it", () =>
+  withService(
+    {
+      runs: [{ userMessageId: MessageId.make("another turn"), status: "running" }],
+      base: rebuilding,
+    },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const refused = yield* service
+          .completeRebuild({
+            callerThreadId: forkId,
+            absorbed: [CommentId.make("C1")],
+            digest: "C1 established the refresh is single-flight.",
+            guideEdits: [],
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.reason, "not running rebuild B1");
+        assert.isFalse(
+          dispatched.some((command) => command.type === "comment-base.rebuild.complete"),
+        );
+      }),
+  ),
+);
+
+it.effect("names missing and extra ids before recording anything", () =>
+  withService(
+    { runs: [{ userMessageId: claimedTurn, status: "running" }], base: rebuilding },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        const refused = yield* service
+          .completeRebuild({
+            callerThreadId: forkId,
+            absorbed: [CommentId.make("C2")],
+            digest: "x",
+            guideEdits: [],
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(
+          refused.reason,
+          "absorbed must list exactly the 1 comments in this rebuild. Missing: C1. Not in this rebuild: C2.",
+        );
+        const done = yield* service.completeRebuild({
+          callerThreadId: forkId,
+          absorbed: [CommentId.make("C1")],
+          digest: "C1 established the refresh is single-flight.",
+          guideEdits: [],
+        });
+        assert.deepStrictEqual(done, { baseId: "B1", absorbed: 1, guides: [] });
+        assert.isTrue(
+          dispatched.some((command) => command.type === "comment-base.rebuild.complete"),
+        );
+      }),
+  ),
+);
+
+it.effect("refuses agent posts from hidden threads and paths outside the workspace", () =>
+  withService({ runs: [{ userMessageId: claimedTurn, status: "running" }] }, ({ service }) =>
+    Effect.gen(function* () {
+      const hidden = yield* service
+        .post({ callerThreadId: forkId, path: "src/a.ts", start: 1, end: 1, text: "x" })
+        .pipe(Effect.flip);
+      assert.include(hidden.reason, "Only a main thread can post comments");
+      for (const path of ["../secrets.txt", "/etc/passwd", "src/../../x"]) {
+        const escaped = yield* service
+          .post({ callerThreadId: ownerId, path, start: 1, end: 1, text: "x" })
+          .pipe(Effect.flip);
+        assert.include(escaped.reason, "stay inside it");
+      }
+    }),
   ),
 );
