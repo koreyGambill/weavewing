@@ -1465,8 +1465,6 @@ export default function ChatView(props: ChatViewProps) {
     waiting: activeThreadShell?.waiting,
     waitingCounts: activeThreadShell?.waitingCounts,
     waitingAnswers: activeThreadShell?.waitingAnswers,
-    pendingDecisionCount: activeThreadShell?.pendingDecisionCount,
-    recordDraftCount: activeThreadShell?.recordDraftCount,
     refreshKey: `${waitingRefreshKey(activeThreadShell?.waiting)}:${activeThreadShell?.latestRun?.runId}:${activeThreadShell?.latestRun?.status}`,
   });
   const systemComposerBannerItems = useSystemComposerBanners({

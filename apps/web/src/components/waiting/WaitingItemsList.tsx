@@ -6,7 +6,6 @@ import {
 } from "@weave/client-runtime/state/thread-questions";
 import {
   threadDesignGroup,
-  type Decision,
   type ScopedThreadRef,
   type ThreadWorkspace,
   type TrackedAnswerWaitingRow,
@@ -16,7 +15,6 @@ import {
 import { useState } from "react";
 import { openTrackedAnswersSection } from "../answers/AnswersSection";
 import { WaitingAnswerRows } from "../answers/WaitingAnswerRows";
-import { WaitingDecisionRows, WaitingProposalRow } from "./WaitingDecisionRows";
 
 import { cn } from "~/lib/utils";
 import { threadTaskUpdate, useSaveQuestionDraft } from "../../state/threadQuestions";
@@ -60,9 +58,6 @@ export function WaitingItemsList({
   unlisted,
   hasQuestions,
   answerRows,
-  decisions = [],
-  decisionCount,
-  proposals = 0,
   label = "Waiting",
   headings = true,
   seeMoreIn,
@@ -77,12 +72,6 @@ export function WaitingItemsList({
   readonly unlisted: number;
   readonly hasQuestions: boolean;
   readonly answerRows?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
-  /** Decisions awaiting confirmation, which the Decisions panel settles. */
-  readonly decisions?: ReadonlyArray<Decision>;
-  /** The thread's exact count of decisions awaiting confirmation, listed or not. */
-  readonly decisionCount?: number;
-  /** Thread-record proposals awaiting review. */
-  readonly proposals?: number;
   readonly label?: string;
   /** Off where a surrounding title already names the only kind listed. */
   readonly headings?: boolean;
@@ -95,7 +84,6 @@ export function WaitingItemsList({
     [
       ...groups.flatMap((group) => group.items.map((item) => item.since)),
       ...(answerRows ?? []).map((row) => row.since),
-      ...decisions.map((decision) => decision.createdAt),
     ].map((at) => ({ thread: threadRef, at })),
   );
   return (
@@ -126,14 +114,6 @@ export function WaitingItemsList({
           </ul>
         </section>
       ))}
-      <WaitingDecisionRows
-        threadRef={threadRef}
-        decisions={decisions}
-        count={decisionCount ?? decisions.length}
-        heading={headings}
-        turnAges={turnAges}
-      />
-      <WaitingProposalRow threadRef={threadRef} count={proposals} />
       {answerRows?.length ? (
         <WaitingAnswerRows
           threadRef={threadRef}

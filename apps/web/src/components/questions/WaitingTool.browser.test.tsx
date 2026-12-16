@@ -163,13 +163,6 @@ vi.mock(import("../../state/entities"), async (original) => {
   return { ...actual, useQuietThreadShell };
 });
 
-// Decisions' own behavior has its tests; here it only says which thread it was given.
-vi.mock(import("../decisions/DecisionsView"), () => ({
-  DecisionsView: ({ threadRef }: { threadRef: { threadId: string } }) => (
-    <p>Decisions of {threadRef.threadId}</p>
-  ),
-}));
-
 vi.mock(import("./waitingToolState"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -199,17 +192,6 @@ vi.mock(import("./waitingToolState"), async (original) => {
     deferred: [row(here, "Q5", "Log each retry?")],
     answers: [],
     tasks: [],
-    decisions: [
-      {
-        threadKey: `${elsewhere.environmentId}:${elsewhere.threadId}`,
-        thread: elsewhere,
-        threadTitle: "Webhook backoff",
-        projectId: "project-1" as ProjectId,
-        decisions: 2,
-        proposals: 1,
-        snoozedUntil: null,
-      },
-    ],
   };
   const { appAtomRegistry } = await import("../../rpc/atomRegistry");
   const listsAtom = Atom.make(lists).pipe(Atom.keepAlive);
@@ -222,7 +204,6 @@ vi.mock(import("./waitingToolState"), async (original) => {
       deferred: snooze(lists.deferred),
       answers: snooze(lists.answers),
       tasks: snooze(lists.tasks),
-      decisions: snooze(lists.decisions),
     });
   };
   return { ...actual, waitingToolListsAtom: listsAtom };
@@ -675,46 +656,25 @@ it("shows This thread with a way to every thread when nothing waits in it", asyn
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
 });
 
-it("lists every thread's decisions awaiting you and acts on the one it opens", async () => {
+it("offers no Decisions tab, and opens Questions for a Decisions tab an older build stored", async () => {
   setup();
+  // Older builds stored this tab; it is no longer a Collaboration tab.
+  useWaitingToolStore.setState({ tab: "decisions" as never });
   await using screen = await render(tool(here), { router: "/env-1/thread-a" });
-  act(() => useWaitingToolStore.setState({ tab: "decisions" }));
-  // This thread has nothing awaiting, but its decisions show so they can be read and edited.
-  await expect.element(screen.getByText("Decisions of thread-a")).toBeVisible();
-  await screen.getByRole("button", { name: "Show threads: This thread" }).click();
-  await page.getByRole("menuitemradio", { name: "All threads" }).click();
-  expect(document.body.textContent).not.toContain("Decisions of");
-  await screen
-    .getByRole("button", {
-      name: "Webhook backoff: 2 decisions to confirm, 1 record proposal to review",
-    })
-    .click();
-  await expect.element(screen.getByText("Decisions of thread-b")).toBeVisible();
-  expect(usePanelThreadScopes.getState().questions).toEqual({ kind: "thread", thread: elsewhere });
-});
-
-it("counts each thread's decisions and proposals once on the Decisions tab", async () => {
-  setup();
-  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
-  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  await expect
+    .element(screen.getByRole("button", { name: /^Collaboration tabs: Questions/ }))
+    .toBeVisible();
   await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
-  await expect.element(page.getByRole("menuitemradio", { name: "Decisions 3" })).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: /^Questions/ })).toBeVisible();
+  expect(
+    page
+      .getByRole("menuitemradio")
+      .elements()
+      .map((item) => item.textContent),
+  ).not.toContainEqual(expect.stringContaining("Decisions"));
 });
 
-it("shows only Decisions while no environment has waiting cards on", async () => {
-  setup();
-  cards.set([]);
-  await using screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>{tool(here)}</RegistryContext.Provider>,
-    { router: "/env-1/thread-a" },
-  );
-  await expect.element(screen.getByText("Decisions of thread-a")).toBeVisible();
-  await screen.getByRole("button", { name: "Collaboration tabs: Decisions 0" }).click();
-  await expect.element(page.getByRole("menuitemradio")).toHaveTextContent("Decisions 0");
-  expect(document.body.textContent).not.toContain("Keep the retry cap");
-});
-
-it("keeps every tab and the chosen one while settings load, and only then folds to Decisions", async () => {
+it("keeps every tab and the chosen one whether or not any environment has waiting cards on", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   cards.set([], false);
@@ -729,8 +689,8 @@ it("keeps every tab and the chosen one while settings load, and only then folds 
   expect(document.body.textContent).not.toContain(offNote);
 
   act(() => cards.set([]));
-  await expect.element(picker).toHaveAccessibleName("Collaboration tabs: Decisions 3");
   await expect.element(screen.getByText(offNote, { exact: false })).toBeVisible();
+  await expect.element(picker).toHaveAccessibleName(/^Collaboration tabs: Answers/);
   expect(useWaitingToolStore.getState().tab).toBe("answers");
 
   act(() => cards.set([ENV]));
@@ -753,17 +713,8 @@ it("leaves snoozed threads out of every thread's lists and counts until Show sno
   expect(document.body.textContent).not.toContain("Back off exponentially");
   await screen.getByRole("button", { name: /^Collaboration tabs: / }).click();
   await expect.element(page.getByRole("menuitemradio", { name: "Questions 3" })).toBeVisible();
-  await page.getByRole("menuitemradio", { name: "Decisions 0" }).click();
-  await screen.getByRole("button", { name: "Show 3 in snoozed threads" }).click();
-  await expect
-    .element(
-      screen.getByRole("button", {
-        name: "Webhook backoff: 2 decisions to confirm, 1 record proposal to review",
-      }),
-    )
-    .toBeVisible();
-  expect(useWaitingToolStore.getState().showSnoozed).toBe(true);
-  act(() => useWaitingToolStore.setState({ tab: "questions" }));
+  await page.getByRole("menuitemradio", { name: "Questions 3" }).click();
+  act(() => useWaitingToolStore.setState({ showSnoozed: true }));
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
   await screen.getByRole("button", { name: "Show threads: All threads" }).click();
   await page.getByRole("menuitemcheckbox", { name: "Show snoozed threads" }).click();

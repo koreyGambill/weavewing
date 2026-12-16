@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type {
-  Decision,
   EnvironmentId,
   ScopedThreadRef,
   ThreadWorkspace,
@@ -15,7 +14,6 @@ import { useComposerArtifactAnswers } from "../../composerDraftStore";
 import { useWorkspaceMutationRefresh } from "../../hooks/useWorkspaceMutationRefresh";
 import { serverEnvironment } from "../../state/server";
 import { useSaveQuestionDraft, useThreadQuestionsWorkspace } from "../../state/threadQuestions";
-import { useAwaitingDecisions } from "../decisions/useAwaitingDecisions";
 import {
   removeQuestionRecordsFromComposer,
   syncQuestionAnswersInComposer,
@@ -37,12 +35,6 @@ export interface ThreadWaiting {
   readonly summary: WaitingStripSummary | null;
   readonly groups: ReturnType<typeof groupWaitingItems>;
   readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
-  /** Decisions awaiting confirmation that this client can list. */
-  readonly decisions: ReadonlyArray<Decision>;
-  /** The exact number awaiting confirmation, listed or not. */
-  readonly decisionCount: number;
-  /** Thread-record proposals awaiting review. */
-  readonly proposals: number;
 }
 
 /**
@@ -53,15 +45,11 @@ export function useThreadWaiting(input: {
   readonly threadRef: ScopedThreadRef | null;
   /** The chat's environment, whose waiting-cards setting governs the composer's chips. */
   readonly environmentId: EnvironmentId;
-  /** Whether the thread's mirrored waiting items show; its decisions to confirm always do. */
+  /** Whether the thread's mirrored waiting items show. */
   readonly enabled: boolean;
   readonly waiting: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingCounts: WaitingCounts | undefined;
   readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
-  /** The thread's decisions awaiting confirmation, from its shell; absent from older servers. */
-  readonly pendingDecisionCount?: number | undefined;
-  /** The thread record's proposals awaiting review, from its shell. */
-  readonly recordDraftCount?: number | undefined;
   readonly refreshKey: string;
 }): ThreadWaiting | null {
   const { threadRef, enabled } = input;
@@ -70,7 +58,6 @@ export function useThreadWaiting(input: {
   const { workspace, refresh } = useThreadQuestionsWorkspace(threadRef, enabled);
   const saveDraft = useSaveQuestionDraft(threadRef);
   const composerAnswers = useComposerArtifactAnswers(threadRef);
-  const decisions = useAwaitingDecisions(threadRef);
   useWorkspaceMutationRefresh({
     enabled: enabled && threadRef !== null,
     mutationId: input.refreshKey,
@@ -110,9 +97,5 @@ export function useThreadWaiting(input: {
       : null,
     groups: enabled ? groupWaitingItems(input.waiting) : [],
     answerRows: enabled ? input.waitingAnswers : undefined,
-    decisions,
-    // An older server mirrors no decision count, so the decisions this client listed stand in.
-    decisionCount: Math.max(input.pendingDecisionCount ?? 0, decisions.length),
-    proposals: input.recordDraftCount ?? 0,
   };
 }

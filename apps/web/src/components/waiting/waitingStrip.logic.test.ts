@@ -6,6 +6,7 @@ import {
   groupWaitingItems,
   hasLiveQuestions,
   localControlTabs,
+  threadUserAttention,
   trackedAnswerCountLabel,
   waitingAttentionLabel,
   waitingStripSummary,
@@ -173,6 +174,25 @@ describe("groupWaitingItems", () => {
   });
 });
 
+describe("threadUserAttention", () => {
+  it("counts questions, tasks and answers but not proposed decisions or instructions", () => {
+    const shell = {
+      waitingCounts: counts({ question: 1, task: 2, answer: 1 }),
+      pendingDecisionCount: 3,
+      recordDraftCount: 2,
+    };
+    expect(threadUserAttention(shell, true)).toMatchObject({
+      questions: 1,
+      tasks: 2,
+      answers: 1,
+      decisions: 0,
+      proposals: 0,
+      total: 4,
+    });
+    expect(threadUserAttention(shell, false).total).toBe(0);
+  });
+});
+
 describe("waitingAttentionLabel", () => {
   it("names each kind needing the user, in the row's icon order", () => {
     expect(
@@ -180,13 +200,11 @@ describe("waitingAttentionLabel", () => {
         questions: 1,
         answers: 2,
         tasks: 1,
-        decisions: 1,
-        proposals: 2,
-        total: 7,
+        decisions: 0,
+        proposals: 0,
+        total: 4,
       }),
-    ).toBe(
-      "7 waiting on you: 1 question, 2 answers to read, 1 task, 1 decision to confirm, 2 record proposals to review",
-    );
+    ).toBe("4 waiting on you: 1 question, 2 answers to read, 1 task");
   });
 });
 
@@ -194,8 +212,6 @@ describe("localControlTabs", () => {
   const tabs = (rows: ReadonlyArray<WaitingItemSummary>, partial: Partial<WaitingCounts>) =>
     localControlTabs({
       summary: waitingStripSummary(rows, counts(partial)),
-      decisions: 0,
-      proposals: 0,
       marks: 0,
     });
 
@@ -204,20 +220,12 @@ describe("localControlTabs", () => {
     expect(
       localControlTabs({
         summary: waitingStripSummary(rows, counts({ question: 1, task: 1, answer: 1 })),
-        decisions: 2,
-        proposals: 1,
         marks: 2,
       }),
     ).toEqual([
       { kind: "questions", label: "Questions", count: 1, spoken: "1 question" },
       { kind: "answers", label: "Answers", count: 1, spoken: "1 answer to read" },
       { kind: "tasks", label: "Tasks", count: 1, spoken: "1 task" },
-      {
-        kind: "decisions",
-        label: "Decisions",
-        count: 3,
-        spoken: "2 decisions to confirm, 1 record proposal to review",
-      },
       { kind: "marks", label: "Marks", count: 2, spoken: "2 to-dos" },
     ]);
   });

@@ -1,8 +1,9 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { ScopedThreadRef } from "@weave/contracts";
-import { ChartPieIcon, MessagesSquareIcon, NotebookPenIcon } from "lucide-react";
+import { ChartPieIcon, MessagesSquareIcon, NotebookPenIcon, ScrollTextIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { DecisionsView } from "../components/decisions/DecisionsView";
 import { ThreadBriefEditor } from "../components/reviews/ThreadBriefEditor";
 import { ThreadDetailsSlot, ThreadInspect, ThreadSummary } from "../components/ThreadToolViews";
 import {
@@ -19,7 +20,8 @@ const PANEL_CLASS =
   "flex min-h-0 min-w-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /**
- * One thread's Context: the thread's details, its brief, and its context usage. The side panel
+ * One thread's Context: the thread's details, its brief, its standing instructions and decisions,
+ * and its context usage. The side panel
  * remembers its tab and follows reveals; a tile keeps its own. The editor keeps its unsaved brief, but only
  * a visible Thread tab can host the conversation's details.
  */
@@ -74,6 +76,14 @@ export function ContextView({
             Brief
           </Tabs.Tab>
           <Tabs.Tab
+            value="details:instructions"
+            data-view-tab="details:instructions"
+            className={VIEW_TAB_CLASS}
+          >
+            <ScrollTextIcon aria-hidden />
+            Instructions
+          </Tabs.Tab>
+          <Tabs.Tab
             value="details:inspect"
             data-view-tab="details:inspect"
             className={VIEW_TAB_CLASS}
@@ -95,6 +105,9 @@ export function ContextView({
         <div className="px-2.5 pt-1 pb-3">
           <ThreadBriefEditor key={threadKey} threadRef={threadRef} />
         </div>
+      </ContextPanel>
+      <ContextPanel value="details:instructions" shown={shows("details:instructions")}>
+        <DecisionsView key={threadKey} threadRef={threadRef} />
       </ContextPanel>
       <ContextPanel value="details:inspect" shown={shows("details:inspect")}>
         <ThreadInspect threadRef={threadRef} />

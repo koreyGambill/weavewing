@@ -182,7 +182,7 @@ async function startAdding() {
   const direct = panel().getByRole("button", { name: "Add decision", exact: true });
   if (direct.query()) await direct.click();
   else {
-    await panel().getByRole("button", { name: "Decisions actions" }).click();
+    await panel().getByRole("button", { name: "Instructions actions" }).click();
     await page.getByRole("menuitem", { name: "Add decision" }).click();
   }
   await addForm().getByRole("textbox", { name: "Decision" }).fill("Run the slow suite.");

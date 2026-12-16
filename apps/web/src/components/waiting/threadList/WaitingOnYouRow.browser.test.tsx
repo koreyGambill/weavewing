@@ -21,8 +21,6 @@ const entry = (id: string, title: string): WaitingThread => ({
   counts: [{ kind: "task", count: 1 }],
   items: [],
   discussing: 0,
-  decisions: 0,
-  proposals: 0,
   updatedAtMs: 0,
   snoozedUntil: null,
 });

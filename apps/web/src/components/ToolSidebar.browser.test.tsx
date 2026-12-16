@@ -78,7 +78,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { showWaitingDecisions } from "../../test/waitingDecisions";
+import { showContextInstructions } from "../../test/contextInstructions";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -2084,7 +2084,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
 
-it("counts a thread record draft on Decisions, confirms it there and previews its delivery", async () => {
+it("keeps a thread record draft off Collaboration, confirms it in Instructions and previews its delivery", async () => {
   const thread = threadWithHistory("record-thread", 1);
   const proposing: FakeThread = { ...thread, shell: { recordDraftCount: 1 } };
   const draft: ThreadRecordEntry = {
@@ -2160,12 +2160,13 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   );
   const app = await mountApp([proposing], 1280);
   stack.use(app.stack);
-  const rail = app.screen.getByRole("button", { name: "Collaboration", exact: true });
-  await expect.element(rail.getByText("1", { exact: true })).toBeVisible();
-  await rail.click();
+  const collaboration = app.screen.getByRole("button", { name: "Collaboration", exact: true });
+  await expect.element(collaboration).toBeVisible();
+  await expect.element(collaboration).toHaveTextContent("");
+  await app.screen.getByRole("button", { name: "Context", exact: true }).click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
-  await showWaitingDecisions(panel);
-  await expect.element(panel.getByText("1 thread record draft awaits you")).toBeVisible();
+  await showContextInstructions(panel);
+  await expect.element(panel.getByText("1 proposed thread record entry")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   const delivery = panel.getByRole("button", { name: /^What the agent receives/ });
   await delivery.click();
@@ -2174,7 +2175,6 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
   await panel.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect.element(panel.getByText("Awaiting you")).not.toBeInTheDocument();
   await emitThreadShell(thread);
-  await expect.element(rail.getByText("1", { exact: true })).not.toBeInTheDocument();
   const table = panel.getByRole("table", { name: "Delivered thread record" });
   await expect.element(table.getByRole("cell", { name: "31", exact: true })).toBeVisible();
   await expect.element(table.getByRole("cell", { name: "39", exact: true })).toBeVisible();
@@ -2185,15 +2185,23 @@ it("counts a thread record draft on Decisions, confirms it there and previews it
 
 it("names each kind the Collaboration badge counts, on hover and to screen readers, with names shown or not", async () => {
   const thread = threadWithHistory("badge-breakdown", 1);
-  const deciding: FakeThread = {
+  const waiting = (kind: "question" | "task", ref: string) =>
+    ({ kind, ref, key: ref.toLowerCase(), title: `${ref} title`, state: "open" }) as const;
+  const asking: FakeThread = {
     ...thread,
-    shell: { pendingDecisionCount: 2, recordDraftCount: 1 },
+    shell: {
+      waitingCounts: { question: 1, task: 2 },
+      waiting: [waiting("question", "Q1"), waiting("task", "T1"), waiting("task", "T2")],
+      // Proposed decisions and instructions wait in Context, so the badge leaves them out.
+      pendingDecisionCount: 2,
+      recordDraftCount: 1,
+    },
   };
-  const app = await mountApp([deciding], 1280);
+  const app = await mountApp([asking], 1280);
   await using _app = app.stack;
   const toolbar = app.screen.getByRole("toolbar", { name: "Side panel views" });
   const rail = toolbar.getByRole("button", { name: "Collaboration", exact: true });
-  const breakdown = "2 decisions to confirm, 1 record proposal to review";
+  const breakdown = "1 question, 2 tasks";
   const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? "";
   await expect.element(rail.getByText("3", { exact: true })).toBeVisible();
   await expect.element(rail).toHaveAccessibleDescription(breakdown);
@@ -2209,16 +2217,19 @@ it("names each kind the Collaboration badge counts, on hover and to screen reade
   await vi.waitFor(() => expect(tooltip()).toContain(breakdown));
 });
 
-it("opens Decisions from the command palette when searching for the thread record", async () => {
+it("opens Context's Instructions from the command palette when searching for the thread record", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
   await userEvent.fill(page.getByPlaceholder("Search commands..."), ">thread record");
-  const command = page.getByRole("option", { name: /Open Collaboration on decisions/ });
+  const command = page.getByRole("option", { name: /Open this thread's instructions/ });
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("group", { name: "Decisions controls" })).toBeVisible();
+  await expect
+    .element(panel.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(panel.getByRole("group", { name: "Instructions controls" })).toBeVisible();
 });
 
 const channelTimestamp = "2026-01-01T08:00:00.000Z";

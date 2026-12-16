@@ -167,11 +167,9 @@ it("answers every drafted choice of a design group, including ones past the list
 it("shows how many turns ago each item was asked in wide and narrow popups", async () => {
   const askedAt = "2026-12-09T10:00:00.000Z";
   const answeredAt = "2026-12-09T11:00:00.000Z";
-  const decidedAt = "2026-12-09T12:00:00.000Z";
   turnAges.ages = new Map([
     [turnAgeKey(threadRef, askedAt), 0],
     [turnAgeKey(threadRef, answeredAt), 1],
-    [turnAgeKey(threadRef, decidedAt), 4],
   ]);
   turnAges.requests.length = 0;
   const items: ReadonlyArray<WaitingItemSummary> = [
@@ -190,13 +188,6 @@ it("shows how many turns ago each item was asked in wide and narrow popups", asy
         answerRows={[
           { ref: "A1", title: "Why did it fail?", state: "answered", since: answeredAt },
         ]}
-        decisions={[
-          {
-            id: "D1",
-            text: "Use exponential backoff",
-            createdAt: decidedAt,
-          } as never,
-        ]}
       />
     </div>
   );
@@ -207,13 +198,11 @@ it("shows how many turns ago each item was asked in wide and narrow popups", asy
   expect(row(/^T1:/).textContent).toContain("This turn");
   expect(row(/^T2:/).querySelector("[data-turn-age]")).toBeNull();
   expect(row(/^A1/).textContent).toContain("1 turn ago");
-  expect(row(/^Confirm D1/).textContent).toContain("4 turns ago");
   // One read covers every row the list shows.
   expect(turnAges.requests.at(-1)?.map((request) => request.at)).toEqual([
     askedAt,
     "2026-12-09T09:00:00.000Z",
     answeredAt,
-    decidedAt,
   ]);
 
   await screen.rerender(<Wide width={400} />);

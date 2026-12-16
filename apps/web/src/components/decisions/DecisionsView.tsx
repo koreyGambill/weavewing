@@ -319,11 +319,11 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
   return (
     <Tabs.Root value={tab} onValueChange={chooseTab} className="@container/side-tool min-w-0">
       <SideToolStrip
-        name="Decisions"
+        name="Instructions"
         wideActions
         views={
           <SideToolTabs
-            label="Decisions views"
+            label="Instructions views"
             value={tab}
             onChange={(value) => chooseTab(value as DecisionsViewTab)}
             tabs={[
@@ -472,33 +472,35 @@ export function DecisionsView({ threadRef }: { readonly threadRef: ScopedThreadR
                     <p className="flex items-center gap-2 border-b px-2.5 py-1.5 text-muted-foreground">
                       <span className="min-w-0 flex-1">
                         {recordDrafts === 1
-                          ? "1 thread record draft awaits you"
-                          : `${recordDrafts} thread record drafts await you`}
+                          ? "1 proposed thread record entry"
+                          : `${recordDrafts} proposed thread record entries`}
                       </span>
                       <Button size="xs" variant="outline" onClick={() => chooseTab("record")}>
                         Review
                       </Button>
                     </p>
                   )}
-                  {(awaiting.length === 0 || !list.data) &&
-                  (overview.record?.proposed.length ?? 0) === 0 ? null : (
-                    <AwaitingSection
-                      decisions={list.data ? awaiting : []}
-                      proposals={overview.record?.proposed ?? []}
-                      focusId={focusId}
-                      onFocused={() => clearDecisionFocusRequest(threadRef)}
-                      entryFocusId={entryTab === "in-force" ? entryFocusId : null}
-                      onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
-                      scopes={list.data?.scopes ?? overview.scopes}
-                      replaced={list.data?.replaced ?? []}
-                      threadRef={threadRef}
-                      onChanged={() => {
-                        list.refresh();
-                        refreshRecord();
-                      }}
-                    />
-                  )}
                 </>
+              }
+              trailing={
+                (awaiting.length === 0 || !list.data) &&
+                (overview.record?.proposed.length ?? 0) === 0 ? null : (
+                  <AwaitingSection
+                    decisions={list.data ? awaiting : []}
+                    proposals={overview.record?.proposed ?? []}
+                    focusId={focusId}
+                    onFocused={() => clearDecisionFocusRequest(threadRef)}
+                    entryFocusId={entryTab === "in-force" ? entryFocusId : null}
+                    onEntryFocused={() => clearRecordEntryFocusRequest(threadRef)}
+                    scopes={list.data?.scopes ?? overview.scopes}
+                    replaced={list.data?.replaced ?? []}
+                    threadRef={threadRef}
+                    onChanged={() => {
+                      list.refresh();
+                      refreshRecord();
+                    }}
+                  />
+                )
               }
               groups={groups}
               applying={applying}
@@ -594,10 +596,10 @@ function AwaitingSection({
     ...proposals.map((entry) => ({ thread: threadRef, at: entry.writtenAt })),
   ]);
   return (
-    <section aria-label="Awaiting you">
+    <section aria-label="Proposed">
       <h3 className="flex items-center gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
-          Awaiting you{" "}
+          Proposed{" "}
           <span className="tabular-nums opacity-75">{decisions.length + proposals.length}</span>
         </span>
         <span className="shrink-0 font-normal">applies once confirmed</span>
@@ -659,6 +661,7 @@ function InForce({
   overview,
   threadRef,
   leading,
+  trailing,
   groups,
   applying,
   withdrawn,
@@ -685,8 +688,10 @@ function InForce({
 }: {
   readonly overview: DecisionOverview;
   readonly threadRef: ScopedThreadRef;
-  /** Add decision and the decisions awaiting the user, above what applies. */
+  /** The add forms, above what applies. */
   readonly leading: ReactNode;
+  /** What the agent proposed and awaits the user, below what applies, so it never crowds it. */
+  readonly trailing: ReactNode;
   readonly groups: ReadonlyArray<DecisionReachGroup>;
   readonly applying: ReadonlyArray<Decision>;
   readonly withdrawn: ReadonlySet<string>;
@@ -721,6 +726,7 @@ function InForce({
           No decisions apply to this thread yet. A decision applies once you confirm it, here or for
           this thread’s project.
         </SideToolEmpty>
+        {trailing}
       </div>
     );
   const summary = inForceSummary(applying, overview, threadRef.threadId);
@@ -735,7 +741,7 @@ function InForce({
         <span className="font-medium text-foreground">{inForceHeadline(summary)}</span> from this
         thread’s next turn
         {summary.fromOtherThreads > 0 ? ` · ${summary.fromOtherThreads} from other threads` : ""}
-        {summary.awaiting > 0 ? ` · ${summary.awaiting} awaiting you` : ""}
+        {summary.awaiting > 0 ? ` · ${summary.awaiting} proposed` : ""}
       </p>
       {groups.map((group) => (
         <section key={group.kind} aria-label={group.label}>
@@ -866,6 +872,7 @@ function InForce({
           </ul>
         </section>
       ))}
+      {trailing}
     </div>
   );
 }

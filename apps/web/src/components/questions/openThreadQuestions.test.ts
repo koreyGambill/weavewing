@@ -12,12 +12,8 @@ import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStor
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { getTileGroups } from "../../threadTileLayout";
 import { useToolSidebarStore } from "../../toolSidebarStore";
-import {
-  openThreadDecisions,
-  openThreadQuestions,
-  openWaitingTile,
-  openWaitingTool,
-} from "./openThreadQuestions";
+import { openThreadInstructions } from "../decisions/decisionReveal";
+import { openThreadQuestions, openWaitingTile, openWaitingTool } from "./openThreadQuestions";
 import { useWaitingToolStore } from "./waitingToolState";
 
 it("opens Waiting as a tile on the thread's first question", () => {
@@ -84,32 +80,19 @@ it("opens Waiting from the palette on the attached thread, even while it is open
   expect(usePanelThreadScopes.getState().questions).toEqual(CURRENT_THREAD_SCOPE);
 });
 
-it("opens Decisions on the attached thread as This thread, closing the open row", () => {
+it("opens a thread's instructions in Context, leaving Collaboration as it was", () => {
   using _focus = stubFocus();
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
   useWaitingToolStore.setState({ tab: "tasks", openKey: "row", focusThreadKey: "thread" });
-  openThreadDecisions(ref("decided"), true);
-  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" });
-  expect(useWaitingToolStore.getState()).toMatchObject({
-    tab: "decisions",
-    openKey: null,
-    focusThreadKey: null,
-  });
-  expect(usePanelThreadScopes.getState().questions).toEqual(CURRENT_THREAD_SCOPE);
-});
-
-it("names the thread Decisions acts on when it is not the one the side area follows", () => {
-  using _focus = stubFocus();
-  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
-  setPanelThreadScope("questions", CURRENT_THREAD_SCOPE);
   const elsewhere = ref("decided-elsewhere");
-  openThreadDecisions(elsewhere);
-  expect(useWaitingToolStore.getState().tab).toBe("decisions");
-  expect(usePanelThreadScopes.getState().questions).toEqual({ kind: "thread", thread: elsewhere });
-
-  const owner = ref("owner-with-decisions-side-chat");
-  useRightPanelStore.getState().openSideChat(owner, ThreadId.make("side-decisions"));
-  openThreadDecisions(owner, true);
-  expect(usePanelThreadScopes.getState().questions).toEqual({ kind: "thread", thread: owner });
+  openThreadInstructions(elsewhere);
+  expect(useToolSidebarStore.getState()).toMatchObject({
+    open: true,
+    view: "details",
+    contextTab: "details:instructions",
+    locked: elsewhere,
+  });
+  expect(useWaitingToolStore.getState()).toMatchObject({ tab: "tasks", openKey: "row" });
+  expect(usePanelThreadScopes.getState().questions).toEqual(ALL_THREADS_SCOPE);
 });

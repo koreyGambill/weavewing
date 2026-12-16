@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../test/render";
+import { openPendingDecisions } from "../components/decisions/decisionReveal";
 import { DraftId } from "../composerDraftStore";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
@@ -30,6 +31,12 @@ vi.mock(import("../components/ThreadToolViews"), async () => {
     }) as never,
   };
 });
+// Instructions' own behavior has its tests; here it only says which thread it was given.
+vi.mock(import("../components/decisions/DecisionsView"), () => ({
+  DecisionsView: ({ threadRef }: { threadRef: { threadId: string } }) => (
+    <p>Instructions of {threadRef.threadId}</p>
+  ),
+}));
 vi.mock(import("../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({ data: state.workspace, error: null, refresh: () => {} })) as never,
@@ -108,6 +115,22 @@ it("releases the hidden details slot without losing an unsaved brief", async () 
   expect(screen.getByText("Details of context-tabs").query()).toBeNull();
   expect(mounts).toEqual({ thread: 2, usage: 1 });
   expect(useToolSidebarStore.getState().contextTab).toBe("details:brief");
+});
+
+it("holds the thread's instructions in a tab, where a link to its decisions lands", async () => {
+  setup();
+  await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
+  await expect
+    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "false");
+  expect(screen.getByText("Instructions of context-tabs").query()).toBeNull();
+  await act(() => openPendingDecisions(threadRef));
+  await expect
+    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Instructions of context-tabs")).toBeVisible();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "details" });
+  await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
 
 it("reveals a requested tab over the remembered one and releases the request", async () => {

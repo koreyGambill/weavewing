@@ -8,8 +8,7 @@ import type {
 
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
-import { waitingStripSummary } from "../waitingStrip.logic";
+import { threadUserAttention, waitingStripSummary } from "../waitingStrip.logic";
 
 /** The few shell fields the list reads, so streaming fields never reach it. */
 export interface WaitingThreadSource {
@@ -21,8 +20,6 @@ export interface WaitingThreadSource {
   readonly archivedAt: unknown;
   readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingCounts?: WaitingCounts | undefined;
-  readonly recordDraftCount?: number | undefined;
-  readonly pendingDecisionCount?: number | undefined;
   /**
    * When the thread's own snooze ends, unless it has raised its hand since; null or absent while
    * it is not snoozed. Whether that time has passed is left to the reader's clock.
@@ -40,10 +37,6 @@ export interface WaitingThread {
   readonly discussing: number;
   readonly answersToRead?: number;
   readonly owedAnswers?: number;
-  /** Decisions the thread proposed that await confirmation. */
-  readonly decisions: number;
-  /** Proposals in the thread record that await review. */
-  readonly proposals: number;
   readonly updatedAtMs: number;
   /** Its thread's snooze, as {@link WaitingThreadSource.snoozedUntil}; null while not snoozed. */
   readonly snoozedUntil: string | null;
@@ -88,9 +81,8 @@ export const NO_WAITING_THREADS: WaitingThreads = { waiting: [], onAgent: [] };
 
 /**
  * Sorts the unarchived threads into those waiting on the user and those only waiting on the
- * agent. Questions, tasks and answers count in environments with waiting cards on; decisions and
- * record proposals count everywhere. It decides from each thread's exact counts as the strip
- * does, so capped rows never change a number.
+ * agent, counting questions, tasks and answers where waiting cards are on. It reads each thread's
+ * exact counts as the strip does, so capped rows never change a number.
  */
 export function selectWaitingThreads(
   threads: ReadonlyArray<WaitingThreadSource>,
@@ -102,7 +94,7 @@ export function selectWaitingThreads(
   for (const thread of threads) {
     if (thread.archivedAt !== null) continue;
     const cardsOn = enabled.has(thread.environmentId);
-    const attention = threadWaitingAttention(thread, cardsOn);
+    const attention = threadUserAttention(thread, cardsOn);
     const summary = cardsOn ? waitingStripSummary(thread.waiting, thread.waitingCounts) : null;
     if (summary === null && attention.total === 0) continue;
     const entry: WaitingThread = {
@@ -114,8 +106,6 @@ export function selectWaitingThreads(
       discussing: summary?.discussing ?? 0,
       ...(summary?.answersToRead ? { answersToRead: summary.answersToRead } : {}),
       ...(summary?.owedAnswers ? { owedAnswers: summary.owedAnswers } : {}),
-      decisions: attention.decisions,
-      proposals: attention.proposals,
       updatedAtMs: Date.parse(thread.updatedAt),
       snoozedUntil: thread.snoozedUntil ?? null,
     };
@@ -131,8 +121,6 @@ const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.discussing === b.discussing &&
   a.answersToRead === b.answersToRead &&
   a.owedAnswers === b.owedAnswers &&
-  a.decisions === b.decisions &&
-  a.proposals === b.proposals &&
   a.updatedAtMs === b.updatedAtMs &&
   a.snoozedUntil === b.snoozedUntil &&
   a.items.length === b.items.length &&

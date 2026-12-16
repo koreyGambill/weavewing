@@ -79,8 +79,7 @@ newer question links back with **Replaces Qn**.
 Questions also show under **Questions** above the composer, where
 **Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
 beside the chat. The hourglass on the right opens the same tool.
-Its four tabs show **Questions**, **Answers** to read, **Tasks** and **Decisions**
-to confirm. Rows with a timestamp show how many messages you sent in that thread
+Its three tabs show **Questions**, **Answers** to read and **Tasks**. Rows with a timestamp show how many messages you sent in that thread
 since the question, task or answer appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
@@ -92,9 +91,10 @@ J and K move between rows, 1 to 9 choose an option, and N snoozes until you reop
 queues every drafted answer of the chosen thread, or of the thread on screen.
 **Refresh questions** adds a request to your message box asking the agent to
 withdraw questions that no longer matter and replace outdated ones; it is sent
-only when you send your message. The Collaboration badge counts questions, tasks,
-decisions to confirm and record proposals in every thread, not answers; hover it
-to see each kind. It turns amber while a question blocks its thread.
+only when you send your message. The Collaboration badge counts questions and tasks
+in every thread, not answers; hover it to see each kind. Standing instructions
+and decisions, including ones an agent proposes, live in the thread's
+**Context → Instructions** and add nothing to the badge. It turns amber while a question blocks its thread.
 
 An idle thread with questions waiting reads **Needs Decision** in the thread
 list.
@@ -117,7 +117,7 @@ Agents already running follow a change after they restart.
 
 ## Waiting on you
 
-Above the composer, **Questions**, **Answers**, **Tasks**, **Decisions** and
+Above the composer, **Questions**, **Answers**, **Tasks** and
 **Marks** show only what needs your attention in this thread. The row disappears
 when you’re caught up. Choose a button to see its list without losing your draft.
 On a narrow phone you may see just the icons and counts.
@@ -125,7 +125,8 @@ On a narrow phone you may see just the icons and counts.
 **Questions** includes requests for work only you can do. **Add to message** puts
 your draft answer or discussion in the composer. **Answers** lists replies ready to
 read. **Tasks** lists checklist items assigned to you. Marking one **Done** starts
-no turn. **Decisions** includes proposed instructions and decisions to review.
+no turn. Proposed instructions and decisions wait under **Proposed** in the
+thread's **Context → Instructions** instead.
 
 **Marks** lists personal to-dos you flagged in the conversation. Select one to jump
 to its passage, mark it **Done**, or choose **Snooze** to hide it until a time you

@@ -7,7 +7,7 @@ import type {
   VcsStatusResult,
 } from "@weave/contracts";
 import { BotIcon, FlagIcon, HourglassIcon } from "lucide-react";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import { threadUserAttention } from "../waiting/waitingStrip.logic";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 
@@ -110,7 +110,7 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
   const waitingCardsOn = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(
     threadRef.environmentId,
   );
-  const waiting = shell === null ? 0 : threadWaitingAttention(shell, waitingCardsOn).total;
+  const waiting = shell === null ? 0 : threadUserAttention(shell, waitingCardsOn).total;
   const label = `${pressed ? "Close" : "Open"} Collaboration${waiting > 0 ? ` (${waiting} waiting)` : ""}`;
   return (
     <Tooltip>
@@ -134,7 +134,7 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
           ) : null}
         </ComposerControl>
       </TooltipTrigger>
-      <TooltipPopup>Questions, answers, tasks and decisions, with their history</TooltipPopup>
+      <TooltipPopup>Questions, answers and tasks, with their history</TooltipPopup>
     </Tooltip>
   );
 }

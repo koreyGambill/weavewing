@@ -44,8 +44,6 @@ export const waitingToolListsAtom = Atom.make((get) => {
         running: threadRuntimeIsActive(shell.runtime) || shell.hasQueuedRun === true,
         waiting: shell.waiting,
         waitingAnswers: shell.waitingAnswers,
-        pendingDecisionCount: shell.pendingDecisionCount,
-        recordDraftCount: shell.recordDraftCount,
         snoozedUntil:
           shell.snoozedUntil != null && !threadRaisedHandWhileSnoozed(shell)
             ? shell.snoozedUntil
@@ -67,7 +65,6 @@ export function useSnoozedThreadsSplit(lists: WaitingToolLists) {
     ...lists.deferred,
     ...lists.answers,
     ...lists.tasks,
-    ...lists.decisions,
   ]);
   return splitSnoozedThreads(lists, new Date(clockMs).toISOString());
 }
@@ -115,20 +112,6 @@ export function focusWaitingThread(
       row?.questionId === undefined ? null : { rowKey: row.key, questionId: row.questionId },
     // Only Questions opens a thread's first row by itself; another tab would hold it open unseen.
     focusThreadKey: target.tab === "questions" ? scopedThreadKey(thread) : null,
-  });
-}
-
-/**
- * Lands the Waiting tool on `thread`'s decisions, so whatever acts there acts on that thread; the
- * tool lists it as `current` when it will be attached to it, else as a picked thread.
- */
-export function focusWaitingDecisions(thread: ScopedThreadRef, attachedTo: ScopedThreadRef | null) {
-  setPanelThreadScope("questions", openerThreadScope(thread, attachedTo));
-  useWaitingToolStore.setState({
-    tab: "decisions",
-    openKey: null,
-    openChoice: null,
-    focusThreadKey: null,
   });
 }
 

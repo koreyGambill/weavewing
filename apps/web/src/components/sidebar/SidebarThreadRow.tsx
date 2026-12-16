@@ -33,10 +33,8 @@ import {
 } from "@weave/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import { minuteTickMs, toServerClock } from "@weave/client-runtime/clock";
-import {
-  threadWaitingAttention,
-  waitingAttentionParts,
-} from "@weave/client-runtime/waiting-attention";
+import { waitingAttentionParts } from "@weave/client-runtime/waiting-attention";
+import { threadUserAttention } from "../waiting/waitingStrip.logic";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -922,7 +920,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       isActive: props.isActive,
       isSelected,
     });
-  const attention = threadWaitingAttention(thread, props.waitingCardsEnabled);
+  const attention = threadUserAttention(thread, props.waitingCardsEnabled);
   const waitingChip =
     attention.total > 0 ? (
       <ThreadWaitingCountChip
