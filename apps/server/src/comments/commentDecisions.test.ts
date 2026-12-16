@@ -15,7 +15,9 @@ import {
   type CommentCommand,
   type CommentDecision,
   decideCommentCommand,
+  holdsCheckSlot,
   isCommentDecisionError,
+  verdictTurn,
 } from "./commentDecisions.ts";
 
 const threadId = ThreadId.make("thread-owner");
@@ -257,12 +259,99 @@ describe("decideCommentCommand", () => {
       decide(verdictCommand({ verdict: "revised", answer: "Fixed." }), replied),
     );
     expect(verdict.entries[0]).toMatchObject({ kind: "answer", answers: 0, supersedes: 1 });
-    expect(verdict.comments[0]?.check).toMatchObject({ state: "queued", ordinal: 2 });
-    expect(verdict.effects).toEqual([{ type: "comment.check", commentId: "C1", ordinal: 2 }]);
-    // The same turn cannot answer again, and no turn can answer for the reply before its claim.
+    // The turn that gave the verdict is still running, so it keeps its claim and its slot.
+    expect(verdict.comments[0]?.check).toMatchObject({
+      state: "revised",
+      messageId: turn,
+      ordinal: 0,
+      next: { ordinal: 2, requested: false },
+    });
+    expect(verdict.effects).toEqual([]);
     const after = apply(replied, verdict);
+    expect(holdsCheckSlot(after.comments[0]!)).toBe(true);
+    // The same turn cannot answer again, and no turn can answer for the reply before its claim.
     expect(isCommentDecisionError(decide(verdictCommand(), after))).toBe(true);
     expect(isCommentDecisionError(decide(verdictCommand({ ordinal: 2 }), after))).toBe(true);
+    // The run's end frees the slot and queues the reply, keeping the verdict.
+    const ended = accepted(
+      decide(
+        {
+          type: "comment.check.settle",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          messageId: turn,
+          outcome: "no-verdict",
+        },
+        after,
+      ),
+    );
+    expect(ended.comments[0]?.check).toMatchObject({ state: "queued", ordinal: 2 });
+    expect(ended.comments[0]?.check).not.toHaveProperty("messageId");
+    expect(ended.effects).toEqual([{ type: "comment.check", commentId: "C1", ordinal: 2 }]);
+    expect(holdsCheckSlot(apply(after, ended).comments[0]!)).toBe(false);
+  });
+
+  it("keeps a verdict and frees the slot when the verdict's run ends", () => {
+    const answered = apply(
+      running(created()),
+      accepted(decide(verdictCommand(), running(created()))),
+    );
+    expect(answered.comments[0]?.check).toMatchObject({ state: "confirmed", messageId: turn });
+    const ended = accepted(
+      decide(
+        {
+          type: "comment.check.settle",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          messageId: turn,
+          outcome: "failed",
+        },
+        answered,
+      ),
+    ).comments[0]?.check;
+    expect(ended?.state).toBe("confirmed");
+    expect(ended).not.toHaveProperty("messageId");
+    expect(ended).not.toHaveProperty("reason");
+  });
+
+  it("waits for the verdict's run to end before checking a reply or a retry made after it", () => {
+    const answered = apply(
+      running(created()),
+      accepted(decide(verdictCommand(), running(created()))),
+    );
+    const reply = accepted(
+      decide(
+        {
+          type: "comment.reply",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          text: "And then?",
+          depth: "short",
+        },
+        answered,
+      ),
+    );
+    expect(reply.comments[0]?.check).toMatchObject({
+      state: "confirmed",
+      messageId: turn,
+      next: { ordinal: 2, requested: false },
+    });
+    expect(reply.effects).toEqual([{ type: "comment.quick-answer", commentId: "C1", ordinal: 2 }]);
+    const retry = accepted(
+      decide(
+        { type: "comment.check.retry", commandId, threadId, commentId: CommentId.make("C1") },
+        answered,
+      ),
+    );
+    expect(retry.comments[0]?.check).toMatchObject({
+      state: "confirmed",
+      messageId: turn,
+      next: { ordinal: 0, requested: true },
+    });
+    expect(retry.effects).toEqual([]);
   });
 
   it("refuses a verdict or run end from any turn but the claimed one", () => {
@@ -320,6 +409,37 @@ describe("decideCommentCommand", () => {
     ).comments[0]?.check;
     expect(cleared?.state).toBe("running");
     expect(cleared).not.toHaveProperty("waiting");
+  });
+
+  it("claims a queued check stored without an ordinal for the newest question", () => {
+    const state = created();
+    const legacy: ThreadComments = {
+      ...state,
+      comments: state.comments.map((comment): Comment => {
+        const { ordinal: _ordinal, ...check } = comment.check;
+        return { ...comment, check: { ...check, state: "queued" } };
+      }),
+    };
+    const start = (ordinal: number) =>
+      decide(
+        {
+          type: "comment.check.start",
+          commandId,
+          threadId,
+          commentId: CommentId.make("C1"),
+          ordinal,
+          forkThreadId,
+          messageId: turn,
+          readThrough: now,
+        },
+        legacy,
+      );
+    expect(accepted(start(0)).comments[0]?.check).toMatchObject({
+      state: "running",
+      ordinal: 0,
+      messageId: turn,
+    });
+    expect(accepted(start(2)).comments).toEqual([]);
   });
 
   it("keeps every note a check writes", () => {
@@ -392,5 +512,34 @@ describe("decideCommentCommand", () => {
       note: { text: "The code lives in a.ts." },
       check: { state: "revised" },
     });
+  });
+});
+
+describe("verdictTurn", () => {
+  const comment = running(created()).comments[0]!;
+  const claimedRun = { userMessageId: turn };
+
+  it("names the claimed turn when the calling session is running it", () => {
+    expect(
+      verdictTurn({
+        comment,
+        callerProviderSessionId: "session-1",
+        run: claimedRun,
+        runProviderSessionId: "session-1",
+      }),
+    ).toEqual({ messageId: turn, ordinal: 0 });
+  });
+
+  it("names no turn for another session, an unclaimed run or no running run", () => {
+    const base = { comment, callerProviderSessionId: "session-1" };
+    expect(verdictTurn({ ...base, run: claimedRun, runProviderSessionId: "session-2" })).toBeNull();
+    expect(
+      verdictTurn({
+        ...base,
+        run: { userMessageId: MessageId.make("fork-turn-0") },
+        runProviderSessionId: "session-1",
+      }),
+    ).toBeNull();
+    expect(verdictTurn({ ...base, run: undefined, runProviderSessionId: undefined })).toBeNull();
   });
 });

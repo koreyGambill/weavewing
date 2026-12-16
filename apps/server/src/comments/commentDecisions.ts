@@ -6,6 +6,7 @@ import {
   commentNumber,
   type Comment,
   type CommentEntry,
+  type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ServerCommand,
@@ -100,6 +101,36 @@ function pendingQuickAnswer(input: {
 
 const isCheckActive = (comment: Comment) =>
   comment.check.state === "queued" || comment.check.state === "running";
+
+/**
+ * The check turn a `comment_answer` call comes from: the fork's running run, when the calling
+ * provider session runs it and it is the turn the check claimed. A provider session runs one turn
+ * at a time, so this names the caller's own turn rather than guessing from the fork's runs.
+ */
+export function verdictTurn(input: {
+  readonly comment: Comment;
+  readonly callerProviderSessionId: string;
+  readonly run: { readonly userMessageId: MessageId | null } | undefined;
+  readonly runProviderSessionId: string | null | undefined;
+}): { readonly messageId: MessageId; readonly ordinal: number } | null {
+  const { check } = input.comment;
+  if (
+    input.run === undefined ||
+    input.runProviderSessionId !== input.callerProviderSessionId ||
+    input.run.userMessageId === null ||
+    input.run.userMessageId !== check.messageId ||
+    check.ordinal === undefined
+  )
+    return null;
+  return { messageId: input.run.userMessageId, ordinal: check.ordinal };
+}
+
+/**
+ * A check's turn holds a slot until its run ends, even after it gave its verdict, because the
+ * provider turn keeps running until then.
+ */
+export const holdsCheckSlot = (comment: Comment): boolean =>
+  comment.check.state === "running" || comment.check.messageId !== undefined;
 
 /**
  * Decides what a comment command changes. Pure: the caller loads the thread, its comments and,
@@ -251,8 +282,9 @@ export function decideCommentCommand(input: {
         createdAt: now,
         updatedAt: now,
       };
-      // A running check keeps its slot and claim; the reply is checked when it ends.
-      const running = comment.check.state === "running";
+      // A check whose turn is still running keeps its slot and claim; the reply is checked when
+      // that turn ends.
+      const running = comment.check.messageId !== undefined;
       return {
         comments: [
           {
@@ -320,6 +352,19 @@ export function decideCommentCommand(input: {
       if (command.type === "comment.pop-out" && comment.check.forkThreadId !== null)
         return NO_CHANGE;
       const ordinal = latestAskedOrdinal(entries);
+      if (comment.check.messageId !== undefined)
+        return {
+          comments: [
+            {
+              ...comment,
+              state: "open",
+              check: { ...comment.check, next: { ordinal, requested: true }, updatedAt: now },
+              updatedAt: now,
+            },
+          ],
+          entries: [],
+          effects: [],
+        };
       return {
         comments: [
           { ...comment, state: "open", check: queuedCheck(ordinal, true), updatedAt: now },
@@ -377,8 +422,9 @@ export function decideCommentCommand(input: {
       };
     }
     case "comment.check.start": {
-      if (comment.check.state !== "queued" || comment.check.ordinal !== command.ordinal)
-        return NO_CHANGE;
+      // A check stored without an ordinal checks the newest question.
+      const queuedFor = comment.check.ordinal ?? latestAskedOrdinal(entries);
+      if (comment.check.state !== "queued" || queuedFor !== command.ordinal) return NO_CHANGE;
       const { reason: _reason, waiting: _waiting, ...check } = comment.check;
       return {
         comments: [
@@ -387,6 +433,7 @@ export function decideCommentCommand(input: {
             check: {
               ...check,
               state: "running",
+              ordinal: command.ordinal,
               forkThreadId: command.forkThreadId,
               messageId: command.messageId,
               readThrough: command.readThrough,
@@ -400,9 +447,9 @@ export function decideCommentCommand(input: {
       };
     }
     case "comment.check.settle": {
-      if (comment.check.state !== "running" || comment.check.messageId !== command.messageId)
-        return NO_CHANGE;
+      if (comment.check.messageId !== command.messageId) return NO_CHANGE;
       if (command.outcome === "waiting" || command.outcome === "resumed") {
+        if (comment.check.state !== "running") return NO_CHANGE;
         const { waiting: _waiting, ...check } = comment.check;
         return {
           comments: [
@@ -420,14 +467,19 @@ export function decideCommentCommand(input: {
           effects: [],
         };
       }
-      const after = afterRun({
-        ...comment.check,
-        state: command.outcome,
-        ...(command.outcome === "failed"
-          ? { reason: "The check stopped before it finished." }
-          : {}),
-        updatedAt: now,
-      });
+      // A turn that already gave its verdict keeps it however the run ends.
+      const after = afterRun(
+        comment.check.state === "running"
+          ? {
+              ...comment.check,
+              state: command.outcome,
+              ...(command.outcome === "failed"
+                ? { reason: "The check stopped before it finished." }
+                : {}),
+              updatedAt: now,
+            }
+          : { ...comment.check, updatedAt: now },
+      );
       return {
         comments: [{ ...comment, check: after.check, updatedAt: now }],
         entries: [],
@@ -489,28 +541,29 @@ export function decideCommentCommand(input: {
           createdAt: now,
           updatedAt: now,
         });
-      const after = afterRun({
-        ...comment.check,
-        state:
-          command.verdict === "confirmed"
-            ? "confirmed"
-            : command.verdict === "revised"
-              ? "revised"
-              : "no-verdict",
-        updatedAt: now,
-      });
+      // The turn keeps its claim until its run ends, which settles the check.
+      const { waiting: _waiting, ...claimed } = comment.check;
       return {
         comments: [
           {
             ...comment,
             note: noteText === "" ? comment.note : { text: noteText, updatedAt: now },
             ...(command.verdict === "revised" ? { revisedAt: now } : {}),
-            check: after.check,
+            check: {
+              ...claimed,
+              state:
+                command.verdict === "confirmed"
+                  ? "confirmed"
+                  : command.verdict === "revised"
+                    ? "revised"
+                    : "no-verdict",
+              updatedAt: now,
+            },
             updatedAt: now,
           },
         ],
         entries: added,
-        effects: after.effects,
+        effects: [],
       };
     }
   }

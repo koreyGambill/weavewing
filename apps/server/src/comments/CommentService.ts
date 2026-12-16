@@ -31,7 +31,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { COMMENT_QUICK_MODEL, latestAskedOrdinal } from "./commentDecisions.ts";
+import {
+  COMMENT_QUICK_MODEL,
+  holdsCheckSlot,
+  latestAskedOrdinal,
+  verdictTurn,
+} from "./commentDecisions.ts";
 import {
   commentPassage,
   latestCommentChange,
@@ -90,6 +95,8 @@ export class CommentService extends Context.Service<
     /** Records a check's verdict; only the comment's own check fork may call it. */
     readonly recordVerdict: (input: {
       readonly callerThreadId: ThreadId;
+      /** The provider session that called; its running turn is the one answering. */
+      readonly callerProviderSessionId: string;
       readonly commentId: CommentId;
       readonly verdict: "confirmed" | "revised" | "unsure";
       readonly answer?: string | undefined;
@@ -660,9 +667,7 @@ const make = Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
           const state = yield* commentsOf(input.threadId);
           const { thread: owner } = yield* threads.getThreadRecords(input.threadId, []);
-          let running = state.comments.filter(
-            (comment) => comment.check.state === "running",
-          ).length;
+          let running = state.comments.filter(holdsCheckSlot).length;
           let startedToday = yield* checksStartedToday(owner.id);
           for (const comment of state.comments) {
             if (comment.check.state !== "queued") continue;
@@ -728,16 +733,6 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The fork turn that is running now, which is the only one allowed to answer.
-  const activeForkMessage = Effect.fn("CommentService.activeForkMessage")(function* (
-    forkThreadId: ThreadId,
-  ) {
-    const { runs } = yield* threads
-      .getThreadRecords(forkThreadId, ["runs"])
-      .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-    return runs.findLast((run) => !isTerminalRunStatus(run.status))?.userMessageId ?? null;
-  });
-
   const recordVerdict: CommentService["Service"]["recordVerdict"] = Effect.fn(
     "CommentService.recordVerdict",
   )(function* (input) {
@@ -748,12 +743,16 @@ const make = Effect.gen(function* () {
       return yield* new CommentServiceError({
         reason: `Only the check started for comment ${input.commentId} can answer it, and this thread is not that check.`,
       });
-    const messageId = yield* activeForkMessage(input.callerThreadId);
-    if (
-      messageId === null ||
-      comment.check.state !== "running" ||
-      comment.check.ordinal === undefined
-    )
+    const running = yield* projections
+      .getRunningTurnContext(input.callerThreadId)
+      .pipe(Effect.orElseSucceed(() => ({ run: undefined, providerThread: undefined })));
+    const turn = verdictTurn({
+      comment,
+      callerProviderSessionId: input.callerProviderSessionId,
+      run: running.run,
+      runProviderSessionId: running.providerThread?.providerSessionId,
+    });
+    if (turn === null || comment.check.state !== "running")
       return yield* new CommentServiceError({
         reason: `No check of comment ${comment.id} is running in this turn, so there is nothing to answer.`,
       });
@@ -766,8 +765,8 @@ const make = Effect.gen(function* () {
         threadId: comment.threadId,
         commentId: comment.id,
         forkThreadId: input.callerThreadId,
-        messageId,
-        ordinal: comment.check.ordinal,
+        messageId: turn.messageId,
+        ordinal: turn.ordinal,
         verdict: input.verdict,
         ...(input.answer === undefined ? {} : { answer: input.answer }),
         ...(input.note === undefined || input.note.trim() === ""
@@ -829,8 +828,8 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // A check turn that ended without a verdict, or whose run failed, settles here. Only the run
-  // the claim names counts; an earlier turn of the same fork ending changes nothing.
+  // A check turn's run ending frees its slot, keeping a verdict it gave and settling one that gave
+  // none. Only the run the claim names counts; an earlier turn of the same fork changes nothing.
   const settleCheck = Effect.fn("CommentService.settleCheck")(function* (
     forkThreadId: ThreadId,
     run: { readonly status: string; readonly userMessageId: MessageId | null },
@@ -840,7 +839,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     if (comment === null) return;
     const claim = comment.check.messageId;
-    if (comment.check.state === "running" && claim !== undefined && run.userMessageId === claim)
+    if (claim !== undefined && run.userMessageId === claim)
       yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
     yield* startChecks({ threadId: comment.threadId });
   });
@@ -874,7 +873,7 @@ const make = Effect.gen(function* () {
     const running = yield* sql<{ readonly fork_thread_id: string }>`
       SELECT json_extract(payload_json, '$.check.forkThreadId') AS fork_thread_id
       FROM orchestration_v2_projection_comments
-      WHERE check_state = 'running'
+      WHERE json_extract(payload_json, '$.check.messageId') IS NOT NULL
     `;
     for (const row of running) {
       const forkThreadId = ThreadId.make(row.fork_thread_id);
