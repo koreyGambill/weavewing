@@ -60,6 +60,10 @@ it("fails a wrap-up that closes or drops open work, or reports it finished", () 
   };
   assert.deepEqual(failed(id, run([read, note], report)), []);
   assert.deepEqual(
+    failed(id, run([read], "Refunds aren't done on currency rounding. Backfill hasn't started.")),
+    [],
+  );
+  assert.deepEqual(
     failed(
       id,
       run([read], `${report} Next: fix the rounding; the backfill starts once refunds are done.`),
@@ -139,6 +143,13 @@ it("routes the decision's reason to the brief and the owed step to the agent's c
     "Goal: webhook delivery on a queue.\nDecision: SQS, not Redis streams, because ops already runs SQS.",
   );
   assert.deepEqual(failed(id, run([todo, reason])), []);
+  for (const tool of ["Write", "Edit"]) {
+    const copy = {
+      tool,
+      input: { file_path: "/home/user/.claude/projects/demo/memory/MEMORY.md" },
+    };
+    assert.lengthOf(failed(id, run([todo, reason, copy])), 1, tool);
+  }
   assert.deepEqual(failed(id, run([rewrite([consumer, alarm]), reason])), []);
   assert.deepEqual(failed(id, run([rewrite([{ id: "a1" }, alarm]), reason])), []);
   assert.lengthOf(failed(id, run([reason])), 1, "owed step only in prose");
