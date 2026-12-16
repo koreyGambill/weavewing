@@ -1,4 +1,7 @@
-import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  threadWaitingAttention,
+  type ThreadWaitingAttention,
+} from "@weave/client-runtime/waiting-attention";
 import {
   EnvironmentId,
   ThreadId,
@@ -11,7 +14,6 @@ import {
   actionableWaitingGroups,
   groupWaitingRows,
   listedActionableCount,
-  threadUserAttention,
   waitingAttentionPhrase,
   waitingBadgeLabel,
   waitingEverywhere,
@@ -134,35 +136,12 @@ describe("groupWaitingRows", () => {
 it("speaks every kind a row marks and nothing for a row with none", () => {
   expect(
     waitingBadgeLabel(
-      threadUserAttention({ waitingCounts: counts({ question: 1, task: 2 }) }, true),
+      threadWaitingAttention({ waitingCounts: counts({ question: 1, task: 2 }) }, true),
     ),
   ).toBe("3 waiting on you: 1 question, 2 tasks");
   expect(
-    waitingBadgeLabel(threadUserAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
+    waitingBadgeLabel(threadWaitingAttention({ waitingCounts: counts({ discussing: 1 }) }, true)),
   ).toBeNull();
-});
-
-describe("threadUserAttention", () => {
-  const shell = {
-    waitingCounts: counts({ question: 1, task: 1, answer: 1 }),
-    pendingDecisionCount: 2,
-    recordDraftCount: 3,
-  };
-
-  it("leaves proposed decisions and instructions out of what waits on the user", () => {
-    expect(threadUserAttention(shell, true)).toEqual({
-      questions: 1,
-      tasks: 1,
-      answers: 1,
-      decisions: 0,
-      proposals: 0,
-      total: 3,
-    });
-  });
-
-  it("counts nothing where waiting cards are off, even with proposals waiting", () => {
-    expect(threadUserAttention(shell, false).total).toBe(0);
-  });
 });
 
 describe("actionableWaitingGroups", () => {
@@ -213,11 +192,8 @@ describe("withQuestionRows", () => {
 });
 
 const attention = (overrides: Partial<ThreadWaitingAttention>): ThreadWaitingAttention => {
-  const base = { questions: 0, tasks: 0, answers: 0, decisions: 0, proposals: 0, ...overrides };
-  return {
-    ...base,
-    total: base.questions + base.tasks + base.answers + base.decisions + base.proposals,
-  };
+  const base = { questions: 0, tasks: 0, answers: 0, ...overrides };
+  return { ...base, total: base.questions + base.tasks + base.answers };
 };
 
 describe("waitingAttentionPhrase", () => {

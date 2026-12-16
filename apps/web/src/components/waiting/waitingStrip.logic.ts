@@ -5,11 +5,7 @@ import {
   type WaitingItemKind,
   type WaitingItemSummary,
 } from "@weave/contracts";
-import {
-  threadWaitingAttention,
-  type ThreadWaitingAttention,
-  type WaitingAttentionSource,
-} from "@weave/client-runtime/waiting-attention";
+import type { ThreadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   collapseWaitingGroups,
   type WaitingDisplayItem,
@@ -194,17 +190,6 @@ export function groupWaitingItems(
     const items = collapseWaitingGroups(live.filter((item) => item.kind === kind));
     return items.length === 0 ? [] : [{ kind, items }];
   });
-}
-
-/**
- * What waits on the user in one thread for its row's marks: questions, tasks and answers to read.
- * Proposed decisions and instructions are left out; they wait quietly in the thread's Context.
- */
-export function threadUserAttention(
-  shell: Pick<WaitingAttentionSource, "waitingCounts">,
-  waitingCardsOn: boolean,
-): ThreadWaitingAttention {
-  return threadWaitingAttention({ waitingCounts: shell.waitingCounts }, waitingCardsOn);
 }
 
 /**

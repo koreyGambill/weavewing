@@ -81,8 +81,6 @@ const attention = (tasks: number) => ({
   questions: 0,
   tasks,
   answers: 0,
-  decisions: 0,
-  proposals: 0,
   total: tasks,
 });
 

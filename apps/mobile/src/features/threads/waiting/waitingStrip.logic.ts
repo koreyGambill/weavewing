@@ -203,17 +203,6 @@ export function listedActionableCount(groups: ReturnType<typeof groupWaitingRows
   );
 }
 
-/**
- * What waits on the user in one thread: questions, tasks and answers to read. Proposed decisions
- * and instructions are left out; they wait quietly in the thread's Instructions.
- */
-export function threadUserAttention(
-  shell: Pick<WaitingAttentionSource, "waitingCounts">,
-  waitingCardsOn: boolean,
-): ThreadWaitingAttention {
-  return threadWaitingAttention({ waitingCounts: shell.waitingCounts }, waitingCardsOn);
-}
-
 /** A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 tasks". */
 export function waitingBadgeLabel(attention: ThreadWaitingAttention): string | null {
   return attention.total === 0
@@ -317,7 +306,7 @@ export function waitingThreadRows(
   const rows: Array<WaitingThreadRow & { readonly updatedAtMs: number }> = [];
   for (const shell of shells) {
     if (shell.archivedAt !== null) continue;
-    const attention = threadUserAttention(shell, enabled.has(shell.environmentId));
+    const attention = threadWaitingAttention(shell, enabled.has(shell.environmentId));
     if (attention.total === 0) continue;
     rows.push({
       key: `${shell.environmentId}:${shell.id}`,

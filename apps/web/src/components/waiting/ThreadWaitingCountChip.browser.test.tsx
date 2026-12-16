@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import {
   type EnvironmentId,
   ThreadId,
@@ -13,7 +14,6 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadWaitingCountChip } from "./ThreadWaitingCountChip";
-import { threadUserAttention } from "./waitingStrip.logic";
 
 const threadRef = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
 
@@ -42,25 +42,11 @@ const taskRow: WaitingItemSummary = {
   state: "open",
 };
 
-function Chip({
-  counts,
-  waiting = [],
-  pendingDecisionCount,
-  cardsOn = true,
-}: {
-  counts: WaitingCounts;
-  waiting?: WaitingItemSummary[];
-  pendingDecisionCount?: number;
-  cardsOn?: boolean;
-}) {
+function Chip({ counts, waiting = [] }: { counts: WaitingCounts; waiting?: WaitingItemSummary[] }) {
   return (
     <ThreadWaitingCountChip
-      // A thread row passes its whole shell, proposed decisions included.
-      attention={threadUserAttention(
-        { waitingCounts: counts, pendingDecisionCount } as never,
-        cardsOn,
-      )}
-      counts={cardsOn ? counts : undefined}
+      attention={threadWaitingAttention({ waitingCounts: counts }, true)}
+      counts={counts}
       waiting={waiting}
       threadRef={threadRef}
     />
@@ -77,11 +63,7 @@ const threadRoute = { to: "/$environmentId/$threadId", params: buildThreadRouteP
 it("opens the matching Collaboration tab for each thread icon", async () => {
   setup();
   await using screen = await render(
-    <Chip
-      counts={{ question: 1, task: 2, answer: 1 }}
-      waiting={[questionRow, taskRow]}
-      pendingDecisionCount={1}
-    />,
+    <Chip counts={{ question: 1, task: 2, answer: 1 }} waiting={[questionRow, taskRow]} />,
     { router: false },
   );
   const chip = screen.getByRole("group", {
@@ -114,18 +96,4 @@ it("opens Collaboration on the thread's tasks when only tasks wait", async () =>
   await userEvent.click(screen.getByRole("button", { name: "Open Tasks (1)" }));
   expect(navigate).toHaveBeenCalledWith(threadRoute);
   expect(openThreadQuestions).toHaveBeenCalledWith(threadRef, true, { tab: "tasks" });
-});
-
-it("shows no mark for decisions an agent proposed, whether or not waiting cards are on", async () => {
-  setup();
-  await using screen = await render(
-    <>
-      <span>Row</span>
-      <Chip counts={{ question: 0, task: 0 }} pendingDecisionCount={2} />
-      <Chip counts={{ question: 2, task: 0 }} pendingDecisionCount={2} cardsOn={false} />
-    </>,
-    { router: false },
-  );
-  await expect.element(screen.getByText("Row")).toBeVisible();
-  await expect.element(screen.getByRole("group")).not.toBeInTheDocument();
 });

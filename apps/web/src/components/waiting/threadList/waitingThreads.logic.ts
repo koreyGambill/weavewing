@@ -8,7 +8,8 @@ import type {
 
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
-import { threadUserAttention, waitingStripSummary } from "../waitingStrip.logic";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import { waitingStripSummary } from "../waitingStrip.logic";
 
 /** The few shell fields the list reads, so streaming fields never reach it. */
 export interface WaitingThreadSource {
@@ -94,7 +95,7 @@ export function selectWaitingThreads(
   for (const thread of threads) {
     if (thread.archivedAt !== null) continue;
     const cardsOn = enabled.has(thread.environmentId);
-    const attention = threadUserAttention(thread, cardsOn);
+    const attention = threadWaitingAttention(thread, cardsOn);
     const summary = cardsOn ? waitingStripSummary(thread.waiting, thread.waitingCounts) : null;
     if (summary === null && attention.total === 0) continue;
     const entry: WaitingThread = {

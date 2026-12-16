@@ -6,7 +6,6 @@ import {
   groupWaitingItems,
   hasLiveQuestions,
   localControlTabs,
-  threadUserAttention,
   trackedAnswerCountLabel,
   waitingAttentionLabel,
   waitingStripSummary,
@@ -174,25 +173,6 @@ describe("groupWaitingItems", () => {
   });
 });
 
-describe("threadUserAttention", () => {
-  it("counts questions, tasks and answers but not proposed decisions or instructions", () => {
-    const shell = {
-      waitingCounts: counts({ question: 1, task: 2, answer: 1 }),
-      pendingDecisionCount: 3,
-      recordDraftCount: 2,
-    };
-    expect(threadUserAttention(shell, true)).toMatchObject({
-      questions: 1,
-      tasks: 2,
-      answers: 1,
-      decisions: 0,
-      proposals: 0,
-      total: 4,
-    });
-    expect(threadUserAttention(shell, false).total).toBe(0);
-  });
-});
-
 describe("waitingAttentionLabel", () => {
   it("names each kind needing the user, in the row's icon order", () => {
     expect(
@@ -200,8 +180,6 @@ describe("waitingAttentionLabel", () => {
         questions: 1,
         answers: 2,
         tasks: 1,
-        decisions: 0,
-        proposals: 0,
         total: 4,
       }),
     ).toBe("4 waiting on you: 1 question, 2 answers to read, 1 task");

@@ -40,6 +40,7 @@ import { toServerClock } from "@weave/client-runtime/clock";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import { canSnooze } from "@weave/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
+import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { MenuAction } from "@react-native-menu/menu";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
@@ -113,7 +114,7 @@ import {
 } from "./settleFinishedDelegates";
 import { ThreadWaitingBadge } from "./waiting/ThreadWaitingBadge";
 import { useThreadWaitDetail } from "./useThreadWaitDetail";
-import { threadUserAttention, waitingBadgeLabel } from "./waiting/waitingStrip.logic";
+import { waitingBadgeLabel } from "./waiting/waitingStrip.logic";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
@@ -744,7 +745,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const { layout: rowLayout, placements, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
   // A waiting-cards setting still loading reads as on.
-  const attention = threadUserAttention(
+  const attention = threadWaitingAttention(
     thread,
     useWaitingCardsEnabled(thread.environmentId) !== false,
   );
@@ -1738,7 +1739,7 @@ export function RecentThreadRow(
   const { layout: rowLayout, wrapTitle } = useThreadRowLayout();
   const showsWaiting = rowLayout.title.includes("waiting") || rowLayout.details.includes("waiting");
   // A waiting-cards setting still loading reads as on.
-  const attention = threadUserAttention(
+  const attention = threadWaitingAttention(
     thread,
     useWaitingCardsEnabled(thread.environmentId) !== false,
   );
