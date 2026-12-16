@@ -20,6 +20,8 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import { recordServerClock } from "@weave/client-runtime/clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -115,10 +117,14 @@ const setup = Effect.fnUntraced(function* (
     nested?: boolean;
     /** Finishes First goal and nests five subgoals under it, finished except the deepest. */
     deep?: boolean;
-    /** Links one helper thread per entry to that goal, its shell in that run status. */
+    /**
+     * Links one helper thread per entry to that goal, its shell in that run status, its current run
+     * started at `startedAt` epoch ms when given.
+     */
     assigned?: ReadonlyArray<{
       goal: "first" | "other";
       status: "running" | "failed" | "completed";
+      startedAt?: number;
     }>;
     /** Saves this lead note on Other goal. */
     otherNotes?: string;
@@ -193,10 +199,15 @@ const setup = Effect.fnUntraced(function* (
         )
       : {}),
   };
-  const workers = (options.assigned ?? []).map(({ status }, index) => ({
+  const workers = (options.assigned ?? []).map(({ status, startedAt }, index) => ({
     ...threadWithHistory(`worker-${index}`, 1),
     title: `Worker ${index}`,
-    shell: { status },
+    shell: {
+      status,
+      ...(startedAt === undefined
+        ? {}
+        : { activityRunStartedAt: DateTime.makeUnsafe(new Date(startedAt)) }),
+    },
   }));
   const group = (id: GroupId, name: string): Group => ({
     id,
@@ -495,6 +506,23 @@ async function openApp(url: string) {
   const screen = await render(<AppRoot router={router} />, { router: false });
   await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
   return Object.assign(screen, { appRouter: router });
+}
+
+/** Records the host's clock as `skewMs` ahead of this one at `clientMs`, until disposed. */
+function skewHostClock(clientMs: number, skewMs: number) {
+  recordServerClock(ENVIRONMENT_ID, {
+    serverTimeMs: clientMs + skewMs,
+    requestedAtMs: clientMs,
+    receivedAtMs: clientMs,
+  });
+  return {
+    [Symbol.dispose]: () =>
+      recordServerClock(ENVIRONMENT_ID, {
+        serverTimeMs: undefined,
+        requestedAtMs: clientMs,
+        receivedAtMs: clientMs,
+      }),
+  };
 }
 
 async function goalAction(name: string, action: string) {
@@ -1633,9 +1661,12 @@ it.effect(
   "says what each goal's sessions do now apart from its status, with one line per session",
   () =>
     Effect.gen(function* () {
+      // Worker 0's run started at this time by its host's clock, which runs 30s ahead of this one.
+      const runStartedAt = Date.parse("2026-03-17T20:00:00.000Z");
+      const hostSkewMs = 30_000;
       using fixture = yield* setup({
         assigned: [
-          { goal: "other", status: "running" },
+          { goal: "other", status: "running", startedAt: runStartedAt },
           { goal: "first", status: "failed" },
           ...Array.from({ length: 4 }, () => ({
             goal: "other" as const,
@@ -1662,6 +1693,22 @@ it.effect(
         const other = await goalRow("Other goal");
         await expect.element(other.getByRole("status", { name: "Helper running" })).toBeVisible();
         await expect.element(other.getByText("Worker 0 running", { exact: true })).toBeVisible();
+        {
+          // Live elapsed time counts seconds on the host's clock and keeps advancing.
+          const elapsed = () =>
+            [...goalLine("Other goal").element().parentElement!.querySelectorAll("span")].find(
+              (span) => /^\d+s$/.test(span.textContent ?? ""),
+            )?.textContent;
+          const clientAt = (hostElapsedMs: number) => runStartedAt + hostElapsedMs - hostSkewMs;
+          using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+          vi.setSystemTime(clientAt(20_000));
+          using _host = skewHostClock(clientAt(20_000), hostSkewMs);
+          // With the clock frozen on a whole second, the next tick lands a full second later.
+          const tick = { timeout: 3_000 };
+          await vi.waitFor(() => expect(elapsed()).toBe("20s"), tick);
+          vi.setSystemTime(clientAt(25_000));
+          await vi.waitFor(() => expect(elapsed()).toBe("25s"), tick);
+        }
         // A failed run is the session's outcome, named with it; the goal stays open, unbadged.
         await expect
           .element(goalLine("First goal"))
@@ -1692,8 +1739,16 @@ it.effect(
               .getByText("Keyboard paging works; the scroll restore still jumps on long threads."),
           )
           .toBeVisible();
-        await strip.getByRole("button", { name: "Details", exact: true }).click();
+        const details = strip.getByRole("button", { name: "Details", exact: true });
+        // The strip grows upward from the composer, so measure Details from its goal's line.
+        const detailsOffset = () =>
+          details.element().getBoundingClientRect().top -
+          goalLine("Other goal").element().getBoundingClientRect().top;
+        const before = detailsOffset();
+        await details.click();
         expect(sessions.element().textContent).toMatch(/added by.*Lead thread/);
+        // Expanding the sessions must not push Details away from where it was clicked.
+        expect(detailsOffset()).toBe(before);
         expect(sessions.element().textContent).toMatch(/main · codex · gpt-5\.4/);
         const older = sessions.getByRole("button", { name: "1 older" });
         await expect.element(older).toHaveAttribute("aria-expanded", "false");
@@ -1713,7 +1768,24 @@ it.effect(
         const actions = page.getByRole("group", { name: "Other goal" });
         await expect.element(actions.getByRole("menuitem", { name: "Edit" })).toBeVisible();
         expect(actions.getByRole("menuitem", { name: "Move up" }).query()).toBeNull();
-        await actions.getByRole("menuitem", { name: "Mark done", exact: true }).click();
+        // Pausing keeps the recorded status and reason beside the helper still running.
+        await actions.getByRole("menuitem", { name: "Pause…" }).click();
+        const pause = page.getByRole("dialog", { name: "Pause goal" });
+        await pause.getByLabelText("Why is it paused?").fill("Release freeze");
+        await pause.getByRole("button", { name: "Pause" }).click();
+        // The row's text ticks each second, so read its element rather than a text locator.
+        const paused = () => goalLine("Other goal").element().parentElement!;
+        await vi.waitFor(() =>
+          expect(
+            [...paused().querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent),
+          ).toEqual(["paused"]),
+        );
+        expect(paused().textContent).toContain("Worker 0 running");
+        expect(
+          paused().querySelector('[role="status"][aria-label="Helper running"]'),
+        ).not.toBeNull();
+        await expect.element(goalLine("Other goal")).toHaveAccessibleName(/paused: Release freeze/);
+        await goalAction("Other goal", "Mark done");
         // A finished goal's running helper neither counts in the header nor spins its marker.
         await expect
           .element(strip.getByText("1 session working", { exact: true }))

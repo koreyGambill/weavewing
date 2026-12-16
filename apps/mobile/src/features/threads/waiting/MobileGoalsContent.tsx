@@ -8,7 +8,6 @@ import {
 } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
-  goalNow,
   goalReason,
   goalStatusSentence,
   initiativeGoals,
@@ -41,6 +40,7 @@ import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import {
   goalFlagLinks,
+  goalLineDetail,
   goalSheetRows,
   goalSummaryParts,
   type GoalSummaryTone,
@@ -274,16 +274,6 @@ function GoalDot(props: { readonly row: InitiativeGoalRow }) {
   return <View className={cn("size-2 shrink-0 rounded-full", fill)} />;
 }
 
-/** The collapsed line's second text: what waits on the user, else what is happening now. */
-function goalLineDetail(row: InitiativeGoalRow) {
-  if (row.status.kind === "on you" || row.status.kind === "marked")
-    return { text: goalStatusSentence(row), tone: "warning" as const, at: null, live: false };
-  const now = goalNow(row);
-  const tone: GoalSummaryTone =
-    now.kind === "working" ? "primary" : now.kind === "needs you" ? "warning" : "muted";
-  return { ...now, tone };
-}
-
 function GoalLine(props: {
   readonly row: InitiativeGoalRow;
   readonly context: boolean;
@@ -296,7 +286,7 @@ function GoalLine(props: {
 }) {
   const { row } = props;
   const detail = goalLineDetail(row);
-  const showDetail = !props.expanded || !("kind" in detail && detail.kind === "note");
+  const showDetail = !props.expanded || detail.kind !== "note";
   const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
   return (
     <View className={cn(props.separator && "border-t border-border-subtle")}>
@@ -325,10 +315,11 @@ function GoalLine(props: {
               className={cn("text-xs", TONE_CLASS[detail.tone])}
               numberOfLines={props.expanded ? undefined : 1}
             >
+              {detail.halt ? <Text className={TONE_CLASS.muted}>{`${detail.halt} · `}</Text> : null}
               {detail.text}
               {detail.at ? (
                 <>
-                  {detail.live ? " · started " : " · "}
+                  {" · "}
                   <RelativeTime timestamp={detail.at} />
                 </>
               ) : null}
@@ -540,7 +531,7 @@ function AssignmentRow(props: {
           </Text>
           {at ? (
             <>
-              {assignmentIsLive(state) ? " · started " : " · "}
+              {" · "}
               <RelativeTime timestamp={at} />
             </>
           ) : null}
