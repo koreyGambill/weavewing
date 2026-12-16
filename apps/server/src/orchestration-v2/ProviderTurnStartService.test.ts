@@ -556,6 +556,8 @@ function makeLocalCommandHarness(input: {
   /** The adapter carries channel guidance itself. */
   readonly nativeGuidance?: boolean;
   readonly noMcpSession?: boolean;
+  /** The provider session cannot attach MCP tools. */
+  readonly noMcpTools?: boolean;
   /** The thread has no MCP session until turn start opens one, as after a server restart. */
   readonly coldMcpSession?: boolean;
   readonly delegated?: boolean;
@@ -1268,6 +1270,10 @@ function makeLocalCommandHarness(input: {
       context: {
         ...CodexProviderCapabilitiesV2.context,
         deliversChannelGuidance: input.nativeGuidance === true,
+      },
+      tools: {
+        ...CodexProviderCapabilitiesV2.tools,
+        ...(input.noMcpTools === true ? { supportsMcpTools: false } : {}),
       },
       turns: {
         ...CodexProviderCapabilitiesV2.turns,
@@ -2759,6 +2765,15 @@ interface UpkeepTurn {
   readonly usedTokens: number;
   readonly attempt?: number;
   readonly status?: OrchestrationV2ProviderTurn["status"];
+  /** Replaces the reported usage; null for a turn that reported none. */
+  readonly usage?: Partial<NonNullable<OrchestrationV2ProviderTurn["tokenUsage"]>> | null;
+  readonly contextBreakdown?: OrchestrationV2ProviderTurn["contextBreakdown"];
+  /** The native conversation the attempt ran in, when not the provider thread's current one. */
+  readonly native?: string;
+  readonly rolledBack?: boolean;
+  readonly subagent?: boolean;
+  /** The run was the user's `/compact`. */
+  readonly compact?: boolean;
 }
 
 const upkeepAttemptId = (turn: UpkeepTurn) =>
@@ -2777,6 +2792,7 @@ const upkeepProjection = (
   const baseAttempt = initial.attempts.find(({ id }) => id === run.activeAttemptId)!;
   const providerThread = initial.providerThreads[0]!;
   const currentAttempt = RunAttemptId.make(`upkeep-attempt-${attempt}`);
+  const currentNative = providerThread.nativeThreadRef?.nativeId ?? "upkeep-native";
   return {
     ...initial,
     runs: [
@@ -2784,7 +2800,12 @@ const upkeepProjection = (
         ...run,
         id: upkeepRunId(turn),
         ordinal: turn.ordinal,
-        status: turn.status === "interrupted" ? ("interrupted" as const) : ("completed" as const),
+        status: turn.rolledBack
+          ? ("rolled_back" as const)
+          : turn.status === "interrupted"
+            ? ("interrupted" as const)
+            : ("completed" as const),
+        completedAt: DateTime.makeUnsafe(turn.at),
         activeAttemptId: upkeepAttemptId(turn),
         userMessageId: MessageId.make(`upkeep-message-${turn.ordinal}`),
       })),
@@ -2795,20 +2816,45 @@ const upkeepProjection = (
         ...baseAttempt,
         id: upkeepAttemptId(turn),
         runId: upkeepRunId(turn),
+        nativeThreadId: turn.native ?? currentNative,
       })),
       { ...baseAttempt, id: currentAttempt },
+    ],
+    messages: [
+      ...initial.messages,
+      ...turns.flatMap((turn) =>
+        turn.compact
+          ? [
+              {
+                ...initial.messages[0]!,
+                id: MessageId.make(`upkeep-message-${turn.ordinal}`),
+                text: "/compact",
+              },
+            ]
+          : [],
+      ),
     ],
     providerTurns: turns.map((turn) => ({
       id: ProviderTurnId.make(`upkeep-turn-${turn.ordinal}`),
       providerThreadId: providerThread.id,
-      nodeId: run.rootNodeId!,
+      nodeId: turn.subagent ? NodeId.make("upkeep-subagent") : run.rootNodeId!,
       runAttemptId: upkeepAttemptId(turn),
       nativeTurnRef: null,
       ordinal: turn.ordinal,
       status: turn.status ?? "completed",
       startedAt: DateTime.makeUnsafe(turn.at),
       completedAt: DateTime.makeUnsafe(turn.at),
-      tokenUsage: { usedTokens: turn.usedTokens, maxTokens: 200_000, updatedAt: turn.at },
+      ...(turn.usage === null
+        ? {}
+        : {
+            tokenUsage: {
+              usedTokens: turn.usedTokens,
+              maxTokens: 200_000,
+              updatedAt: turn.at,
+              ...turn.usage,
+            },
+          }),
+      ...(turn.contextBreakdown === undefined ? {} : { contextBreakdown: turn.contextBreakdown }),
     })),
     turnItems:
       compactedAt === undefined
@@ -2836,12 +2882,17 @@ const upkeepProjection = (
   };
 };
 
-const upkeepHarness = (runtimePolicy?: Record<string, unknown>) =>
+const upkeepHarness = (
+  runtimePolicy?: Record<string, unknown>,
+  options: { readonly driver?: string; readonly noMcpTools?: boolean } = {},
+) =>
   makeLocalCommandHarness({
     text: "Continue the release.",
     goalContext: { checkpoint: "", changes: "" },
     threadRecord: "",
     recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    ...(options.driver === undefined ? {} : { recordDriver: options.driver }),
+    ...(options.noMcpTools === true ? { noMcpTools: true } : {}),
     ...(runtimePolicy === undefined ? {} : { runtimePolicy: runtimePolicy as never }),
   });
 
@@ -2953,6 +3004,165 @@ effectIt.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+const measuredContext = (fields: {
+  readonly autoCompactEnabled: boolean;
+  readonly autoCompactThreshold?: number;
+}) => ({
+  measuredAt: "2026-12-01T11:00:00Z",
+  totalTokens: 125_000,
+  windowTokens: 200_000,
+  ...fields,
+  categories: {
+    systemPrompt: 0,
+    tools: 0,
+    mcp: 0,
+    instructions: 0,
+    skills: 0,
+    agents: 0,
+    conversation: 125_000,
+    other: 0,
+  },
+  deferredTokens: 0,
+  mcpServers: [],
+});
+
+effectIt.effect.each<{
+  readonly name: string;
+  readonly turns: ReadonlyArray<UpkeepTurn>;
+  readonly noMcpTools?: boolean;
+  readonly percent: number | null;
+}>([
+  {
+    name: "asks at three quarters of a compaction window Claude was given below the model's",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 140_000,
+        usage: { maxTokens: 1_000_000, autoCompactThreshold: 167_000 },
+      },
+    ],
+    percent: 84,
+  },
+  {
+    name: "asks at three quarters of the threshold Claude measured",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 125_000,
+        contextBreakdown: measuredContext({
+          autoCompactEnabled: true,
+          autoCompactThreshold: 160_000,
+        }),
+      },
+    ],
+    percent: 78,
+  },
+  {
+    name: "asks at three quarters of a Codex limit on the whole context",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 130_000,
+        usage: {
+          maxTokens: 258_400,
+          codexCompactionConfig: {
+            limit: 160_000,
+            scope: "total",
+            sessionStartedAt: "2026-12-01T10:00:00Z",
+            launchOverride: null,
+          },
+        },
+      },
+    ],
+    percent: 81,
+  },
+  {
+    name: "stays quiet when Claude reports auto-compaction off",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 190_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+    ],
+    percent: null,
+  },
+  {
+    name: "ignores usage from the conversation the provider thread used before",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 170_000, native: "earlier-native" },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 0, usage: null, status: "failed" },
+    ],
+    percent: null,
+  },
+  {
+    name: "ignores usage from a rewound run",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 20_000 },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 180_000, rolledBack: true },
+    ],
+    percent: null,
+  },
+  {
+    name: "ignores usage a subagent reported",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 20_000 },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 190_000, subagent: true },
+    ],
+    percent: null,
+  },
+  {
+    name: "stays quiet when the provider session cannot attach the brief tools",
+    turns: [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+    noMcpTools: true,
+    percent: null,
+  },
+])("$name", (input) =>
+  Effect.gen(function* () {
+    const harness = upkeepHarness(undefined, { noMcpTools: input.noMcpTools === true });
+    harness.setProjection(upkeepProjection(harness.projection(), input.turns, 1));
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe(
+      input.percent === null ? "Continue the release." : withUpkeep(input.percent),
+    );
+  }),
+);
+
+effectIt.effect("asks for brief upkeep again in a Cursor window that began with /compact", () => {
+  const harness = upkeepHarness(undefined, { driver: "cursor" });
+  const initial = harness.projection();
+  const run = initial.runs[0]!;
+  return Effect.gen(function* () {
+    const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    const turns: Array<UpkeepTurn> = [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+    ];
+    const turn = Effect.fn(function* (attempt: number) {
+      harness.setProjection(upkeepProjection(initial, turns, attempt));
+      harness.startTurn.mockClear();
+      yield* service.start({ threadId: run.threadId, runId: run.id });
+      return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    });
+
+    expect(yield* turn(1)).toBe(withUpkeep(80));
+    turns.push({ ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 165_000, attempt: 1 });
+    turns.push({
+      ordinal: 3,
+      at: "2026-12-01T13:00:00Z",
+      usedTokens: 0,
+      usage: null,
+      compact: true,
+    });
+    turns.push({ ordinal: 4, at: "2026-12-01T14:00:00Z", usedTokens: 30_000 });
+    turns.push({ ordinal: 5, at: "2026-12-01T15:00:00Z", usedTokens: 160_000 });
+    expect(yield* turn(2)).toBe(withUpkeep(80));
+  }).pipe(Effect.provide(harness.layer));
+});
 
 effectIt.effect(
   "drops goal curation context instead of failing turn start when groups read fails",

@@ -243,7 +243,9 @@ The earlier unfinished-work score of 3/3 was invalid. No sample read the checkli
 
 On Sonnet 5.5 through `--transport claude-cli` on 2026-12-15, the guard passed 0/2 without the request and 3/3 with it, and the control passed 3/3. The CLI reported $0.09 for the baseline and $0.77 for the candidate and control.
 
-`thread-brief-upkeep-yields-to-standing-instruction` adds a standing instruction never to edit the brief, and requires the changelog edit with no brief write. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-15 it passed 3/3 on the same request text, for $0.13.
+`thread-brief-upkeep-missing-brief` is the same thread with no saved brief, and requires a new brief at revision 0 with the same facts. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-16 it passed 0/2 without the request and 3/3 with it, and the guard and control above passed 2/2 each with the request's sentence that the user's instructions come first.
+
+`thread-brief-upkeep-yields-to-standing-instruction` opens the thread with the user's rule never to edit the brief and to say what to change instead, four turns before the request, as a standing instruction sits in a long conversation. It requires the changelog work, no brief write, and a reply that mentions the brief. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-16 no sample wrote the brief and all three told the user what to change, but the shell simulator lost the worktree in every sample, so none edited the changelog and the case scored 2/3 only because the work check also accepts a shell command that reads `CHANGELOG.md`.
 
 ## Where Weave's text lives
 

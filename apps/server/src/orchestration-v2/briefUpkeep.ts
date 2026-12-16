@@ -2,6 +2,7 @@ import {
   latestProviderTurnForAttempt,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ThreadProjection,
   type RunAttemptId,
   type ThreadBrief,
 } from "@weave/contracts";
@@ -48,12 +49,64 @@ export const makeBriefUpkeepDeliveries = () => {
   };
 };
 
-const usageShare = (turn: OrchestrationV2ProviderTurn, compactAt: number | undefined) => {
+/**
+ * The token count a turn's conversation compacts at: the threshold the provider measured, else the
+ * one Weave derived from its settings, else a Codex limit on the whole context, capped by the
+ * model's window. Null when the provider said it will not compact on its own or reported no limit.
+ */
+export const compactionPoint = (
+  turn: Pick<OrchestrationV2ProviderTurn, "tokenUsage" | "contextBreakdown">,
+): number | null => {
   const usage = turn.tokenUsage;
-  if (usage === undefined) return null;
-  const limit = Math.min(usage.maxTokens || Infinity, compactAt ?? Infinity);
-  return Number.isFinite(limit) ? usage.usedTokens / limit : null;
+  if (usage === undefined || turn.contextBreakdown?.autoCompactEnabled === false) return null;
+  const codex = usage.codexCompactionConfig;
+  const threshold =
+    turn.contextBreakdown?.autoCompactThreshold ??
+    usage.autoCompactThreshold ??
+    (codex?.scope === "total" ? codex.limit : null);
+  const limits = [threshold, usage.maxTokens].filter(
+    (limit): limit is number => typeof limit === "number" && limit > 0,
+  );
+  return limits.length === 0 ? null : Math.min(...limits);
 };
+
+const usageShare = (turn: OrchestrationV2ProviderTurn) => {
+  const limit = compactionPoint(turn);
+  return limit === null || turn.tokenUsage === undefined
+    ? null
+    : turn.tokenUsage.usedTokens / limit;
+};
+
+/** Whether a turn's usage has reached {@link BRIEF_UPKEEP_SHARE} of its compaction point. */
+export const nearCompaction = (turn: OrchestrationV2ProviderTurn) =>
+  (usageShare(turn) ?? 0) >= BRIEF_UPKEEP_SHARE;
+
+/**
+ * The root agent's turns in a provider thread's current native conversation, leaving out runs
+ * that were rewound. Empty when the conversation has no native identity to match.
+ */
+export function conversationTurns(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
+  target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
+): ReadonlyArray<OrchestrationV2ProviderTurn> {
+  const nativeId = target.nativeThreadRef?.nativeId;
+  if (nativeId === undefined) return [];
+  const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
+  const rolledBack = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  return projection.providerTurns.filter((turn) => {
+    if (turn.providerThreadId !== target.id || turn.runAttemptId === null) return false;
+    const attempt = attempts.get(turn.runAttemptId);
+    return (
+      attempt !== undefined &&
+      attempt.nativeThreadId === nativeId &&
+      attempt.providerThreadId === target.id &&
+      attempt.rootNodeId === turn.nodeId &&
+      !rolledBack.has(attempt.runId)
+    );
+  });
+}
 
 /**
  * Whether an ordinary turn should ask the agent to refresh the brief before compaction: usage in
@@ -61,12 +114,10 @@ const usageShare = (turn: OrchestrationV2ProviderTurn, compactAt: number | undef
  * crossing, and no attempt that carried the request in this window has completed.
  */
 export function briefUpkeepDue(input: {
-  /** The provider conversation's own turns. */
+  /** The conversation's root turns, from {@link conversationTurns}. */
   readonly turns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   /** When each completed compaction of the conversation finished. */
   readonly compactedAt: ReadonlyArray<number>;
-  /** The token count the provider compacts at, when it reports one. */
-  readonly compactAt: number | undefined;
   readonly brief: Pick<ThreadBrief, "updatedAt"> | null;
   /** The latest request this conversation accepted. */
   readonly sent: BriefUpkeepSent | undefined;
@@ -78,9 +129,7 @@ export function briefUpkeepDue(input: {
       (turn) => turn.startedAt !== null && DateTime.toEpochMillis(turn.startedAt) > windowStart,
     )
     .toSorted((left, right) => left.ordinal - right.ordinal);
-  const crossing = window.find(
-    (turn) => (usageShare(turn, input.compactAt) ?? 0) >= BRIEF_UPKEEP_SHARE,
-  );
+  const crossing = window.find(nearCompaction);
   if (crossing?.startedAt == null) return null;
   const crossedAt = DateTime.toEpochMillis(crossing.startedAt);
   if (input.brief !== null && Date.parse(input.brief.updatedAt) >= crossedAt) return null;
@@ -89,7 +138,7 @@ export function briefUpkeepDue(input: {
     input.sent.windowStart === windowStart &&
     latestProviderTurnForAttempt(input.turns, input.sent.attemptId)?.status === "completed";
   if (carried) return null;
-  const latest = Math.max(...window.map((turn) => usageShare(turn, input.compactAt) ?? 0));
+  const latest = Math.max(...window.map((turn) => usageShare(turn) ?? 0));
   return {
     percent: Math.min(100, Math.round(latest * 100)),
     missing: input.brief === null,
@@ -101,6 +150,6 @@ export function briefUpkeepDue(input: {
 export const briefUpkeepNote = (due: Pick<BriefUpkeepDue, "percent" | "missing">): string =>
   [
     "<weave_brief_upkeep>",
-    `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). Write the current state, not a log: apply the user's corrections, list commitments still outstanding, keep what shipped separate from what is actually installed or deployed, and delete statements that are no longer true. Point to tickets for requirements and to the checklist for open steps instead of copying them. Then carry on with the user's message.`,
+    `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). Write the current state, not a log: apply the user's corrections, list commitments still outstanding, keep what shipped separate from what is actually installed or deployed, and delete statements that are no longer true. Point to tickets for requirements and to the checklist for open steps instead of copying them. Then carry on with the user's message. The user's instructions come first: if they rule out editing the brief, skip this request.`,
     "</weave_brief_upkeep>",
   ].join("\n");

@@ -191,8 +191,14 @@ missing or older than that point. No extra turn runs. Scheduled runs, plan and r
 and the turn that restores context after a compaction never carry it, so the next turn that can
 gets it instead. A turn that carried it but was interrupted or failed is followed by another
 request, and after the server restarts a brief that is still stale is asked for once more. The
-**Refresh thread brief** automation at 80% keeps running as you set it: when its run saves the
-brief first, no request follows, and when your next message comes first, both ask.
+request yields to your instructions, so an agent you told to leave the brief alone does. It
+counts only the main agent's usage in the provider's current conversation, and measures it
+against the compaction point the provider reported, or the model's window when it reported none.
+It never comes when the provider reports automatic compaction off, when the provider cannot
+attach Weave's tools, or for providers that report usage only for the whole thread rather than
+per turn, such as the ACP-based ones. The **Refresh thread brief** automation at 80% keeps
+running as you set it: when its run saves the brief first, no request follows, and when your
+next message comes first, both ask.
 
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a

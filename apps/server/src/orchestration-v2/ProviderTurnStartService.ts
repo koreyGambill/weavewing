@@ -81,10 +81,11 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import {
-  BRIEF_UPKEEP_SHARE,
   briefUpkeepDue,
   briefUpkeepNote,
+  conversationTurns,
   makeBriefUpkeepDeliveries,
+  nearCompaction,
 } from "./briefUpkeep.ts";
 import {
   handoffSizing,
@@ -3555,23 +3556,19 @@ export const layer: Layer.Layer<
           message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
       );
       // Usage only grows within a window, so the latest report shows whether it crossed.
-      const latestUsage = projection.providerTurns
-        .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage)
+      const latestUsage = conversationTurns(projection, providerThread)
+        .filter((turn) => turn.tokenUsage !== undefined)
         .reduce<OrchestrationV2ProviderTurn | undefined>(
           (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
           undefined,
-        )?.tokenUsage;
+        );
       const upkeepWatch =
         available.lists &&
+        session.providerSession.capabilities.tools.supportsMcpTools &&
         goalWritesAllowed &&
         !scheduledInput &&
         latestUsage !== undefined &&
-        latestUsage.usedTokens >=
-          BRIEF_UPKEEP_SHARE *
-            Math.min(
-              latestUsage.maxTokens || Infinity,
-              providerThread.contextUsage?.autoCompactThreshold ?? Infinity,
-            );
+        nearCompaction(latestUsage);
       const readsHistory = resetContext || upkeepWatch;
       const compactItems = readsHistory
         ? yield* projectionStore
@@ -3681,6 +3678,23 @@ export const layer: Layer.Layer<
                 canList: available.questions,
               })
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      // When each of a conversation's compactions finished. Cursor reports none of its own, so its
+      // completed /compact runs mark them.
+      const compactionTimes = (target: OrchestrationV2ProviderThread) => [
+        ...compactItems
+          .filter((item) => item.providerThreadId === target.id)
+          .map((item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)),
+        ...(target.driver === "cursor"
+          ? projection.runs.flatMap((earlier) =>
+              earlier.providerThreadId === target.id &&
+              earlier.status === "completed" &&
+              earlier.completedAt !== null &&
+              compactMessages.has(earlier.userMessageId)
+                ? [DateTime.toEpochMillis(earlier.completedAt)]
+                : [],
+            )
+          : []),
+      ];
       // The one place a prompt is assembled, so history is measured against all that rides with it.
       const promptFor = (input: {
         readonly history: string;
@@ -3721,23 +3735,11 @@ export const layer: Layer.Layer<
         const record = recordDelivery?.text ?? "";
         // The agent starts without its earlier context: a new conversation, a compaction or a
         // handoff since the boundary prompt.
+        const compactedAt = compactionTimes(input.target);
         const resetSince = (boundary: number) =>
           !sameConversation ||
           boundary === -Infinity ||
-          compactItems.some(
-            (item) =>
-              item.providerThreadId === input.target.id &&
-              DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) >= boundary,
-          ) ||
-          (input.target.driver === "cursor" &&
-            projection.runs.some(
-              (earlier) =>
-                earlier.providerThreadId === input.target.id &&
-                earlier.status === "completed" &&
-                earlier.completedAt !== null &&
-                DateTime.toEpochMillis(earlier.completedAt) >= boundary &&
-                compactMessages.has(earlier.userMessageId),
-            )) ||
+          compactedAt.some((time) => time >= boundary) ||
           getHandoffs().some(
             (handoff) =>
               handoff.targetRunId === run.id ||
@@ -3751,13 +3753,8 @@ export const layer: Layer.Layer<
           !upkeepWatch || deferred || input.resume || contextReset
             ? null
             : briefUpkeepDue({
-                turns: projection.providerTurns.filter(
-                  (turn) => turn.providerThreadId === input.target.id,
-                ),
-                compactedAt: compactItems
-                  .filter((item) => item.providerThreadId === input.target.id)
-                  .map((item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)),
-                compactAt: input.target.contextUsage?.autoCompactThreshold,
+                turns: conversationTurns(projection, input.target),
+                compactedAt,
                 brief,
                 sent: upkeepDeliveries.get(input.target),
               });
