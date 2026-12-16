@@ -4,19 +4,19 @@ An eval runs a real model against Weavewing's real text or code and scores what 
 
 Write or run an eval when a change affects what a model sees or does: agent instructions, MCP tool descriptions and schemas, tool results, generated titles, or the guidance an agent gets for a feature such as Device Manager.
 
-| Eval                                    | Measures                                                                                                                  |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| [mcp-tool-use](mcp-tool-use/)           | Whether agents use Weave's MCP tools correctly, including device routing, context handoffs and recovery, in fake threads. |
-| [thread-titles](thread-titles/)         | Whether generated thread titles name the right subject.                                                                   |
-| [pr-content](pr-content/)               | Whether PR generation describes the diff when project instructions try to redirect it.                                    |
-| [voice-cleanup](voice-cleanup/)         | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                                  |
-| [test-signal](test-signal/)             | Whether a cheap model running the test-signal check flags low-signal tests.                                               |
-| [monitoring-review](monitoring-review/) | Whether a turn-end standards review files new incidents without refiling reported ones.                                   |
-| [message-summaries](message-summaries/) | Whether card and handoff summaries capture the required facts and ignore instructions inside the input.                   |
-| [comment-answers](comment-answers/)     | Whether comment answers stay short and grounded, and whether checks pick the right verdict and note only what is new.     |
-| [context-line-refs](context-line-refs/) | Whether agents act on the commented line when a file or diff comment reaches them as context.                             |
-| [approval-discuss](approval-discuss/)   | Whether agents explain a command and ask for it again when the user picks Discuss on its approval.                        |
-| [goal-refs](goal-refs/)                 | Whether agents act on the exact goal a user cited, and decline one they cannot find, instead of matching by name.         |
+| Eval                                    | Measures                                                                                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [mcp-tool-use](mcp-tool-use/)           | Whether agents use Weave's MCP tools correctly, including device routing, context handoffs, recovery and interruptions, in fake threads. |
+| [thread-titles](thread-titles/)         | Whether generated thread titles name the right subject.                                                                                  |
+| [pr-content](pr-content/)               | Whether PR generation describes the diff when project instructions try to redirect it.                                                   |
+| [voice-cleanup](voice-cleanup/)         | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                                                 |
+| [test-signal](test-signal/)             | Whether a cheap model running the test-signal check flags low-signal tests.                                                              |
+| [monitoring-review](monitoring-review/) | Whether a turn-end standards review files new incidents without refiling reported ones.                                                  |
+| [message-summaries](message-summaries/) | Whether card and handoff summaries capture the required facts and ignore instructions inside the input.                                  |
+| [comment-answers](comment-answers/)     | Whether comment answers stay short and grounded, and whether checks pick the right verdict and note only what is new.                    |
+| [context-line-refs](context-line-refs/) | Whether agents act on the commented line when a file or diff comment reaches them as context.                                            |
+| [approval-discuss](approval-discuss/)   | Whether agents explain a command and ask for it again when the user picks Discuss on its approval.                                       |
+| [goal-refs](goal-refs/)                 | Whether agents act on the exact goal a user cited, and decline one they cannot find, instead of matching by name.                        |
 
 ## Run an eval
 
