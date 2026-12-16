@@ -476,11 +476,13 @@ export function goalNow({
 }: Pick<InitiativeGoalRow, "goal" | "status"> & {
   assignments: ReadonlyArray<
     Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
+      link: { thread: ScopedThreadRef };
       shell: { readonly title: string } | undefined;
     }
   >;
 }): {
   kind: GoalNowKind;
+  environmentId?: EnvironmentId;
   text: string;
   at: string | null;
   live: boolean;
@@ -508,6 +510,7 @@ export function goalNow({
             ? "working"
             : "waiting",
       text: `${title(shown)} ${shown.state}${live.length > 1 ? ` · +${live.length - 1} more` : ""}`,
+      environmentId: shown.link.thread.environmentId,
       at: shown.at,
       live: true,
     };

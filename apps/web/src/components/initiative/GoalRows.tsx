@@ -746,7 +746,10 @@ export function GoalRow({
               <Tooltip>
                 <TooltipTrigger render={<span />}>
                   {current.live ? (
-                    <LiveElapsed environmentId={environmentId} at={current.at} />
+                    <LiveElapsed
+                      environmentId={current.environmentId ?? environmentId}
+                      at={current.at}
+                    />
                   ) : (
                     <RelativeTime timestamp={current.at} />
                   )}

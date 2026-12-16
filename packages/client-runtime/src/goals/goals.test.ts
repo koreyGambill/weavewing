@@ -426,6 +426,7 @@ describe("initiative goals", () => {
       expect(nowOf([running], { status: "active" })).toEqual({
         kind: "working",
         text: "Thread helper running",
+        environmentId,
         at: later,
         live: true,
       });
