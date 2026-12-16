@@ -4623,7 +4623,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
             {showComposerRowAlone ? (
-              <div className="pointer-events-auto flex pl-(--workspace-gutter-start) pb-safe">
+              <div className="docked-tool-clearance pointer-events-auto flex pl-(--workspace-gutter-start) pb-safe">
                 <ComposerRow items={composerRowItems} />
               </div>
             ) : null}
