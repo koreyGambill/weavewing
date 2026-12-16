@@ -84,6 +84,7 @@ import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSes
 import type { McpProviderSessionConfig } from "@weave/provider-core/server/mcpSession";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
+import { briefUpkeepNote } from "./briefUpkeep.ts";
 import * as EventSink from "./EventSink.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -2747,6 +2748,77 @@ effectIt.effect.each([
     yield* harness.start;
     expect(harness.goalCurationContext).not.toHaveBeenCalled();
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).not.toContain("GOAL_");
+  }),
+);
+
+effectIt.effect.each([
+  { name: "an ordinary turn after the crossing", expected: true },
+  { name: "a scheduled run", scheduledTaskId: ScheduledTaskId.make("task:brief"), expected: false },
+  { name: "a plan turn", runtimePolicy: { interactionMode: "plan" }, expected: false },
+  { name: "a turn after a prompted turn carried it", followUp: "prompted", expected: false },
+  { name: "a turn after only a scheduled run followed", followUp: "scheduled", expected: true },
+] as const)("asks to refresh a missing brief near compaction on $name", (input) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      scheduledHistory: [MessageId.make("past-message-2")],
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+      ...("scheduledTaskId" in input ? { scheduledTaskId: input.scheduledTaskId } : {}),
+      ...("runtimePolicy" in input ? { runtimePolicy: input.runtimePolicy } : {}),
+    });
+    const projection = harness.projection();
+    const run = projection.runs[0]!;
+    const providerThread = projection.providerThreads[0]!;
+    const past = [1, ...("followUp" in input ? [2] : [])].map((ordinal) => ({
+      run: {
+        ...run,
+        id: RunId.make(`past-${ordinal}`),
+        ordinal,
+        status: "completed" as const,
+        userMessageId:
+          ordinal === 2 && "followUp" in input && input.followUp === "prompted"
+            ? MessageId.make("past-message-prompted")
+            : MessageId.make(`past-message-${ordinal}`),
+      },
+      attempt: {
+        ...projection.attempts[0]!,
+        id: RunAttemptId.make(`past-attempt-${ordinal}`),
+        runId: RunId.make(`past-${ordinal}`),
+      },
+      turn: {
+        id: ProviderTurnId.make(`past-turn-${ordinal}`),
+        providerThreadId: providerThread.id,
+        nodeId: run.rootNodeId!,
+        runAttemptId: RunAttemptId.make(`past-attempt-${ordinal}`),
+        nativeTurnRef: null,
+        ordinal,
+        status: "completed" as const,
+        startedAt: DateTime.makeUnsafe(`2026-12-01T1${ordinal}:00:00Z`),
+        completedAt: DateTime.makeUnsafe(`2026-12-01T1${ordinal}:00:00Z`),
+        tokenUsage: {
+          usedTokens: 160_000 + ordinal,
+          maxTokens: 200_000,
+          updatedAt: `2026-12-01T1${ordinal}:00:00Z`,
+        },
+      },
+    }));
+    harness.setProjection({
+      ...projection,
+      runs: [...past.map((entry) => entry.run), { ...run, ordinal: 3 }],
+      attempts: [...projection.attempts, ...past.map((entry) => entry.attempt)],
+      providerTurns: past.map((entry) => entry.turn),
+    });
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.expected) {
+      expect(prompt).toBe(
+        withInlineContext(briefUpkeepNote({ percent: 80, missing: true }), "Continue the release."),
+      );
+    } else {
+      expect(prompt).not.toContain("<weave_brief_upkeep>");
+    }
   }),
 );
 

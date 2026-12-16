@@ -185,6 +185,11 @@ reminder** (every 20 turns, unless `question_ask` was used). Both run in the thr
 triggered them and watch all projects; the editor opens filled in, and nothing is created until
 you save.
 
+Without any automation, a thread whose context passes three quarters of the point its provider
+compacts at gets one request, inside its next ordinary turn, to refresh a thread brief that is
+missing or older than that point. No extra turn runs. An interrupted or failed turn asks again
+on the next one; scheduled runs and plan turns never carry it.
+
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a
 quiet channel costs nothing, and the script stays outside Weavewing and ends with

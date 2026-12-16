@@ -237,12 +237,19 @@ The candidate passed 35 of 36 trials. The grader stopped one unfinished-work tri
 
 The earlier unfinished-work score of 3/3 was invalid. No sample read the checklist and two claimed completion. A previous exception score counted an aborted retry as a pass. Both original sets scored 0/3 on recheck. In the original brief and checklist case all three agents attempted harness memory writes. One proposed both facts as a standing decision and another proposed only the queue choice. These were simulated writes. Live behavior also depends on the provider's settings.
 
+### Brief upkeep near compaction
+
+`setup.briefUpkeep: {"percent": n, "missing": bool}` puts the request Weave adds to an ordinary turn when context nears compaction and the brief is missing or stale ahead of `prompt`, rendered by this checkout. `--without-brief-upkeep` drops it, as Weave ran before it asked. `thread-brief-upkeep-near-compaction` requires the agent to do the user's changelog edit and also rewrite a stale brief at its saved revision: the user's corrected freeze date, the version staging still runs beside the published one, and the outstanding migration note, without the corrected decision, the resolved blocker or the false "installed" claim. `thread-brief-upkeep-not-due-control` is the same thread with no request, and must leave the brief alone.
+
+On Sonnet 5.5 through `--transport claude-cli` on 2026-12-15, the guard passed 0/2 without the request and 3/3 with it, and the control passed 3/3. The CLI reported $0.09 for the baseline and $0.77 for the candidate and control.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
 - `packages/provider-core/src/server/orchestrationInstructions.ts`
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
 - `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
+- `apps/server/src/orchestration-v2/briefUpkeep.ts` (the brief upkeep request near compaction)
 - `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
 
 ## Templates

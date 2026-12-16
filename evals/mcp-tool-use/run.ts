@@ -83,6 +83,7 @@ import { buildCodexAdditionalContext } from "../../apps/server/src/provider/Code
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpkeep.ts";
 import {
   renderCompactionRestore,
   renderRecordExpired,
@@ -473,6 +474,10 @@ export const McpToolUseCase = Schema.Struct({
     endedDecisions: Schema.optional(Schema.Array(Decision)),
     /** Record entries this conversation was given that reached their end date since. */
     endedRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
+    briefUpkeep: Schema.optional(
+      Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
+    ),
     channelGuidance: Schema.optional(
       Schema.Array(Schema.Struct({ slug: Schema.String, guidance: Schema.String })),
     ),
@@ -1824,6 +1829,7 @@ export const buildMessages = (sample: Sample) => {
     renderDecisions(testCase.setup.decisions ?? [], {
       canList: role === "top" && testCase.setup.questions !== undefined,
     }),
+    testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
   ]
     .filter((part) => part !== "")
     .join("\n\n");
@@ -3725,6 +3731,7 @@ const Flags = Schema.Struct({
   "without-instruction-notice": Schema.Boolean,
   "without-thread-record": Schema.Boolean,
   "without-record-check": Schema.Boolean,
+  "without-brief-upkeep": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
   context: Schema.Boolean,
@@ -3771,6 +3778,8 @@ const main = Effect.gen(function* () {
       "without-instruction-notice": { type: "boolean", default: false },
       "without-thread-record": { type: "boolean", default: false },
       "without-record-check": { type: "boolean", default: false },
+      // Near-compaction cases as Weave ran them before it asked for brief upkeep.
+      "without-brief-upkeep": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
       // Prints the size of Weave's text and tool schemas, then exits. Needs no template or key.
@@ -3814,6 +3823,11 @@ const main = Effect.gen(function* () {
         ? { ...item, setup: { ...item.setup, recordCheck: false } }
         : item,
     )
+    .map((item) => {
+      if (!flags["without-brief-upkeep"]) return item;
+      const { briefUpkeep: _, ...setup } = item.setup;
+      return { ...item, setup };
+    })
     .map((item) =>
       item.monitoringAdvisory === undefined
         ? item

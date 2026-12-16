@@ -33,6 +33,7 @@ import {
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderSwitchSource,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -79,6 +80,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
+import { BRIEF_UPKEEP_SHARE, briefUpkeepDue, briefUpkeepNote } from "./briefUpkeep.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -3534,7 +3536,31 @@ export const layer: Layer.Layer<
           : "";
       // The brief and the goal checkpoint both ride a turn whose agent lost its earlier context.
       const resetContext = briefContext !== "" || goalContext.checkpoint !== "";
-      const compactItems = resetContext
+      // A scheduled run has its own prompt, and the opt-in brief refresh is one.
+      const scheduledInput = inputMessages.some(
+        (message) =>
+          message.scheduledTaskId !== undefined || message.origin?.kind === "scheduled-task",
+      );
+      // Usage only grows within a window, so the latest report shows whether it crossed.
+      const latestUsage = projection.providerTurns
+        .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage)
+        .reduce<OrchestrationV2ProviderTurn | undefined>(
+          (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
+          undefined,
+        )?.tokenUsage;
+      const upkeepWatch =
+        available.lists &&
+        goalWritesAllowed &&
+        !scheduledInput &&
+        latestUsage !== undefined &&
+        latestUsage.usedTokens >=
+          BRIEF_UPKEEP_SHARE *
+            Math.min(
+              latestUsage.maxTokens || Infinity,
+              providerThread.contextUsage?.autoCompactThreshold ?? Infinity,
+            );
+      const readsHistory = resetContext || upkeepWatch;
+      const compactItems = readsHistory
         ? yield* projectionStore
             .getThreadRecords(projection.thread.id, ["turnItems"], {
               turnItemTypes: ["compaction"],
@@ -3550,12 +3576,12 @@ export const layer: Layer.Layer<
             )
         : [];
       const compactMessages = new Set(
-        resetContext
+        readsHistory
           ? projection.messages.filter(isCompactionCommandMessage).map(({ id }) => id)
           : [],
       );
       const goalMessages = new Set(
-        resetContext
+        readsHistory
           ? projection.messages
               .filter((message) => parseGoalCommand(message) !== null)
               .map(({ id }) => id)
@@ -3564,10 +3590,12 @@ export const layer: Layer.Layer<
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
-      if (resetContext) {
+      // Ordinary prompted turns that were not scheduled, the turns a brief upkeep request rides.
+      const upkeepPromptTurns = new Set<OrchestrationV2ProviderTurn["id"]>();
+      if (readsHistory) {
         // The turn-start projection omits prior ordinary inputs. Only leads need their schedule IDs.
         const scheduledMessages =
-          goalContext.checkpoint === ""
+          goalContext.checkpoint === "" && !upkeepWatch
             ? null
             : yield* projectionStore
                 .getScheduledMessageIds(projection.thread.id)
@@ -3605,6 +3633,8 @@ export const layer: Layer.Layer<
             )
           )
             continue;
+          upkeepPromptTurns.add(turn.id);
+          if (goalContext.checkpoint === "") continue;
           const goalPrior = goalPromptAt.get(turn.providerThreadId) ?? -Infinity;
           goalPromptAt.set(turn.providerThreadId, Math.max(goalPrior, startedAt));
         }
@@ -3708,6 +3738,20 @@ export const layer: Layer.Layer<
           input.retryingHandoff === true;
         const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        const upkeep =
+          !upkeepWatch || deferred || input.resume || contextReset
+            ? null
+            : briefUpkeepDue({
+                turns: projection.providerTurns.filter(
+                  (turn) => turn.providerThreadId === input.target.id,
+                ),
+                compactedAt: compactItems
+                  .filter((item) => item.providerThreadId === input.target.id)
+                  .map((item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)),
+                compactAt: input.target.contextUsage?.autoCompactThreshold,
+                brief,
+                promptedTurnIds: upkeepPromptTurns,
+              });
         const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
           ? goalContext.checkpoint
           : goalContext.changes;
@@ -3741,6 +3785,7 @@ export const layer: Layer.Layer<
           guidance,
           record,
           decisionsContext,
+          upkeep === null ? "" : briefUpkeepNote(upkeep),
         ]
           .filter((part) => part !== "")
           .join("\n\n");
