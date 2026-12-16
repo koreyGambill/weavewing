@@ -743,7 +743,7 @@ it("opens the initiative chip over the tools panel and respects the setting and 
   await goals.click();
   await expect.element(goals).toHaveAttribute("aria-expanded", "true");
   await expect
-    .element(page.getByRole("region", { name: "Initiative goals" }).getByText("1 open"))
+    .element(page.getByRole("region", { name: "Initiative goals" }).getByText("1 open goal"))
     .toBeVisible();
   await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
 
