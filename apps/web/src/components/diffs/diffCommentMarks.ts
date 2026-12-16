@@ -62,12 +62,14 @@ export function placeDiffComments(
       if (complete) outdated.push(view);
       continue;
     }
-    const placement = resolveDiffCommentAnchor(
-      view.anchor,
-      cachedSideLines(file, view.anchor.side),
-    );
+    const lines = cachedSideLines(file, view.anchor.side);
+    const placement = resolveDiffCommentAnchor(view.anchor, lines);
     if (placement.status === "outdated") {
-      outdated.push(view);
+      // A diff of hunks only says nothing about lines it does not show.
+      const shown = lines.some(
+        (line) => line.number >= view.anchor.start && line.number <= view.anchor.end,
+      );
+      if (shown || !file.isPartial) outdated.push(view);
       continue;
     }
     const path = resolveFileDiffPath(file);
