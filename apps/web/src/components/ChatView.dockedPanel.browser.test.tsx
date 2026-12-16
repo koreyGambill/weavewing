@@ -205,3 +205,85 @@ it("narrows the chat beside a side panel that takes real room, without doubling 
     ),
   );
 });
+
+it("moves the composer only as far as an overlaying side panel actually covers it", async () => {
+  const thread = threadWithHistory("overlay-composer", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState({
+    open: false,
+    pinned: false,
+    locked: null,
+    maximized: false,
+    takesRoom: false,
+    width: 420,
+  });
+  await page.viewport(1813, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const messageText = page.getByText(`Answer 0 for ${thread.id}.`);
+  await expect.element(messageText).toBeVisible();
+  const stack = document.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
+  const bounds = () => stack.getBoundingClientRect();
+  const before = bounds();
+
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "calendar" });
+    dispatch({ type: "pin" });
+  });
+  await using _panel = {
+    [Symbol.asyncDispose]: () =>
+      act(() => {
+        useToolSidebarStore.setState({ takesRoom: false });
+        useToolSidebarStore.getState().dispatch({ type: "close" });
+      }),
+  };
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel).toBeVisible();
+  const edge = () => panel.element().getBoundingClientRect().left;
+  // The overlay starts past the composer, so it has no reason to move.
+  await vi.waitFor(() => expect(edge()).toBeGreaterThan(before.right));
+  await vi.waitFor(() => {
+    expect(bounds().left).toBeCloseTo(before.left, 0);
+    expect(bounds().width).toBeCloseTo(before.width, 0);
+  });
+
+  // A narrower window puts the panel over the composer's natural place; it shifts by the overlap alone.
+  await page.viewport(1320, 900);
+  await vi.waitFor(() => {
+    const now = bounds();
+    expect(now.right).toBeLessThanOrEqual(edge());
+    expect(edge() - now.right).toBeLessThan(16);
+    expect(now.width).toBeCloseTo(before.width, 0);
+  });
+
+  // Too narrow to fit beside the panel at full width, it narrows but stays clear and usable.
+  await page.viewport(1000, 900);
+  await vi.waitFor(() => {
+    const now = bounds();
+    expect(now.right).toBeLessThanOrEqual(edge());
+    expect(now.width).toBeLessThan(before.width);
+    expect(now.width).toBeGreaterThan(200);
+  });
+
+  // Docked, the chat itself narrows, and closing restores the original place.
+  await page.viewport(1813, 900);
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "takeRoom" }));
+  await vi.waitFor(() => expect(bounds().right).toBeLessThanOrEqual(edge()));
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "takeRoom" }));
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+  await vi.waitFor(() => {
+    expect(bounds().left).toBeCloseTo(before.left, 0);
+    expect(bounds().width).toBeCloseTo(before.width, 0);
+  });
+});
