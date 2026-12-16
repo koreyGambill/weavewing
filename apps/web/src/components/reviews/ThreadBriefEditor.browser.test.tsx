@@ -55,6 +55,7 @@ const brief: ThreadBrief = {
 const setup = (writable: boolean) => {
   state.writable = writable;
   state.update.mockReset();
+  state.workspaceGet.mockClear();
   state.workspace = {
     threadId: threadRef.threadId,
     revision: 1,

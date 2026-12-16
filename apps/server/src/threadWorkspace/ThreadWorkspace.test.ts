@@ -668,7 +668,7 @@ it.effect("keeps a revisioned brief beside legacy notes and rejects stale edits"
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.live("reads and saves the brief while a ticket lookup holds other workspace reads", () =>
+it.effect("reads and saves the brief while ticket lookups hold other workspace reads", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     h.threadRuns.push(threadRun("r1", "m1", "completed", { completedAt: at }));
@@ -687,44 +687,49 @@ it.live("reads and saves the brief while a ticket lookup holds other workspace r
       },
       { by: "user" },
     );
-    const lookupStarted = yield* Deferred.make<void>();
+    const bothReading = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+    let reads = 0;
     h.hooks.beforeTicket = () =>
-      Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Deferred.await(release)));
+      Effect.gen(function* () {
+        if (++reads === 2) yield* Deferred.succeed(bothReading, undefined);
+        yield* Deferred.await(release);
+      });
     const full = yield* h.service.get({ threadId }).pipe(Effect.forkScoped);
     const listed = yield* h.service.listRead({ threadId }).pipe(Effect.forkScoped);
-    yield* Deferred.await(lookupStarted);
-    // Each call must finish while the tracker is still suspended; a queued call never would.
-    const whileSuspended = <A, E>(effect: Effect.Effect<A, E>) =>
-      effect.pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () => Effect.die("Waited behind the suspended ticket lookup."),
-        }),
-      );
-    const unsaved = yield* whileSuspended(
-      h.service.get({ threadId, includeBriefSource: true, briefOnly: true }),
-    );
+    yield* Deferred.await(bothReading);
+    const unsaved = yield* h.service.get({ threadId, includeBriefSource: true, briefOnly: true });
     expect(unsaved.brief).toBeUndefined();
     expect(unsaved.briefSourceRunId).toBe(RunId.make("r1"));
     expect(unsaved.items[0]?.linkStates).toBeUndefined();
-    const saved = yield* whileSuspended(
-      h.service.updateBrief(
-        { threadId, expectedRevision: 0, sourceRunId: RunId.make("r1"), text: "Decision." },
-        { by: "user" },
-      ),
+    const saved = yield* h.service.updateBrief(
+      { threadId, expectedRevision: 0, sourceRunId: RunId.make("r1"), text: "Decision." },
+      { by: "user" },
     );
-    expect(yield* whileSuspended(h.service.get({ threadId, briefOnly: true }))).toMatchObject({
+
+    const writing = yield* Deferred.make<void>();
+    h.closeTicket();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const write = yield* h.service
+      .update(
+        { threadId, expectedRevision: 2, changes: [{ id: "ticket", state: "done" }] },
+        { by: "user" },
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(writing);
+    expect(yield* h.service.get({ threadId, briefOnly: true })).toMatchObject({
       brief: saved,
       briefHasNewerRun: false,
     });
     yield* Deferred.succeed(release, undefined);
     expect((yield* Fiber.join(full)).items[0]?.linkStates).toMatchObject([
-      { state: "open", title: "Sample ticket" },
+      { state: "closed", title: "Sample ticket" },
     ]);
     expect((yield* Fiber.join(listed))[0]?.items[0]?.linkStates).toMatchObject([
-      { state: "open", title: "Sample ticket" },
+      { state: "closed", title: "Sample ticket" },
     ]);
+    expect((yield* Fiber.join(write)).items[0]?.state).toBe("done");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -3275,6 +3280,7 @@ it.effect("migrates a legacy file once and persists mark annotations outside the
     const original = yield* h.fs.readFileString(file);
     const preview = yield* h.service.previewTrackedMessages(threadId, [trackedMessage("legacy")]);
     expect(preview.asks).toMatchObject([{ id: "A1", state: "owed" }]);
+    yield* h.service.get({ threadId, briefOnly: true });
     expect(yield* h.fs.readFileString(file)).toBe(original);
     expect(yield* h.fs.exists(`${file}.format2.bak`)).toBe(false);
     const first = yield* h.service.get({ threadId });
