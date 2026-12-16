@@ -1,4 +1,10 @@
-import type { OrchestrationV2ProviderTurn, ProviderTurnId, ThreadBrief } from "@weave/contracts";
+import {
+  latestProviderTurnForAttempt,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type RunAttemptId,
+  type ThreadBrief,
+} from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
 /** Share of the compaction point at which a brief saved earlier in the window is worth refreshing. */
@@ -8,7 +14,39 @@ export interface BriefUpkeepDue {
   /** Context used, as a percent of the point the provider compacts at. */
   readonly percent: number;
   readonly missing: boolean;
+  /** When the compaction window began, `-Infinity` before the first compaction. */
+  readonly windowStart: number;
 }
+
+/** A request the provider accepted: the attempt that carried it and the window it was for. */
+interface BriefUpkeepSent {
+  readonly attemptId: RunAttemptId;
+  readonly windowStart: number;
+}
+
+const MAX_TRACKED_CONVERSATIONS = 512;
+
+/**
+ * The upkeep requests each provider conversation accepted, held in memory only. After a server
+ * restart a conversation whose brief is still stale gets the request once more.
+ */
+export const makeBriefUpkeepDeliveries = () => {
+  const sent = new Map<string, BriefUpkeepSent>();
+  const key = (target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">) =>
+    `${target.id}\u0000${target.nativeThreadRef?.nativeId ?? ""}`;
+  return {
+    get: (target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">) =>
+      sent.get(key(target)),
+    note: (
+      target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
+      delivery: BriefUpkeepSent,
+    ) => {
+      sent.delete(key(target));
+      sent.set(key(target), delivery);
+      if (sent.size > MAX_TRACKED_CONVERSATIONS) sent.delete(sent.keys().next().value!);
+    },
+  };
+};
 
 const usageShare = (turn: OrchestrationV2ProviderTurn, compactAt: number | undefined) => {
   const usage = turn.tokenUsage;
@@ -20,7 +58,7 @@ const usageShare = (turn: OrchestrationV2ProviderTurn, compactAt: number | undef
 /**
  * Whether an ordinary turn should ask the agent to refresh the brief before compaction: usage in
  * the window since the latest compaction crossed {@link BRIEF_UPKEEP_SHARE}, the brief predates the
- * crossing, and no completed prompted turn since carried the request.
+ * crossing, and no attempt that carried the request in this window has completed.
  */
 export function briefUpkeepDue(input: {
   /** The provider conversation's own turns. */
@@ -30,8 +68,8 @@ export function briefUpkeepDue(input: {
   /** The token count the provider compacts at, when it reports one. */
   readonly compactAt: number | undefined;
   readonly brief: Pick<ThreadBrief, "updatedAt"> | null;
-  /** Turns that answered an ordinary user prompt, the turns this request rides. */
-  readonly promptedTurnIds: ReadonlySet<ProviderTurnId>;
+  /** The latest request this conversation accepted. */
+  readonly sent: BriefUpkeepSent | undefined;
 }): BriefUpkeepDue | null {
   const windowStart = Math.max(-Infinity, ...input.compactedAt);
   // The turn that compacted reported usage from before it, so the window starts after it.
@@ -46,19 +84,21 @@ export function briefUpkeepDue(input: {
   if (crossing?.startedAt == null) return null;
   const crossedAt = DateTime.toEpochMillis(crossing.startedAt);
   if (input.brief !== null && Date.parse(input.brief.updatedAt) >= crossedAt) return null;
-  const carried = window.some(
-    (turn) =>
-      turn.ordinal > crossing.ordinal &&
-      turn.status === "completed" &&
-      input.promptedTurnIds.has(turn.id),
-  );
+  const carried =
+    input.sent !== undefined &&
+    input.sent.windowStart === windowStart &&
+    latestProviderTurnForAttempt(input.turns, input.sent.attemptId)?.status === "completed";
   if (carried) return null;
   const latest = Math.max(...window.map((turn) => usageShare(turn, input.compactAt) ?? 0));
-  return { percent: Math.min(100, Math.round(latest * 100)), missing: input.brief === null };
+  return {
+    percent: Math.min(100, Math.round(latest * 100)),
+    missing: input.brief === null,
+    windowStart,
+  };
 }
 
 /** The request an ordinary turn carries when {@link briefUpkeepDue} says the brief needs work. */
-export const briefUpkeepNote = (due: BriefUpkeepDue): string =>
+export const briefUpkeepNote = (due: Pick<BriefUpkeepDue, "percent" | "missing">): string =>
   [
     "<weave_brief_upkeep>",
     `Context is ${due.percent}% of the way to automatic compaction, and this thread's brief ${due.missing ? "does not exist yet" : "was last saved before context grew this large"}. Before you end this turn, refresh it: thread_brief_read, then thread_brief_write with the brief's revision as expectedRevision (0 if none). Write the current state, not a log: apply the user's corrections, list commitments still outstanding, keep what shipped separate from what is actually installed or deployed, and delete statements that are no longer true. Point to tickets for requirements and to the checklist for open steps instead of copying them. Then carry on with the user's message.`,

@@ -28,6 +28,7 @@ import {
   type ThreadBrief,
   ThreadId,
   ProjectId,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
   waitingMirror,
@@ -2751,75 +2752,206 @@ effectIt.effect.each([
   }),
 );
 
+/** A provider turn of an earlier ordinary run; `attempt` names one this service started. */
+interface UpkeepTurn {
+  readonly ordinal: number;
+  readonly at: string;
+  readonly usedTokens: number;
+  readonly attempt?: number;
+  readonly status?: OrchestrationV2ProviderTurn["status"];
+}
+
+const upkeepAttemptId = (turn: UpkeepTurn) =>
+  RunAttemptId.make(`upkeep-attempt-${turn.attempt ?? `past-${turn.ordinal}`}`);
+const upkeepRunId = (turn: UpkeepTurn) =>
+  RunId.make(`upkeep-run-${turn.attempt ?? `past-${turn.ordinal}`}`);
+
+/** The thread's earlier runs and provider turns, with the current run on `attempt`. */
+const upkeepProjection = (
+  initial: OrchestrationV2ThreadProjection,
+  turns: ReadonlyArray<UpkeepTurn>,
+  attempt: number,
+  compactedAt?: string,
+): OrchestrationV2ThreadProjection => {
+  const run = initial.runs[0]!;
+  const baseAttempt = initial.attempts.find(({ id }) => id === run.activeAttemptId)!;
+  const providerThread = initial.providerThreads[0]!;
+  const currentAttempt = RunAttemptId.make(`upkeep-attempt-${attempt}`);
+  return {
+    ...initial,
+    runs: [
+      ...turns.map((turn) => ({
+        ...run,
+        id: upkeepRunId(turn),
+        ordinal: turn.ordinal,
+        status: turn.status === "interrupted" ? ("interrupted" as const) : ("completed" as const),
+        activeAttemptId: upkeepAttemptId(turn),
+        userMessageId: MessageId.make(`upkeep-message-${turn.ordinal}`),
+      })),
+      { ...run, ordinal: turns.length + 1, activeAttemptId: currentAttempt },
+    ],
+    attempts: [
+      ...turns.map((turn) => ({
+        ...baseAttempt,
+        id: upkeepAttemptId(turn),
+        runId: upkeepRunId(turn),
+      })),
+      { ...baseAttempt, id: currentAttempt },
+    ],
+    providerTurns: turns.map((turn) => ({
+      id: ProviderTurnId.make(`upkeep-turn-${turn.ordinal}`),
+      providerThreadId: providerThread.id,
+      nodeId: run.rootNodeId!,
+      runAttemptId: upkeepAttemptId(turn),
+      nativeTurnRef: null,
+      ordinal: turn.ordinal,
+      status: turn.status ?? "completed",
+      startedAt: DateTime.makeUnsafe(turn.at),
+      completedAt: DateTime.makeUnsafe(turn.at),
+      tokenUsage: { usedTokens: turn.usedTokens, maxTokens: 200_000, updatedAt: turn.at },
+    })),
+    turnItems:
+      compactedAt === undefined
+        ? []
+        : [
+            {
+              id: TurnItemId.make("upkeep-compaction"),
+              type: "compaction",
+              providerThreadId: providerThread.id,
+              driver: providerThread.driver,
+              threadId: run.threadId,
+              runId: run.id,
+              nodeId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: null,
+              status: "completed",
+              startedAt: DateTime.makeUnsafe(compactedAt),
+              completedAt: DateTime.makeUnsafe(compactedAt),
+              updatedAt: DateTime.makeUnsafe(compactedAt),
+            },
+          ],
+  };
+};
+
+const upkeepHarness = (runtimePolicy?: Record<string, unknown>) =>
+  makeLocalCommandHarness({
+    text: "Continue the release.",
+    goalContext: { checkpoint: "", changes: "" },
+    threadRecord: "",
+    recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    ...(runtimePolicy === undefined ? {} : { runtimePolicy: runtimePolicy as never }),
+  });
+
+const withUpkeep = (percent: number) =>
+  withInlineContext(briefUpkeepNote({ percent, missing: true }), "Continue the release.");
+
 effectIt.effect.each([
   { name: "an ordinary turn after the crossing", expected: true },
-  { name: "a scheduled run", scheduledTaskId: ScheduledTaskId.make("task:brief"), expected: false },
   { name: "a plan turn", runtimePolicy: { interactionMode: "plan" }, expected: false },
-  { name: "a turn after a prompted turn carried it", followUp: "prompted", expected: false },
-  { name: "a turn after only a scheduled run followed", followUp: "scheduled", expected: true },
+  {
+    name: "a read-only turn",
+    runtimePolicy: { sandboxPolicy: { type: "readOnly" } },
+    expected: false,
+  },
 ] as const)("asks to refresh a missing brief near compaction on $name", (input) =>
   Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Continue the release.",
-      scheduledHistory: [MessageId.make("past-message-2")],
-      goalContext: { checkpoint: "", changes: "" },
-      threadRecord: "",
-      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
-      ...("scheduledTaskId" in input ? { scheduledTaskId: input.scheduledTaskId } : {}),
-      ...("runtimePolicy" in input ? { runtimePolicy: input.runtimePolicy } : {}),
-    });
-    const projection = harness.projection();
-    const run = projection.runs[0]!;
-    const providerThread = projection.providerThreads[0]!;
-    const past = [1, ...("followUp" in input ? [2] : [])].map((ordinal) => ({
-      run: {
-        ...run,
-        id: RunId.make(`past-${ordinal}`),
-        ordinal,
-        status: "completed" as const,
-        userMessageId:
-          ordinal === 2 && "followUp" in input && input.followUp === "prompted"
-            ? MessageId.make("past-message-prompted")
-            : MessageId.make(`past-message-${ordinal}`),
-      },
-      attempt: {
-        ...projection.attempts[0]!,
-        id: RunAttemptId.make(`past-attempt-${ordinal}`),
-        runId: RunId.make(`past-${ordinal}`),
-      },
-      turn: {
-        id: ProviderTurnId.make(`past-turn-${ordinal}`),
-        providerThreadId: providerThread.id,
-        nodeId: run.rootNodeId!,
-        runAttemptId: RunAttemptId.make(`past-attempt-${ordinal}`),
-        nativeTurnRef: null,
-        ordinal,
-        status: "completed" as const,
-        startedAt: DateTime.makeUnsafe(`2026-12-01T1${ordinal}:00:00Z`),
-        completedAt: DateTime.makeUnsafe(`2026-12-01T1${ordinal}:00:00Z`),
-        tokenUsage: {
-          usedTokens: 160_000 + ordinal,
-          maxTokens: 200_000,
-          updatedAt: `2026-12-01T1${ordinal}:00:00Z`,
-        },
-      },
-    }));
-    harness.setProjection({
-      ...projection,
-      runs: [...past.map((entry) => entry.run), { ...run, ordinal: 3 }],
-      attempts: [...projection.attempts, ...past.map((entry) => entry.attempt)],
-      providerTurns: past.map((entry) => entry.turn),
-    });
+    const harness = upkeepHarness("runtimePolicy" in input ? input.runtimePolicy : undefined);
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
     yield* harness.start;
     const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
     if (input.expected) {
-      expect(prompt).toBe(
-        withInlineContext(briefUpkeepNote({ percent: 80, missing: true }), "Continue the release."),
-      );
+      expect(prompt).toBe(withUpkeep(80));
     } else {
       expect(prompt).not.toContain("<weave_brief_upkeep>");
     }
   }),
+);
+
+effectIt.effect("never asks for brief upkeep on a scheduled run", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      scheduledTaskId: ScheduledTaskId.make("task:brief"),
+      goalContext: { checkpoint: "", changes: "" },
+      threadRecord: "",
+      recordBefore: { covered: 0, latest: 0, fingerprint: "" },
+    });
+    harness.setProjection(
+      upkeepProjection(
+        harness.projection(),
+        [{ ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 }],
+        1,
+      ),
+    );
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).not.toContain("<weave_brief_upkeep>");
+  }),
+);
+
+effectIt.effect(
+  "asks for brief upkeep until a turn that carried it completes in the same compaction window",
+  () => {
+    const harness = upkeepHarness();
+    const initial = harness.projection();
+    const run = initial.runs[0]!;
+    return Effect.gen(function* () {
+      const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      const turns: Array<UpkeepTurn> = [
+        { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 160_000 },
+      ];
+      let compactedAt: string | undefined;
+      const turn = Effect.fn(function* (attempt: number, mode: "default" | "plan" = "default") {
+        harness.setProjection(upkeepProjection(initial, turns, attempt, compactedAt));
+        harness.resolveRuntimePolicy.mockImplementation(({ thread }) =>
+          Effect.succeed({
+            cwd: thread.worktreePath ?? "/tmp/native-account-command",
+            runtimeMode: thread.runtimeMode ?? "full-access",
+            interactionMode: mode,
+          }),
+        );
+        harness.startTurn.mockClear();
+        yield* service.start({ threadId: run.threadId, runId: run.id });
+        return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      });
+      const ended = (
+        attempt: number,
+        status: OrchestrationV2ProviderTurn["status"],
+        usedTokens: number,
+      ) =>
+        turns.push({
+          ordinal: turns.length + 1,
+          at: `2026-12-01T${11 + turns.length}:00:00Z`,
+          usedTokens,
+          attempt,
+          status,
+        });
+
+      expect(yield* turn(1, "plan")).toBe("Continue the release.");
+      ended(1, "completed", 165_000);
+      expect(yield* turn(2)).toBe(withUpkeep(83));
+      ended(2, "interrupted", 170_000);
+      expect(yield* turn(3)).toBe(withUpkeep(85));
+      ended(3, "completed", 172_000);
+      expect(yield* turn(4)).toBe("Continue the release.");
+      ended(4, "completed", 174_000);
+
+      // After a compaction, a past ordinary turn already restored context in the new window.
+      compactedAt = "2026-12-01T15:30:00Z";
+      turns.push({ ordinal: turns.length + 1, at: "2026-12-01T16:00:00Z", usedTokens: 30_000 });
+      expect(yield* turn(5)).toBe("Continue the release.");
+      ended(5, "completed", 168_000);
+      expect(yield* turn(6)).toBe(withUpkeep(84));
+    }).pipe(Effect.provide(harness.layer));
+  },
 );
 
 effectIt.effect(

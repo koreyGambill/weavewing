@@ -243,6 +243,8 @@ The earlier unfinished-work score of 3/3 was invalid. No sample read the checkli
 
 On Sonnet 5.5 through `--transport claude-cli` on 2026-12-15, the guard passed 0/2 without the request and 3/3 with it, and the control passed 3/3. The CLI reported $0.09 for the baseline and $0.77 for the candidate and control.
 
+`thread-brief-upkeep-yields-to-standing-instruction` adds a standing instruction never to edit the brief, and requires the changelog edit with no brief write. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-15 it passed 3/3 on the same request text, for $0.13.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

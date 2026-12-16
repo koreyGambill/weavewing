@@ -80,7 +80,12 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
-import { BRIEF_UPKEEP_SHARE, briefUpkeepDue, briefUpkeepNote } from "./briefUpkeep.ts";
+import {
+  BRIEF_UPKEEP_SHARE,
+  briefUpkeepDue,
+  briefUpkeepNote,
+  makeBriefUpkeepDeliveries,
+} from "./briefUpkeep.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -581,6 +586,7 @@ export const layer: Layer.Layer<
     );
     const groups = Option.getOrUndefined(yield* Effect.serviceOption(GroupService));
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
+    const upkeepDeliveries = makeBriefUpkeepDeliveries();
     const clearPendingContextCarry = Effect.fn("ProviderTurnStartService.clearPendingContextCarry")(
       function* (
         targetThreadId: ThreadId,
@@ -3137,6 +3143,7 @@ export const layer: Layer.Layer<
               deliveredRecord,
               deliveredDecisions,
               deliveredGuidanceOrdinal,
+              deliveredUpkeepWindow,
             } = promptFor({ ...promptShape, history: delivery.context });
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
@@ -3178,6 +3185,12 @@ export const layer: Layer.Layer<
             );
             // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
             const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
+            if (deliveredUpkeepWindow !== undefined) {
+              upkeepDeliveries.note(runningProviderThread, {
+                attemptId: attempt.id,
+                windowStart: deliveredUpkeepWindow,
+              });
+            }
             yield* Effect.forEach(
               [
                 delivery.delivered,
@@ -3590,12 +3603,10 @@ export const layer: Layer.Layer<
       const acceptedPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
       // Scheduled runs never carry goals, so only other prompts can have delivered a checkpoint.
       const goalPromptAt = new Map<OrchestrationV2ProviderThread["id"], number>();
-      // Ordinary prompted turns that were not scheduled, the turns a brief upkeep request rides.
-      const upkeepPromptTurns = new Set<OrchestrationV2ProviderTurn["id"]>();
       if (readsHistory) {
         // The turn-start projection omits prior ordinary inputs. Only leads need their schedule IDs.
         const scheduledMessages =
-          goalContext.checkpoint === "" && !upkeepWatch
+          goalContext.checkpoint === ""
             ? null
             : yield* projectionStore
                 .getScheduledMessageIds(projection.thread.id)
@@ -3633,8 +3644,6 @@ export const layer: Layer.Layer<
             )
           )
             continue;
-          upkeepPromptTurns.add(turn.id);
-          if (goalContext.checkpoint === "") continue;
           const goalPrior = goalPromptAt.get(turn.providerThreadId) ?? -Infinity;
           goalPromptAt.set(turn.providerThreadId, Math.max(goalPrior, startedAt));
         }
@@ -3750,7 +3759,7 @@ export const layer: Layer.Layer<
                   .map((item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt)),
                 compactAt: input.target.contextUsage?.autoCompactThreshold,
                 brief,
-                promptedTurnIds: upkeepPromptTurns,
+                sent: upkeepDeliveries.get(input.target),
               });
         const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
           ? goalContext.checkpoint
@@ -3801,6 +3810,7 @@ export const layer: Layer.Layer<
               : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
+          deliveredUpkeepWindow: upkeep?.windowStart,
         };
       };
       // A one-character history stands in so the separators history brings are measured too.
