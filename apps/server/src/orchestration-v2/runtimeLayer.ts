@@ -406,6 +406,8 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     Layer.mergeAll(
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
+      // Reads the brief, so an unedited brief refresh template can skip a redundant run.
+      layerThreadWorkspaceProvided,
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
     ),
