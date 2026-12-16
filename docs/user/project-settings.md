@@ -185,9 +185,10 @@ reminder** (every 20 turns, unless `question_ask` was used). Both run in the thr
 triggered them and watch all projects; the editor opens filled in, and nothing is created until
 you save.
 
-Without any automation, a thread whose context passes three quarters of the point its provider
+With or without automations, a thread whose context passes three quarters of the point its provider
 compacts at gets one request, inside its next ordinary turn, to refresh a thread brief that is
-missing or older than that point. No extra turn runs. Scheduled runs, plan and read-only turns,
+missing or older than that point. **Brief refresh request** in Settings → Threads sets that share,
+from 50% to 90%, or turns the request off. No extra turn runs. Scheduled runs, plan and read-only turns,
 and the turn that restores context after a compaction never carry it, so the next turn that can
 gets it instead. A turn that carried it but was interrupted or failed is followed by another
 request, and after the server restarts a brief that is still stale is asked for once more. The
@@ -196,9 +197,12 @@ counts only the main agent's usage in the provider's current conversation, and m
 against the compaction point the provider reported, or the model's window when it reported none.
 It never comes when the provider reports automatic compaction off, when the provider cannot
 attach Weave's tools, or for providers that report usage only for the whole thread rather than
-per turn, such as the ACP-based ones. The **Refresh thread brief** automation at 80% keeps
-running as you set it: when its run saves the brief first, no request follows, and when your
-next message comes first, both ask.
+per turn, such as the ACP-based ones. Automations never silence it, because one can be skipped
+or fire only after compaction: a **Refresh thread brief** automation runs as you set it, and the
+request stays quiet only when the brief was saved after context passed the share, whether by
+that automation, by you or by an earlier request. When the share
+comes before the automation's threshold, both ask in the same window; turn **Brief refresh
+request** off to leave the brief to the automation.
 
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
 channel under **When a post arrives in**. The task runs only when a post arrives there, so a

@@ -1,4 +1,7 @@
-import { compactionConnectionGeneration } from "@weave/contracts/settings";
+import {
+  compactionConnectionGeneration,
+  DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT,
+} from "@weave/contracts/settings";
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
@@ -3562,13 +3565,19 @@ export const layer: Layer.Layer<
           (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
           undefined,
         );
+      const upkeepPercent = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.briefRefreshThresholdPercent),
+        Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
+      );
+      const upkeepShare = upkeepPercent === null ? null : upkeepPercent / 100;
       const upkeepWatch =
+        upkeepShare !== null &&
         available.lists &&
         session.providerSession.capabilities.tools.supportsMcpTools &&
         goalWritesAllowed &&
         !scheduledInput &&
         latestUsage !== undefined &&
-        nearCompaction(latestUsage);
+        nearCompaction(latestUsage, upkeepShare);
       const readsHistory = resetContext || upkeepWatch;
       const compactItems = readsHistory
         ? yield* projectionStore
@@ -3756,6 +3765,7 @@ export const layer: Layer.Layer<
                 compactedAt,
                 brief,
                 sent: upkeepDeliveries.get(input.target),
+                share: upkeepShare ?? 1,
               });
         const goals = resetSince(goalPromptAt.get(input.target.id) ?? -Infinity)
           ? goalContext.checkpoint
