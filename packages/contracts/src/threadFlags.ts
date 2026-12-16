@@ -92,18 +92,21 @@ export type ThreadFlagSourceResult = typeof ThreadFlagSourceResult.Type;
 /** The most flags a thread's mirror lists; open ones come first. */
 export const THREAD_FLAG_ROWS_LIMIT = 30;
 
+/** One flag as its mirror row. */
+export const threadFlagWaitingRow = (flag: ThreadFlag): ThreadFlagWaitingRow => ({
+  ref: flag.id,
+  reason: flag.reason,
+  state: threadFlagState(flag),
+  since: flag.createdAt,
+  ...(flag.targetGroupId === undefined ? {} : { targetGroupId: flag.targetGroupId }),
+});
+
 /** A thread's flags as mirror rows: open ones first, then the newest, capped. */
 export const threadFlagWaitingRows = (
   flags: ReadonlyArray<ThreadFlag>,
 ): ReadonlyArray<ThreadFlagWaitingRow> =>
   flags
-    .map((flag): ThreadFlagWaitingRow => ({
-      ref: flag.id,
-      reason: flag.reason,
-      state: threadFlagState(flag),
-      since: flag.createdAt,
-      ...(flag.targetGroupId === undefined ? {} : { targetGroupId: flag.targetGroupId }),
-    }))
+    .map(threadFlagWaitingRow)
     .reverse()
     .sort((a, b) => Number(b.state === "open") - Number(a.state === "open"))
     .slice(0, THREAD_FLAG_ROWS_LIMIT);

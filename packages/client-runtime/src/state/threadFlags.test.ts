@@ -1,9 +1,18 @@
-import type { EnvironmentId, GroupId, MessageId, ThreadId } from "@weave/contracts";
+import {
+  THREAD_FLAG_ROWS_LIMIT,
+  type EnvironmentId,
+  type GroupId,
+  type MessageId,
+  type ThreadFlag,
+  type ThreadId,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  goalCappedFlagThreads,
   goalFlagIndex,
   goalFlags,
+  earlierGoalFlags,
   threadFlagMarkInput,
   type GoalFlagThread,
 } from "./threadFlags.ts";
@@ -41,21 +50,28 @@ describe("threadFlagMarkInput", () => {
   });
 });
 
+const row = (
+  ref: string,
+  state: "open" | "received" | "dismissed",
+  targetGroupId?: GroupId,
+  since = "2026-01-01T00:00:00.000Z",
+) => ({
+  ref,
+  reason: `${ref} reason`,
+  state,
+  since,
+  ...(targetGroupId === undefined ? {} : { targetGroupId }),
+});
+
 describe("goalFlagIndex", () => {
-  it("keeps received flags findable from their goal and drops dismissed and archived ones", () => {
-    const row = (
-      ref: string,
-      state: "open" | "received" | "dismissed",
-      targetGroupId?: GroupId,
-    ) => ({
-      ref,
-      reason: `${ref} reason`,
-      state,
-      since: "2026-01-01T00:00:00.000Z",
-      ...(targetGroupId === undefined ? {} : { targetGroupId }),
-    });
+  it("keeps received and dismissed flags findable from their goal, open ones first", () => {
     const threads = [
-      shell("a", { waitingFlags: [row("F1", "received", GOAL), row("F2", "dismissed", GOAL)] }),
+      shell("a", {
+        waitingFlags: [
+          row("F1", "received", GOAL, "2026-01-02T00:00:00.000Z"),
+          row("F2", "dismissed", GOAL, "2026-01-03T00:00:00.000Z"),
+        ],
+      }),
       shell("b", { waitingFlags: [row("F1", "open", GOAL), row("F2", "open")] }),
       shell("c", {
         archivedAt: "2026-01-02T00:00:00.000Z",
@@ -65,9 +81,62 @@ describe("goalFlagIndex", () => {
     const flags = goalFlags(goalFlagIndex(threads), ENV, GOAL);
     expect(flags.map((entry) => `${entry.thread.threadId}:${entry.flag.ref}`)).toEqual([
       "b:F1",
+      "a:F2",
       "a:F1",
     ]);
     expect(goalFlagIndex(threads)).toBe(goalFlagIndex(threads));
     expect(goalFlags(goalFlagIndex(threads), "env-b" as EnvironmentId, GOAL)).toEqual([]);
+  });
+
+  it("lists a goal with only dismissed flags", () => {
+    const threads = [shell("a", { waitingFlags: [row("F1", "dismissed", GOAL)] })];
+    expect(goalFlags(goalFlagIndex(threads), ENV, GOAL).map((entry) => entry.flag.state)).toEqual([
+      "dismissed",
+    ]);
+  });
+});
+
+describe("goalCappedFlagThreads", () => {
+  const full = (targetGroupId?: GroupId) =>
+    Array.from({ length: THREAD_FLAG_ROWS_LIMIT }, (_, index) =>
+      row(`F${index + 1}`, "received", index === 0 ? targetGroupId : undefined),
+    );
+
+  it("names the goal's capped threads, which may hide older goal flags", () => {
+    const threads = [
+      shell("listed", { waitingFlags: full(GOAL) }),
+      shell("member", { waitingFlags: full() }),
+      shell("other", { waitingFlags: full() }),
+      shell("short", { waitingFlags: [row("F1", "open", GOAL)] }),
+    ];
+    const capped = goalCappedFlagThreads(goalFlagIndex(threads), ENV, GOAL, ["member" as ThreadId]);
+    expect(capped.map((thread) => thread.id)).toEqual(["listed", "member"]);
+  });
+});
+
+describe("earlierGoalFlags", () => {
+  const thread = { environmentId: ENV, threadId: "a" as ThreadId };
+  const flag = (id: string, extra: Partial<ThreadFlag> = {}, goal = true): ThreadFlag => ({
+    id,
+    reason: `${id} reason`,
+    source: { kind: "passage" },
+    ...(goal ? { targetGroupId: GOAL } : {}),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    runId: null,
+    ...extra,
+  });
+
+  it("lists the goal's flags the shell left out, without repeating listed ones", () => {
+    const listed = [{ thread, threadTitle: "A", flag: row("F9", "open", GOAL) }];
+    const earlier = earlierGoalFlags(listed, thread, "A", GOAL, [
+      flag("F1", { dismissedAt: "2026-01-02T00:00:00.000Z" }),
+      flag("F2", {}, false),
+      flag("F3", { createdAt: "2026-01-03T00:00:00.000Z" }),
+      flag("F9"),
+    ]);
+    expect(earlier.map((entry) => `${entry.flag.ref}:${entry.flag.state}`)).toEqual([
+      "F3:open",
+      "F1:dismissed",
+    ]);
   });
 });
