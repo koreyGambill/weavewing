@@ -3627,7 +3627,6 @@ export default function ChatView(props: ChatViewProps) {
     branch: activeThreadBranch,
     gitStatus: gitStatusQuery.data,
     agents: serverProjection?.subagents,
-    contextBreakdown: activeContextBreakdown,
   });
 
   const canAttachPreviewFile =
@@ -4238,8 +4237,12 @@ export default function ChatView(props: ChatViewProps) {
                   }
                 >
                   <ChildThreadApprovals threadRef={activeThreadRef} titles={childApprovalTitles} />
-                  {composerMounted && threadWaiting !== null && !composerRequestOpen ? (
-                    <ComposerLocalControls waiting={threadWaiting} />
+                  {composerMounted && isServerThread && activeThreadRef ? (
+                    <ComposerLocalControls
+                      threadRef={activeThreadRef}
+                      waiting={threadWaiting}
+                      stepAside={composerRequestOpen}
+                    />
                   ) : null}
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>

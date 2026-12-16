@@ -1,38 +1,27 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2Subagent,
-  ProviderTurnContextBreakdown,
-  ScopedThreadRef,
-  ThreadId,
-  VcsStatusResult,
-} from "@weave/contracts";
+import type { OrchestrationV2Subagent, ScopedThreadRef, VcsStatusResult } from "@weave/contracts";
 import { BotIcon, FlagIcon, HourglassIcon } from "lucide-react";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useId, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
-import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useThreadGoals } from "../initiative/GoalsStrip";
-import { useSelectedThreadRef } from "../threadToolsHost";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerToolsRowItem } from "./ComposerToolsControl";
-import { composerFloatingLayerProps } from "./composerEventScope";
 import {
   COMPOSER_ROW_PRIORITY,
   type ComposerRowAgentsSummary,
   type ComposerRowItem,
   summarizeComposerRowAgents,
 } from "./composerRowItems";
-import { sideAreaDetailsRowItem } from "../sideAreaDetailsRowItem";
-import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { useComposerRowChipItems } from "./threadComposerRowChips";
-import { useComposerLocalArea } from "./composerLocalAreaState";
+import { type QuickLookKind, useComposerLocalArea } from "./composerLocalAreaState";
+import { ComposerQuickLookPortal } from "./ComposerQuickLookPortal";
+import { AgentsQuickLook } from "./ComposerQuickLooks";
 
 const AGENT_DOT_CLASS: Record<ComposerRowAgentsSummary["tone"], string> = {
   working: "bg-success",
@@ -40,30 +29,27 @@ const AGENT_DOT_CLASS: Record<ComposerRowAgentsSummary["tone"], string> = {
   idle: "bg-muted-foreground/50",
 };
 
-function AgentsList(props: { environmentId: EnvironmentId; threadId: ThreadId }) {
-  return (
-    <ThreadRelationshipsPanel
-      environmentId={props.environmentId}
-      threadId={props.threadId}
-      showLineage
-      showSideChats
-      empty={<p className="px-3 py-2 text-xs text-muted-foreground">No related threads yet.</p>}
-    />
-  );
-}
-
+/** The Agents control: the status of the thread's delegated agents, opening their quick look. */
 function ComposerRowAgents(props: {
   summary: ComposerRowAgentsSummary;
-  environmentId: EnvironmentId;
-  threadId: ThreadId;
+  threadRef: ScopedThreadRef;
+  agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
 }) {
-  const [open, setOpen] = useState(false);
-  const { summary } = props;
+  const { summary, threadRef } = props;
+  const { open, toggle } = useComposerLocalArea(threadRef);
+  const areaId = useId();
+  const expanded = open?.kind === "agents";
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <>
       <Tooltip>
         <TooltipTrigger render={<span className="flex" />}>
-          <PopoverTrigger render={<ComposerControl size="xs" aria-label={summary.description} />}>
+          <ComposerControl
+            size="xs"
+            aria-label={summary.description}
+            aria-expanded={expanded}
+            aria-controls={expanded ? areaId : undefined}
+            onClick={(event) => toggle("agents", event.currentTarget)}
+          >
             <BotIcon />
             <span
               aria-hidden
@@ -72,59 +58,40 @@ function ComposerRowAgents(props: {
             <span aria-hidden className="tabular-nums">
               {summary.count}
             </span>
-          </PopoverTrigger>
+          </ComposerControl>
         </TooltipTrigger>
         <TooltipPopup>{summary.description}</TooltipPopup>
       </Tooltip>
-      <PopoverPopup
-        aria-label="Agents"
-        width="md"
-        padding="none"
-        side="top"
-        align="end"
-        {...composerFloatingLayerProps}
-      >
-        {/* Mounted only while open, so elapsed times tick only while someone reads them. */}
-        {open ? <AgentsList environmentId={props.environmentId} threadId={props.threadId} /> : null}
-      </PopoverPopup>
-    </Popover>
+      <ComposerQuickLookPortal threadRef={threadRef} kind="agents">
+        {(tab) => (
+          <AgentsQuickLook id={areaId} threadRef={threadRef} tab={tab} agents={props.agents} />
+        )}
+      </ComposerQuickLookPortal>
+    </>
   );
 }
 
 /**
- * Opens or closes Collaboration beside this thread: everything it holds for the user, including
- * what is snoozed, discussed, owed or done, which the buttons above the composer leave out.
+ * Opens or closes Collaboration in the quick look: what this thread waits on the user for, by
+ * kind, with its full history a click away in the Collaboration panel.
  */
 function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const selected = useSelectedThreadRef();
-  const pressed = useToolSidebarStore((state) => {
-    const shown = state.locked ?? selected;
-    return (
-      state.open &&
-      state.view === "questions" &&
-      shown?.environmentId === threadRef.environmentId &&
-      shown.threadId === threadRef.threadId
-    );
-  });
+  const { open, toggle } = useComposerLocalArea(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const waitingCardsOn = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(
     threadRef.environmentId,
   );
   const waiting = shell === null ? 0 : threadWaitingAttention(shell, waitingCardsOn).total;
-  const label = `${pressed ? "Close" : "Open"} Collaboration${waiting > 0 ? ` (${waiting} waiting)` : ""}`;
+  const expanded = open?.kind === "collaboration";
+  const label = `Collaboration${waiting > 0 ? ` (${waiting} waiting)` : ""}`;
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex" />}>
         <ComposerControl
           size="xs"
           aria-label={label}
-          aria-pressed={pressed}
-          aria-controls="side-area"
-          onClick={() =>
-            useToolSidebarStore
-              .getState()
-              .dispatch({ type: "toggleView", view: "questions", thread: threadRef })
-          }
+          aria-expanded={expanded}
+          onClick={(event) => toggle("collaboration", event.currentTarget)}
         >
           <HourglassIcon />
           {waiting > 0 ? (
@@ -134,18 +101,14 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
           ) : null}
         </ComposerControl>
       </TooltipTrigger>
-      <TooltipPopup>Questions, answers and tasks, with their history</TooltipPopup>
+      <TooltipPopup>Questions, answers and tasks</TooltipPopup>
     </Tooltip>
   );
 }
 
-/** Opens or closes the thread's goals in the area above the composer. */
+/** Opens or closes the thread's goals in the quick look. */
 function GoalsToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const goals = useThreadGoals(threadRef);
-  const { open, toggle } = useComposerLocalArea(
-    threadRef,
-    goals?.kind === "lead" ? goals.focusedGoal : undefined,
-  );
+  const { open, toggle } = useComposerLocalArea(threadRef);
   return (
     <ComposerControl
       size="xs"
@@ -158,23 +121,33 @@ function GoalsToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
   );
 }
 
-function GoalsMenuRow({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const goals = useThreadGoals(threadRef);
-  const { open, toggle } = useComposerLocalArea(
-    threadRef,
-    goals?.kind === "lead" ? goals.focusedGoal : undefined,
-  );
+/** A ⋯ row that opens or closes a quick look, for a control that left the row. */
+function QuickLookMenuRow({
+  threadRef,
+  kind,
+  icon,
+  label,
+  detail,
+}: {
+  threadRef: ScopedThreadRef;
+  kind: QuickLookKind;
+  icon: ReactNode;
+  label: string;
+  detail?: ReactNode;
+}) {
+  const { open, toggle } = useComposerLocalArea(threadRef);
   return (
-    <MenuItem onClick={() => toggle("goals", null)}>
-      <FlagIcon />
-      {open?.kind === "goals" ? "Close goals" : "Goals"}
+    <MenuItem onClick={() => toggle(kind, null)}>
+      {icon}
+      {open?.kind === kind ? `Close ${label.toLowerCase()}` : label}
+      {detail === undefined ? null : <MenuItemDetail>{detail}</MenuItemDetail>}
     </MenuItem>
   );
 }
 
 /**
- * The thread's own row items: Agents, Collaboration, Goals, Tools, the pull request and automation chips, then the
- * Context toggle. Every value comes from data the thread view already holds and the app-level
+ * The thread's own row items: Agents, Collaboration, Goals, Tools, then the pull request,
+ * automation and wake chips. Every value comes from data the thread view already holds and the app-level
  * scheduled-task list.
  */
 export function useThreadComposerRowItems(input: {
@@ -186,11 +159,8 @@ export function useThreadComposerRowItems(input: {
   readonly branch: string | null;
   readonly gitStatus: Pick<VcsStatusResult, "refName" | "pr" | "sourceControlProvider"> | null;
   readonly agents: ReadonlyArray<OrchestrationV2Subagent> | undefined;
-  /** Claude's latest measurement, for the Tools control's per-server costs. */
-  readonly contextBreakdown: ProviderTurnContextBreakdown | null;
 }): ReadonlyArray<ComposerRowItem> {
-  const tools = useComposerToolsRowItem(input.threadRef, input.contextBreakdown);
-  const details = sideAreaDetailsRowItem(input.threadRef);
+  const tools = useComposerToolsRowItem(input.threadRef);
   const chips = useComposerRowChipItems({
     threadRef: input.chipsThreadRef,
     branch: input.branch,
@@ -207,25 +177,17 @@ export function useThreadComposerRowItems(input: {
       hidden: agents === null,
       renderRowItem: () =>
         agents ? (
-          <ComposerRowAgents
-            summary={agents}
-            environmentId={threadRef.environmentId}
-            threadId={threadRef.threadId}
-          />
+          <ComposerRowAgents summary={agents} threadRef={threadRef} agents={input.agents} />
         ) : null,
-      renderMenuRow: ({ openPopover }) => (
-        <MenuItem onClick={() => openPopover()}>
-          <BotIcon />
-          Agents
-          <MenuItemDetail>{agents?.label}</MenuItemDetail>
-        </MenuItem>
+      renderMenuRow: () => (
+        <QuickLookMenuRow
+          threadRef={threadRef}
+          kind="agents"
+          icon={<BotIcon />}
+          label="Agents"
+          detail={agents?.label}
+        />
       ),
-      popover: {
-        label: "Agents",
-        render: () => (
-          <AgentsList environmentId={threadRef.environmentId} threadId={threadRef.threadId} />
-        ),
-      },
     },
     {
       id: "collaboration",
@@ -237,10 +199,11 @@ export function useThreadComposerRowItems(input: {
       priority: COMPOSER_ROW_PRIORITY.goals,
       hidden: !hasGoals,
       renderRowItem: () => <GoalsToggle threadRef={threadRef} />,
-      renderMenuRow: () => <GoalsMenuRow threadRef={threadRef} />,
+      renderMenuRow: () => (
+        <QuickLookMenuRow threadRef={threadRef} kind="goals" icon={<FlagIcon />} label="Goals" />
+      ),
     },
     tools,
     ...chips,
-    details,
   ];
 }

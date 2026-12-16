@@ -11,7 +11,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { toastManager } from "../ui/toast";
-import { ComposerToolsControl, type ComposerToolsThread } from "./ComposerToolsControl";
+import { ComposerLocalArea } from "./ComposerLocalArea";
+import { dropComposerLocalArea, useComposerLocalArea } from "./composerLocalAreaState";
+import {
+  ComposerToolsControl,
+  type ComposerToolsThread,
+  ThreadToolsPanel,
+  resetStagedToolOverrides,
+} from "./ComposerToolsControl";
 
 import "~/index.css";
 
@@ -63,6 +70,12 @@ function setup(
     .mockReset()
     .mockResolvedValue({ _tag: "Success", value: { outcome: "restart-scheduled" } });
   state.inventory.mockReset().mockReturnValue(inventory);
+  resetStaged();
+}
+
+function resetStaged() {
+  resetStagedToolOverrides();
+  dropComposerLocalArea(threadRef);
 }
 
 const environmentId = EnvironmentId.make("environment-test");
@@ -86,19 +99,46 @@ const idleThread: ComposerToolsThread = {
   pendingBackgroundTasks: [],
 };
 
+const threadRef = { environmentId, threadId: idleThread.id };
+
+/** The wrench and the quick look it opens, with the Tools panel the Context quick look shows. */
+function ToolsHarness(props: {
+  readonly thread: ComposerToolsThread;
+  readonly provider: typeof provider;
+}) {
+  const source = {
+    environmentId,
+    thread: props.thread,
+    provider: props.provider,
+    showClaudeTools: true,
+    managed: [],
+  };
+  const { open, close } = useComposerLocalArea(threadRef);
+  return (
+    <div data-chat-composer-stack>
+      {open?.kind === "context" ? (
+        <ComposerLocalArea
+          threadRef={threadRef}
+          id="tools-area"
+          label="Context"
+          regionLabel="Context inspector"
+          icon={null}
+        >
+          <ThreadToolsPanel source={source} onApplied={close} />
+        </ComposerLocalArea>
+      ) : null}
+      <ComposerToolsControl threadRef={threadRef} source={source} />
+    </div>
+  );
+}
+
 const renderControl = (
   thread: ComposerToolsThread = idleThread,
   providerSettings: typeof provider | { readonly [K in keyof typeof provider]: unknown } = provider,
-) =>
-  render(
-    <ComposerToolsControl
-      environmentId={environmentId}
-      thread={thread}
-      provider={providerSettings as typeof provider}
-    />,
-  );
+) => render(<ToolsHarness thread={thread} provider={providerSettings as typeof provider} />);
 
-const dialogOf = () => page.getByRole("dialog", { name: "Tools for this thread" });
+const dialogOf = () => page.getByRole("region", { name: "Tools for this thread" });
+const showMcp = () => userEvent.click(dialogOf().getByRole("tab", { name: "MCP" }));
 
 it("opens, switches and closes by keyboard, sending nothing until Restart agent session", async () => {
   setup();
@@ -112,8 +152,11 @@ it("opens, switches and closes by keyboard, sending nothing until Restart agent 
   await expect.element(dialog).toBeVisible();
   await expect.element(dialog.getByText("Nothing changed")).toBeVisible();
 
-  // Opening by keyboard focuses the first switch; Tab moves down the list.
-  await expect.element(dialog.getByRole("switch").first()).toHaveFocus();
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  // Opening by keyboard hands the quick look the keyboard.
+  await expect.element(page.getByRole("region", { name: "Context inspector" })).toHaveFocus();
+  const first = dialog.getByRole("switch").first();
+  (first.element() as HTMLElement).focus();
   await userEvent.keyboard(" ");
   await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
   await userEvent.tab();
@@ -124,7 +167,7 @@ it("opens, switches and closes by keyboard, sending nothing until Restart agent 
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(trigger).toHaveFocus();
 
-  // Staged switches survive closing the popover.
+  // Staged switches survive closing the quick look.
   await userEvent.keyboard("{Enter}");
   await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
   await userEvent.click(dialog.getByRole("button", { name: "Restart agent session" }));
@@ -175,6 +218,7 @@ it("saves and closes, with no pending state, and reads all on when nothing is le
   using toast = vi.spyOn(toastManager, "add");
   await userEvent.click(screen.getByRole("button", { name: /Tools all on/ }));
   const dialog = dialogOf();
+  await showMcp();
   await userEvent.click(
     dialog
       .getByRole("group", { name: "fixture-notes" })
@@ -260,13 +304,14 @@ it("says so, and requests nothing, without permission to list MCP servers", asyn
   setup(true, AsyncResult.success(fixtureInventory), false);
   await using screen = await renderControl();
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
+  await showMcp();
   await expect
     .element(dialogOf().getByText("Your access can't list this thread's MCP servers."))
     .toBeVisible();
   expect(state.inventory).not.toHaveBeenCalled();
 });
 
-it("shows the server's refusal in the footer and keeps the popover open", async () => {
+it("shows the server's refusal in the footer and keeps the quick look open", async () => {
   setup();
   state.run.mockResolvedValue(
     AsyncResult.failure(
@@ -297,6 +342,7 @@ it("lists MCP servers only once open, and picks one connector in a single step",
     input: { threadId: idleThread.id },
   });
   const dialog = dialogOf();
+  await showMcp();
   const connectors = page.getByRole("list", { name: "claude.ai connectors" });
   const modes = connectors.getByRole("group", { name: "claude.ai Fixture Board" });
   const off = modes.getByRole("button", { name: "Off", exact: true });
@@ -338,6 +384,7 @@ it("keeps a saved explicit setting when the group is switched off and back on un
   );
   await userEvent.click(screen.getByRole("button", { name: /Tools 1 on · 7 off/ }));
   const dialog = dialogOf();
+  await showMcp();
   const group = dialog.getByRole("switch", { name: /claude\.ai connectors/ });
   await expect.element(dialog.getByText(/set for this thread/)).toBeVisible();
   await userEvent.click(group);
@@ -352,6 +399,7 @@ it("counts a partial connector selection and says switching the group off resets
   await using screen = await renderControl(idleThread, { ...provider, claudeAiConnectors: "on" });
   await userEvent.click(screen.getByRole("button", { name: /Tools 1 on · 7 off/ }));
   const dialog = dialogOf();
+  await showMcp();
   await expect
     .element(dialog.getByText("All 2 connectors on; follows the provider default"))
     .toBeVisible();
@@ -375,6 +423,7 @@ it("follows an On default, turns the connectors off for the thread, and back cle
   await using screen = await renderControl(idleThread, { ...provider, claudeAiConnectors: "on" });
   await userEvent.click(screen.getByRole("button", { name: /Tools 1 on · 7 off/ }));
   const dialog = dialogOf();
+  await showMcp();
   const group = dialog.getByRole("switch", { name: /claude\.ai connectors/ });
   await expect.element(group).toBeChecked();
   await expect.element(dialog.getByText(/follows the provider default/)).toBeVisible();
@@ -425,10 +474,12 @@ it.each([
     await using screen = await renderControl();
     await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
     const dialog = dialogOf();
+    await showMcp();
     await expect.element(dialog.getByText(text)).toBeVisible();
     if (name === "failed") {
       await expect.element(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
     }
+    await userEvent.click(dialog.getByRole("tab", { name: "Built-in" }));
     await userEvent.click(dialog.getByRole("switch").first());
     await expect.element(dialog.getByText("1 switched on, about +12,900 tokens")).toBeVisible();
   },
@@ -440,10 +491,9 @@ it("keeps Restart agent session in view while the lists scroll in a short window
   await using screen = await renderControl();
   await userEvent.click(screen.getByRole("button", { name: /Tools 8 off/ }));
   const dialog = dialogOf();
-  await expect.element(page.getByRole("list", { name: "claude.ai connectors" })).toBeVisible();
+  await expect.element(page.getByRole("list", { name: "Built-in tools" })).toBeVisible();
   const button = dialog.getByRole("button", { name: "Restart agent session" }).element();
-  const tools = page.getByRole("list", { name: "Built-in tools" }).element();
-  const scroller = tools.parentElement!;
+  const scroller = document.querySelector<HTMLElement>("[data-composer-quick-look-body]")!;
   expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
   const inView = () => {
     const box = button.getBoundingClientRect();
@@ -454,7 +504,7 @@ it("keeps Restart agent session in view while the lists scroll in a short window
   expect(inView()).toBe(true);
 });
 
-it("still says the saved connector choices reset after the popover is closed and reopened", async () => {
+it("still says the saved connector choices reset after the quick look is closed and reopened", async () => {
   setup();
   const thread: ComposerToolsThread = {
     ...idleThread,
@@ -468,9 +518,11 @@ it("still says the saved connector choices reset after the popover is closed and
   const trigger = screen.getByRole("button", { name: /^Tools/ });
   await userEvent.click(trigger);
   const notice = () => dialogOf().getByText(/Connectors off, individual choices reset/);
+  await showMcp();
   await userEvent.click(dialogOf().getByRole("switch", { name: /claude\.ai connectors/ }));
   await expect.element(notice()).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await userEvent.click(trigger);
+  await showMcp();
   await expect.element(notice()).toBeVisible();
 });

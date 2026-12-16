@@ -1,15 +1,10 @@
-import type {
-  EnvironmentId,
-  ScheduledTaskId,
-  ScopedThreadRef,
-  VcsStatusResult,
-} from "@weave/contracts";
+import type { ScheduledTaskId, ScopedThreadRef, VcsStatusResult } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { Atom } from "effect/reactivity";
 import { HourglassIcon, ZapIcon } from "lucide-react";
-import { type MouseEvent, type Ref, useImperativeHandle, useRef, useState } from "react";
+import { type MouseEvent, type Ref, useId, useImperativeHandle, useRef, useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -19,7 +14,6 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell } from "~/state/entities";
 import { scheduledTaskSummariesByEnvironmentAtom } from "~/state/scheduledTasks";
 import { environmentThreadShells } from "~/state/threads";
-import { useThreadContextSidebarStore } from "~/threadContextSidebarStore";
 import {
   resolveThreadPullRequestBadgePresentation,
   ThreadPullRequestBadgeControl,
@@ -44,6 +38,9 @@ import { useComposerRowItemPlacement } from "./ComposerRow";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
 import { composerRowPickerBranchAtom } from "./composerRowPickerBranch";
+import { useComposerLocalArea } from "./composerLocalAreaState";
+import { ComposerQuickLookPortal } from "./ComposerQuickLookPortal";
+import { AutomationsQuickLook } from "./ComposerQuickLooks";
 import { useAutomationActions, useThreadContext } from "../automations/useAutomations";
 import {
   resolveThreadWakes,
@@ -52,8 +49,6 @@ import {
   wakeWaitsOnDetail,
 } from "@weave/client-runtime/thread-wakes";
 import {
-  automationNextPhrase,
-  automationRelationLabel,
   type ComposerRowAutomation,
   countActiveAutomations,
   resolveComposerRowBranchPullRequest,
@@ -112,90 +107,71 @@ function useThreadWakes(threadRef: ScopedThreadRef | null): ReadonlyArray<Thread
   );
 }
 
-function openAutomation(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
-  const sidebar = useThreadContextSidebarStore.getState();
-  sidebar.selectAutomation({ environmentId, taskId });
-  sidebar.show("automations");
-}
-
-/** Opens Automations listing only the rules that reach this thread. */
-function openThreadAutomations(threadRef: ScopedThreadRef) {
-  const sidebar = useThreadContextSidebarStore.getState();
-  sidebar.selectAutomation(null);
-  sidebar.setAutomationTab("rules");
-  sidebar.show("automations", { thread: threadRef });
-}
-
 interface AutomationListHandle {
   readonly open: () => void;
 }
 
-/** Automations: how many automations reaching the thread are active, and a list of them. */
-function ComposerRowAutomationChip({
-  ref,
-  ...props
-}: {
-  ref: Ref<AutomationListHandle>;
+/**
+ * Automations: how many automations reaching the thread are active. It opens their quick look
+ * above the draft.
+ */
+function ComposerRowAutomationChip(props: {
   threadRef: ScopedThreadRef;
   automations: ReadonlyArray<ComposerRowAutomation>;
 }) {
-  const rowPlacement = useComposerRowItemPlacement();
-  const [open, setOpen] = useState(false);
   const nowMs = minuteTickMs(useNowMinute());
-  useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
+  const { open, toggle } = useComposerLocalArea(props.threadRef);
+  const areaId = useId();
   const summary = summarizeComposerRowAutomations(props.automations, nowMs);
   const active = countActiveAutomations(props.automations);
   const description = summary?.description ?? "Automations: none on this thread";
+  const expanded = open?.kind === "automations";
   return (
-    <Menu open={open} onOpenChange={setOpen}>
+    <>
       <Tooltip>
         <TooltipTrigger render={<span className="flex min-w-0" />}>
-          <MenuTrigger render={<ComposerControl size="xs" aria-label={description} />}>
+          <ComposerControl
+            size="xs"
+            aria-label={description}
+            aria-expanded={expanded}
+            aria-controls={expanded ? areaId : undefined}
+            onClick={(event) => toggle("automations", event.currentTarget)}
+          >
             <ZapIcon aria-hidden />
             {active > 0 ? (
               <span aria-hidden className="tabular-nums">
                 {active}
               </span>
             ) : null}
-          </MenuTrigger>
+          </ComposerControl>
         </TooltipTrigger>
         <TooltipPopup>{description}</TooltipPopup>
       </Tooltip>
-      <MenuPopup
-        side="top"
-        align="end"
-        className="w-[min(28rem,calc(100vw-2rem))]"
-        {...composerFloatingLayerProps}
-        {...(rowPlacement?.inMenu
-          ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
-          : {})}
-      >
-        {props.automations.length > 0 ? (
-          <>
-            <MenuGroup>
-              <MenuGroupLabel>Automations on this thread</MenuGroupLabel>
-              {props.automations.map((automation) => (
-                <MenuItem
-                  key={automation.id}
-                  onClick={() => openAutomation(props.threadRef.environmentId, automation.id)}
-                >
-                  <ZapIcon />
-                  <span className="min-w-0 flex-1 truncate">{automation.title}</span>
-                  <MenuItemDetail>
-                    {automation.enabled
-                      ? (automationNextPhrase(automation.next, nowMs) ??
-                        automationRelationLabel(automation))
-                      : "paused"}
-                  </MenuItemDetail>
-                </MenuItem>
-              ))}
-            </MenuGroup>
-            <MenuSeparator />
-          </>
-        ) : null}
-        <MenuItem onClick={() => openThreadAutomations(props.threadRef)}>Open Automations</MenuItem>
-      </MenuPopup>
-    </Menu>
+      <ComposerQuickLookPortal threadRef={props.threadRef} kind="automations">
+        {() => (
+          <AutomationsQuickLook
+            id={areaId}
+            threadRef={props.threadRef}
+            automations={props.automations}
+          />
+        )}
+      </ComposerQuickLookPortal>
+    </>
+  );
+}
+
+function AutomationsMenuRow(props: {
+  threadRef: ScopedThreadRef;
+  description: string;
+  active: number;
+}) {
+  const { toggle } = useComposerLocalArea(props.threadRef);
+  return (
+    <MenuItem aria-label={props.description} onClick={() => toggle("automations", null)}>
+      <ZapIcon />
+      Automations
+      <MenuItemDetail>{props.active > 0 ? props.active : null}</MenuItemDetail>
+    </MenuItem>
   );
 }
 
@@ -304,7 +280,6 @@ export function useComposerRowChipItems(input: {
   );
   const openPrLink = useOpenPrLink(threadRef ?? undefined);
   const automations = useThreadAutomations(threadRef, shell?.automationTaskId);
-  const automationListRef = useRef<AutomationListHandle>(null);
   const wakes = useThreadWakes(threadRef);
   const wakeListRef = useRef<AutomationListHandle>(null);
   const nowMs = minuteTickMs(useNowMinute());
@@ -361,21 +336,14 @@ export function useComposerRowChipItems(input: {
       // A draft has no automations yet; a saved thread always offers the button.
       hidden: shell === null,
       renderRowItem: () => (
-        <ComposerRowAutomationChip
-          ref={automationListRef}
-          threadRef={threadRef}
-          automations={automations}
-        />
+        <ComposerRowAutomationChip threadRef={threadRef} automations={automations} />
       ),
-      renderMenuRow: ({ openPopover }) => (
-        <MenuItem
-          aria-label={automationSummary?.description ?? "Automations: none on this thread"}
-          onClick={() => openPopover(() => automationListRef.current?.open())}
-        >
-          <ZapIcon />
-          Automations
-          <MenuItemDetail>{activeAutomations > 0 ? activeAutomations : null}</MenuItemDetail>
-        </MenuItem>
+      renderMenuRow: () => (
+        <AutomationsMenuRow
+          threadRef={threadRef}
+          description={automationSummary?.description ?? "Automations: none on this thread"}
+          active={activeAutomations}
+        />
       ),
     },
     {

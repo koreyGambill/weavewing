@@ -61,46 +61,27 @@ export function useThreadGoals(ref: ScopedThreadRef | null): ThreadGoals | null 
   };
 }
 
-function WorkmapButton({
-  environmentId,
-  initiative,
-}: {
-  environmentId: EnvironmentId;
-  initiative: Group;
-}) {
-  return (
-    <Button
-      size="xs"
-      variant="ghost"
-      onClick={() => openInitiativeInWorkmap(environmentId, initiative.id)}
-    >
-      Open in Workmap
-    </Button>
-  );
-}
-
 /** The Goals content of the area above the composer. */
 export function ThreadGoalsArea({
   id,
-  environmentId,
+  threadRef,
   goals,
-  onClose,
 }: {
   id: string;
-  environmentId: EnvironmentId;
+  threadRef: ScopedThreadRef;
   goals: ThreadGoals;
-  onClose: () => void;
 }) {
+  const { environmentId } = threadRef;
   if (goals.kind === "helping") {
     const { goal, initiative } = goals;
     return (
       <ComposerLocalArea
+        threadRef={threadRef}
         id={id}
         label="Goals"
         regionLabel="Initiative goals"
         icon={<FlagIcon />}
-        actions={<WorkmapButton environmentId={environmentId} initiative={initiative} />}
-        onClose={onClose}
+        onOpenInPanel={() => openInitiativeInWorkmap(environmentId, initiative.id)}
       >
         <p className="px-2 pb-1 text-xs text-muted-foreground">
           Helping:{" "}
@@ -116,20 +97,19 @@ export function ThreadGoalsArea({
       </ComposerLocalArea>
     );
   }
-  return <LeadGoalsArea id={id} environmentId={environmentId} goals={goals} onClose={onClose} />;
+  return <LeadGoalsArea id={id} threadRef={threadRef} goals={goals} />;
 }
 
 function LeadGoalsArea({
   id,
-  environmentId,
+  threadRef,
   goals: { initiatives, goals, projection, focusedGoal },
-  onClose,
 }: {
   id: string;
-  environmentId: EnvironmentId;
+  threadRef: ScopedThreadRef;
   goals: Extract<ThreadGoals, { kind: "lead" }>;
-  onClose: () => void;
 }) {
+  const { environmentId } = threadRef;
   const threads = useThreadShells();
   const scope = useGoalRequestScope();
   useLinkedThreadFamilies(
@@ -145,6 +125,7 @@ function LeadGoalsArea({
   const focused = goals.find((goal) => goal.id === focusedGoal);
   return (
     <ComposerLocalArea
+      threadRef={threadRef}
       id={id}
       label="Goals"
       regionLabel="Initiative goals"
@@ -179,15 +160,14 @@ function LeadGoalsArea({
           ))}
         </span>
       }
-      actions={
-        <WorkmapButton
-          environmentId={environmentId}
-          initiative={(focused && goalInitiative(projection.groups, focused)) ?? initiatives[0]!}
-        />
+      onOpenInPanel={() =>
+        openInitiativeInWorkmap(
+          environmentId,
+          ((focused && goalInitiative(projection.groups, focused)) ?? initiatives[0]!).id,
+        )
       }
-      onClose={onClose}
     >
-      <div className="@container max-h-[min(50cqh,22rem)] overflow-y-auto">
+      <div className="@container">
         {sections.map(({ initiative, rows }) => (
           <InitiativeGoals
             key={initiative.id}

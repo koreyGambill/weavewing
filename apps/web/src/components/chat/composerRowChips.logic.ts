@@ -1,5 +1,6 @@
 import {
   type ScheduledTaskId,
+  type ScheduledTaskSchedule,
   type ScheduledTaskSummary,
   type ThreadId,
   type VcsStatusResult,
@@ -69,6 +70,8 @@ export interface ComposerRowAutomation {
   /** False while the automation is paused. */
   readonly enabled: boolean;
   readonly next: NextFiring;
+  /** Its trigger; absent from older servers. */
+  readonly schedule: ScheduledTaskSchedule | undefined;
 }
 
 type ThreadAutomationSource = Pick<
@@ -94,6 +97,7 @@ function composerAutomation(
     relation,
     enabled: task.enabled,
     next: nextFiring(task),
+    schedule: task.schedule,
   };
 }
 

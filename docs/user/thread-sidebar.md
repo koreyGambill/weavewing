@@ -710,10 +710,20 @@ scripts, manage Git, or work with thread automations. Open **Changes** from the
 thread title menu, or select the line counts beside the branch when there are
 changes.
 
-**Open Context** under the composer, or `Cmd+Shift+B` on macOS and
-`Ctrl+Shift+B` on Windows and Linux, shows the thread's **Context** in the side panel.
-**Tools** and **Automations** sit in the same row; Automations counts the active
-automations that reach the thread. When the row is too narrow, wakes, the pull request
+The context meter under the composer opens the thread's **Context** as a quick look above
+the draft, even before the thread reports usage; `Cmd+Shift+B` on macOS and
+`Ctrl+Shift+B` on Windows and Linux shows **Context** in the side panel. **Agents**,
+**Collaboration**, **Goals**, **Tools** and **Automations** sit in the same row and open
+their quick looks in the same place, one at a time. **Tools** opens Context on its Tools tab,
+where built-in tools, MCP servers and skills each have a tab and a search; switches wait for
+**Restart agent session**. Automations counts the active automations that reach the thread
+and shows what triggers each and when it runs next.
+
+Every quick look has the same header: pin it to keep it open when you click elsewhere in the
+chat, expand it over the draft and restore it, **Open in panel** to continue in the full tool
+on the same thread and tab, and close. Escape restores an expanded quick look, then closes
+it. Drag its top edge, or focus the edge and use the arrow keys, to change its height; it
+always leaves room for the chat and the draft, which keeps its text. When the row is too narrow, wakes, the pull request
 and branch move into the thread menu (**⋯**) first, then Automations, then Tools; the
 computer stays in the row and shortens its name instead. **⋯** appears only when something
 has moved into it. Before a new thread's first message, the shortcut shows its details as a card

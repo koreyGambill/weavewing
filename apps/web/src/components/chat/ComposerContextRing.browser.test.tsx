@@ -16,6 +16,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { QuickLookStack } from "../../../test/quickLookOutlet";
 import { ComposerContextRing } from "./ComposerContextRing";
 
 const legacy = vi.hoisted(() => ({ reject: false }));
@@ -104,33 +105,35 @@ it("guards the connection setting separately from Compact and resets only the ov
     threadId = scope.threadId,
     running = false,
   ) => (
-    <ComposerContextRing
-      threadRef={{ ...scope, threadId }}
-      usage={usage}
-      running={running}
-      cost={null}
-      providerInstanceId={target}
-      reportingInstanceId={instanceId}
-      compactionOverrides={compactionOverrides}
-      settings={{
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [alternateInstanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex alternate",
-          },
-          [instanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            config: {
-              launchArgs: "--profile work",
-              autoCompaction: { limit: 120_000, scope: "body_after_prefix" },
+    <QuickLookStack threadRef={{ ...scope, threadId }}>
+      <ComposerContextRing
+        threadRef={{ ...scope, threadId }}
+        usage={usage}
+        running={running}
+        cost={null}
+        providerInstanceId={target}
+        reportingInstanceId={instanceId}
+        compactionOverrides={compactionOverrides}
+        settings={{
+          ...DEFAULT_UNIFIED_SETTINGS,
+          providerInstances: {
+            [alternateInstanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              displayName: "Codex alternate",
+            },
+            [instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {
+                launchArgs: "--profile work",
+                autoCompaction: { limit: 120_000, scope: "body_after_prefix" },
+              },
             },
           },
-        },
-      }}
-      compactDisabledReason="Wait for the current work to finish."
-      onCompact={onCompact}
-    />
+        }}
+        compactDisabledReason="Wait for the current work to finish."
+        onCompact={onCompact}
+      />
+    </QuickLookStack>
   );
   const container = document.createElement("div");
   container.className = "fixed bottom-8 right-8";

@@ -18,7 +18,9 @@ import {
 import { managedToolsForThread } from "@weave/client-runtime/providerSkills";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { WrenchIcon } from "lucide-react";
-import { type Ref, useImperativeHandle, useRef, useState } from "react";
+import { Tabs } from "@base-ui/react/tabs";
+import { useState } from "react";
+import { create } from "zustand";
 import { createPortal } from "react-dom";
 
 import { useEnvironmentProviders } from "../../state/environments";
@@ -28,7 +30,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { MenuItem, MenuItemDetail } from "../ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
@@ -37,7 +38,8 @@ import { cn } from "~/lib/utils";
 import { ComposerControl } from "./ComposerControl";
 import { useComposerRowItemPlacement } from "./ComposerRow";
 import { COMPOSER_ROW_PRIORITY, type ComposerRowItem } from "./composerRowItems";
-import { composerFloatingLayerProps } from "./composerEventScope";
+import { QUICK_LOOK_TAB_CLASS } from "./ComposerLocalArea";
+import { useComposerLocalArea } from "./composerLocalAreaState";
 import {
   connectorsDescription,
   connectorsOn,
@@ -83,14 +85,41 @@ const NO_INVENTORY_ATOM: Atom.Atom<
   Atom.withLabel("thread-tools:no-inventory"),
 );
 
+/** Switches staged in a thread's Tools tab; they outlive the quick look until the session restarts. */
+const useStagedToolOverrides = create<Readonly<Record<string, ThreadToolOverrides>>>(() => ({}));
+
+const stageKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  `${environmentId}:${threadId}`;
+
+function setStagedToolOverrides(key: string, value: ThreadToolOverrides | null) {
+  useStagedToolOverrides.setState((state) => {
+    const { [key]: _previous, ...rest } = state;
+    return value === null ? rest : { ...rest, [key]: value };
+  });
+}
+
+/** Drops every staged switch, as a fresh page load does. */
+export function resetStagedToolOverrides() {
+  useStagedToolOverrides.setState({}, true);
+}
+
+/** What a thread's Tools tab reads: its provider's tool settings and the tools Settings manages. */
+export interface ThreadToolsSource {
+  readonly environmentId: EnvironmentId;
+  readonly thread: ComposerToolsThread;
+  readonly provider: Pick<
+    ClaudeSettings,
+    "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
+  >;
+  readonly showClaudeTools: boolean;
+  readonly managed: ReturnType<typeof managedToolsForThread>;
+}
+
 /**
- * The row item for a thread's tools. Hidden for threads not on Claude and on servers without
- * per-thread tools; everything it shows comes from provider settings and the thread shell.
+ * The thread's tools, or null for threads not on Claude and on servers without per-thread tools.
+ * Everything comes from provider settings and the thread shell.
  */
-export function useComposerToolsRowItem(
-  threadRef: ScopedThreadRef | null,
-  measured: ProviderTurnContextBreakdown | null = null,
-): ComposerRowItem {
+export function useThreadToolsSource(threadRef: ScopedThreadRef | null): ThreadToolsSource | null {
   const environmentId = threadRef?.environmentId ?? null;
   const shell = useQuietThreadShell(threadRef);
   const project = useProject(
@@ -99,7 +128,6 @@ export function useComposerToolsRowItem(
   const configs = useServerConfigs();
   const providerCatalogs = useEnvironmentProviders();
   const config = environmentId === null ? undefined : configs.get(environmentId);
-  const controlRef = useRef<ComposerToolsControlHandle>(null);
   const provider = shell === null ? null : threadToolsProvider(config, shell.providerInstanceId);
   const managed =
     config && shell && environmentId !== null
@@ -111,151 +139,125 @@ export function useComposerToolsRowItem(
           shell.worktreePath ?? project?.workspaceRoot ?? null,
         )
       : [];
-  const available = provider !== null || managed.length > 0;
+  if (environmentId === null || shell === null || (provider === null && managed.length === 0))
+    return null;
   return {
-    id: "tools",
-    priority: COMPOSER_ROW_PRIORITY.tools,
-    hidden: environmentId === null || shell === null || !available,
-    renderRowItem: () =>
-      environmentId !== null && shell !== null && available ? (
-        <ComposerToolsControl
-          ref={controlRef}
-          environmentId={environmentId}
-          thread={shell}
-          provider={provider ?? NO_CLAUDE_TOOLS}
-          showClaudeTools={provider !== null}
-          managed={managed}
-          measured={measured}
-        />
-      ) : null,
-    renderMenuRow: ({ openPopover, setValueElement }) => (
-      <MenuItem onClick={() => openPopover(() => controlRef.current?.open())}>
-        <WrenchIcon />
-        Tools
-        <MenuItemDetail ref={setValueElement} />
-      </MenuItem>
-    ),
+    environmentId,
+    thread: shell,
+    provider: provider ?? NO_CLAUDE_TOOLS,
+    showClaudeTools: provider !== null,
+    managed,
   };
 }
 
-export interface ComposerToolsControlHandle {
-  readonly open: () => void;
+/**
+ * The row item for a thread's tools: a wrench that opens the Context quick look on its Tools tab.
+ * Hidden where the thread has no tools to change.
+ */
+export function useComposerToolsRowItem(threadRef: ScopedThreadRef | null): ComposerRowItem {
+  const source = useThreadToolsSource(threadRef);
+  return {
+    id: "tools",
+    priority: COMPOSER_ROW_PRIORITY.tools,
+    hidden: source === null,
+    renderRowItem: () =>
+      source !== null && threadRef !== null ? (
+        <ComposerToolsControl threadRef={threadRef} source={source} />
+      ) : null,
+    renderMenuRow: ({ setValueElement }) =>
+      threadRef === null ? null : (
+        <ToolsMenuRow threadRef={threadRef} setValueElement={setValueElement} />
+      ),
+  };
 }
 
-export function ComposerToolsControl({
-  ref,
-  environmentId,
-  thread,
-  provider,
-  showClaudeTools = true,
-  managed = [],
-  measured = null,
+function ToolsMenuRow({
+  threadRef,
+  setValueElement,
 }: {
-  ref?: Ref<ComposerToolsControlHandle>;
-  measured?: ProviderTurnContextBreakdown | null;
-  environmentId: EnvironmentId;
-  thread: ComposerToolsThread;
-  showClaudeTools?: boolean;
-  managed?: ReturnType<typeof managedToolsForThread>;
-  provider: Pick<
-    ClaudeSettings,
-    "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
-  >;
+  threadRef: ScopedThreadRef;
+  setValueElement: (element: HTMLElement | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  useImperativeHandle(ref, () => ({ open: () => setOpen(true) }), []);
-  const rowPlacement = useComposerRowItemPlacement();
-  // Staged switches outlive a closed popover, so stopping a turn does not lose them.
-  const [staged, setStaged] = useState<{
-    readonly threadId: ThreadId;
-    readonly value: ThreadToolOverrides;
-  } | null>(null);
-  const saved = thread.toolOverrides ?? EMPTY_TOOL_OVERRIDES;
-  const stagedValue = staged?.threadId === thread.id ? staged.value : saved;
-  const label = toolsLabel(showClaudeTools ? provider : null, thread.toolOverrides);
+  const { toggle } = useComposerLocalArea(threadRef);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <MenuItem onClick={() => toggle("context", null, CONTEXT_TOOLS_TAB)}>
+      <WrenchIcon />
+      Tools
+      <MenuItemDetail ref={setValueElement} />
+    </MenuItem>
+  );
+}
+
+/** The Context quick look's tab for the thread's tools. */
+export const CONTEXT_TOOLS_TAB = "Tools" as const;
+
+/** The wrench: a shortcut into the Context quick look's Tools tab. */
+export function ComposerToolsControl({
+  threadRef,
+  source,
+}: {
+  threadRef: ScopedThreadRef;
+  source: ThreadToolsSource;
+}) {
+  const rowPlacement = useComposerRowItemPlacement();
+  const { open, toggle } = useComposerLocalArea(threadRef);
+  const label = toolsLabel(
+    source.showClaudeTools ? source.provider : null,
+    source.thread.toolOverrides,
+  );
+  const expanded = open?.kind === "context" && open.tab === CONTEXT_TOOLS_TAB;
+  return (
+    <>
       <Tooltip>
         <TooltipTrigger render={<span className="flex" />}>
-          <PopoverTrigger
-            render={
-              <ComposerControl
-                size="xs"
-                aria-label={
-                  label.text
-                    ? `${label.text}. Change tools for this thread`
-                    : "Change tools for this thread"
-                }
-              />
+          <ComposerControl
+            size="xs"
+            aria-label={
+              label.text
+                ? `${label.text}. Change tools for this thread`
+                : "Change tools for this thread"
             }
+            aria-expanded={expanded}
             data-thread-tools-trigger=""
+            onClick={(event) => toggle("context", event.currentTarget, CONTEXT_TOOLS_TAB)}
           >
             <WrenchIcon aria-hidden="true" />
-          </PopoverTrigger>
+          </ComposerControl>
         </TooltipTrigger>
         <TooltipPopup>{label.text || "Tools"}</TooltipPopup>
       </Tooltip>
       {rowPlacement?.menuValue ? createPortal(label.value, rowPlacement.menuValue) : null}
-      {open ? (
-        <PopoverPopup
-          side="top"
-          align={rowPlacement?.inMenu ? "end" : "start"}
-          width="lg"
-          padding="none"
-          aria-label="Tools for this thread"
-          {...(rowPlacement?.inMenu
-            ? { anchor: rowPlacement.anchor, finalFocus: rowPlacement.finalFocus }
-            : {})}
-          {...composerFloatingLayerProps}
-        >
-          <ToolsPopoverContent
-            environmentId={environmentId}
-            thread={thread}
-            provider={provider}
-            showClaudeTools={showClaudeTools}
-            managed={managed}
-            measured={measured}
-            saved={saved}
-            staged={stagedValue}
-            onStage={(value) => setStaged({ threadId: thread.id, value })}
-            onApplied={() => {
-              setStaged(null);
-              setOpen(false);
-            }}
-          />
-        </PopoverPopup>
-      ) : null}
-    </Popover>
+    </>
   );
 }
 
-function ToolsPopoverContent({
-  environmentId,
-  thread,
-  provider,
-  showClaudeTools,
-  managed,
-  measured,
-  saved,
-  staged,
-  onStage,
+const TOOL_KINDS = ["builtin", "mcp", "skills"] as const;
+type ToolKind = (typeof TOOL_KINDS)[number];
+const TOOL_KIND_LABEL: Record<ToolKind, string> = {
+  builtin: "Built-in",
+  mcp: "MCP",
+  skills: "Skills",
+};
+
+/**
+ * A thread's tools: built-in tools, MCP servers and skills on their own tabs, with a search over
+ * the open tab. Switches are staged until Restart agent session, which a running turn or
+ * background work blocks, so nothing restarts the session by surprise.
+ */
+export function ThreadToolsPanel({
+  source: { environmentId, thread, provider, showClaudeTools, managed },
+  measured = null,
   onApplied,
 }: {
-  environmentId: EnvironmentId;
-  thread: ComposerToolsThread;
-  showClaudeTools: boolean;
-  managed: ReturnType<typeof managedToolsForThread>;
-  measured: ProviderTurnContextBreakdown | null;
-  provider: Pick<
-    ClaudeSettings,
-    "omittedBuiltinTools" | "claudeAiConnectors" | "onRequestMcpServers"
-  >;
-  saved: ThreadToolOverrides;
-  staged: ThreadToolOverrides;
-  onStage: (value: ThreadToolOverrides) => void;
-  onApplied: () => void;
+  source: ThreadToolsSource;
+  measured?: ProviderTurnContextBreakdown | null;
+  onApplied?: () => void;
 }) {
-  // Read only while open, so a closed control costs no permission lookups.
+  const key = stageKey(environmentId, thread.id);
+  const saved = thread.toolOverrides ?? EMPTY_TOOL_OVERRIDES;
+  const staged = useStagedToolOverrides((state) => state[key]) ?? saved;
+  const onStage = (value: ThreadToolOverrides) => setStagedToolOverrides(key, value);
+  // Read only while open, so a closed quick look costs no permission lookups.
   const permitted = useAtomValue(
     orchestrationEnvironment.setThreadToolOverrides.permissionAtom(environmentId),
   );
@@ -266,7 +268,7 @@ function ToolsPopoverContent({
   const canList = useAtomValue(
     orchestrationEnvironment.threadMcpServers.permissionAtom(environmentId),
   );
-  // Mounted only while the popover is open; closing it or switching threads drops the request.
+  // Mounted only while the tab is open; closing it or switching threads drops the request.
   const inventoryAtom =
     canList && showClaudeTools
       ? orchestrationEnvironment.threadMcpServers({ environmentId, input: { threadId: thread.id } })
@@ -285,7 +287,17 @@ function ToolsPopoverContent({
     backgroundWork: thread.pendingBackgroundTasks.length > 0,
   });
   const [sending, setSending] = useState(false);
-  const [skillFilter, setSkillFilter] = useState("");
+  const kinds = TOOL_KINDS.filter((kind) =>
+    kind === "skills"
+      ? managed.some((entry) => entry.kind === "skills")
+      : kind === "mcp"
+        ? showClaudeTools || managed.some((entry) => entry.kind === "mcpServers")
+        : showClaudeTools,
+  );
+  const [kind, setKind] = useState<ToolKind>(kinds[0] ?? "builtin");
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const matches = (name: string) => name.toLowerCase().includes(needle);
   const restart = async () => {
     setSending(true);
     setFailure(null);
@@ -301,27 +313,48 @@ function ToolsPopoverContent({
       return;
     }
     toastManager.add({ type: "success", title: threadToolOverridesNotice(staged) });
-    onApplied();
+    setStagedToolOverrides(key, null);
+    onApplied?.();
   };
+  const visibleRows = rows.filter((row) => matches(row.label));
   return (
-    // The popup caps its height at the space beside the anchor; the lists scroll inside that
-    // cap so the footer and its Restart agent session button stay in view.
-    <div className="flex max-h-[calc(var(--available-height)-2px)] flex-col">
-      <header className="shrink-0 border-b px-3 pt-2.5 pb-2">
-        <h2 className="font-semibold text-sm">Tools for this thread</h2>
-        <p className="text-muted-foreground text-xs">
-          Changes apply after the agent session restarts.
-        </p>
-      </header>
-      <div className="min-h-0 overflow-y-auto overscroll-contain">
-        {showClaudeTools &&
-          (rows.length === 0 ? (
+    <section aria-label="Tools for this thread" className="flex min-h-0 flex-col">
+      <p className="px-2 pb-1.5 text-muted-foreground text-xs">
+        Changes apply after the agent session restarts.
+      </p>
+      <Tabs.Root
+        value={kind}
+        onValueChange={(value) => setKind(value as ToolKind)}
+        className="flex min-h-0 flex-col"
+      >
+        <div className="flex flex-wrap items-center gap-2 px-2 pb-1.5">
+          <Tabs.List aria-label="Tool kinds" className="flex gap-0.5">
+            {kinds.map((entry) => (
+              <Tabs.Tab key={entry} value={entry} className={QUICK_LOOK_TAB_CLASS}>
+                {TOOL_KIND_LABEL[entry]}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+          <Input
+            size="sm"
+            type="search"
+            className="ms-auto w-44 min-w-0"
+            aria-label={`Search ${TOOL_KIND_LABEL[kind]} tools`}
+            placeholder="Search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <Tabs.Panel value="builtin">
+          {rows.length === 0 ? (
             <p className="px-3 py-2 text-muted-foreground text-xs">
               No built-in tools are left out for this provider.
             </p>
+          ) : visibleRows.length === 0 ? (
+            <p className="px-3 py-2 text-muted-foreground text-xs">No matching tools.</p>
           ) : (
             <ul className="divide-y" aria-label="Built-in tools">
-              {rows.map((row) => (
+              {visibleRows.map((row) => (
                 <ToolSwitchRow
                   key={row.key}
                   label={row.label}
@@ -332,72 +365,40 @@ function ToolsPopoverContent({
                 />
               ))}
             </ul>
-          ))}
-        {showClaudeTools && (
-          <McpServersSection
-            canList={canList}
-            inventory={inventory}
-            onRetry={retryInventory}
-            provider={provider}
-            measured={measured}
-            saved={saved}
+          )}
+        </Tabs.Panel>
+        <Tabs.Panel value="mcp">
+          {showClaudeTools && (
+            <McpServersSection
+              canList={canList}
+              inventory={inventory}
+              onRetry={retryInventory}
+              provider={provider}
+              measured={measured}
+              saved={saved}
+              staged={staged}
+              onStage={onStage}
+              matches={matches}
+            />
+          )}
+          <ManagedSection
+            kind="mcpServers"
+            managed={managed}
             staged={staged}
             onStage={onStage}
+            matches={matches}
           />
-        )}
-        {(["mcpServers", "skills"] as const).map((kind) => {
-          const entries = managed.filter((entry) => entry.kind === kind);
-          if (entries.length === 0) return null;
-          const title = kind === "skills" ? "Skills" : "MCP servers from Settings";
-          const query = kind === "skills" ? skillFilter.trim().toLowerCase() : "";
-          const visible = entries.filter(({ name }) => name.toLowerCase().includes(query));
-          return (
-            <section key={kind} aria-label={title}>
-              <h3 className="border-y px-3 py-2 text-sm font-medium">{title}</h3>
-              {kind === "skills" && entries.length > 10 && (
-                <div className="px-3 py-2">
-                  <Input
-                    size="sm"
-                    aria-label="Filter skills"
-                    placeholder="Filter skills"
-                    value={skillFilter}
-                    onChange={(event) => setSkillFilter(event.target.value)}
-                  />
-                </div>
-              )}
-              {visible.length === 0 && (
-                <p className="px-3 py-2 text-xs text-muted-foreground">No matching skills.</p>
-              )}
-              <ul className="divide-y">
-                {visible.map(({ name, enabled }) => (
-                  <li key={name}>
-                    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-accent/50">
-                      <Switch
-                        size="sm"
-                        checked={
-                          typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled
-                        }
-                        onCheckedChange={(on) => {
-                          const switches: Record<string, boolean> = { ...staged[kind] };
-                          if (on === enabled) delete switches[name];
-                          else switches[name] = on;
-                          onStage({ ...staged, [kind]: switches });
-                        }}
-                      />
-                      <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
-                      {typeof staged[kind]?.[name] === "boolean" && (
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          Set for this thread
-                        </span>
-                      )}
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
+        </Tabs.Panel>
+        <Tabs.Panel value="skills">
+          <ManagedSection
+            kind="skills"
+            managed={managed}
+            staged={staged}
+            onStage={onStage}
+            matches={matches}
+          />
+        </Tabs.Panel>
+      </Tabs.Root>
       <ToolsFooter
         state={footer}
         permitted={permitted}
@@ -405,7 +406,58 @@ function ToolsPopoverContent({
         sending={sending}
         onRestart={() => void restart()}
       />
-    </div>
+    </section>
+  );
+}
+
+function ManagedSection({
+  kind,
+  managed,
+  staged,
+  onStage,
+  matches,
+}: {
+  kind: "mcpServers" | "skills";
+  managed: ReturnType<typeof managedToolsForThread>;
+  staged: ThreadToolOverrides;
+  onStage: (value: ThreadToolOverrides) => void;
+  matches: (name: string) => boolean;
+}) {
+  const entries = managed.filter((entry) => entry.kind === kind);
+  if (entries.length === 0) return null;
+  const title = kind === "skills" ? "Skills" : "MCP servers from Settings";
+  const visible = entries.filter(({ name }) => matches(name));
+  return (
+    <section aria-label={title}>
+      <h3 className="border-y px-3 py-2 text-sm font-medium">{title}</h3>
+      {visible.length === 0 && (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          {kind === "skills" ? "No matching skills." : "No matching servers."}
+        </p>
+      )}
+      <ul className="divide-y">
+        {visible.map(({ name, enabled }) => (
+          <li key={name}>
+            <label className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-accent/50">
+              <Switch
+                size="sm"
+                checked={typeof staged[kind]?.[name] === "boolean" ? staged[kind][name] : enabled}
+                onCheckedChange={(on) => {
+                  const switches: Record<string, boolean> = { ...staged[kind] };
+                  if (on === enabled) delete switches[name];
+                  else switches[name] = on;
+                  onStage({ ...staged, [kind]: switches });
+                }}
+              />
+              <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
+              {typeof staged[kind]?.[name] === "boolean" && (
+                <span className="shrink-0 text-xs text-muted-foreground">Set for this thread</span>
+              )}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -418,6 +470,7 @@ function McpServersSection({
   saved,
   staged,
   onStage,
+  matches,
 }: {
   canList: boolean;
   inventory: AsyncResult.AsyncResult<OrchestrationV2ListThreadMcpServersResult, unknown>;
@@ -427,6 +480,7 @@ function McpServersSection({
   saved: ThreadToolOverrides;
   staged: ThreadToolOverrides;
   onStage: (value: ThreadToolOverrides) => void;
+  matches: (name: string) => boolean;
 }) {
   const servers = AsyncResult.isSuccess(inventory) ? inventory.value.servers : [];
   const group: ConnectorsGroup = {
@@ -470,20 +524,22 @@ function McpServersSection({
       )}
       {sections.servers.length === 0 ? null : (
         <ul className="divide-y" aria-label="MCP servers">
-          {sections.servers.map((row) => (
-            <McpServerModeRow
-              key={row.name}
-              row={row}
-              measuredTokens={measuredTokens.get(row.name)}
-              onModeChange={(mode) =>
-                onStage(
-                  mode === "request"
-                    ? withMcpServerOnRequest(staged, row.name, group)
-                    : withMcpServerSwitched(staged, row.name, mode === "on", group),
-                )
-              }
-            />
-          ))}
+          {sections.servers
+            .filter((row) => matches(row.name))
+            .map((row) => (
+              <McpServerModeRow
+                key={row.name}
+                row={row}
+                measuredTokens={measuredTokens.get(row.name)}
+                onModeChange={(mode) =>
+                  onStage(
+                    mode === "request"
+                      ? withMcpServerOnRequest(staged, row.name, group)
+                      : withMcpServerSwitched(staged, row.name, mode === "on", group),
+                  )
+                }
+              />
+            ))}
         </ul>
       )}
       <ConnectorsMaster
@@ -499,21 +555,23 @@ function McpServersSection({
       />
       {sections.connectors.length === 0 ? null : (
         <ul aria-label="claude.ai connectors" className="pb-1">
-          {sections.connectors.map((row) => (
-            <McpServerModeRow
-              key={row.name}
-              row={row}
-              nested
-              measuredTokens={measuredTokens.get(row.name)}
-              onModeChange={(mode) =>
-                onStage(
-                  mode === "request"
-                    ? withMcpServerOnRequest(staged, row.name, group)
-                    : withMcpServerSwitched(staged, row.name, mode === "on", group),
-                )
-              }
-            />
-          ))}
+          {sections.connectors
+            .filter((row) => matches(row.name))
+            .map((row) => (
+              <McpServerModeRow
+                key={row.name}
+                row={row}
+                nested
+                measuredTokens={measuredTokens.get(row.name)}
+                onModeChange={(mode) =>
+                  onStage(
+                    mode === "request"
+                      ? withMcpServerOnRequest(staged, row.name, group)
+                      : withMcpServerSwitched(staged, row.name, mode === "on", group),
+                  )
+                }
+              />
+            ))}
         </ul>
       )}
     </section>
@@ -669,7 +727,7 @@ function ToolsFooter({
 }) {
   const blocked = state.kind === "running" || state.kind === "background";
   return (
-    <footer className="flex shrink-0 items-center gap-3 border-t bg-card px-3 py-2.5">
+    <footer className="sticky bottom-0 flex shrink-0 items-center gap-3 border-t bg-card px-3 py-2.5">
       <div className="min-w-0 flex-1 text-xs" aria-live="polite">
         {state.kind === "running" ? (
           <p className="text-warning-foreground">

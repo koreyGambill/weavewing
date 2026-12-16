@@ -249,3 +249,47 @@ export function summarizeComposerRowAgents(
     description: `Agents: ${parts.join(", ")}`,
   };
 }
+
+export type ComposerAgentSessionGroup = "running" | "previous" | "failed";
+
+export interface ComposerAgentSession<Agent> {
+  readonly agent: Agent;
+  /** The agent's title, or its prompt's first line when it has none. */
+  readonly name: string;
+}
+
+/** The longest a name taken from a prompt gets; a title shows whole. */
+const PROMPT_NAME_MAX = 160;
+
+/**
+ * A thread's delegated agents for its Agents quick look: working ones, failed ones and every other
+ * ended one, in the thread's order and named readably.
+ */
+export function composerAgentSessions<
+  Agent extends Pick<OrchestrationV2Subagent, "status" | "title" | "prompt">,
+>(
+  agents: ReadonlyArray<Agent> | undefined,
+): Readonly<Record<ComposerAgentSessionGroup, ReadonlyArray<ComposerAgentSession<Agent>>>> {
+  const groups: Record<ComposerAgentSessionGroup, Array<ComposerAgentSession<Agent>>> = {
+    running: [],
+    previous: [],
+    failed: [],
+  };
+  for (const agent of agents ?? []) {
+    const group = isOrchestrationV2WorkActive(agent.status)
+      ? "running"
+      : agent.status === "failed"
+        ? "failed"
+        : "previous";
+    groups[group].push({ agent, name: composerAgentName(agent) });
+  }
+  return groups;
+}
+
+export function composerAgentName(agent: Pick<OrchestrationV2Subagent, "title" | "prompt">) {
+  const title = agent.title?.trim();
+  if (title) return title;
+  const line = agent.prompt.trim().split("\n", 1)[0]?.trim() ?? "";
+  if (line === "") return "Agent";
+  return line.length > PROMPT_NAME_MAX ? `${line.slice(0, PROMPT_NAME_MAX - 1)}…` : line;
+}

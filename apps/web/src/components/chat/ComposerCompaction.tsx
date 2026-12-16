@@ -31,7 +31,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { PopoverClose } from "../ui/popover";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
@@ -102,13 +101,14 @@ export function ComposerCompaction({
     <section aria-label="Compaction" className="mt-3 space-y-1.5 border-t pt-2 text-xs">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium">Compaction</h3>
-        <PopoverClose
-          render={<Button size="xs" variant="outline" />}
+        <Button
+          size="xs"
+          variant="outline"
           disabled={compactDisabledReason !== null}
           onClick={onCompact}
         >
           Compact
-        </PopoverClose>
+        </Button>
       </div>
       {compactDisabledReason !== null ? (
         <p className="text-muted-foreground">{compactDisabledReason}</p>

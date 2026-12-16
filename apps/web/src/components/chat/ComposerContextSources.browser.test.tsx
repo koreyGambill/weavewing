@@ -31,6 +31,16 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("./ComposerCompaction"), () => ({ ComposerCompaction: () => <></> }));
 vi.mock(import("./ThreadDetailsUsage"), () => ({ ThreadCostDetails: () => <></> }));
+// The thread's tools read provider settings this test leaves out; the thread here has none.
+vi.mock(
+  import("./ComposerToolsControl"),
+  () =>
+    ({
+      CONTEXT_TOOLS_TAB: "Tools",
+      ThreadToolsPanel: () => <></>,
+      useThreadToolsSource: () => null,
+    }) as never,
+);
 vi.mock(import("../../connection/runtime"), () => ({
   connectionAtomRuntime: {} as never,
 }));
@@ -69,6 +79,7 @@ vi.mock(import("@weave/client-runtime/state/runtime"), async (importOriginal) =>
 }));
 
 import { act, render } from "../../../test/render";
+import { QuickLookStack } from "../../../test/quickLookOutlet";
 import { ComposerContextRing } from "./ComposerContextRing";
 import { ComposerContextSources } from "./ComposerContextSources";
 
@@ -196,16 +207,18 @@ it("loads Overview on demand and distinguishes measured sources from estimates",
   container.className = "fixed bottom-8 right-8";
   const ring = (measured?: ProviderTurnContextBreakdown) => (
     <RegistryContext.Provider value={registry}>
-      <ComposerContextRing
-        threadRef={scopedRef}
-        usage={usage}
-        {...(measured === undefined ? {} : { measured })}
-        cost={null}
-        providerInstanceId={null}
-        settings={DEFAULT_UNIFIED_SETTINGS}
-        compactDisabledReason={null}
-        onCompact={() => {}}
-      />
+      <QuickLookStack threadRef={scopedRef}>
+        <ComposerContextRing
+          threadRef={scopedRef}
+          usage={usage}
+          {...(measured === undefined ? {} : { measured })}
+          cost={null}
+          providerInstanceId={null}
+          settings={DEFAULT_UNIFIED_SETTINGS}
+          compactDisabledReason={null}
+          onCompact={() => {}}
+        />
+      </QuickLookStack>
     </RegistryContext.Provider>
   );
   await using screen = await render(ring(), { container });

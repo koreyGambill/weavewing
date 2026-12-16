@@ -77,9 +77,10 @@ A replaced question links to its replacement with **Replaced by Qn**, and the
 newer question links back with **Replaces Qn**.
 
 Questions also show under **Questions** above the composer, where
-**Answer all drafted** queues every draft. **Open panel** opens **Collaboration**
-beside the chat. The hourglass on the right opens the same tool.
-Its three tabs show **Questions**, **Answers** to read and **Tasks**. Rows with a timestamp show how many messages you sent in that thread
+**Answer all drafted** queues every draft. **Open in panel** opens **Collaboration**
+beside the chat. The hourglass under the composer opens Collaboration's quick look above
+the draft, with the same tabs, and its **Open in panel** opens the tool on the tab you were
+viewing. The tool's three tabs show **Questions**, **Answers** to read and **Tasks**. Rows with a timestamp show how many messages you sent in that thread
 since the question, task or answer appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold

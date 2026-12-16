@@ -143,6 +143,9 @@ const questions = () => page.getByRole("button", { name: /^Questions:/ });
 const tasks = () => page.getByRole("button", { name: /^Tasks:/ });
 const decisions = () => page.getByRole("button", { name: /^Decisions/ });
 const area = (name: string) => page.getByRole("region", { name });
+// The buttons above the composer; the quick look's outlet stays mounted without them.
+const ITEMS_ROW =
+  '[data-composer-local-controls] [role="group"][aria-label="This thread\'s items"]';
 
 it("updates an open question’s turn age when the next user prompt arrives", async () => {
   const dated = {
@@ -258,9 +261,7 @@ it("keeps only the buttons with something to show, and no row once nothing here 
   });
   await expect.element(questions()).not.toBeInTheDocument();
   await expect.element(tasks()).not.toBeInTheDocument();
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
-  );
+  await vi.waitFor(() => expect(document.querySelector(ITEMS_ROW)).toBeNull());
 });
 
 it("leaves record proposals to Context's Instructions, keeping the draft", async () => {
@@ -437,15 +438,24 @@ it("leaves snoozed and discussed items to Collaboration, below the composer", as
   await expect.element(taskArea.getByText("1 discussing")).toBeVisible();
 
   // Collaboration counts only what waits on the user, so the snoozed and discussed items leave it.
-  const collaboration = page.getByRole("button", { name: "Open Collaboration (1 waiting)" });
+  const collaboration = page.getByRole("button", { name: "Collaboration (1 waiting)" });
   await vi.waitFor(() => expect(collaboration.element().textContent).toBe("1"));
   await collaboration.click();
+  // It opens in the quick look, in place of Tasks, and the panel keeps the history.
+  const collaborationArea = area("Collaboration in this thread");
+  await expect.element(collaborationArea).toBeVisible();
+  await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
+  await expect.element(collaboration).toHaveAttribute("aria-expanded", "true");
+  await collaborationArea.getByRole("tab", { name: /Tasks/ }).click();
+  await expect
+    .element(collaborationArea.getByRole("button", { name: "T1: Item T1" }))
+    .toBeVisible();
+  await collaborationArea.getByRole("button", { name: "Open in panel" }).click();
   await vi.waitFor(() =>
     expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "questions" }),
   );
-  await expect
-    .element(page.getByRole("button", { name: "Close Collaboration (1 waiting)" }))
-    .toBeVisible();
+  expect(useWaitingToolStore.getState().tab).toBe("tasks");
+  await expect.element(collaborationArea).not.toBeInTheDocument();
 });
 
 it("clears the row once the thread is caught up, keeping Collaboration below", async () => {
@@ -465,13 +475,13 @@ it("clears the row once the thread is caught up, keeping Collaboration below", a
       ],
     },
   });
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
-  );
-  const collaboration = page.getByRole("button", { name: "Open Collaboration" });
-  await expect.element(collaboration).toBeVisible();
+  await vi.waitFor(() => expect(document.querySelector(ITEMS_ROW)).toBeNull());
+  // The composer row's own control; the side area offers Collaboration too.
+  const collaboration = () =>
+    document.querySelector<HTMLElement>('[data-composer-row-item="collaboration"] button');
+  await vi.waitFor(() => expect(collaboration()?.checkVisibility()).toBe(true));
   // Nothing waits, so the control keeps its icon and shows no zero.
-  expect(collaboration.element().textContent).toBe("");
+  expect(collaboration()!.textContent).toBe("");
 });
 
 it("keeps a kind closed when its content leaves and comes back", async () => {
@@ -544,6 +554,7 @@ it("fits all four buttons on one line in a 390 px window", async () => {
   await vi.waitFor(() => {
     const row = document.querySelector("[data-composer-local-controls]")!;
     const composer = row.nextElementSibling!.getBoundingClientRect();
+    expect(row.contains(area("Answers in this thread").element())).toBe(true);
     expect(
       area("Answers in this thread").element().getBoundingClientRect().top,
     ).toBeGreaterThanOrEqual(0);
@@ -564,7 +575,7 @@ it("steps aside while the composer asks the agent's question", async () => {
 
   await expect.element(page.getByText("Which branch?").first()).toBeVisible();
   await expect.element(questions()).not.toBeInTheDocument();
-  expect(document.querySelector("[data-composer-local-controls]")).toBeNull();
+  expect(document.querySelector(ITEMS_ROW)).toBeNull();
 });
 
 it("opens Collaboration on Answers with no question held open, so Escape closes it", async () => {
@@ -573,7 +584,7 @@ it("opens Collaboration on Answers with no question held open, so Escape closes 
   await using _app = await mountApp();
 
   await answers().click();
-  await area("Answers in this thread").getByRole("button", { name: "Open panel" }).click();
+  await area("Answers in this thread").getByRole("button", { name: "Open in panel" }).click();
   const waiting = () =>
     document.querySelector<HTMLElement>('[aria-label="Collaboration"][tabindex]');
   await vi.waitFor(() => expect(waiting()).not.toBeNull());
@@ -792,9 +803,7 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
   expect(updates.at(-1)).toMatchObject({ action: "remind", bookmarkId: "m2" });
   expect(updates.at(-1)!.remindAt).toEqual(expect.any(String));
   // Caught up: no Marks button, and no row.
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-composer-local-controls]")).toBeNull(),
-  );
+  await vi.waitFor(() => expect(document.querySelector(ITEMS_ROW)).toBeNull());
 
   // Marks keeps the snoozed ones, with when they come back and a way to bring one back now.
   await act(() => useThreadContextSidebarStore.getState().show("checklist", { thread: markedRef }));
