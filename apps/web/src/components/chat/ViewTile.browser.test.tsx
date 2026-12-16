@@ -91,6 +91,7 @@ async function mountApp(
   useToolSidebarStore.setState({
     open: false,
     view: "details",
+    contextTab: "details:thread",
     width: 300,
     pinned: false,
     locked: null,
