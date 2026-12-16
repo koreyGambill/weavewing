@@ -49,10 +49,7 @@ import {
   mergeFingerprints,
   recordFingerprint,
   renderCompactionRestore,
-  renderRecordExceptions,
-  renderRecordExpired,
-  renderRecordWithdrawn,
-  renderRecordStanding,
+  renderRecordDelivery,
   renderThreadRecord,
 } from "./renderThreadRecord.ts";
 
@@ -589,15 +586,7 @@ const make = Effect.gen(function* () {
       // new rule.
       if (sameDraft(draftFields(given), draftFields(entry))) ended.push(entry);
     }
-    return {
-      text: renderThreadRecord(inForce).text,
-      standing: renderRecordStanding(inForce),
-      exceptions: renderRecordExceptions(inForce),
-      fingerprint,
-      ended: [renderRecordExpired(ended), renderRecordWithdrawn(withdrawn)]
-        .filter((part) => part !== "")
-        .join("\n\n"),
-    };
+    return { ...renderRecordDelivery({ inForce, ended, withdrawn }), fingerprint };
   });
 
   const notePromptDelivery = Effect.fn("ThreadRecord.notePromptDelivery")(function* (

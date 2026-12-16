@@ -712,6 +712,71 @@ it.effect("names a withdrawn exception once, as given, while the base and other 
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("tells same-label entries apart by ref when one is withdrawn or ends", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const reader = yield* createThread("same-label-reader");
+    const now = yield* DateTime.now;
+    const soon = DateTime.formatIso(DateTime.add(now, { seconds: 10 }));
+    const later = DateTime.formatIso(DateTime.add(now, { days: 1 }));
+    const policy = (text: string, until: string) =>
+      record.add(
+        {
+          threadId: reader,
+          entry: { ...draft, label: "Review policy", appliesTo: "Reports", text, until },
+        },
+        "user",
+      );
+    const internal = yield* policy("Internal reports skip the legal review.", later);
+    yield* policy("External reports need a legal review.", later);
+    const dated = yield* policy("Reports during the audit go to the auditor.", soon);
+    yield* record.add({ threadId: reader, entry: draft }, "user");
+    const key = { providerThreadId: ProviderThreadId.make("same"), nativeThreadId: "native" };
+    const nextPrompt = Effect.gen(function* () {
+      const state = yield* record.promptDeliveryState({
+        ...key,
+        threadId: reader,
+        replayCompactions: false,
+      });
+      return yield* record.promptRecord(reader, state.recordFingerprint);
+    });
+    const first = yield* nextPrompt;
+    const refBefore = (text: string, wording: string) =>
+      text.match(new RegExp(`Review policy \\[ref ([0-9a-f]{6})\\][^<]*${wording}`))?.[1];
+    const internalRef = refBefore(first.text, "Internal reports");
+    const externalRef = refBefore(first.text, "External reports");
+    const datedRef = refBefore(first.text, "during the audit");
+    expect(new Set([internalRef, externalRef, datedRef]).size).toBe(3);
+    expect(externalRef).toBeDefined();
+    // An unrelated label stays as it was, so a record without repeats costs nothing more.
+    expect(first.text).toContain("Standing instruction: Reports\n");
+    yield* record.notePromptDelivery(key, 0, first.fingerprint);
+
+    yield* record.retire({ threadId: reader, id: internal.id, expectedRevision: 1 }, "user");
+    const afterWithdrawal = yield* nextPrompt;
+    expect(afterWithdrawal.ended).toContain(
+      `- "Review policy" [ref ${internalRef}] (until ${later}); [ref ${externalRef}], [ref ${datedRef}] under the same label are different entries and still apply`,
+    );
+    expect(afterWithdrawal.text).toContain(`Review policy [ref ${externalRef}]`);
+    expect(afterWithdrawal.text).toContain("External reports need a legal review.");
+    expect(afterWithdrawal.text).not.toContain("Internal reports");
+    expect(afterWithdrawal.ended).not.toMatch(/Internal reports|legal review|auditor/);
+    expect(afterWithdrawal.ended).not.toContain(reader);
+    expect(afterWithdrawal.ended).not.toContain(internal.id);
+    yield* record.notePromptDelivery(key, 0, afterWithdrawal.fingerprint);
+    expect((yield* nextPrompt).ended).toBe("");
+
+    yield* TestClock.adjust("11 seconds");
+    const afterExpiry = yield* nextPrompt;
+    expect(afterExpiry.ended).toContain(
+      `- "Review policy" [ref ${datedRef}] ended ${dated.until}; [ref ${externalRef}] under the same label is a different entry and still applies`,
+    );
+    expect(afterExpiry.ended).not.toContain(internalRef);
+    expect(afterExpiry.text).toContain(`Review policy [ref ${externalRef}]`);
+    expect(afterExpiry.text).not.toContain("auditor");
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("names a withdrawn entry by the newest label the conversation was given", () =>
   Effect.gen(function* () {
     const record = yield* ThreadRecord.ThreadRecord;

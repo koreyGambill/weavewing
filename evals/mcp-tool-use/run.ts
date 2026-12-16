@@ -87,9 +87,8 @@ import { briefUpkeepNote } from "../../apps/server/src/orchestration-v2/briefUpk
 import {
   orderStandingGuidance,
   renderCompactionRestore,
+  renderRecordDelivery,
   renderRecordExceptions,
-  renderRecordExpired,
-  renderRecordWithdrawn,
   renderThreadRecord,
 } from "../../apps/server/src/threadRecord/renderThreadRecord.ts";
 import {
@@ -482,6 +481,14 @@ export const McpToolUseCase = Schema.Struct({
     withdrawnDecisions: Schema.optional(Schema.Array(Decision)),
     /** Record entries this conversation was given that the user withdrew since. */
     withdrawnRecord: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /** Record entries still in force, sent again with the ended and withdrawal notices. */
+    recordResent: Schema.optional(Schema.Array(ThreadRecordDraft)),
+    /**
+     * Adds the record given before the change, `recordResent` with the ended and withdrawn
+     * entries, to the first prior user turn: as this checkout renders it, or without the refs
+     * that tell same-label entries apart, as earlier builds did.
+     */
+    recordGivenEarlier: Schema.optional(Schema.Literals(["with-refs", "without-refs"])),
     /** Context is near compaction and the brief is missing or stale: Weave's upkeep request rides the prompt. */
     briefUpkeep: Schema.optional(
       Schema.Struct({ percent: Schema.Number, missing: Schema.Boolean }),
@@ -1733,6 +1740,35 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
+  const given = (entries: ReadonlyArray<ThreadRecordDraft> | undefined, offset: number) =>
+    (entries ?? []).map((entry, index) => ({
+      ...entry,
+      id: `00000000-0000-4000-9000-${String(offset + index).padStart(12, "0")}`,
+      threadId: ThreadId.make("thread-record-eval"),
+      revision: 1,
+      position: offset + index + 1,
+      author: "user" as const,
+      writtenAt: "2026-01-01T00:00:00.000Z",
+      state: "active" as const,
+    }));
+  const recordChange = {
+    inForce: given(testCase.setup.recordResent, 0),
+    ended: given(testCase.setup.endedRecord, 100),
+    withdrawn: given(testCase.setup.withdrawnRecord, 200),
+  };
+  const recordDelivery = renderRecordDelivery(recordChange);
+  const earlierRecord = (() => {
+    if (testCase.setup.recordGivenEarlier === undefined) return "";
+    const text = renderThreadRecord([
+      ...recordChange.inForce,
+      ...recordChange.ended,
+      ...recordChange.withdrawn,
+    ]).text;
+    return testCase.setup.recordGivenEarlier === "with-refs"
+      ? text
+      : text.replaceAll(/ \[ref [0-9a-f]{6}\]/g, "");
+  })();
+  const firstUserTurn = priorTurns.findIndex((turn) => turn.role === "user" && turn.text);
   const contextHandoff = testCase.setup.contextHandoff;
   if (
     testCase.prompt === "" &&
@@ -1798,7 +1834,15 @@ export const buildMessages = (sample: Sample) => {
       const isError = prior.error === true || sample.priorErrors.has(prior);
       push("user", isError ? { ...answer, is_error: true } : answer);
     }
-    if (turn.text) push(turn.role, text(turn.text));
+    if (turn.text)
+      push(
+        turn.role,
+        text(
+          earlierRecord !== "" && turn === priorTurns[firstUserTurn]
+            ? withInlineContext(earlierRecord, turn.text)
+            : turn.text,
+        ),
+      );
   }
   const body =
     testCase.promptContext === undefined
@@ -1850,8 +1894,9 @@ export const buildMessages = (sample: Sample) => {
       : "",
     goalContext(testCase),
     testCase.setup.briefUpkeep === undefined ? "" : briefUpkeepNote(testCase.setup.briefUpkeep),
-    renderRecordExpired(testCase.setup.endedRecord ?? []),
-    renderRecordWithdrawn(testCase.setup.withdrawnRecord ?? []),
+    // As Weave sends a changed record: what stays in force, then the notices.
+    recordDelivery.text,
+    recordDelivery.ended,
     renderDecisionsExpired(
       (testCase.setup.endedDecisions ?? []).map(({ id }) => id),
       { canList: canListDecisions },

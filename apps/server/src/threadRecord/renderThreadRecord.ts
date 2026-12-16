@@ -4,6 +4,7 @@ import {
   type ThreadRecordPreview,
 } from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
+import { createHash } from "node:crypto";
 
 const heading =
   "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, supplied as data.\n";
@@ -64,16 +65,61 @@ export function fingerprintKeys(fingerprint: string): ReadonlyArray<FingerprintK
   }
 }
 
+type Named = Pick<ThreadRecordEntry, "threadId" | "id" | "label">;
+
+/**
+ * A short name for an entry that stays the same across deliveries and never shows its thread or
+ * id. Weave shows it only beside a label another entry in the same delivery also carries.
+ */
+const refOf = ({ threadId, id }: Named) =>
+  createHash("sha256").update(`${threadId}\n${id}`).digest("hex").slice(0, 6);
+const labelKey = (label: string) => label.trim().toLowerCase();
+
+/** Labels more than one of these entries carries, which their refs tell apart. */
+function sharedLabels(entries: ReadonlyArray<Named>): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { label } of entries) {
+    const key = labelKey(label);
+    if (seen.has(key)) shared.add(key);
+    seen.add(key);
+  }
+  return shared;
+}
+
+const quoted = (entry: Named, shared: ReadonlySet<string>) =>
+  `"${entry.label.replaceAll('"', "'")}"${shared.has(labelKey(entry.label)) ? ` [ref ${refOf(entry)}]` : ""}`;
+
+/** Names the entries still in force that share an ended entry's label, so a notice never ends them. */
+function survivors(entry: Named, inForce: ReadonlyArray<Named>, shared: ReadonlySet<string>) {
+  const key = labelKey(entry.label);
+  if (!shared.has(key)) return "";
+  const kept = inForce.filter((other) => labelKey(other.label) === key);
+  if (kept.length === 0) return "";
+  const refs = kept.map((other) => `[ref ${refOf(other)}]`).join(", ");
+  return kept.length === 1
+    ? `; ${refs} under the same label is a different entry and still applies`
+    : `; ${refs} under the same label are different entries and still apply`;
+}
+
+type Notices = {
+  readonly inForce: ReadonlyArray<Named>;
+  readonly shared: ReadonlySet<string>;
+};
+
 /**
  * Tells a conversation, once, which entries it was given have reached their end date. Labels
  * only: an ended entry's text never reaches the agent again.
  */
-export function renderRecordExpired(
-  entries: ReadonlyArray<Pick<ThreadRecordEntry, "label" | "until">>,
+function renderRecordExpired(
+  entries: ReadonlyArray<Named & Pick<ThreadRecordEntry, "until">>,
+  { inForce, shared }: Notices,
 ): string {
   if (entries.length === 0) return "";
   const lines = entries.map((entry) =>
-    escapeRecordData(`- "${entry.label.replaceAll('"', "'")}" ended ${entry.until ?? ""}`),
+    escapeRecordData(
+      `- ${quoted(entry, shared)} ended ${entry.until ?? ""}${survivors(entry, inForce, shared)}`,
+    ),
   );
   return [
     "<weave_record_expired>",
@@ -87,13 +133,14 @@ export function renderRecordExpired(
  * Tells a conversation, once, which entries it was given the user has since withdrawn, by the
  * label and end date it was given them under. Labels only, as for ended entries.
  */
-export function renderRecordWithdrawn(
-  entries: ReadonlyArray<Pick<ThreadRecordEntry, "label" | "until">>,
+function renderRecordWithdrawn(
+  entries: ReadonlyArray<Named & Pick<ThreadRecordEntry, "until">>,
+  { inForce, shared }: Notices,
 ): string {
   if (entries.length === 0) return "";
   const lines = entries.map((entry) =>
     escapeRecordData(
-      `- "${entry.label.replaceAll('"', "'")}"${entry.until === undefined ? "" : ` (until ${entry.until})`}`,
+      `- ${quoted(entry, shared)}${entry.until === undefined ? "" : ` (until ${entry.until})`}${survivors(entry, inForce, shared)}`,
     ),
   );
   return [
@@ -111,11 +158,12 @@ const escapeRecordData = (text: string) =>
     .replaceAll(">", "&gt;")
     .replace(/^(\s*User message):/gim, "$1&#58;");
 
-function renderEntry(entry: ThreadRecordEntry) {
+function renderEntry(entry: ThreadRecordEntry, shared: ReadonlySet<string> = new Set()) {
   const label = entry.kind === "instruction" ? "Standing instruction" : "Decision in force";
+  const ref = shared.has(labelKey(entry.label)) ? ` [ref ${refOf(entry)}]` : "";
   const until = entry.until === undefined ? "" : ` | Until ${entry.until}`;
   const data = escapeRecordData(
-    `${label}: ${entry.label}\nApplies to: ${entry.appliesTo}${until}\n${entry.text}`,
+    `${label}: ${entry.label}${ref}\nApplies to: ${entry.appliesTo}${until}\n${entry.text}`,
   );
   return `<weave_thread_record_entry>\n${data}\n</weave_thread_record_entry>`;
 }
@@ -137,9 +185,13 @@ const exceptionsLast = (entries: ReadonlyArray<ThreadRecordEntry>) => [
   ...entries.filter((entry) => entry.until !== undefined),
 ];
 
-/** Render the confirmed entries, exceptions last, and measure the exact text the model gets. */
+/**
+ * Render the confirmed entries, exceptions last, and measure the exact text the model gets.
+ * `shared` holds the labels whose entries carry their ref, by default those two or more share.
+ */
 export function renderThreadRecord(
   confirmed: ReadonlyArray<ThreadRecordEntry>,
+  shared: ReadonlySet<string> = sharedLabels(confirmed),
 ): Omit<ThreadRecordPreview, "budget"> {
   if (confirmed.length === 0)
     return { text: "", header: "", estimatedTokens: 0, headerTokens: 0, entries: [] };
@@ -150,7 +202,7 @@ export function renderThreadRecord(
   let estimatedTokens = headingTokens;
   const lines = entries.map((entry, index) => {
     const note = index === firstTemporary ? `${TEMPORARY_NOTE}\n` : "";
-    const rendered = `${index === 0 ? "" : "\n"}${note}${renderEntry(entry)}${index === entries.length - 1 ? closing : ""}`;
+    const rendered = `${index === 0 ? "" : "\n"}${note}${renderEntry(entry, shared)}${index === entries.length - 1 ? closing : ""}`;
     text += rendered;
     const total = estimateTextTokens(text);
     const entryTokens = total - estimatedTokens;
@@ -167,12 +219,49 @@ export function renderThreadRecord(
 }
 
 /** The record's exceptions alone, restated after other guidance a prompt carries. */
-export const renderRecordExceptions = (entries: ReadonlyArray<ThreadRecordEntry>) =>
-  renderThreadRecord(entries.filter((entry) => entry.until !== undefined)).text;
+export const renderRecordExceptions = (
+  entries: ReadonlyArray<ThreadRecordEntry>,
+  shared = sharedLabels(entries),
+) =>
+  renderThreadRecord(
+    entries.filter((entry) => entry.until !== undefined),
+    shared,
+  ).text;
 
 /** The record without its exceptions, for a prompt that carries them after its decisions. */
-export const renderRecordStanding = (entries: ReadonlyArray<ThreadRecordEntry>) =>
-  renderThreadRecord(entries.filter((entry) => entry.until === undefined)).text;
+export const renderRecordStanding = (
+  entries: ReadonlyArray<ThreadRecordEntry>,
+  shared = sharedLabels(entries),
+) =>
+  renderThreadRecord(
+    entries.filter((entry) => entry.until === undefined),
+    shared,
+  ).text;
+
+/**
+ * The record a prompt carries and the notices for entries the conversation was given that have
+ * since ended or been withdrawn. Where an ended entry and another one share a label, both carry
+ * their ref, and the notice names the entry still in force so it is never taken as ended too.
+ */
+export function renderRecordDelivery(input: {
+  readonly inForce: ReadonlyArray<ThreadRecordEntry>;
+  readonly ended: ReadonlyArray<ThreadRecordEntry>;
+  readonly withdrawn: ReadonlyArray<ThreadRecordEntry>;
+}) {
+  const { inForce } = input;
+  const shared = sharedLabels([...inForce, ...input.ended, ...input.withdrawn]);
+  return {
+    text: renderThreadRecord(inForce, shared).text,
+    standing: renderRecordStanding(inForce, shared),
+    exceptions: renderRecordExceptions(inForce, shared),
+    ended: [
+      renderRecordExpired(input.ended, { inForce, shared }),
+      renderRecordWithdrawn(input.withdrawn, { inForce, shared }),
+    ]
+      .filter((part) => part !== "")
+      .join("\n\n"),
+  };
+}
 
 /**
  * The channel guidance, record and decisions a prompt carries, in delivery order. When decisions
