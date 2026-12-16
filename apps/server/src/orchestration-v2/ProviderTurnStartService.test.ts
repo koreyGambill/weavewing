@@ -3177,6 +3177,111 @@ const measuredContext = (fields: {
   mcpServers: [],
 });
 
+const RESTORED_CUE = "before the conversation was last compacted";
+const claudeSession = (sessionStartedAt: string) => ({
+  claudeCompactionConfig: { sessionStartedAt, launchWindow: null },
+});
+
+effectIt.effect.each<{
+  readonly name: string;
+  readonly turns: ReadonlyArray<UpkeepTurn>;
+  readonly compactedAt?: string;
+  readonly asks: boolean;
+}>([
+  {
+    name: "asks after a compaction though usage never fell",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 60_000 },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 60_000 },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: true,
+  },
+  {
+    name: "asks after a compaction from before a provider restart on the same conversation",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 170_000,
+        usage: claudeSession("2026-12-01T10:00:00Z"),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T13:00:00Z",
+        usedTokens: 30_000,
+        usage: claudeSession("2026-12-01T12:45:00Z"),
+      },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: true,
+  },
+  {
+    name: "asks again when the turn that carried it was interrupted",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 170_000 },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+      {
+        ordinal: 3,
+        at: "2026-12-01T14:00:00Z",
+        usedTokens: 35_000,
+        attempt: 3,
+        status: "interrupted",
+      },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: true,
+  },
+  {
+    name: "stays quiet after a compaction the user ran with automatic compaction off",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 170_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: false,
+  },
+  {
+    name: "stays quiet without a compaction though usage fell",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 120_000 },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+    ],
+    asks: false,
+  },
+  {
+    name: "stays quiet after an earlier native conversation's compaction",
+    turns: [
+      { ordinal: 1, at: "2026-12-01T12:00:00Z", usedTokens: 170_000, native: "earlier-native" },
+      { ordinal: 2, at: "2026-12-01T13:00:00Z", usedTokens: 30_000 },
+      { ordinal: 3, at: "2026-12-01T14:00:00Z", usedTokens: 40_000 },
+    ],
+    compactedAt: "2026-12-01T12:30:00Z",
+    asks: false,
+  },
+])("reconciles a brief restored by a compaction: $name", (input) =>
+  Effect.gen(function* () {
+    const harness = upkeepHarness(undefined, {
+      brief: { ...historicalBriefFixture, updatedAt: "2026-12-01T11:30:00.000Z" },
+    });
+    harness.setProjection(
+      upkeepProjection(harness.projection(), input.turns, 4, input.compactedAt),
+    );
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    if (input.asks) {
+      expect(prompt).toContain(RESTORED_CUE);
+    } else {
+      expect(prompt).not.toContain("<weave_brief_upkeep>");
+    }
+  }),
+);
+
 effectIt.effect.each<{
   readonly name: string;
   readonly turns: ReadonlyArray<UpkeepTurn>;

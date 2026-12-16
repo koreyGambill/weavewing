@@ -86,6 +86,7 @@ import {
   briefUpkeepDue,
   briefUpkeepNote,
   briefUpkeepWatched,
+  conversationStartedAt,
   conversationTurns,
   makeBriefUpkeepDeliveries,
 } from "./briefUpkeep.ts";
@@ -3571,7 +3572,6 @@ export const layer: Layer.Layer<
         briefUpkeepWatched({
           turns: conversationTurns(projection, providerThread),
           brief,
-          sent: upkeepDeliveries.get(providerThread),
           share: upkeepShare,
         });
       const readsHistory = resetContext || upkeepWatch;
@@ -3753,12 +3753,14 @@ export const layer: Layer.Layer<
           input.retryingHandoff === true;
         const contextReset = resetSince(acceptedPromptAt.get(input.target.id) ?? -Infinity);
         const historicalBrief = deferred || input.resume || !contextReset ? "" : briefContext;
+        // An earlier native conversation's compactions say nothing about this one.
+        const conversationStart = conversationStartedAt(projection, input.target) ?? Infinity;
         const upkeep =
           !upkeepWatch || deferred || input.resume || contextReset
             ? null
             : briefUpkeepDue({
                 turns: conversationTurns(projection, input.target),
-                compactedAt,
+                compactedAt: compactedAt.filter((time) => time >= conversationStart),
                 brief,
                 sent: upkeepDeliveries.get(input.target),
                 share: upkeepShare ?? 1,

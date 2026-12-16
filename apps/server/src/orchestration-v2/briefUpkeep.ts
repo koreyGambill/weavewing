@@ -94,13 +94,13 @@ const nearCompaction = (turn: OrchestrationV2ProviderTurn, share: number) =>
   (usageShare(turn) ?? 0) >= share;
 
 /**
- * The root agent's turns in a provider thread's current native conversation, leaving out runs
- * that were rewound. Empty when the conversation has no native identity to match.
+ * The root agent's turns in a provider thread's current native conversation, across provider
+ * sessions, leaving out runs that were rewound. Empty when the conversation has no native identity.
  */
-export function conversationTurns(
+const nativeConversationTurns = (
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
   target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
-): ReadonlyArray<OrchestrationV2ProviderTurn> {
+): Array<OrchestrationV2ProviderTurn> => {
   const nativeId = target.nativeThreadRef?.nativeId;
   if (nativeId === undefined) return [];
   const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
@@ -118,7 +118,30 @@ export function conversationTurns(
       !rolledBack.has(attempt.runId)
     );
   });
-  turns.sort((a, b) => a.ordinal - b.ordinal);
+  return turns.toSorted((a, b) => a.ordinal - b.ordinal);
+};
+
+/**
+ * When the provider thread's current native conversation began, counting turns from before a
+ * provider restart that resumed it. Null when it has no started turn.
+ */
+export const conversationStartedAt = (
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
+  target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
+): number | null => {
+  const first = nativeConversationTurns(projection, target).find((turn) => turn.startedAt !== null);
+  return first === undefined ? null : startedMs(first);
+};
+
+/**
+ * The root agent's turns in a provider thread's current native conversation, leaving out runs
+ * that were rewound and turns from before the latest provider session.
+ */
+export function conversationTurns(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
+  target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
+): ReadonlyArray<OrchestrationV2ProviderTurn> {
+  const turns = nativeConversationTurns(projection, target);
   const session = turns.findLast((turn) => turn.tokenUsage !== undefined)?.tokenUsage
     ?.claudeCompactionConfig?.sessionStartedAt;
   // Claude measures compaction at completion. An interrupted turn can still report fresh usage.
@@ -178,34 +201,24 @@ const carriedFor = (
   STAGE_ORDER[sent.stage] >= STAGE_ORDER[stage] &&
   latestProviderTurnForAttempt(turns, sent.attemptId)?.status === "completed";
 
+/** The conversation's latest usage report, when its compaction point is known and automatic. */
+const latestMeasured = (turns: ReadonlyArray<OrchestrationV2ProviderTurn>) => {
+  const latest = turns.findLast((turn) => turn.tokenUsage !== undefined);
+  return latest === undefined || compactionPoint(latest) === null ? undefined : latest;
+};
+
 /**
- * Whether a turn should look up compactions to decide on brief upkeep. Without reading them it
- * holds when usage reached `share`, or when usage fell, as it does at a compaction, after the brief
- * was saved and no request since the fall has completed.
+ * Whether a turn should read compactions to decide on brief upkeep. Without a brief only the
+ * crossing can be due, so it holds once usage reached `share`; with one, a compaction may have
+ * restored it.
  */
 export function briefUpkeepWatched(input: {
   readonly turns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly brief: Pick<ThreadBrief, "updatedAt"> | null;
-  readonly sent: BriefUpkeepSent | undefined;
   readonly share: number;
 }): boolean {
-  const measured = input.turns.filter((turn) => turn.tokenUsage !== undefined);
-  const latest = measured.at(-1);
-  if (latest === undefined) return false;
-  if (nearCompaction(latest, input.share)) return true;
-  if (input.brief === null) return false;
-  const fell = measured.findLast(
-    (turn, index) =>
-      index > 0 && turn.tokenUsage!.usedTokens < measured[index - 1]!.tokenUsage!.usedTokens,
-  );
-  const fellAt = fell === undefined ? null : startedMs(fell);
-  if (fell === undefined || fellAt === null || fellAt <= Date.parse(input.brief.updatedAt))
-    return false;
-  const carried =
-    input.sent === undefined
-      ? undefined
-      : latestProviderTurnForAttempt(input.turns, input.sent.attemptId);
-  return !(carried?.status === "completed" && carried.ordinal >= fell.ordinal);
+  const latest = latestMeasured(input.turns);
+  return latest !== undefined && (input.brief !== null || nearCompaction(latest, input.share));
 }
 
 /**
@@ -224,6 +237,8 @@ export function briefUpkeepDue(input: {
   /** The configured share of the compaction point, such as 0.75. */
   readonly share: number;
 }): BriefUpkeepDue | null {
+  // Requests anticipate automatic compaction; one the user ran with it off is theirs to follow up.
+  if (latestMeasured(input.turns) === undefined) return null;
   const windowStart = Math.max(-Infinity, ...input.compactedAt);
   // The turn that compacted reported usage from before it, so the window starts after it.
   const window = input.turns

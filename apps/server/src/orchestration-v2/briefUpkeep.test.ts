@@ -284,6 +284,40 @@ describe("briefUpkeepDue", () => {
       },
     },
     {
+      name: "asks after a compaction though usage never fell, as after a restart",
+      turns: [turn(3, 60_000), turn(4, 62_000)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      expected: {
+        percent: 31,
+        missing: false,
+        windowStart: COMPACTED,
+        stage: "restored",
+        reconcile: true,
+      },
+    },
+    {
+      name: "asks again after a compaction when the turn that carried it was interrupted",
+      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000, "interrupted")],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      sent: sentOn(4, COMPACTED, "restored"),
+      expected: {
+        percent: 20,
+        missing: false,
+        windowStart: COMPACTED,
+        stage: "restored",
+        reconcile: true,
+      },
+    },
+    {
+      name: "stays quiet after a compaction when no usage was reported",
+      turns: [turn(1, null), turn(3, null), turn(4, null)],
+      compactedAt: [COMPACTED],
+      brief: briefAt(1),
+      expected: null,
+    },
+    {
       name: "stays quiet after a compaction when the brief was saved since",
       turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000)],
       compactedAt: [COMPACTED],
@@ -332,30 +366,63 @@ describe("briefUpkeepDue", () => {
 });
 
 describe("briefUpkeepWatched", () => {
+  const autoCompactOff = (ordinal: number, usedTokens: number) => ({
+    ...turn(ordinal, usedTokens),
+    tokenUsage: { ...turn(ordinal, usedTokens).tokenUsage!, autoCompactThreshold: 160_000 },
+    contextBreakdown: {
+      measuredAt: DateTime.formatIso(at(ordinal)),
+      totalTokens: usedTokens,
+      windowTokens: 200_000,
+      autoCompactEnabled: false,
+      categories: {
+        systemPrompt: 0,
+        tools: 0,
+        mcp: 0,
+        instructions: 0,
+        skills: 0,
+        agents: 0,
+        conversation: usedTokens,
+        other: 0,
+      },
+      deferredTokens: 0,
+      mcpServers: [],
+    },
+  });
   it.each([
     { name: "watches once usage reaches the share", turns: [turn(1, 160_000)], expected: true },
     { name: "ignores low usage without a brief", turns: [turn(1, 40_000)], expected: false },
     {
-      name: "watches when usage fell after the brief was saved",
-      turns: [turn(1, 170_000), turn(3, 30_000)],
+      name: "watches a conversation with a brief whether or not usage fell",
+      turns: [turn(3, 30_000), turn(4, 40_000)],
       brief: briefAt(1),
       expected: true,
     },
     {
-      name: "ignores a fall the brief was saved after",
-      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000)],
-      brief: briefAt(3),
+      name: "ignores a conversation whose provider reports automatic compaction off",
+      turns: [autoCompactOff(3, 30_000), autoCompactOff(4, 190_000)],
+      brief: briefAt(1),
       expected: false,
     },
     {
-      name: "stops watching once a request after the fall completed",
-      turns: [turn(1, 170_000), turn(3, 30_000), turn(4, 40_000)],
+      name: "ignores a conversation that reported no usage",
+      turns: [turn(3, null)],
       brief: briefAt(1),
-      sent: sentOn(4, COMPACTED, "restored"),
       expected: false,
     },
-  ])("$name", ({ turns, brief, sent, expected }) => {
-    expect(briefUpkeepWatched({ turns, brief: brief ?? null, sent, share: 0.75 })).toBe(expected);
+  ])("$name", ({ turns, brief, expected }) => {
+    expect(briefUpkeepWatched({ turns, brief: brief ?? null, share: 0.75 })).toBe(expected);
+  });
+
+  it("leaves a compaction the user ran with automatic compaction off alone", () => {
+    expect(
+      briefUpkeepDue({
+        turns: [autoCompactOff(1, 170_000), autoCompactOff(3, 30_000), autoCompactOff(4, 40_000)],
+        compactedAt: [COMPACTED],
+        brief: briefAt(1),
+        sent: undefined,
+        share: 0.75,
+      }),
+    ).toBeNull();
   });
 });
 
