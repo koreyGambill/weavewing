@@ -1158,7 +1158,17 @@ it("caps the decisions block and points to decision_list for the rest", () => {
     createdAt: now,
     updatedAt: now,
   }));
-  const text = renderDecisions(many, { canList: true });
+  const temporary: Decision = {
+    ...many[0]!,
+    expiry: { kind: "date", at: "2030-03-15T18:00:00Z" },
+  };
+  const text = renderDecisions([temporary, ...many.slice(1)], { canList: true });
+  expect(
+    text
+      .split("\n")
+      .filter((line) => line.startsWith("- D-"))
+      .at(-1),
+  ).toContain("- D-1 (");
   expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(DECISIONS_PROMPT_MAX_BYTES);
   expect(text).toMatch(
     /\d+ more decisions are in force; call decision_list to read them all\.\n<\/weave_decisions>$/,

@@ -93,31 +93,28 @@ export function renderDecisionsBlock(
   { canList }: { readonly canList: boolean },
 ): { readonly text: string; readonly shown: ReadonlyArray<DecisionId> } {
   if (decisions.length === 0) return { text: "", shown: [] };
-  // Dated decisions are the user's temporary exceptions; a standing one never comes after them.
-  const ordered = [
-    ...decisions.filter((decision) => decision.expiry.kind !== "date"),
-    ...decisions.filter((decision) => decision.expiry.kind === "date"),
-  ];
-  const rendered = ordered.map((decision) => ({
+  // Reserve space for temporary exceptions first, then read them last.
+  const rendered = decisions.map((decision) => ({
     id: decision.id,
     line: renderDecision(decision),
+    dated: decision.expiry.kind === "date",
   }));
   const frame = bytes(heading) + bytes(closing);
   const total = rendered.reduce((sum, { line }) => sum + bytes(line) + 1, frame);
-  if (total <= DECISIONS_PROMPT_MAX_BYTES)
-    return {
-      text: `${heading}${rendered.map(({ line }) => line).join("\n")}${closing}`,
-      shown: rendered.map(({ id }) => id),
-    };
-  const kept: Array<{ readonly id: DecisionId; readonly line: string }> = [];
-  let used = frame + (canList ? bytes(morePointer(decisions.length)) : 0);
-  for (const entry of rendered) {
-    if (used + bytes(entry.line) + 1 > DECISIONS_PROMPT_MAX_BYTES) continue;
-    kept.push(entry);
-    used += bytes(entry.line) + 1;
-  }
+  const overflow = total > DECISIONS_PROMPT_MAX_BYTES;
+  let used = frame + (overflow && canList ? bytes(morePointer(decisions.length)) : 0);
+  const keep = (entry: (typeof rendered)[number]) => {
+    if (!overflow) return true;
+    const size = bytes(entry.line) + 1;
+    if (used + size > DECISIONS_PROMPT_MAX_BYTES) return false;
+    used += size;
+    return true;
+  };
+  const dated = rendered.filter((entry) => entry.dated && keep(entry));
+  const standing = rendered.filter((entry) => !entry.dated && keep(entry));
+  const kept = [...standing, ...dated];
   const lines = kept.map(({ line }) => line);
-  if (canList) lines.push(morePointer(decisions.length - kept.length));
+  if (overflow && canList) lines.push(morePointer(decisions.length - kept.length));
   if (lines.length === 0) return { text: "", shown: [] };
   return { text: `${heading}${lines.join("\n")}${closing}`, shown: kept.map(({ id }) => id) };
 }
