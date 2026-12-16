@@ -84,7 +84,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerContextMeter, ContextUsageContent } from "./ComposerContextMeter";
-import { ThreadToolsControl, type ContextQuickLookTab } from "./ThreadToolsControl";
+import { ThreadToolsControl, useContextQuickLookTab } from "./ThreadToolsControl";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -494,8 +494,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
-  // Lives here, not in the meter, so the toolbar's compact and expanded remounts keep it open.
-  const [contextLook, setContextLook] = useState<ContextQuickLookTab | null>(null);
   const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
@@ -910,6 +908,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const contextCompact = props.compactContext
     ? { ...props.compactContext, onCompact: handleCompactContext }
     : null;
+  // Lives here, not in the meter, so the toolbar's compact and expanded remounts keep it open.
+  const [contextLook, setContextLook] = useContextQuickLookTab(
+    toolsProvider !== null && props.contextThreadRef !== null ? composerOwnerKey : null,
+  );
   const toolsControl =
     toolsProvider !== null && props.contextThreadRef !== null ? (
       <ThreadToolsControl

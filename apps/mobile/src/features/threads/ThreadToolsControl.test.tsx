@@ -141,7 +141,11 @@ vi.mock("@weave/client-runtime/state/runtime", () => ({
 }));
 
 import { useState } from "react";
-import { ThreadToolsControl, type ContextQuickLookTab } from "./ThreadToolsControl";
+import {
+  ThreadToolsControl,
+  useContextQuickLookTab,
+  type ContextQuickLookTab,
+} from "./ThreadToolsControl";
 
 const environmentId = EnvironmentId.make("sample-environment");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -461,5 +465,85 @@ it("opens the Context quick look on Tools and keeps staged switches across its U
   await press("button", "Context meter");
   expect(selectedTab()).toBe("Usage");
   expect(harness.send).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+it("keeps the Context tabs and a dropped connectors warning across Usage and Tools", async () => {
+  harness.canChange = true;
+  harness.canList = true;
+  harness.send.mockReset();
+  inventory([{ name: "Sample Calendar", connector: true, status: "connected", active: true }]);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const current = thread("look", {
+    toolOverrides: { enabledBuiltinTools: [], claudeAiConnectors: "on", omittedMcpServers: [] },
+  });
+  function Composer() {
+    const [tab, setTab] = useState<ContextQuickLookTab | null>("tools");
+    return (
+      <ThreadToolsControl
+        size="regular"
+        environmentId={environmentId}
+        thread={current}
+        provider={provider}
+        canOperate
+        look={{ tab, onTab: setTab, usage: <p>Usage body</p> }}
+      />
+    );
+  }
+  await act(async () => root.render(<Composer />));
+  const press = (selector: string, text?: string) =>
+    act(async () =>
+      Array.from(container.querySelectorAll<HTMLElement>(selector))
+        .find((node) => text === undefined || node.textContent === text)!
+        .click(),
+    );
+  const tabs = container.querySelector("[role='tablist']");
+  await press("input[aria-label='Sample Calendar']");
+  await press("input[aria-label='claude.ai connectors']");
+  expect(container.textContent).toContain("Connectors off, individual choices reset");
+  await press("[role='tab']", "Usage");
+  expect(container.textContent).toContain("Usage body");
+  expect(container.querySelector("[role='tablist']")).toBe(tabs);
+  await press("[role='tab']", "Tools");
+  expect(container.querySelector("[role='tablist']")).toBe(tabs);
+  expect(container.textContent).toContain("Connectors off, individual choices reset");
+  await act(async () => root.unmount());
+});
+
+it("closes the Context quick look for another thread or once tools go away, without reopening", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  function Composer(props: { readonly owner: string | null }) {
+    const [tab, setTab] = useContextQuickLookTab(props.owner);
+    return (
+      <>
+        <button type="button" onClick={() => setTab("usage")}>
+          Context meter
+        </button>
+        {tab === null ? null : <p role="dialog">{tab}</p>}
+      </>
+    );
+  }
+  const render = (owner: string | null) => act(async () => root.render(<Composer owner={owner} />));
+  const open = () =>
+    act(async () =>
+      Array.from(container.querySelectorAll("button"))
+        .find((node) => node.textContent === "Context meter")!
+        .click(),
+    );
+  const shown = () => container.querySelector("[role='dialog']") !== null;
+  await render("thread-a");
+  await open();
+  expect(shown()).toBe(true);
+  await render("thread-b");
+  expect(shown()).toBe(false);
+  await render("thread-a");
+  expect(shown()).toBe(false);
+  await open();
+  await render(null);
+  expect(shown()).toBe(false);
+  await render("thread-a");
+  expect(shown()).toBe(false);
   await act(async () => root.unmount());
 });
