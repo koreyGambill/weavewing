@@ -145,6 +145,8 @@ import {
   quoteAnchor,
   repeatedFlag,
   rollBackFlags,
+  settleRunFlags,
+  unshownPassage,
   updateFlag,
 } from "./threadFlags.ts";
 
@@ -1515,17 +1517,35 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     run: import("@weave/contracts").OrchestrationV2Run,
   ) {
-    if (run.status !== "rolled_back" && (run.status !== "cancelled" || run.mergedIntoRunId)) return;
+    const rolledBack = run.status === "rolled_back";
+    // A cancelled run merged into the next one goes on there, so nothing of it has ended yet.
+    const cancelled = run.status === "cancelled" && !run.mergedIntoRunId;
+    const ended =
+      cancelled ||
+      run.status === "completed" ||
+      run.status === "interrupted" ||
+      run.status === "failed";
+    if (!rolledBack && !ended) return;
     const current = yield* load(threadId);
     const messages = new Set(run.inputMessageIds ?? [run.userMessageId]);
     const asks = current.asks ?? [];
-    const next =
-      run.status === "rolled_back"
-        ? asks.map((ask) => rollBackTrackedAsk(ask, messages, run.id))
-        : asks.filter((ask) => ask.state !== "queued" || !messages.has(ask.askedInMessageId));
-    // A cancelled run keeps the flags it finished making; a rollback removes what it wrote.
+    const next = rolledBack
+      ? asks.map((ask) => rollBackTrackedAsk(ask, messages, run.id))
+      : cancelled
+        ? asks.filter((ask) => ask.state !== "queued" || !messages.has(ask.askedInMessageId))
+        : asks;
+    // A rollback removes what the run wrote. An ended run keeps the flags it finished making,
+    // and drops a passage flag whose call never completed, so no flag points at nothing.
     const flags = current.flags ?? [];
-    const keptFlags = run.status === "rolled_back" ? rollBackFlags(flags, run.id) : flags;
+    const keptFlags = rolledBack
+      ? rollBackFlags(flags, run.id)
+      : flags.some((flag) => unshownPassage(flag, run.id))
+        ? settleRunFlags(
+            flags,
+            run.id,
+            new Set((yield* flagCalls(threadId, run.id)).map((call) => call.flagId)),
+          )
+        : flags;
     if (next.length !== asks.length || next.some((ask, index) => ask !== asks[index]))
       yield* saveAsks(current, {
         ...current,
