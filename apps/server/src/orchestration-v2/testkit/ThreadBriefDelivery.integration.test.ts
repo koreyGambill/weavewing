@@ -348,7 +348,9 @@ it.effect(
       // The ended decision is announced once and leaves the decisions in force.
       const [expired, inForce] = prompt(9).split("<weave_decisions>");
       assert.include(expired, "<weave_decisions_expired>");
-      assert.include(expired, OVERRIDE_TEXT);
+      // Named by id alone, as the decisions block gave it.
+      assert.include(expired, ": D-2. ");
+      assert.notInclude(expired, OVERRIDE_TEXT);
       assert.include(inForce, DECISION_TEXT);
       assert.notInclude(inForce, OVERRIDE_TEXT);
       assert.notInclude(prompt(9), "<weave_thread_brief>");

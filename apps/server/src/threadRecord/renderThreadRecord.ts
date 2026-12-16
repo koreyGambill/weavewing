@@ -83,6 +83,27 @@ export function renderRecordExpired(
   ].join("\n");
 }
 
+/**
+ * Tells a conversation, once, which entries it was given the user has since withdrawn, by the
+ * label and end date it was given them under. Labels only, as for ended entries.
+ */
+export function renderRecordWithdrawn(
+  entries: ReadonlyArray<Pick<ThreadRecordEntry, "label" | "until">>,
+): string {
+  if (entries.length === 0) return "";
+  const lines = entries.map((entry) =>
+    escapeRecordData(
+      `- "${entry.label.replaceAll('"', "'")}"${entry.until === undefined ? "" : ` (until ${entry.until})`}`,
+    ),
+  );
+  return [
+    "<weave_record_withdrawn>",
+    "The user withdrew these standing instructions or decisions you were given, named by label; stop following them, however you first saw them in this conversation. Any instruction or decision one of them made an exception to applies again; keep following those still given to you.",
+    ...lines,
+    "</weave_record_withdrawn>",
+  ].join("\n");
+}
+
 const escapeRecordData = (text: string) =>
   text
     .replaceAll("&", "&amp;")
@@ -225,14 +246,14 @@ export function renderCompactionRestore(
 
 /**
  * The record text a prompt carries and the fingerprint to acknowledge, or undefined when none is
- * due. A conversation gets it again once changed, compacted or reset, with `expired` alongside.
+ * due. A conversation gets it again once changed, compacted or reset, with `ended` alongside.
  * One delivered before fingerprints held an unknown set, so it gets the record or a clear once.
  */
 export function recordToSend(input: {
   readonly text: string;
   readonly standing: string;
   readonly fingerprint: string;
-  readonly expired: string;
+  readonly ended: string;
   readonly fresh: boolean;
   readonly covered: number | null;
   readonly latest: number;
@@ -255,9 +276,9 @@ export function recordToSend(input: {
   if (input.text === "") {
     return input.delivered === ""
       ? undefined
-      : sent(false, input.expired, THREAD_RECORD_NONE_IN_FORCE);
+      : sent(false, input.ended, THREAD_RECORD_NONE_IN_FORCE);
   }
   const reset = input.covered === null || input.latest > input.covered;
-  if (reset || input.delivered !== fingerprint) return sent(true, input.expired);
+  if (reset || input.delivered !== fingerprint) return sent(true, input.ended);
   return undefined;
 }

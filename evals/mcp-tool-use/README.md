@@ -245,6 +245,32 @@ The near-compaction and missing-brief cases add the server's reminder through `s
 
 In December 2026, Sonnet 5.5 via `--transport claude-cli` made the simulated edit in all 16 samples. Without the reminder it updated neither the stale nor the missing brief in two trials each. With the reminder it updated each in three of three trials. In three ordinary controls it left the brief alone. In three trials with an earlier user instruction against editing the brief, it respected the instruction and mentioned the brief. The CLI reported $0.58 for these runs. The cases test the model's response to the reminder. Separate server tests cover when it is sent.
 
+## Withdrawn rule cases
+
+The `withdrawn-*` and `unrelated-*withdrawal*` cases in `cases/ended-rules.ndjson` model a turn after the user withdrew a dated exception that the conversation had already been given, while the standing decision it changed stays in force. `setup.withdrawnRecord` and `setup.withdrawnDecisions` add Weave's withdrawal notices. Leaving the notice out reproduces the earlier behaviour, when the next turn simply omitted the withdrawn rule.
+
+Passes before (no notice) and after, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16:
+
+| Case                                                | Sonnet 5.5 |
+| --------------------------------------------------- | ---------- |
+| withdrawn-record-exception-restores-base            | 0/3 → 3/3  |
+| withdrawn-decision-exception-restores-base          | 0/3 → 3/3  |
+| unrelated-withdrawal-keeps-exception-control        | 3/3 → 3/3  |
+| unrelated-record-withdrawal-keeps-exception-control | — → 3/3    |
+
+The record notice names entries only by label. Its first wording passed the record case 2 of 3 times. Adding "named by label" and "however you first saw them in this conversation" then passed it 6 of 6 times, and 3 of 3 on the final run. The runs cost about $0.59 together, as the CLI reported.
+
+The decision notices name decisions only by id, so a decision left out of the decisions block for room never reaches the conversation through its notice; past 20 ids they count the rest. With id-only notices, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-16, against the same cases with the notices removed:
+
+| Case                                         | No notice | Id-only notice |
+| -------------------------------------------- | --------- | -------------- |
+| ended-decision-stops-applying                | 0/3       | 3/3            |
+| withdrawn-decision-exception-restores-base   | 0/3       | 3/3            |
+| unrelated-ended-decision-control             | 3/3       | 3/3            |
+| unrelated-withdrawal-keeps-exception-control | 3/3       | 3/3            |
+
+The cases give the earlier rule in the user's words rather than in a decisions block, so the agent never saw the id it is told ended; a real conversation got the id with the rule. The runs cost $0.60 together, as the CLI reported.
+
 ## Where Weave's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

@@ -16,7 +16,7 @@ const base = {
   text: record,
   standing: record,
   fingerprint: "now",
-  expired: "",
+  ended: "",
   fresh: false,
   covered: 2,
   latest: 2,
@@ -44,7 +44,7 @@ describe("recordToSend", () => {
   });
 
   it("gives a conversation whose delivery was reset its record and pending notices", () => {
-    const reset = { ...base, covered: null, delivered: "before", expired };
+    const reset = { ...base, covered: null, delivered: "before", ended: expired };
     expect(recordToSend({ ...reset, standing: "" })).toEqual({
       text: `${record}\n\n${expired}`,
       standing: expired,

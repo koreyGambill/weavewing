@@ -202,7 +202,7 @@ export const withConsent = <A, E, R>(
                       standing: options.recordText!,
                       exceptions: "",
                       fingerprint: "record",
-                      expired: "",
+                      ended: "",
                     }),
                   notePromptDelivery: () => Effect.void,
                   noteGuidanceDelivery: () => Effect.void,
