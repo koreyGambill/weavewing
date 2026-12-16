@@ -14,14 +14,16 @@ import {
   formatDecisionUntil,
   groupByReach,
   historyBadge,
-  inForceHeadline,
-  inForceSummary,
   newThreadLeftOut,
   newThreadSize,
+  overridesHeadline,
+  overridesSummary,
   reconcileInForce,
   restoreOffer,
   retireChanges,
+  splitByDuration,
   withdrawHelp,
+  withdrawnNote,
 } from "./decisionsView.logic";
 
 const here = ThreadId.make("here");
@@ -107,6 +109,17 @@ const T0 = "2026-12-10T10:00:00.000Z";
 const T1 = "2026-12-10T10:01:00.000Z";
 const T2 = "2026-12-10T10:02:00.000Z";
 
+describe("withdrawnNote", () => {
+  it("says an override ended, and anything else was withdrawn", () => {
+    expect(withdrawnNote({ kind: "thread", threadCount: 1 }, true)).toBe(
+      "Ended just now. This thread drops it from its next turn.",
+    );
+    expect(withdrawnNote({ kind: "project", threadCount: 7 })).toBe(
+      "Withdrawn just now. The 7 threads it reached drop it from their next turn.",
+    );
+  });
+});
+
 describe("retireChanges and reconcileInForce", () => {
   const listed = decision(12, project, at(T0));
   const withdrawnHere = {
@@ -182,41 +195,47 @@ describe("retireChanges and reconcileInForce", () => {
   });
 });
 
-describe("inForceSummary", () => {
-  it("counts applying rows, received ones, and this thread's awaiting ones", () => {
-    expect(
-      inForceSummary(
-        [decision(1, project, { source: { threadId: other } }), decision(2, project)],
-        { awaiting: ["D-3"] },
-        here,
-      ),
-    ).toEqual({ total: 2, instructions: 0, fromOtherThreads: 1, awaiting: 1 });
-  });
+const dated = { expiry: { kind: "date", at: "2026-12-20T00:00:00.000Z" } } as const;
+const entry = (threadId: ThreadId, until?: string) =>
+  ({
+    kind: "instruction",
+    threadId,
+    ...(until === undefined ? {} : { until }),
+  }) as ThreadRecordEntry;
 
-  it("counts record entries by kind, received ones, and record proposals", () => {
-    const entry = (kind: "instruction" | "decision", threadId: ThreadId) =>
-      ({ kind, threadId }) as ThreadRecordEntry;
-    const summary = inForceSummary(
-      [decision(1, project)],
+describe("splitByDuration", () => {
+  it("puts guidance with an end date in overrides and guidance without one in permanent", () => {
+    const temporary = decision(1, project, dated);
+    const standing = decision(2, project);
+    const ending = entry(here, "2026-12-20T00:00:00.000Z");
+    const open = entry(here);
+    expect(splitByDuration([temporary, standing], [ending, open])).toEqual({
+      overrides: { rows: [temporary], records: [ending] },
+      permanent: { rows: [standing], records: [open] },
+    });
+  });
+});
+
+describe("overridesSummary", () => {
+  it("counts only overrides, received ones, and every proposal", () => {
+    const summary = overridesSummary(
+      [
+        decision(1, project, { ...dated, source: { threadId: other } }),
+        decision(2, project, dated),
+        decision(3, project),
+      ],
       {
-        awaiting: [],
+        awaiting: ["D-4"],
         record: {
-          inForce: [
-            entry("instruction", here),
-            entry("instruction", other),
-            entry("decision", here),
-          ],
-          proposed: [entry("instruction", here)],
+          inForce: [entry(here, "2026-12-20T00:00:00.000Z"), entry(other), entry(here)],
+          proposed: [entry(here)],
         },
       },
       here,
     );
-    expect(summary).toEqual({ total: 2, instructions: 2, fromOtherThreads: 1, awaiting: 1 });
-    expect(inForceHeadline(summary)).toBe("2 decisions and 2 standing instructions apply");
-    expect(inForceHeadline({ ...summary, total: 0, instructions: 1 })).toBe(
-      "1 standing instruction applies",
-    );
-    expect(inForceHeadline({ ...summary, total: 1, instructions: 0 })).toBe("1 decision applies");
+    expect(summary).toEqual({ total: 3, fromOtherThreads: 1, awaiting: 2 });
+    expect(overridesHeadline(summary)).toBe("3 overrides apply");
+    expect(overridesHeadline({ total: 1 })).toBe("1 override applies");
   });
 });
 

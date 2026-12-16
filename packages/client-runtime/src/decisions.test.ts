@@ -1,7 +1,12 @@
 import { ProjectId, ThreadId, type Decision, type DecisionScopeOption } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { currentDecision, decisionExpiryFromChoice, decisionWidenWarning } from "./decisions.ts";
+import {
+  currentDecision,
+  decisionExpiryFromChoice,
+  decisionWidenWarning,
+  isOverride,
+} from "./decisions.ts";
 
 const thread: DecisionScopeOption = { scope: { kind: "thread" }, threadCount: 1 };
 const project: DecisionScopeOption = {
@@ -62,5 +67,14 @@ describe("currentDecision", () => {
     expect(currentDecision(first, [first]).id).toBe("D-1");
     const looped = decision("D-2", { state: "replaced", replacedBy: "D-1" });
     expect(currentDecision(first, [first, looped]).id).toBe("D-2");
+  });
+});
+
+describe("isOverride", () => {
+  it("counts only guidance with an end date as an override", () => {
+    expect(isOverride({ expiry: { kind: "date", at: "2026-12-20T00:00:00.000Z" } })).toBe(true);
+    expect(isOverride({ expiry: { kind: "replaced" } })).toBe(false);
+    expect(isOverride({ until: "2026-12-20T00:00:00.000Z" })).toBe(true);
+    expect(isOverride({})).toBe(false);
   });
 });

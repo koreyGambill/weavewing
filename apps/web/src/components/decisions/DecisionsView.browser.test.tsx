@@ -127,7 +127,7 @@ vi.mock(import("../../state/use-atom-command"), async () => {
       }) as never,
   };
 });
-// Context's other tabs stand in for themselves, so a test can hold Instructions in a hidden tab.
+// Context's other tabs stand in for themselves, so a test can hold Overrides in a hidden tab.
 vi.mock(import("../ThreadToolViews"), () => ({
   ThreadSummary: (() => null) as never,
   ThreadDetailsSlot: (() => null) as never,
@@ -279,37 +279,52 @@ const view = (width = "w-[640px]") => (
 
 const projectGroup = () => page.getByRole("region", { name: "Project Checkout service" });
 const row = (name: string) => page.getByRole("listitem", { name });
+const permanentHeading = (count: number) =>
+  page
+    .getByRole("region", { name: "Permanent guidance" })
+    .getByRole("heading", { level: 3, name: `Permanent guidance ${count} no end date` });
 
 async function withdrawD12() {
   await projectGroup().getByRole("button", { name: "Withdraw" }).click();
   await expect.element(row("D-12, withdrawn")).toBeVisible();
 }
 
-it("keeps both Add buttons whole in the strip at every panel width", async () => {
+it("keeps Add override whole in the strip at every panel width", async () => {
   setup(fullOverview());
   await using screen = await render(view("w-[400px]"));
-  const strip = page.getByRole("group", { name: "Instructions controls" });
+  const strip = page.getByRole("group", { name: "Overrides controls" });
   await expect.element(strip).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Add instruction", exact: true }))
+    .not.toBeInTheDocument();
   for (let width = 400; width <= 760; width += 20) {
     (screen.container.firstElementChild as HTMLElement).style.width = `${width}px`;
     await vi.waitFor(() => {
       const bounds = strip.element().getBoundingClientRect();
-      for (const name of ["Add decision", "Add instruction"]) {
-        const button = page.getByRole("button", { name, exact: true }).query();
-        if (button === null || button.getBoundingClientRect().width === 0) continue;
-        expect(button.getBoundingClientRect().right, `${name} at ${width}px`).toBeLessThanOrEqual(
-          bounds.right,
-        );
-      }
+      const button = page.getByRole("button", { name: "Add override", exact: true }).query();
+      if (button === null || button.getBoundingClientRect().width === 0) return;
+      expect(
+        button.getBoundingClientRect().right,
+        `Add override at ${width}px`,
+      ).toBeLessThanOrEqual(bounds.right);
     });
   }
 });
 
-it("groups In force by reach and names where a received decision came from", async () => {
+it("keeps permanent guidance below Overrides, grouped by reach, naming where it came from", async () => {
   setup(fullOverview());
   await using _screen = await render(view());
 
-  const thread = page.getByRole("region", { name: "This thread" });
+  const overrides = page.getByRole("region", { name: "Overrides" });
+  await expect
+    .element(overrides.getByText("No overrides apply to this thread.", { exact: false }))
+    .toBeVisible();
+  const permanent = page.getByRole("region", { name: "Permanent guidance" });
+  expect(
+    overrides.element().compareDocumentPosition(permanent.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const thread = permanent.getByRole("region", { name: "This thread" });
   await expect.element(thread.getByText("only here")).toBeVisible();
   await expect.element(thread.getByText("Keep the old retry path behind a flag.")).toBeVisible();
   await expect.element(projectGroup().getByText("reaches 7 threads")).toBeVisible();
@@ -320,8 +335,49 @@ it("groups In force by reach and names where a received decision came from", asy
     .element(projectGroup().getByRole("link", { name: "Refund webhook cleanup" }))
     .toBeVisible();
   await expect.element(projectGroup().getByText("(archived)", { exact: false })).toBeVisible();
-  await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
-  await expect.element(page.getByText("1 proposed", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(2)).toBeVisible();
+  await expect
+    .element(permanent.getByText("then withdraw it here", { exact: false }))
+    .toBeVisible();
+  await expect.element(projectGroup().getByRole("button", { name: "Withdraw" })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: "In force 0" })).toBeVisible();
+});
+
+const d30 = decision({
+  id: "D-30",
+  text: "Skip the slow visual suite until the CI runner is replaced.",
+  scope: project,
+  expiry: { kind: "date", at: "2026-12-19T07:00:00.000Z" },
+});
+const d30Ended: Decision = { ...d30, state: "withdrawn", updatedAt: "2026-12-10T10:01:00.000Z" };
+
+it("leads with overrides, each with its scope and end, and ends one early with Undo", async () => {
+  setup(fullOverview({ inForce: [d30, d12, d23] }));
+  server.results = { withdraw: d30Ended, restore: d30 };
+  using _utc = showUtc();
+  await using _screen = await render(view());
+
+  const overrides = page.getByRole("region", { name: "Overrides" });
+  await expect.element(overrides.getByText("1 override applies", { exact: false })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: "In force 1" })).toBeVisible();
+  const group = overrides.getByRole("region", { name: "Project Checkout service" });
+  await expect.element(group.getByText("reaches 7 threads")).toBeVisible();
+  const live = group.getByRole("listitem", { name: "D-30, in force" });
+  await expect.element(live.getByText("Until 19 Dec")).toBeVisible();
+  await expect.element(live.getByRole("button", { name: "Withdraw" })).not.toBeInTheDocument();
+  await expect.element(permanentHeading(2)).toBeVisible();
+
+  await live.getByRole("button", { name: "End now" }).click();
+  expect(server.sent).toEqual([{ command: "withdraw", input: { id: "D-30" } }]);
+  const ended = row("D-30, ended");
+  await expect.element(ended.getByText("Ended", { exact: true })).toBeVisible();
+  await ended.getByRole("button", { name: "Expand D-30" }).click();
+  await expect
+    .element(ended.getByText("Ended just now. The 7 threads it reached", { exact: false }))
+    .toBeVisible();
+  await ended.getByRole("button", { name: "Undo" }).click();
+  expect(server.sent.at(-1)).toEqual({ command: "restore", input: { id: "D-30" } });
+  await expect.element(row("D-30, in force")).toBeVisible();
 });
 
 it("strips invisible characters from a source thread's title and truncates it at 280px", async () => {
@@ -352,7 +408,7 @@ it("withdraws in one click, collapses the row to one line with Undo, expands it,
   await expect
     .element(withdrawn.getByText("Withdrawn just now", { exact: false }))
     .not.toBeInTheDocument();
-  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(1)).toBeVisible();
 
   await withdrawn.getByRole("button", { name: "Expand D-12" }).click();
   await expect
@@ -386,7 +442,7 @@ it("keeps a withdrawn row in place when the refetch no longer lists it", async (
   await withdrawD12();
   deliver(fullOverview({ inForce: [d23], sources: [] }));
   await expect.element(row("D-12, withdrawn")).toBeVisible();
-  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(1)).toBeVisible();
   await row("D-12, withdrawn").getByRole("button", { name: "Expand D-12" }).click();
   await expect
     .element(row("D-12, withdrawn").getByRole("link", { name: "Refund webhook cleanup" }))
@@ -401,7 +457,7 @@ it("shows a row as in force again when it was put back elsewhere after Withdraw"
   deliver(fullOverview({ inForce: [{ ...d12, updatedAt: "2026-12-10T10:05:00.000Z" }, d23] }));
   await expect.element(row("D-12, in force")).toBeVisible();
   await expect.element(row("D-12, withdrawn")).not.toBeInTheDocument();
-  await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(2)).toBeVisible();
 });
 
 it("keeps an undone row once the refetch lists it again", async () => {
@@ -415,7 +471,7 @@ it("keeps an undone row once the refetch lists it again", async () => {
   deliver(fullOverview({ inForce: [d12Restored, d23] }));
   await expect.element(row("D-12, in force")).toBeVisible();
   expect(row("D-12, in force").elements()).toHaveLength(1);
-  await expect.element(page.getByText("2 decisions apply", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(2)).toBeVisible();
 });
 
 it("shows no row for a decision withdrawn here, restored elsewhere, then withdrawn elsewhere", async () => {
@@ -428,7 +484,7 @@ it("shows no row for a decision withdrawn here, restored elsewhere, then withdra
   deliver(fullOverview({ inForce: [d23], sources: [] }));
   await expect.element(row("D-12, in force")).not.toBeInTheDocument();
   await expect.element(row("D-12, withdrawn")).not.toBeInTheDocument();
-  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(1)).toBeVisible();
 });
 
 it("keeps a received decision's source through Withdraw, Undo and Withdraw again", async () => {
@@ -455,7 +511,7 @@ it("drops an undone row that was withdrawn again elsewhere", async () => {
   deliver(fullOverview({ inForce: [d23], sources: [] }));
   await expect.element(row("D-12, in force")).not.toBeInTheDocument();
   await expect.element(row("D-12, withdrawn")).not.toBeInTheDocument();
-  await expect.element(page.getByText("1 decision applies", { exact: false })).toBeVisible();
+  await expect.element(permanentHeading(1)).toBeVisible();
 });
 
 it("says why a Withdraw or Undo failed, and leaves the row as the server has it", async () => {
@@ -720,8 +776,12 @@ it("says plainly when there is nothing in each view", async () => {
   await using _screen = await render(view());
 
   await expect
-    .element(page.getByText("No instructions apply to this thread yet.", { exact: false }))
+    .element(page.getByText("No overrides apply to this thread.", { exact: false }))
     .toBeVisible();
+  await expect.element(page.getByText("rare, temporary exception", { exact: false })).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Permanent guidance" }))
+    .not.toBeInTheDocument();
   await page.getByRole("tab", { name: /History/ }).click();
   await expect.element(page.getByText("No decisions yet.", { exact: false })).toBeVisible();
   await page.getByRole("tab", { name: /New thread/ }).click();
@@ -989,13 +1049,13 @@ function Workspace({ tiles, panel }: { readonly tiles: number; readonly panel: b
 const awaitingCard = (within: ReturnType<typeof page.getByRole>) =>
   within.getByRole("region", { name: "D-24: decision awaiting your confirmation" });
 
-it("leaves a decision link to the side panel while a tile holds Instructions hidden behind Brief", async () => {
+it("leaves a decision link to the side panel while a tile holds Overrides hidden behind Brief", async () => {
   setup(fullOverview());
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   server.list = { decisions: [d24], scopes: fullOverview().scopes, replaced: [] };
   await using screen = await render(<Workspace tiles={1} panel={false} />);
   const tile = page.getByRole("region", { name: "Tile 1" });
-  await tile.getByRole("tab", { name: "Instructions", exact: true }).click();
+  await tile.getByRole("tab", { name: "Overrides", exact: true }).click();
   await expect.element(awaitingCard(tile)).toBeVisible();
   await tile.getByRole("tab", { name: "Brief", exact: true }).click();
   await expect.element(tile.getByRole("textbox", { name: "Thread brief" })).toBeVisible();
@@ -1020,7 +1080,7 @@ it("keeps History's Review in its own tile when another tile shows the same thre
   await using _screen = await render(<Workspace tiles={2} panel={false} />);
   const [first, second] = [1, 2].map((n) => page.getByRole("region", { name: `Tile ${n}` }));
   for (const tile of [first!, second!]) {
-    await tile.getByRole("tab", { name: "Instructions", exact: true }).click();
+    await tile.getByRole("tab", { name: "Overrides", exact: true }).click();
     await tile.getByRole("tab", { name: /History/ }).click();
   }
 
@@ -1039,17 +1099,25 @@ it("keeps History's Review in its own tile when another tile shows the same thre
 
 const inForceRow = (name: string) => page.getByRole("listitem", { name });
 
-it("adds the user's own decision for this thread, in force at once", async () => {
+it("adds the user's own override for this thread, ending a week out unless they pick another end", async () => {
   setup(fullOverview());
   const added = decision({ id: "D-25", text: "Use pnpm for scripts." });
   server.results = { author: added };
   using toasts = vi.spyOn(toastManager, "add").mockImplementation(() => "toast");
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add decision" }).click();
-  const form = page.getByRole("region", { name: "Add decision" });
-  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm for scripts.");
-  await form.getByRole("button", { name: "Add decision" }).click();
+  await page.getByRole("button", { name: "Add override" }).click();
+  const form = page.getByRole("region", { name: "Add override" });
+  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm for scripts.");
+  const until = form.getByRole("combobox", { name: "Until" });
+  await expect.element(until).toHaveTextContent("For a week");
+  await until.click();
+  await expect.element(page.getByRole("option", { name: "For a week" })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "Until replaced" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await form.getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent).toEqual([
     {
@@ -1058,7 +1126,7 @@ it("adds the user's own decision for this thread, in force at once", async () =>
         threadId,
         text: "Use pnpm for scripts.",
         scope: { kind: "thread" },
-        expiry: { kind: "replaced" },
+        expiry: { kind: "date", at: expect.any(String) },
       },
     },
   ]);
@@ -1069,14 +1137,14 @@ it("adds the user's own decision for this thread, in force at once", async () =>
   expect(server.refreshes).toBe(1);
 });
 
-it("asks before adding a decision beyond this thread, and sends the reach the user accepted", async () => {
+it("asks before adding an override beyond this thread, and sends the reach the user accepted", async () => {
   setup(fullOverview());
   server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add decision" }).click();
-  const form = page.getByRole("region", { name: "Add decision" });
-  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await page.getByRole("button", { name: "Add override" }).click();
+  const form = page.getByRole("region", { name: "Add override" });
+  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
   await form.getByRole("combobox", { name: "Applies to" }).click();
   await page.getByRole("option", { name: /^Project Checkout service/ }).click();
 
@@ -1090,9 +1158,9 @@ it("asks before adding a decision beyond this thread, and sends the reach the us
         ),
     )
     .toBeVisible();
-  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await expect.element(form.getByRole("button", { name: "Add override" })).toBeDisabled();
   await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
-  await form.getByRole("button", { name: "Add decision" }).click();
+  await form.getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent).toEqual([
     {
@@ -1101,7 +1169,7 @@ it("asks before adding a decision beyond this thread, and sends the reach the us
         threadId,
         text: "Use pnpm.",
         scope: project,
-        expiry: { kind: "replaced" },
+        expiry: { kind: "date", at: expect.any(String) },
         widening: { threadCount: 7 },
       },
     },
@@ -1113,9 +1181,9 @@ it("asks again when a widened scope's reach changes before Add, and sends the co
   server.results = { author: decision({ id: "D-25", text: "Use pnpm.", scope: project }) };
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add decision" }).click();
-  const form = page.getByRole("region", { name: "Add decision" });
-  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await page.getByRole("button", { name: "Add override" }).click();
+  const form = page.getByRole("region", { name: "Add override" });
+  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
   await form.getByRole("combobox", { name: "Applies to" }).click();
   await page.getByRole("option", { name: /^Project Checkout service/ }).click();
   await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
@@ -1128,9 +1196,9 @@ it("asks again when a widened scope's reach changes before Add, and sends the co
   await expect
     .element(form.getByRole("alert").getByText("7 more threads", { exact: false }))
     .toBeVisible();
-  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await expect.element(form.getByRole("button", { name: "Add override" })).toBeDisabled();
   await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
-  await form.getByRole("button", { name: "Add decision" }).click();
+  await form.getByRole("button", { name: "Add override" }).click();
 
   expect(server.sent).toEqual([
     {
@@ -1139,7 +1207,7 @@ it("asks again when a widened scope's reach changes before Add, and sends the co
         threadId,
         text: "Use pnpm.",
         scope: project,
-        expiry: { kind: "replaced" },
+        expiry: { kind: "date", at: expect.any(String) },
         widening: { threadCount: 8 },
       },
     },
@@ -1151,18 +1219,18 @@ it("asks for the reach again when the server says it changed", async () => {
   server.failure = new DecisionError({ code: "widen" });
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add decision" }).click();
-  const form = page.getByRole("region", { name: "Add decision" });
-  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
+  await page.getByRole("button", { name: "Add override" }).click();
+  const form = page.getByRole("region", { name: "Add override" });
+  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
   await form.getByRole("combobox", { name: "Applies to" }).click();
   await page.getByRole("option", { name: /^Project Checkout service/ }).click();
   await form.getByRole("button", { name: "Widen to Project Checkout service" }).click();
-  await form.getByRole("button", { name: "Add decision" }).click();
+  await form.getByRole("button", { name: "Add override" }).click();
 
   await expect
     .element(form.getByRole("button", { name: "Widen to Project Checkout service" }))
     .toBeVisible();
-  await expect.element(form.getByRole("button", { name: "Add decision" })).toBeDisabled();
+  await expect.element(form.getByRole("button", { name: "Add override" })).toBeDisabled();
 });
 
 it("keeps History open when the user picks it before a requested card loads", async () => {
@@ -1209,17 +1277,17 @@ it("keeps the Add form open and says why the server refused it", async () => {
     "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.";
   await using _screen = await render(view());
 
-  await page.getByRole("button", { name: "Add decision" }).click();
-  const form = page.getByRole("region", { name: "Add decision" });
-  await form.getByRole("textbox", { name: "Decision" }).fill("Use pnpm.");
-  await form.getByRole("button", { name: "Add decision" }).click();
+  await page.getByRole("button", { name: "Add override" }).click();
+  const form = page.getByRole("region", { name: "Add override" });
+  await form.getByRole("textbox", { name: "Override" }).fill("Use pnpm.");
+  await form.getByRole("button", { name: "Add override" }).click();
 
   await expect
     .element(form.getByRole("alert"))
     .toHaveTextContent(
       "That scope reaches a different number of threads than you confirmed. Review its reach and confirm again.",
     );
-  await expect.element(form.getByRole("textbox", { name: "Decision" })).toHaveValue("Use pnpm.");
+  await expect.element(form.getByRole("textbox", { name: "Override" })).toHaveValue("Use pnpm.");
 });
 
 it("widens this thread's decision only after the user accepts its reach, keeping Withdraw apart", async () => {

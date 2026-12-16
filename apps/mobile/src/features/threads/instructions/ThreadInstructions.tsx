@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { DECISION_STATE_LABEL } from "@weave/client-runtime/decisions";
+import { DECISION_STATE_LABEL, isOverride } from "@weave/client-runtime/decisions";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -40,10 +40,9 @@ const RECORD_KIND_LABEL: Record<ThreadRecordEntry["kind"], string> = {
 };
 
 /**
- * What applies to the thread now, its own standing instructions and decisions and those other
- * threads scoped to its project or everywhere, what an agent proposed for the user to review, and
- * on request what no longer applies. Proposals wait here quietly; nothing outside counts them as
- * waiting on the user. Rows from another thread are read-only here.
+ * What applies to the thread: its overrides, rare temporary exceptions with an end date, then any
+ * permanent guidance kept so it can be withdrawn once moved to its source. Proposals wait below
+ * without counting as waiting on the user; History shows on request; other threads' rows are read-only.
  */
 export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = props.threadRef;
@@ -124,7 +123,7 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   if (!canRead) {
     return (
       <Text className="px-1 font-sans text-sm text-foreground-secondary">
-        This connection cannot read this thread's instructions.
+        This connection cannot read this thread's overrides.
       </Text>
     );
   }
@@ -151,14 +150,40 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
     (current.isPending && current.data === null) ||
     (overview.isPending && overview.data === null) ||
     (decisions.isPending && decisions.data === null);
-  const inForceEmpty = inForce.length === 0 && entries.length === 0;
+  const overrides = {
+    decisions: inForce.filter(isOverride),
+    entries: entries.filter(isOverride),
+  };
+  const permanent = {
+    decisions: inForce.filter((decision) => !isOverride(decision)),
+    entries: entries.filter((entry) => !isOverride(entry)),
+  };
+  const decisionRow = (decision: Decision) => (
+    <SettledDecisionRow
+      key={decision.id}
+      decision={decision}
+      recordedAs={undefined}
+      inheritedFrom={inheritedFrom(decision.source.threadId)}
+      threadRef={props.threadRef}
+      onChanged={refreshDecisions}
+    />
+  );
+  const entryRow = (entry: ThreadRecordEntry) => (
+    <RecordEntryRow
+      key={`${entry.threadId}:${entry.id}:${entry.revision}`}
+      entry={entry}
+      inheritedFrom={inheritedFrom(entry.threadId)}
+      threadRef={props.threadRef}
+      onChanged={refreshRecord}
+    />
+  );
 
   return (
     <View className="gap-4">
       {error === null ? null : (
         <View className="items-start gap-2 px-1">
           <Text selectable className="text-sm text-danger-foreground">
-            Could not load instructions. {error}
+            Could not load overrides. {error}
           </Text>
           <Button
             label="Try again"
@@ -175,34 +200,28 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           This server only lists standing instructions from this thread.
         </Text>
       ) : null}
-      <Section title="In force">
-        {inForce.map((decision) => (
-          <SettledDecisionRow
-            key={decision.id}
-            decision={decision}
-            recordedAs={undefined}
-            inheritedFrom={inheritedFrom(decision.source.threadId)}
-            threadRef={props.threadRef}
-            onChanged={refreshDecisions}
-          />
-        ))}
-        {entries.map((entry) => (
-          <RecordEntryRow
-            key={`${entry.threadId}:${entry.id}:${entry.revision}`}
-            entry={entry}
-            inheritedFrom={inheritedFrom(entry.threadId)}
-            threadRef={props.threadRef}
-            onChanged={refreshRecord}
-          />
-        ))}
+      <Section title="Overrides">
+        {overrides.decisions.map(decisionRow)}
+        {overrides.entries.map(entryRow)}
         {loading ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">Loading…</Text>
-        ) : inForceEmpty && error === null && !legacy ? (
+        ) : overrides.decisions.length === 0 && overrides.entries.length === 0 && error === null ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
-            No standing instructions or decisions apply to this thread.
+            No overrides apply to this thread. An override is a rare, temporary exception to how
+            agents normally work here, with a scope and an end date.
           </Text>
         ) : null}
       </Section>
+      {permanent.decisions.length === 0 && permanent.entries.length === 0 ? null : (
+        <Section title="Permanent guidance">
+          <Text className="px-1 pb-1 font-sans text-xs text-foreground-muted">
+            Recorded before overrides and still applied. Move what still matters to where it
+            belongs, such as project instructions or a ticket, then withdraw it here.
+          </Text>
+          {permanent.decisions.map(decisionRow)}
+          {permanent.entries.map(entryRow)}
+        </Section>
+      )}
       {awaiting.length === 0 && drafts.length === 0 ? null : (
         <Section title="Proposed">
           {awaiting.map((decision) => (
@@ -248,7 +267,7 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           label={showHistory ? "Hide history" : "Show history"}
           size="compact"
           tone="text"
-          accessibilityHint="Lists instructions and decisions that were replaced, withdrawn, discarded or expired"
+          accessibilityHint="Lists overrides and guidance that were replaced, withdrawn, discarded or expired"
           onPress={() => setShowHistory(!showHistory)}
         />
       </View>
@@ -376,12 +395,16 @@ function RecordEntryRow(props: {
     ...(props.inheritedFrom === undefined ? [] : [`From ${props.inheritedFrom}`]),
   ].join(" · ");
   const onChanged = props.inheritedFrom === undefined ? props.onChanged : undefined;
+  const override = isOverride(entry);
+  const verb = override ? "End now" : "Withdraw";
   const withdraw = () => {
     if (busy || onChanged === undefined) return;
     Dialog.confirm({
-      title: `Withdraw “${entry.label}”?`,
-      message: "Agents stop following it from their next turn.",
-      confirmText: "Withdraw",
+      title: override ? `End “${entry.label}” now?` : `Withdraw “${entry.label}”?`,
+      message: override
+        ? "It stops before its end date; agents stop following it from their next turn."
+        : "Agents stop following it from their next turn.",
+      confirmText: verb,
       destructive: true,
       onConfirm: () => {
         setBusy(true);
@@ -390,7 +413,10 @@ function RecordEntryRow(props: {
           input: { threadId, id: entry.id, expectedRevision: entry.revision },
         }).then((result) => {
           setBusy(false);
-          if (settled("Could not withdraw the instruction", result)) onChanged();
+          const failure = override
+            ? "Could not end the override"
+            : "Could not withdraw the instruction";
+          if (settled(failure, result)) onChanged();
         });
       },
     });
@@ -421,9 +447,9 @@ function RecordEntryRow(props: {
       </Pressable>
       {entry.state === "active" && onChanged !== undefined && canRetire ? (
         <Button
-          label="Withdraw"
+          label={verb}
           size="compact"
-          accessibilityLabel={`Withdraw ${entry.label}`}
+          accessibilityLabel={`${verb} ${entry.label}`}
           accessibilityHint="Asks first; agents stop following it from their next turn."
           disabled={busy}
           onPress={withdraw}

@@ -33,10 +33,10 @@ vi.mock(import("../components/ThreadToolViews"), async () => {
     }) as never,
   };
 });
-// Instructions' own behavior has its tests; here it only says which thread it was given.
+// Overrides' own behavior has its tests; here it only says which thread it was given.
 vi.mock(import("../components/decisions/DecisionsView"), () => ({
   DecisionsView: ({ threadRef }: { threadRef: { threadId: string } }) => (
-    <p>Instructions of {threadRef.threadId}</p>
+    <p>Overrides of {threadRef.threadId}</p>
   ),
 }));
 vi.mock(import("../state/query"), async (original) => ({
@@ -129,14 +129,14 @@ it("holds the thread's instructions in a tab, where a link to its decisions land
   setup();
   await using screen = await render(<ContextView threadRef={threadRef} host="panel" />);
   await expect
-    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .element(screen.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "false");
-  expect(screen.getByText("Instructions of context-tabs").query()).toBeNull();
+  expect(screen.getByText("Overrides of context-tabs").query()).toBeNull();
   await act(() => openPendingDecisions(threadRef));
   await expect
-    .element(screen.getByRole("tab", { name: "Instructions" }))
+    .element(screen.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByText("Instructions of context-tabs")).toBeVisible();
+  await expect.element(screen.getByText("Overrides of context-tabs")).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "details" });
   await vi.waitFor(() => expect(useToolSidebarStore.getState().revealSection).toBeNull());
 });
@@ -210,7 +210,7 @@ it.each([280, 300, 420])(
         <ContextView threadRef={threadRef} host="panel" />
       </div>,
     );
-    for (const name of ["Thread", "Brief", "Instructions", "Usage"]) {
+    for (const name of ["Thread", "Brief", "Overrides", "Usage"]) {
       const tab = screen.getByRole("tab", { name }).element();
       const bounds = tab.getBoundingClientRect();
       const content = document.createRange();

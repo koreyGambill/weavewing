@@ -30,7 +30,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
-import { showContextInstructions } from "../../../test/contextInstructions";
+import { showContextOverrides } from "../../../test/contextOverrides";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -104,11 +104,11 @@ const emptyOverview = {
   newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
 };
 
-/** Opens Context's Instructions on its Thread record tab, through the tab list or the narrow tab menu. */
+/** Opens Context's Overrides on its Thread record tab, through the tab list or the narrow tab menu. */
 async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typeof rail) {
   await rail.click();
-  await showContextInstructions(panel);
-  const picker = panel.getByRole("button", { name: /^Instructions views:/ });
+  await showContextOverrides(panel);
+  const picker = panel.getByRole("button", { name: /^Overrides views:/ });
   const tab = panel.getByRole("tab", { name: /^Thread record/ });
   await vi.waitFor(() => expect(picker.query() ?? tab.query()).not.toBeNull());
   if (tab.query()?.checkVisibility()) {
@@ -152,7 +152,7 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
   stack.defer(() => preferences.setUtc(preferences.utc));
   await act(() => preferences.setUtc(false));
   await openRecordTab(rail, panel);
-  const actions = panel.getByRole("button", { name: "Instructions actions", exact: true });
+  const actions = panel.getByRole("button", { name: "Overrides actions", exact: true });
   const utc = page.getByRole("menuitemcheckbox", { name: "Show times in UTC" });
   await actions.click();
   await expect.element(utc).toHaveAttribute("aria-checked", "false");
@@ -180,7 +180,7 @@ it("counts the record's rows, including drafts, and updates the count when filte
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 360 }));
   await openRecordTab(rail, panel);
   await expect
-    .element(panel.getByRole("button", { name: "Instructions views: Thread record 1" }))
+    .element(panel.getByRole("button", { name: "Overrides views: Thread record 1" }))
     .toBeVisible();
   await expect
     .element(panel.getByRole("cell", { name: "Standing instructions", exact: true }))
@@ -189,7 +189,7 @@ it("counts the record's rows, including drafts, and updates the count when filte
   await page.getByRole("menuitemradio", { name: "Expired" }).click();
   await expect.element(panel.getByText("No expired entries.")).toBeVisible();
   await expect
-    .element(panel.getByRole("button", { name: "Instructions views: Thread record 0" }))
+    .element(panel.getByRole("button", { name: "Overrides views: Thread record 0" }))
     .toBeVisible();
 });
 
@@ -385,9 +385,9 @@ it("keeps the copy action at the right edge of a wide record strip", async () =>
   await using _app = stack;
   await rail.click();
   await panel.getByRole("button", { name: "Maximize side panel" }).click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   await panel.getByRole("tab", { name: /^Thread record/ }).click();
-  const strip = panel.getByRole("group", { name: "Instructions controls" });
+  const strip = panel.getByRole("group", { name: "Overrides controls" });
   const copy = strip.getByRole("button", { name: "Copy delivered record" });
   await expect.element(copy).toBeVisible();
   await vi.waitFor(() => {
@@ -418,12 +418,12 @@ it("fits the record controls, token estimate, and table in a 300 px panel", asyn
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
   await openRecordTab(rail, panel);
 
-  const strip = panel.getByRole("group", { name: "Instructions controls" });
+  const strip = panel.getByRole("group", { name: "Overrides controls" });
   const controls = [
-    strip.getByRole("button", { name: "Instructions views: Thread record 1" }),
+    strip.getByRole("button", { name: "Overrides views: Thread record 1" }),
     strip.getByRole("button", { name: "Search record entries" }),
     strip.getByRole("button", { name: "Filter record entries" }),
-    strip.getByRole("button", { name: "Instructions actions" }),
+    strip.getByRole("button", { name: "Overrides actions" }),
   ];
   const meter = panel.getByText("About 354 tokens", { exact: true });
   const table = panel.getByRole("table", { name: "Record entries" });

@@ -23,7 +23,7 @@ const useDecisionFocusStore = create<{
 }>(() => ({ requests: {}, entries: {} }));
 
 /**
- * Opens Context's Instructions on `ref`, so its review and editing act on that thread. Pass
+ * Opens Context's Overrides on `ref`, so its review and editing act on that thread. Pass
  * `arriving` when also navigating to `ref`, so the side area settles on arrival instead of closing
  * with the route change.
  */
@@ -45,7 +45,7 @@ function showDecisionsPanel(threadRef: ScopedThreadRef) {
 }
 
 /**
- * Opens Context's Instructions on the thread, on one decision. The panel takes the request once its
+ * Opens Context's Overrides on the thread, on one decision. The panel takes the request once its
  * list has loaded, so it lands on the decision however the panel was closed before.
  */
 export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) {
@@ -55,7 +55,7 @@ export function openDecisionInPanel(threadRef: ScopedThreadRef, id: DecisionId) 
 }
 
 /**
- * Opens Context's Instructions on the thread, on one thread record entry, by its UUID, in the Thread record
+ * Opens Context's Overrides on the thread, on one thread record entry, by its UUID, in the Thread record
  * tab among the entries in force.
  */
 export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: string) {
@@ -67,7 +67,7 @@ export function openRecordEntryInPanel(threadRef: ScopedThreadRef, entryId: stri
 
 /**
  * The thread record entry the thread's Decisions panel was asked to show, until it clears it. Only
- * an `active` view, the side panel's visible Instructions, sees it.
+ * an `active` view, the side panel's visible Overrides, sees it.
  */
 export function useRecordEntryFocusRequest(
   threadRef: ScopedThreadRef,
@@ -106,7 +106,7 @@ const mountedPanels = new Map<string, number>();
 
 /**
  * The decision the thread's Decisions panel was asked to show, until the panel clears it. Only an
- * `active` view, the side panel's visible Instructions, sees or releases it: a tile or a hidden tab
+ * `active` view, the side panel's visible Overrides, sees or releases it: a tile or a hidden tab
  * on the same thread leaves it to that view.
  */
 export function useDecisionFocusRequest(

@@ -267,6 +267,19 @@ it("offers each action only where the connection holds its permission", async ()
   expect(harness.calls).toEqual([{ name: "withdraw", input: { id: "D-3" } }]);
 });
 
+it("offers End now instead of Withdraw on a confirmed decision with an end date", async () => {
+  harness.allowed = new Set(["read", "withdraw"]);
+  harness.data = list({
+    ...awaiting,
+    state: "confirmed",
+    expiry: { kind: "date", at: "2030-01-01T00:00:00.000Z" },
+  });
+  await render();
+  expect(() => button("Withdraw D-3")).toThrow("Missing button");
+  await press("End now D-3");
+  expect(harness.calls).toEqual([{ name: "withdraw", input: { id: "D-3" } }]);
+});
+
 it("shows the raw tool row and reads no decisions while waiting cards are off", async () => {
   harness.waitingCards = false;
   await render();

@@ -24,7 +24,7 @@ export function ThreadDetailsSheet(props: {
   readonly projectName?: string;
   readonly computerName?: string;
   readonly parentChat?: { readonly title: string; readonly onOpen?: () => void };
-  /** False for an unsaved draft, which has no instructions to read yet. */
+  /** False for an unsaved draft, which has no overrides to read yet. */
   readonly savedThread: boolean;
   readonly onClose: () => void;
 }) {
@@ -61,12 +61,7 @@ export function ThreadDetailsSheet(props: {
 
   if (showInstructions) {
     return (
-      <Sheet
-        title="Instructions"
-        fullHeight
-        onClose={close}
-        onBack={() => setShowInstructions(false)}
-      >
+      <Sheet title="Overrides" fullHeight onClose={close} onBack={() => setShowInstructions(false)}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustKeyboardInsets
@@ -128,15 +123,13 @@ export function ThreadDetailsSheet(props: {
         {props.savedThread ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={
-              proposed > 0 ? `Instructions, ${proposed} proposed` : "Instructions"
-            }
-            accessibilityHint="Shows the standing instructions and decisions agents follow in this thread, with proposals and history"
+            accessibilityLabel={proposed > 0 ? `Overrides, ${proposed} proposed` : "Overrides"}
+            accessibilityHint="Shows the temporary exceptions agents follow in this thread, any older permanent guidance, proposals and history"
             className="flex-row items-center gap-3 border-b border-border-subtle py-2.5 active:opacity-60"
             onPress={() => setShowInstructions(true)}
           >
             <View className="min-w-0 flex-1 gap-0.5">
-              <Text>Instructions</Text>
+              <Text>Overrides</Text>
               {proposed > 0 ? (
                 <Text className="text-xs text-foreground-muted">{`${proposed} proposed`}</Text>
               ) : null}

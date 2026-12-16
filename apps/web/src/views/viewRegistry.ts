@@ -181,7 +181,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
   ),
   details: threadView(
     "details",
-    "What the thread carries and spends: its checklist summary, history and handoff, its brief, its instructions, and what the agent loaded and spent on context and usage. Instructions holds the standing instructions and decisions in force, including temporary ones, with their history and what a new thread receives; add, edit, withdraw or restore them there, and confirm any an agent proposed with decision_record or thread_record_add. Its workspace, branch and environments are in Work, and its automations in Automations.",
+    "What the thread carries and spends: its checklist summary, history and handoff, its brief, its overrides, and what the agent loaded and spent on context and usage. Overrides holds the rare, temporary exceptions that apply here, each with a scope and an end date and a way to end it early, then any permanent guidance from before overrides, which you can withdraw once it lives at its source. It also keeps their history, what a new thread receives, and what an agent proposed for you to confirm. Its workspace, branch and environments are in Work, and its automations in Automations.",
   ),
   inbox: {
     id: "inbox",
@@ -199,7 +199,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES.questions,
     icon: VIEW_ICONS.questions,
     about:
-      "Collaboration with agents in every thread and project: questions to decide, tracked answers to read, and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here. A thread's standing instructions and decisions are in its Context.",
+      "Collaboration with agents in every thread and project: questions to decide, tracked answers to read, and tasks only you can do. Open a row to answer it there; an answer goes into its thread's composer. Agents ask with question_ask; you answer here. A thread's overrides and proposed guidance are in its Context.",
     scope: "global",
     minWidthPx: 280,
     PickerCount: WaitingCount,

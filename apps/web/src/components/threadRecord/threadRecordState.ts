@@ -48,12 +48,6 @@ export const threadRecordRetire = createEnvironmentRpcCommand(connectionAtomRunt
   onSuccess: refreshRecord,
 });
 
-export const threadRecordAdd = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "Add record entry",
-  tag: WS_METHODS.threadRecordAdd,
-  onSuccess: refreshRecord,
-});
-
 export const threadRecordRescope = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Change record entry scope",
   tag: WS_METHODS.threadRecordRescope,

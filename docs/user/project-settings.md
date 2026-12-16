@@ -321,7 +321,7 @@ In a review automation, choose **Context use** and select Claude Haiku. New
 context reviews start paused. Enable one to opt in, or
 run it once manually. Each run reviews recent context records with a 3,000-token
 output limit and a $0.05 budget. Suggestions appear as proposed Workspace
-decisions under **Context → Instructions**. Accept or reject them before asking an agent to change instructions,
+decisions under **Context → Overrides**. Accept or reject them before asking an agent to change instructions,
 skills or knowledge. The reviewer never edits those files itself.
 
 ## Webhook automations

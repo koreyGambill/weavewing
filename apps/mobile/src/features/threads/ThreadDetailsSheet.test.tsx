@@ -30,7 +30,7 @@ vi.mock("../../components/ui/Sheet", () => ({
 }));
 vi.mock("./instructions/ThreadInstructions", () => ({
   ThreadInstructions: (props: { threadRef: { threadId: string } }) => (
-    <p>Instructions for {props.threadRef.threadId}</p>
+    <p>Overrides for {props.threadRef.threadId}</p>
   ),
 }));
 vi.mock("./threadListV2", () => ({ resolveThreadListV2Status: () => "ready" }));
@@ -52,7 +52,7 @@ const thread = {
   pendingDecisionCount: 2,
 } as unknown as EnvironmentThreadShell;
 
-it("opens the thread's Instructions from its details and goes back to them on iOS", async () => {
+it("opens the thread's Overrides from its details and goes back to them on iOS", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => {
@@ -62,12 +62,12 @@ it("opens the thread's Instructions from its details and goes back to them on iO
     const sheet = () => container.querySelector("section")?.getAttribute("aria-label");
     expect(sheet()).toBe("Thread details");
     const entry = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Instructions, 3 proposed"]',
+      'button[aria-label="Overrides, 3 proposed"]',
     );
     expect(entry?.textContent).toContain("3 proposed");
     await act(async () => entry?.click());
-    expect(sheet()).toBe("Instructions");
-    expect(container.textContent).toContain("Instructions for chat");
+    expect(sheet()).toBe("Overrides");
+    expect(container.textContent).toContain("Overrides for chat");
     const back = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Back to thread details"]',
     );

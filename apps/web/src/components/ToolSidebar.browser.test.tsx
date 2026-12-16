@@ -78,7 +78,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { showContextInstructions } from "../../test/contextInstructions";
+import { showContextOverrides } from "../../test/contextOverrides";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -2215,7 +2215,7 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
   await vi.waitFor(() => expect(requests).toBeGreaterThan(coveredCount));
 });
 
-it("keeps a thread record draft off Collaboration, confirms it in Instructions and previews its delivery", async () => {
+it("keeps a thread record draft off Collaboration, confirms it in Overrides and previews its delivery", async () => {
   const thread = threadWithHistory("record-thread", 1);
   const proposing: FakeThread = { ...thread, shell: { recordDraftCount: 1 } };
   const draft: ThreadRecordEntry = {
@@ -2296,7 +2296,7 @@ it("keeps a thread record draft off Collaboration, confirms it in Instructions a
   await expect.element(collaboration).toHaveTextContent("");
   await app.screen.getByRole("button", { name: "Context", exact: true }).click();
   const panel = app.screen.getByRole("complementary", { name: "Side panel" });
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   await expect.element(panel.getByText("1 proposed thread record entry")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   const delivery = panel.getByRole("button", { name: /^What the agent receives/ });
@@ -2348,19 +2348,22 @@ it("names each kind the Collaboration badge counts, on hover and to screen reade
   await vi.waitFor(() => expect(tooltip()).toContain(breakdown));
 });
 
-it("opens Context's Instructions from the command palette when searching for the thread record", async () => {
+it("opens Context's Overrides from the command palette by its name or the thread record", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("palette-record", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
-  await userEvent.fill(page.getByPlaceholder("Search commands..."), ">thread record");
-  const command = page.getByRole("option", { name: /Open this thread's instructions/ });
+  const search = page.getByPlaceholder("Search commands...");
+  const command = page.getByRole("option", { name: /Open this thread's overrides/ });
+  await userEvent.fill(search, ">overrides");
+  await expect.element(command).toBeVisible();
+  await userEvent.fill(search, ">thread record");
   await expect.element(command).toBeVisible();
   await command.click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await expect
-    .element(panel.getByRole("tab", { name: "Instructions" }))
+    .element(panel.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(panel.getByRole("group", { name: "Instructions controls" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Overrides controls" })).toBeVisible();
 });
 
 const channelTimestamp = "2026-01-01T08:00:00.000Z";

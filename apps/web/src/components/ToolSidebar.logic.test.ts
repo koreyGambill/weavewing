@@ -168,7 +168,7 @@ describe("side area", () => {
     expect(restoreSideArea(stored)).toMatchObject({ ...basePanel, view: "questions" });
   });
 
-  it("opens a stored Decisions or Thread record panel as Context on its Instructions tab", () => {
+  it("opens a stored Decisions or Thread record panel as Context on its Overrides tab", () => {
     // Earlier builds stored both behind Checklist, with their own id in selectedView.
     for (const selectedView of ["decisions", "thread-record"]) {
       const stored = { ...basePanel, view: "checklist", selectedView };

@@ -263,7 +263,7 @@ it("keeps only the buttons with something to show, and no row once nothing here 
   );
 });
 
-it("leaves record proposals to Context's Instructions, keeping the draft", async () => {
+it("leaves record proposals to Context's Overrides, keeping the draft", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
@@ -274,9 +274,9 @@ it("leaves record proposals to Context's Instructions, keeping the draft", async
   act(() => openThreadInstructions(threadRef));
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await expect
-    .element(panel.getByRole("tab", { name: "Instructions" }))
+    .element(panel.getByRole("tab", { name: "Overrides" }))
     .toHaveAttribute("aria-selected", "true");
-  await expect.element(panel.getByRole("group", { name: "Instructions controls" })).toBeVisible();
+  await expect.element(panel.getByRole("group", { name: "Overrides controls" })).toBeVisible();
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
   // Questions and tasks keep their buttons beside the open panel.
   await expect.element(questions()).toHaveAccessibleName("Questions: 1 question");

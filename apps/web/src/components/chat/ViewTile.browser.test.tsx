@@ -1007,7 +1007,7 @@ it("carries Context's tab into a tile and back, keeping the tile's choice its ow
     expect(document.querySelector(`[data-tile-content="${lockedId}"]`)).not.toBeNull(),
   );
   await expect
-    .element(contextTabIn(lockedId, "Instructions"))
+    .element(contextTabIn(lockedId, "Overrides"))
     .toHaveAttribute("aria-selected", "true");
 
   await userEvent.click(contextTabIn(lockedId, "Usage"));

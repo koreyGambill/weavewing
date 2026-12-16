@@ -5,9 +5,7 @@ import {
   type DecisionScope,
   ProjectId,
   WS_METHODS,
-  type ThreadRecordAddInput,
   type ThreadRecordEntry,
-  ThreadRecordError,
   type ThreadRecordReadInput,
   type ThreadRecordRescopeInput,
   type ThreadRecordRetireInput,
@@ -35,8 +33,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
-import { showContextInstructions } from "../../../test/contextInstructions";
-import { toastManager } from "../ui/toast";
+import { showContextOverrides } from "../../../test/contextOverrides";
 import { openPendingDecisions, openRecordEntryInPanel } from "./decisionReveal";
 
 vi.mock(
@@ -152,10 +149,16 @@ async function mount(thread: ReturnType<typeof threadWithHistory>, width = 1280)
   return { stack: stack.move(), rail, panel };
 }
 
-it("lists decisions and both record kinds in force, each named by its kind, with its full wording", async () => {
+it("lists a dated record entry under Overrides and undated ones under Permanent guidance, each with its full wording", async () => {
   const { thread, instruction, legacyDecision, overview } = fixture("record-in-force");
+  const freeze = {
+    ...instruction,
+    id: "6f1c2b9e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+    label: "Release freeze",
+    until: "2030-01-01T00:00:00.000Z",
+  };
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
-    Effect.succeed(overview({ inForce: [instruction, legacyDecision], proposed: [] })),
+    Effect.succeed(overview({ inForce: [instruction, legacyDecision, freeze], proposed: [] })),
   );
   using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
     Effect.succeed({ entries: [], next: null }),
@@ -163,11 +166,18 @@ it("lists decisions and both record kinds in force, each named by its kind, with
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
+  const overrides = panel.getByRole("region", { name: "Overrides" });
+  await expect.element(overrides.getByText("1 override applies")).toBeVisible();
+  const ending = overrides.getByRole("listitem", {
+    name: "Standing instruction Release freeze, in force",
+  });
+  await expect.element(ending.getByRole("button", { name: "End now" })).toBeVisible();
+  const permanent = panel.getByRole("region", { name: "Permanent guidance" });
   await expect
-    .element(panel.getByText("2 decisions and 1 standing instruction apply", { exact: true }))
+    .element(permanent.getByRole("heading", { name: "Permanent guidance 3 no end date" }))
     .toBeVisible();
-  const group = panel.getByRole("region", { name: "This thread" });
+  const group = permanent.getByRole("region", { name: "This thread" });
   await expect.element(group.getByText("3", { exact: true })).toBeVisible();
   await expect.element(group.getByRole("listitem", { name: "D-4, in force" })).toBeVisible();
   const row = group.getByRole("listitem", {
@@ -175,6 +185,7 @@ it("lists decisions and both record kinds in force, each named by its kind, with
   });
   await expect.element(row.getByText(instruction.text)).toBeVisible();
   await expect.element(row.getByText("Covers Release work")).toBeVisible();
+  await expect.element(row.getByRole("button", { name: "Withdraw" })).toBeVisible();
   await expect
     .element(group.getByRole("listitem", { name: "Decision Old choice, in force" }))
     .toBeVisible();
@@ -207,7 +218,7 @@ it("leaves a record proposal awaiting until the user confirms it, then sends its
   const { stack, rail, panel } = await mount({ ...thread, shell: { recordDraftCount: 1 } });
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   const card = panel.getByRole("group", {
     name: "Standing instruction Exact wording, awaiting your confirmation",
   });
@@ -242,10 +253,10 @@ it("returns from History to pending proposals when a link to them opens the same
   });
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
   await expect.element(card).toBeVisible();
-  await panel.getByRole("button", { name: /^Instructions views:/ }).click();
+  await panel.getByRole("button", { name: /^Overrides views:/ }).click();
   await page.getByRole("menuitemradio", { name: "History" }).click();
   await expect.element(card).not.toBeInTheDocument();
   act(() => openPendingDecisions({ environmentId: ENVIRONMENT_ID, threadId: thread.id }));
@@ -272,7 +283,7 @@ it("discards a record proposal without applying it", async () => {
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
   await card.getByRole("button", { name: "Discard", exact: true }).click();
   await expect.element(card).not.toBeInTheDocument();
@@ -299,7 +310,7 @@ it("widens a standing instruction only after the user accepts the reach, sending
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   const row = panel.getByRole("listitem", { name: /Release receipts, in force/ });
   await row.getByRole("button", { name: "Change scope", exact: true }).click();
   const form = row.getByRole("group", { name: "Change the scope of Release receipts" });
@@ -326,65 +337,6 @@ it("widens a standing instruction only after the user accepts the reach, sending
         .getByRole("listitem", { name: /Release receipts, in force/ }),
     )
     .toBeVisible();
-});
-
-it("adds a standing instruction of up to 4,000 characters through the thread record", async () => {
-  const { thread, instruction, overview } = fixture("record-add");
-  const added: ThreadRecordAddInput[] = [];
-  let readsAfterAdd = 0;
-  let inForce: ThreadRecordEntry[] = [];
-  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
-    Effect.sync(() => overview({ inForce, proposed: [] })),
-  );
-  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
-    Effect.sync(() => {
-      if (added.length) readsAfterAdd++;
-      return { entries: inForce, next: null };
-    }),
-  );
-  using _add = answerRpc(WS_METHODS.threadRecordAdd, (input: ThreadRecordAddInput) =>
-    Effect.sync(() => {
-      added.push(input);
-      const entry = { ...instruction, ...input.entry, id: instruction.id };
-      inForce = [entry];
-      return entry;
-    }),
-  );
-  const { stack, rail, panel } = await mount(thread);
-  await using _app = stack;
-  await rail.click();
-  await showContextInstructions(panel);
-  // The panel's actions fold into a menu when it is narrow.
-  const direct = panel.getByRole("button", { name: "Add instruction", exact: true });
-  if (direct.query()) await direct.click();
-  else {
-    await panel.getByRole("button", { name: "Instructions actions" }).click();
-    await page.getByRole("menuitem", { name: "Add standing instruction" }).click();
-  }
-  const form = panel.getByRole("region", { name: "Add standing instruction" });
-  const text = "Keep every word. ".repeat(236).slice(0, 4_000);
-  await form.getByLabelText("Label", { exact: true }).fill("Long instruction");
-  await form.getByLabelText("Entry text", { exact: true }).fill(text);
-  await form.getByLabelText("Covers", { exact: true }).fill("Release work");
-  await form.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.element(form).not.toBeInTheDocument();
-  // The record keeps the wording exactly as typed, all 4,000 characters.
-  expect(added[0]?.entry.text).toHaveLength(4_000);
-  expect(added).toEqual([
-    {
-      threadId: thread.id,
-      entry: {
-        kind: "instruction",
-        label: "Long instruction",
-        text,
-        appliesTo: "Release work",
-      },
-    },
-  ]);
-  await expect
-    .element(panel.getByRole("listitem", { name: /Long instruction, in force/ }))
-    .toBeVisible();
-  await vi.waitFor(() => expect(readsAfterAdd).toBeGreaterThan(0), { timeout: 2_000 });
 });
 
 it("restores a withdrawn entry from History and offers nothing for a discarded one", async () => {
@@ -419,8 +371,8 @@ it("restores a withdrawn entry from History and offers nothing for a discarded o
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
-  await panel.getByRole("button", { name: /^Instructions views:/ }).click();
+  await showContextOverrides(panel);
+  await panel.getByRole("button", { name: /^Overrides views:/ }).click();
   await page.getByRole("menuitemradio", { name: "History" }).click();
   const history = panel.getByRole("region", { name: "Thread record history" });
   const discardedRow = history.getByRole("listitem", { name: /Exact wording, Discarded/ });
@@ -467,20 +419,20 @@ it("points to the Thread record tab when an older server sends no record entries
   const { stack, rail, panel } = await mount({ ...thread, shell: { recordDraftCount: 1 } }, 1280);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   await expect.element(panel.getByText("1 proposed thread record entry")).toBeVisible();
   await panel.getByRole("button", { name: "Review", exact: true }).click();
   await expect.element(panel.getByRole("row", { name: /Exact wording/ })).toBeVisible();
 });
 
-async function startAddingInstruction(panel: ReturnType<typeof page.getByRole>) {
-  const direct = panel.getByRole("button", { name: "Add instruction", exact: true });
+async function startAddingOverride(panel: ReturnType<typeof page.getByRole>) {
+  const direct = panel.getByRole("button", { name: "Add override", exact: true });
   if (direct.query()) await direct.click();
   else {
-    await panel.getByRole("button", { name: "Instructions actions" }).click();
-    await page.getByRole("menuitem", { name: "Add standing instruction" }).click();
+    await panel.getByRole("button", { name: "Overrides actions" }).click();
+    await page.getByRole("menuitem", { name: "Add override" }).click();
   }
-  return panel.getByRole("region", { name: "Add standing instruction" });
+  return panel.getByRole("region", { name: "Add override" });
 }
 
 it("keeps focus on the end date and scope while the user changes them", async () => {
@@ -494,10 +446,10 @@ it("keeps focus on the end date and scope while the user changes them", async ()
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
-  const form = await startAddingInstruction(panel);
-  const label = form.getByLabelText("Label", { exact: true });
-  await expect.poll(() => document.activeElement).toBe(label.element());
+  await showContextOverrides(panel);
+  const form = await startAddingOverride(panel);
+  const label = form.getByRole("textbox", { name: "Override" });
+  await label.click();
   await form.getByRole("combobox", { name: "Until" }).click();
   await page.getByRole("option", { name: "Through a date…" }).click();
   const lastDay = form.getByLabelText("Last day");
@@ -549,7 +501,7 @@ it("refreshes In force and the Thread record tab at once after a write in either
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   const card = panel.getByRole("group", { name: /Exact wording, awaiting/ });
   await expect.element(card).toBeVisible();
   const readsBefore = reads;
@@ -557,7 +509,7 @@ it("refreshes In force and the Thread record tab at once after a write in either
   // Both views poll every 5 seconds; a write must not wait for the next poll.
   await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBefore), { timeout: 2_000 });
 
-  await panel.getByRole("button", { name: /^Instructions views:/ }).click();
+  await panel.getByRole("button", { name: /^Overrides views:/ }).click();
   await page.getByRole("menuitemradio", { name: /^Thread record/ }).click();
   const overviewsBefore = overviews;
   await panel
@@ -565,53 +517,6 @@ it("refreshes In force and the Thread record tab at once after a write in either
     .getByRole("button", { name: "Retire", exact: true })
     .click();
   await vi.waitFor(() => expect(overviews).toBeGreaterThan(overviewsBefore), { timeout: 2_000 });
-});
-
-it("says once that an added instruction stayed at this thread when widening it fails", async () => {
-  const { thread, instruction, overview } = fixture("record-add-widen-refused");
-  let inForce: ThreadRecordEntry[] = [];
-  using _overview = answerRpc(WS_METHODS.decisionsOverview, () =>
-    Effect.sync(() => overview({ inForce, proposed: [] })),
-  );
-  using _read = answerRpc(WS_METHODS.threadRecordRead, () =>
-    Effect.succeed({ entries: [], next: null }),
-  );
-  using _add = answerRpc(WS_METHODS.threadRecordAdd, (input: ThreadRecordAddInput) =>
-    Effect.sync(() => {
-      const entry = { ...instruction, ...input.entry };
-      inForce = [entry];
-      return entry;
-    }),
-  );
-  using _rescope = answerRpc(WS_METHODS.threadRecordRescope, () =>
-    Effect.fail(new ThreadRecordError({ code: "widen" })),
-  );
-  const { stack, rail, panel } = await mount(thread);
-  await using _app = stack;
-  const toasts = vi.spyOn(toastManager, "add");
-  using _toasts = { [Symbol.dispose]: () => toasts.mockRestore() };
-  await rail.click();
-  await showContextInstructions(panel);
-  const form = await startAddingInstruction(panel);
-  await form.getByLabelText("Label", { exact: true }).fill("Widened");
-  await form.getByLabelText("Entry text", { exact: true }).fill("Ask before deploying.");
-  await form.getByLabelText("Covers", { exact: true }).fill("Deploys");
-  await form.getByRole("combobox", { name: "Applies to" }).click();
-  await page.getByRole("option", { name: /^Project Checkout/ }).click();
-  await form.getByRole("button", { name: "Widen to Project Checkout" }).click();
-  await form.getByRole("button", { name: "Save", exact: true }).click();
-  await vi.waitFor(() =>
-    expect(toasts.mock.calls.map(([toast]) => [toast.type, toast.title])).toEqual([
-      ["warning", "Widened added for this thread only"],
-    ]),
-  );
-  await expect
-    .element(
-      panel
-        .getByRole("region", { name: "This thread" })
-        .getByRole("listitem", { name: /Widened, in force/ }),
-    )
-    .toBeVisible();
 });
 
 it("keeps a withdrawn received instruction in place with Undo, restoring it in its own thread", async () => {
@@ -652,7 +557,7 @@ it("keeps a withdrawn received instruction in place with Undo, restoring it in i
   const { stack, rail, panel } = await mount(thread);
   await using _app = stack;
   await rail.click();
-  await showContextInstructions(panel);
+  await showContextOverrides(panel);
   const group = panel.getByRole("region", { name: "Project Checkout" });
   await group
     .getByRole("listitem", { name: /Shared rule, in force/ })

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
+import { isOverride } from "@weave/client-runtime/decisions";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   decisionScopeLabel,
@@ -25,7 +26,6 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { entryDraft, ThreadRecordEditor } from "../threadRecord/ThreadRecordEditor";
 import {
-  threadRecordAdd,
   threadRecordRead,
   threadRecordRescope,
   threadRecordRestore,
@@ -33,11 +33,6 @@ import {
   threadRecordRevise,
 } from "../threadRecord/threadRecordState";
 import { ScopeChangeForm } from "./DecisionEditors";
-import {
-  DecisionScopeSelect,
-  DecisionWidenPrompt,
-  useDecisionScopeChoice,
-} from "./DecisionScopeChoice";
 import { recordEntryScope, recordKindLabel } from "./decisionsView.logic";
 
 const READ_ONLY_HELP = "This connection can’t change the thread record.";
@@ -243,6 +238,7 @@ export function RecordInForceRow({
   const own = entry.threadId === threadRef.threadId;
   const scope = recordEntryScope(entry);
   const name = withoutInvisibleCharacters(entry.label);
+  const override = isOverride(entry);
   return (
     <li
       id={recordEntryElementId(entry.id)}
@@ -295,18 +291,20 @@ export function RecordInForceRow({
           <HelpButton
             help={
               writes.canRetire
-                ? `Stop applying it ${scope.kind === "thread" ? "in this thread" : `for ${decisionScopeLabel(scope)}`} from the next turn. Undo shows in its place; later, ${own ? "this thread's History" : "the History of the thread it came from"} can restore it.`
+                ? `${override ? "End it early: stop" : "Stop"} applying it ${scope.kind === "thread" ? "in this thread" : `for ${decisionScopeLabel(scope)}`} from the next turn. Undo shows in its place; later, ${own ? "this thread's History" : "the History of the thread it came from"} can restore it.`
                 : READ_ONLY_HELP
             }
             variant="ghost-muted"
             disabled={!writes.canRetire || writes.busy}
             onClick={() =>
-              void writes.retire(entry, `${name} withdrawn`).then((retired) => {
-                if (retired !== null) onWithdrawn(retired);
-              })
+              void writes
+                .retire(entry, `${name} ${override ? "ended" : "withdrawn"}`)
+                .then((retired) => {
+                  if (retired !== null) onWithdrawn(retired);
+                })
             }
           >
-            Withdraw
+            {override ? "End now" : "Withdraw"}
           </HelpButton>
         </span>
       </div>
@@ -441,97 +439,6 @@ export function RecordProposalCard({
         </div>
       )}
     </div>
-  );
-}
-
-/**
- * A standing instruction the user writes, in force once added. The record adds it for this
- * thread, then moves it to a wider scope the user chose and accepted the reach of.
- */
-export function AddInstructionForm({
-  threadRef,
-  scopes,
-  onAdded,
-  onReachChanged,
-  onCancel,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly scopes: ReadonlyArray<DecisionScopeOption>;
-  /** `stayedHere` when the entry was added but the server refused its wider scope. */
-  readonly onAdded: (entry: ThreadRecordEntry, outcome: { readonly stayedHere: boolean }) => void;
-  readonly onReachChanged: () => void;
-  readonly onCancel: () => void;
-}) {
-  const { environmentId, threadId } = threadRef;
-  const canAdd = useAtomValue(threadRecordAdd.permissionAtom(environmentId));
-  const canRescope = useAtomValue(threadRecordRescope.permissionAtom(environmentId));
-  const add = useAtomCommand(threadRecordAdd);
-  const rescope = useAtomCommand(threadRecordRescope);
-  const scopeChoice = useDecisionScopeChoice(scopes, { kind: "thread" });
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const wider = scopeChoice.chosen.scope.kind !== "thread";
-
-  async function save(draft: ThreadRecordDraft) {
-    if (busy || !canAdd || scopeChoice.pending !== undefined) return;
-    setBusy(true);
-    const added = await add({ environmentId, input: { threadId, entry: draft } });
-    if (added._tag !== "Success") {
-      setBusy(false);
-      setRefusal(formatEnvironmentQueryError(added.cause));
-      return;
-    }
-    if (!wider) {
-      setBusy(false);
-      return onAdded(added.value, { stayedHere: false });
-    }
-    const moved = await rescope({
-      environmentId,
-      input: {
-        threadId,
-        id: added.value.id,
-        expectedRevision: added.value.revision,
-        scope: scopeChoice.chosen.scope,
-        ...(scopeChoice.wideningCount === undefined
-          ? {}
-          : { widening: { threadCount: scopeChoice.wideningCount } }),
-      },
-    });
-    setBusy(false);
-    if (moved._tag === "Success") return onAdded(moved.value, { stayedHere: false });
-    // The entry exists for this thread; say so, so the user can change its scope from In force.
-    toastManager.add(
-      stackedThreadToast({
-        type: "warning",
-        title: `${withoutInvisibleCharacters(added.value.label)} added for this thread only`,
-        description: formatEnvironmentQueryError(moved.cause),
-      }),
-    );
-    onReachChanged();
-    onAdded(added.value, { stayedHere: true });
-  }
-
-  return (
-    <section aria-label="Add standing instruction" className="border-b">
-      <ThreadRecordEditor
-        entry={null}
-        busy={busy}
-        canSave={canAdd && (!wider || canRescope) && scopeChoice.pending === undefined}
-        onSave={(draft) => void save(draft)}
-        onCancel={onCancel}
-      >
-        <div className="grid gap-1">
-          <span>Scope</span>
-          <DecisionScopeSelect choice={scopeChoice} disabled={busy || !canRescope} />
-          <DecisionWidenPrompt choice={scopeChoice} />
-        </div>
-        {refusal === null ? null : (
-          <p role="alert" className="text-destructive-foreground wrap-anywhere">
-            {refusal}
-          </p>
-        )}
-      </ThreadRecordEditor>
-    </section>
   );
 }
 

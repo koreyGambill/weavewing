@@ -122,13 +122,17 @@ The thread's views open in the side panel on the right:
   and the questions attached to them.
 - **Context** has four tabs. **Thread** holds the checklist summary, history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
-  an unsaved edit stays while you switch tabs. **Instructions** lists the standing
-  instructions and decisions in force for the thread, temporary ones included,
-  where you add, edit, withdraw or restore them; it also holds their history, the
-  thread record and what a new thread receives. What an agent proposes waits
-  quietly under **Proposed** there until you confirm it, without a count in
-  Collaboration, the thread list or above the composer. **Usage** shows context
-  and token use with file reads.
+  an unsaved edit stays while you switch tabs. **Overrides** lists the rare,
+  temporary exceptions that apply to the thread, each with its scope and end
+  date. **Add override** makes one with an end; **End now** stops one early.
+  Most threads have none. Below them, **Permanent guidance** keeps any standing
+  instructions and decisions recorded before overrides, with Edit and Withdraw,
+  so you can move what still matters to its real home, such as project
+  instructions or a ticket, and then withdraw it. The tab also holds their
+  history, the thread record and what a new thread receives. What an agent
+  proposes waits quietly under **Proposed** there until you confirm it, without
+  a count in Collaboration, the thread list or above the composer. **Usage**
+  shows context and token use with file reads.
 
 The thread's workspace, branch, changes, servers and Xwing environments are in Work's
 **Environments** tab, and its related threads in Work's **Activity** tab. Both show the
