@@ -339,6 +339,10 @@ export function MessageComments({
             sideOffset={10}
             collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "end" }}
             anchor={cardAnchor}
+            // The card grows while open (replies, streamed answers, a long draft). Base UI's viewport
+            // fixes the positioner at the size measured on open, so the card would run past the window;
+            // without it the positioner follows the card and collision handling keeps it on screen.
+            keepMounted
             // Opening a card to read it should not put a focus ring on its first control.
             initialFocus={false}
           >
