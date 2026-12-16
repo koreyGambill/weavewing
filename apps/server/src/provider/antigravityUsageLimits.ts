@@ -181,7 +181,9 @@ const cliAccountFingerprint = Effect.fnUntraced(function* (
         Date.parse(right.resetsAt ?? "") - Date.parse(left.resetsAt ?? "") ||
         left.id.localeCompare(right.id),
     )[0];
-  return anchor ? yield* sha256(`antigravity-quota-reset\0${anchor.id}\0${anchor.resetsAt}`) : undefined;
+  return anchor
+    ? yield* sha256(`antigravity-quota-reset\0${anchor.id}\0${anchor.resetsAt}`)
+    : undefined;
 });
 
 /** Windows from a `retrieveUserQuotaSummary` answer requested at `requestedAt`. */
