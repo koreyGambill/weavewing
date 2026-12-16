@@ -40,11 +40,9 @@ export function nextQueuedQuestion(
  * order: those still waiting, and deferred or agent-withdrawn ones added from elsewhere. One that
  * waited while the queue was open (`seen`) and was set aside since is left out.
  */
-export function questionReviewAnswers<Q extends QueueFields & Pick<ThreadQuestion, "userChangedAt">>(
-  questions: ReadonlyArray<Q>,
-  seen: ReadonlySet<string>,
-  answered: ReadonlySet<string>,
-): Q[] {
+export function questionReviewAnswers<
+  Q extends QueueFields & Pick<ThreadQuestion, "userChangedAt">,
+>(questions: ReadonlyArray<Q>, seen: ReadonlySet<string>, answered: ReadonlySet<string>): Q[] {
   return questions.filter(
     (question) =>
       answered.has(question.id) &&
