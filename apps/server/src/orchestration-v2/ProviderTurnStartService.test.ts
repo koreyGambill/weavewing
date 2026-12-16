@@ -3197,6 +3197,53 @@ effectIt.effect.each<{
     percent: 90,
   },
   {
+    name: "stays quiet after a new Claude session disables compaction",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 198_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T10:00:00Z", launchWindow: null },
+        },
+        contextBreakdown: measuredContext({ autoCompactEnabled: true }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 180_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T11:30:00Z", launchWindow: null },
+        },
+      },
+    ],
+    percent: null,
+  },
+  {
+    name: "uses only the current Claude session for the peak usage",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 198_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T10:00:00Z", launchWindow: null },
+        },
+        contextBreakdown: measuredContext({ autoCompactEnabled: true }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 180_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T11:30:00Z", launchWindow: null },
+        },
+      },
+    ],
+    percent: 90,
+  },
+  {
     name: "ignores usage from the conversation the provider thread used before",
     turns: [
       { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 170_000, native: "earlier-native" },

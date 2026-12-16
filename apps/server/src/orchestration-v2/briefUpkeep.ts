@@ -106,10 +106,18 @@ export function conversationTurns(
       !rolledBack.has(attempt.runId)
     );
   });
+  turns.sort((a, b) => a.ordinal - b.ordinal);
+  const session = turns.findLast((turn) => turn.tokenUsage !== undefined)?.tokenUsage
+    ?.claudeCompactionConfig?.sessionStartedAt;
   // Claude measures compaction at completion. An interrupted turn can still report fresh usage.
   let measured: OrchestrationV2ProviderTurn | undefined;
   return turns
-    .sort((a, b) => a.ordinal - b.ordinal)
+    .filter(
+      (turn) =>
+        session === undefined ||
+        turn.tokenUsage === undefined ||
+        turn.tokenUsage.claudeCompactionConfig?.sessionStartedAt === session,
+    )
     .map((turn) => {
       if (turn.contextBreakdown !== undefined) {
         measured = turn;
