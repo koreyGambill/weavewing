@@ -55,6 +55,18 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   const decisions = useEnvironmentQuery(
     canRead ? decisionsList({ environmentId, input: { threadId } }) : null,
   );
+  // Older servers list this thread's records separately from the decisions overview.
+  const legacy = canRead && overview.data !== null && overview.data.record === undefined;
+  const [cursors, setCursors] = useState<readonly number[]>([]);
+  const current = useEnvironmentQuery(
+    legacy
+      ? threadRecordRead({
+          environmentId,
+          input: { threadId, view: "current", after: cursors.at(-1) ?? 0 },
+        })
+      : null,
+  );
+  const next = current.data?.next ?? null;
   const retired = useEnvironmentQuery(
     canRead && showHistory
       ? threadRecordRead({ environmentId, input: { threadId, view: "retired" } })
@@ -68,6 +80,7 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   // A withdrawn or rejected entry leaves what applies and joins the retired history.
   const refreshRecord = () => {
     overview.refresh();
+    if (legacy) current.refresh();
     retired.refresh();
   };
   // A settled decision leaves the thread's list for what applies or its history.
@@ -105,13 +118,20 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
       ? undefined
       : (sources.find((thread) => thread.threadId === source)?.title ?? "another thread");
   const inForce = overview.data?.inForce ?? [];
-  const entries = overview.data?.record?.inForce ?? [];
-  const drafts = overview.data?.record?.proposed ?? [];
+  const entries =
+    overview.data?.record?.inForce ??
+    current.data?.entries.filter((entry) => entry.state === "active") ??
+    [];
+  const drafts =
+    overview.data?.record?.proposed ??
+    current.data?.entries.filter((entry) => entry.state === "proposed") ??
+    [];
   const all = decisions.data?.decisions ?? [];
   const awaiting = all.filter(({ state }) => state === "awaiting");
   const past = all.filter(({ state }) => state !== "confirmed" && state !== "awaiting");
-  const error = overview.error ?? decisions.error;
+  const error = overview.error ?? decisions.error ?? current.error;
   const loading =
+    (current.isPending && current.data === null) ||
     (overview.isPending && overview.data === null) ||
     (decisions.isPending && decisions.data === null);
   const inForceEmpty = inForce.length === 0 && entries.length === 0;
@@ -123,9 +143,21 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           <Text selectable className="text-sm text-danger-foreground">
             Could not load instructions. {error}
           </Text>
-          <Button label="Try again" size="compact" onPress={refreshDecisions} />
+          <Button
+            label="Try again"
+            size="compact"
+            onPress={() => {
+              refreshDecisions();
+              if (legacy) current.refresh();
+            }}
+          />
         </View>
       )}
+      {legacy ? (
+        <Text className="px-1 font-sans text-sm text-foreground-secondary">
+          This server only lists standing instructions from this thread.
+        </Text>
+      ) : null}
       <Section title="In force">
         {inForce.map((decision) => (
           <SettledDecisionRow
@@ -148,7 +180,7 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
         ))}
         {loading ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">Loading…</Text>
-        ) : inForceEmpty && error === null ? (
+        ) : inForceEmpty && error === null && !legacy ? (
           <Text className="px-1 font-sans text-sm text-foreground-secondary">
             No standing instructions or decisions apply to this thread.
           </Text>
@@ -176,6 +208,24 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
           ))}
         </Section>
       )}
+      {legacy && (cursors.length > 0 || next !== null) ? (
+        <View className="flex-row flex-wrap gap-2">
+          {cursors.length > 0 ? (
+            <Button
+              label="Previous instructions"
+              size="compact"
+              onPress={() => setCursors(cursors.slice(0, -1))}
+            />
+          ) : null}
+          {next !== null ? (
+            <Button
+              label="Next instructions"
+              size="compact"
+              onPress={() => setCursors([...cursors, next])}
+            />
+          ) : null}
+        </View>
+      ) : null}
       <View className="items-start">
         <Button
           label={showHistory ? "Hide history" : "Show history"}

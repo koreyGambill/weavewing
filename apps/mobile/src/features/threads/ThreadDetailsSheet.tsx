@@ -90,6 +90,7 @@ export function ThreadDetailsSheet(props: {
             </Pressable>
           )}
           <ThreadInstructions
+            key={JSON.stringify([thread.environmentId, thread.id])}
             threadRef={{ environmentId: thread.environmentId, threadId: thread.id }}
           />
         </ScrollView>

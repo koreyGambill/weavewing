@@ -64,7 +64,8 @@ vi.mock("../../../state/decisions", () => ({
   decisionsOverview: () => "overview",
 }));
 vi.mock("../../../state/thread-record", () => ({
-  threadRecordRead: ({ input }: { input: { view: string } }) => `history:${input.view}`,
+  threadRecordRead: ({ input }: { input: { view: string; after?: number } }) =>
+    `history:${input.view}${!input.after ? "" : ":" + input.after}`,
   threadRecordRevise: { permissionAtom: () => null, name: "revise" },
   threadRecordRetire: { permissionAtom: () => null, name: "retire" },
 }));
@@ -296,6 +297,25 @@ it("says nothing applies and shows no Proposed section for a thread without inst
       "No standing instructions or decisions apply to this thread.",
     );
     expect(container.textContent).not.toContain("Proposed");
+    expect(harness.reads).not.toContain("history:current");
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps current records reachable when an older overview omits them", async () => {
+  harness.overview = { inForce: [] };
+  harness.decisions = { decisions: [] };
+  harness.history.set("current", { entries: [entry(1, "active")], next: 1 });
+  harness.history.set("current:1", { entries: [entry(2, "proposed")], next: null });
+  const { container, unmount } = await render(1);
+  try {
+    expect(container.textContent).toContain("Entry 1 Text 1");
+    await act(async () => button(container, "Next instructions")?.click());
+    expect(shownLabels(container)).toEqual(["Entry 2"]);
+    expect(button(container, "Next instructions")).toBeUndefined();
+    await act(async () => button(container, "Previous instructions")?.click());
+    expect(container.textContent).toContain("Entry 1 Text 1");
   } finally {
     await unmount();
   }
