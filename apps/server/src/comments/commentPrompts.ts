@@ -64,22 +64,6 @@ const verdictLine = (comment: Comment): string => {
   }
 };
 
-/** The answer the person sees for the newest question or reply of a comment. */
-export function currentAnswer(entries: ReadonlyArray<CommentEntry>): CommentEntry | null {
-  const asked = entries.reduce(
-    (latest, entry) =>
-      entry.kind === "question" || entry.kind === "reply"
-        ? Math.max(latest, entry.ordinal)
-        : latest,
-    0,
-  );
-  return (
-    entries.findLast(
-      (entry) => entry.kind === "answer" && entry.answers === asked && entry.status !== "failed",
-    ) ?? null
-  );
-}
-
 type LedgerDetail = "full" | "clip-answers" | "clip-questions" | "minimal";
 
 function renderLedgerComment(
