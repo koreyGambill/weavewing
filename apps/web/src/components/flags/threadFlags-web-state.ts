@@ -10,6 +10,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "@weave/client-runtime/state/runtime";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -18,6 +19,10 @@ import {
   messageRevealNavigation,
 } from "../../lib/assistantCitationNavigation";
 import { environmentThreadShells } from "../../state/threads";
+import { resolveThreadRouteRef } from "../../threadRoutes";
+import { keepWaitingOpenOn } from "../questions/openThreadQuestions";
+import { useOpenThread } from "../ThreadOpenLink";
+import { flagSourceOpening } from "./flagSource.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { goalFlagIndex } from "@weave/client-runtime/state/thread-flags";
 
@@ -49,7 +54,7 @@ export function useUpdateThreadFlag(threadRef: ScopedThreadRef) {
 }
 
 /** Reveals the flagged passage in its thread, as a citation does. */
-export function threadFlagSourceNavigation(
+function threadFlagSourceNavigation(
   environmentId: EnvironmentId,
   source: Pick<ThreadFlagSourceResult, "messageId" | "anchor"> & {
     readonly threadId: ScopedThreadRef["threadId"];
@@ -61,6 +66,37 @@ export function threadFlagSourceNavigation(
         { version: 1, environmentId, threadId: source.threadId, ...source.anchor },
         null,
       );
+}
+
+/**
+ * Opens a flag's passage as {@link flagSourceOpening} says. The reveal rides on the location's
+ * hash, which names its thread, so only that thread's chat, the tile's, scrolls to it.
+ */
+export function useRevealFlagSource() {
+  const router = useRouter();
+  const navigate = useNavigate();
+  const openThread = useOpenThread();
+  return (
+    thread: ScopedThreadRef,
+    source: Pick<ThreadFlagSourceResult, "messageId" | "anchor">,
+  ) => {
+    const reveal = threadFlagSourceNavigation(thread.environmentId, {
+      threadId: thread.threadId,
+      messageId: source.messageId,
+      anchor: source.anchor,
+    });
+    const opening = flagSourceOpening(
+      resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {}),
+      thread,
+    );
+    if (opening === "route") {
+      void navigate(reveal);
+      keepWaitingOpenOn(thread);
+      return;
+    }
+    if (opening === "tile") openThread(thread);
+    void navigate({ to: ".", hash: reveal.hash, state: reveal.state, resetScroll: false });
+  };
 }
 
 /** Flags by goal, built once per shell change rather than once per goal row. */

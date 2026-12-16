@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadFlagMarkInput } from "@weave/client-runtime/state/thread-flags";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -9,12 +8,11 @@ import { messageFollowUpsUpdate, useMessageFollowUpUpdate } from "../../state/me
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import ChatMarkdown from "../ChatMarkdown";
-import { keepWaitingOpenOn } from "../questions/openThreadQuestions";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import {
   threadFlagSource,
-  threadFlagSourceNavigation,
+  useRevealFlagSource,
   useUpdateThreadFlag,
 } from "./threadFlags-web-state";
 
@@ -26,10 +24,13 @@ export function FlagDetail({
   thread,
   id,
   state,
+  onChanged,
 }: {
   readonly thread: ScopedThreadRef;
   readonly id: string;
   readonly state: "open" | "received" | "dismissed";
+  /** After Got it, undo, dismiss or restore succeeds, for a list read apart from the shell. */
+  readonly onChanged?: () => void;
 }) {
   const readable = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
   const source = useEnvironmentQuery(
@@ -40,7 +41,7 @@ export function FlagDetail({
         })
       : null,
   );
-  const navigate = useNavigate();
+  const revealSource = useRevealFlagSource();
   const { canUpdate, submit } = useUpdateThreadFlag(thread);
   const saveMark = useMessageFollowUpUpdate();
   const canMark = useAtomValue(messageFollowUpsUpdate.permissionAtom(thread.environmentId));
@@ -50,7 +51,7 @@ export function FlagDetail({
   const data = source.data;
   const act = async (action: "receive" | "unreceive" | "dismiss" | "restore") => {
     setBusy(true);
-    await submit(action, id);
+    if (await submit(action, id)) onChanged?.();
     setBusy(false);
   };
   const flagAction = (
@@ -81,20 +82,7 @@ export function FlagDetail({
       <div className="flex flex-wrap justify-end gap-1.5">
         {data !== null ? (
           <>
-            <Button
-              size="xs"
-              variant="contrast-outline"
-              onClick={() => {
-                void navigate(
-                  threadFlagSourceNavigation(thread.environmentId, {
-                    threadId: thread.threadId,
-                    messageId: data.messageId,
-                    anchor: data.anchor,
-                  }),
-                );
-                keepWaitingOpenOn(thread);
-              }}
-            >
+            <Button size="xs" variant="contrast-outline" onClick={() => revealSource(thread, data)}>
               Open in thread
             </Button>
             <Button size="xs" variant="ghost" onClick={() => copyToClipboard(data.text)}>

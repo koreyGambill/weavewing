@@ -503,7 +503,11 @@ export function GoalRow({
             : undefined
         }
       />
-      <GoalFlagList environmentId={environmentId} groupId={groupId} />
+      <GoalFlagList
+        environmentId={environmentId}
+        groupId={groupId}
+        goalThreadIds={row.assignments.map((assignment) => assignment.link.thread.threadId)}
+      />
     </>
   );
   const confirmation = (updatedAt || confirmed || stale) && (

@@ -283,15 +283,15 @@ export function waitingFilterThreads(
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * The rail badge: questions and tasks, not answers to read or flagged passages, which never stop
- * an agent, nor
- * proposed decisions and instructions, which wait quietly in each thread's Context. `blocking` is set while a question stops a thread.
- * `label` names each part of `count`, for its tooltip and screen readers.
+ * The rail badge: questions and tasks, never answers, proposals or flags, which hold up no agent.
+ * `blocking` is set while a question stops a thread; `label` names each part of `count`.
+ * `flagged` counts open flags apart, for a quiet mark that never adds to `count` or its urgency.
  */
 export function waitingBadge(lists: WaitingToolLists): {
   readonly count: number;
   readonly blocking: boolean;
   readonly label: string;
+  readonly flagged: number;
 } {
   const parts = [
     lists.questions.length > 0 ? plural(lists.questions.length, "question", "questions") : null,
@@ -301,8 +301,12 @@ export function waitingBadge(lists: WaitingToolLists): {
     count: lists.questions.length + lists.tasks.length,
     blocking: lists.questions.some((row) => row.blocksThread),
     label: parts.join(", "),
+    flagged: lists.flags.length,
   };
 }
+
+/** The quiet mark's words, such as "2 flagged for you". */
+export const flaggedLabel = (flagged: number) => `${flagged} flagged for you`;
 
 const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.key === b.key &&
