@@ -253,6 +253,14 @@ export function decideCommentCommand(input: {
         effects: [],
       };
     }
+    if (
+      command.anchor.kind === "diff" &&
+      command.anchor.target.type === "pullRequest" &&
+      command.anchor.target.projectId !== thread.projectId
+    )
+      return new CommentDecisionError({
+        reason: "A pull request comment must name the thread's own project.",
+      });
     if (command.anchor.kind === "message") {
       const message = input.message;
       if (message === null || message.id !== command.anchor.messageId)

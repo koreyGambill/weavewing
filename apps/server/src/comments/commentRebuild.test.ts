@@ -31,6 +31,7 @@ const threadId = ThreadId.make("thread-owner");
 const now = "2026-12-16T00:00:00.000Z";
 const thread = {
   id: threadId,
+  projectId: ProjectId.make("project-1"),
   deletedAt: null,
   lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
 } as unknown as OrchestrationV2AppThread;
@@ -444,6 +445,26 @@ describe("agent comments", () => {
 });
 
 describe("diff comments", () => {
+  it("refuse a pull request target in another project", () => {
+    const anchor = diffAnchor(4);
+    const result = decide(
+      {
+        type: "comment.create",
+        commandId: commandId(),
+        threadId,
+        anchor: {
+          ...anchor,
+          target: { ...anchor.target, projectId: ProjectId.make("someone-elses-project") },
+        } as DiffCommentAnchor,
+        text: "Why?",
+      },
+      { comments: [], entries: [] },
+    );
+    expect(isCommentDecisionError(result) ? result.reason : "").toBe(
+      "A pull request comment must name the thread's own project.",
+    );
+  });
+
   it("are created without a message and start both tiers", () => {
     const decision = accepted(
       decide(
