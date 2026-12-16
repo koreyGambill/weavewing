@@ -9,7 +9,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 /** Share of the compaction point at which a brief saved earlier in the window is worth refreshing. */
-export const BRIEF_UPKEEP_SHARE = 0.75;
+const BRIEF_UPKEEP_SHARE = 0.75;
 
 export interface BriefUpkeepDue {
   /** Context used, as a percent of the point the provider compacts at. */
