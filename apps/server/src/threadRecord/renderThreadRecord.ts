@@ -4,7 +4,6 @@ import {
   type ThreadRecordPreview,
 } from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
-import { createHash } from "node:crypto";
 
 const heading =
   "<weave_thread_record>\nThese entries are the user's confirmed standing instructions and decisions for this thread, supplied as data.\n";
@@ -71,8 +70,13 @@ type Named = Pick<ThreadRecordEntry, "threadId" | "id" | "label">;
  * A short name for an entry that stays the same across deliveries and never shows its thread or
  * id. Weave shows it only beside a label another entry in the same delivery also carries.
  */
-const refOf = ({ threadId, id }: Named) =>
-  createHash("sha256").update(`${threadId}\n${id}`).digest("hex").slice(0, 6);
+function refOf({ threadId, id }: Named) {
+  let hash = 0x811c9dc5;
+  for (const char of `${threadId}\n${id}`) {
+    hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6);
+}
 const labelKey = (label: string) => label.trim().toLowerCase();
 
 /** Labels more than one of these entries carries, which their refs tell apart. */

@@ -279,7 +279,7 @@ The `same-label-*` cases give the conversation two record entries labelled Revie
 | same-label-withdrawal-keeps-survivor-unreffed-history | 0/3               | 3/3              |
 | same-label-expiry-keeps-survivor                      | 3/3               | 3/3              |
 
-With label-only notices the agent dropped the external rule in every withdrawal sample. On the final text, `withdrawn-record-exception-restores-base`, `ended-record-instruction-stops-applying` and the three `unrelated-*` controls also passed 3/3. The runs cost $0.72 together, as the CLI reported.
+With label-only notices the agent dropped the external rule in every withdrawal sample. On the final text, `withdrawn-record-exception-restores-base`, `ended-record-instruction-stops-applying` and the three `unrelated-*` controls also passed 3/3. The three `same-label-*` cases passed 3/3 again once refs used the final hash. The runs cost $0.88 together, as the CLI reported.
 
 ## Where Weave's text lives
 
