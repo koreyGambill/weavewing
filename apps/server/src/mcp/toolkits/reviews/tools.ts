@@ -16,6 +16,7 @@ import {
   TrimmedNonEmptyString,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 import { ThreadWorkspace as ThreadWorkspaceService } from "../../../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -76,7 +77,7 @@ export const ReviewToolkit = Toolkit.make(
     ...common,
     description:
       "Read the thread list and revision. Defaults to open and handed-off items; all includes history. allThreads searches accessible threads. Omit threadId for this thread.",
-    parameters: ThreadListReadInput,
+    parameters: ThreadListReadInput.mapFields(Struct.omit(["savedOnly"])),
     success: Schema.Array(ThreadListEntry),
   }).annotate(Tool.Readonly, true),
   Tool.make("list_update", {
