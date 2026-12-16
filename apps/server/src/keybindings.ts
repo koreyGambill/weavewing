@@ -310,6 +310,11 @@ function restoreNewThreadKey(rules: readonly KeybindingRule[]): readonly Keybind
   return rules.with(stranded, newThreadKey);
 }
 
+const MAC_SIDE_PANEL_MIGRATION = "weavewing.mac-side-panel.v1";
+const oldPanelKeys: readonly KeybindingRule[] = [
+  { key: "mod+alt+shift+b", command: "toolSidebar.toggle" },
+  { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
+];
 const DROPDOWN_KEY_MIGRATION = "weavewing.dropdown-mod-j.v1";
 const LEADER_TILE_FOCUS_MIGRATION = "weavewing.leader-tile-focus.v1";
 const dropdownKey: KeybindingRule = { key: "mod+j", command: "terminal.dropdown" };
@@ -320,6 +325,7 @@ const DEFAULT_KEYBINDINGS_MIGRATION_IDS = [
   NEW_THREAD_KEY_MIGRATION,
   DROPDOWN_KEY_MIGRATION,
   LEADER_TILE_FOCUS_MIGRATION,
+  MAC_SIDE_PANEL_MIGRATION,
 ];
 
 /** Whether a rule fires on plain Ctrl+<key> or Cmd+<key> on some platform, however it is spelled. */
@@ -996,6 +1002,26 @@ const make = Effect.gen(function* () {
       if (migrateDropdownKey) customConfig = [...moveDropdownKey(customConfig, enabled)];
       const migrateTileFocus = !appliedMigrationIds.has(LEADER_TILE_FOCUS_MIGRATION);
       if (migrateTileFocus) customConfig = migrateLeaderTileFocus(customConfig, enabled);
+      const migrateMacSidePanel = !appliedMigrationIds.has(MAC_SIDE_PANEL_MIGRATION);
+      if (migrateMacSidePanel && customConfig.length < MAX_KEYBINDINGS_COUNT) {
+        const replaced = oldPanelKeys.filter((old) =>
+          customConfig.some((rule) => isSameKeybindingRule(rule, old)),
+        );
+        if (replaced.length > 0) {
+          const kept = customConfig.filter(
+            (rule) => !replaced.some((old) => isSameKeybindingRule(rule, old)),
+          );
+          // Keep additional shortcuts for the same command and give custom rules priority.
+          customConfig = [
+            ...defaults.filter(
+              (rule) =>
+                replaced.some((old) => old.command === rule.command) &&
+                !kept.some((entry) => hasSameShortcutContext(entry, rule)),
+            ),
+            ...kept,
+          ];
+        }
+      }
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
@@ -1091,7 +1117,8 @@ const make = Effect.gen(function* () {
         migrateLeader ||
         migrateNewThreadKey ||
         migrateDropdownKey ||
-        migrateTileFocus
+        migrateTileFocus ||
+        migrateMacSidePanel
       ) {
         yield* recordAppliedMigrations([
           ...appliedMigrationIds,
@@ -1100,6 +1127,7 @@ const make = Effect.gen(function* () {
           NEW_THREAD_KEY_MIGRATION,
           DROPDOWN_KEY_MIGRATION,
           LEADER_TILE_FOCUS_MIGRATION,
+          MAC_SIDE_PANEL_MIGRATION,
         ]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);

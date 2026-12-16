@@ -58,7 +58,8 @@ type WhenToken =
 
 export const CLASSIC_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+b", command: "sidebar.toggle", when: "isMac || !terminalFocus" },
-  { key: "mod+alt+shift+b", command: "toolSidebar.toggle" },
+  { key: "mod+shift+b", command: "toolSidebar.toggle", when: "isMac" },
+  { key: "mod+alt+shift+b", command: "toolSidebar.toggle", when: "!isMac" },
   { key: "f6", command: "workspace.focusNext", when: "!terminalFocus" },
   { key: "shift+f6", command: "workspace.focusPrevious", when: "!terminalFocus" },
   // Some browsers keep plain F6 for their own toolbars; mod+F6 reaches the page in all of them.
@@ -97,7 +98,7 @@ export const CLASSIC_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+j", command: "terminal.dropdown" },
   { key: "mod+alt+i", command: "threadContext.toggle" },
-  { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
+  { key: "mod+shift+b", command: "threadPanel.toggle", when: "!isMac && !terminalFocus" },
   { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
   { key: "mod+shift+t", command: "view.reopenClosed", when: "isMac || !terminalFocus" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
