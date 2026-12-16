@@ -33,28 +33,11 @@ import {
   questionQueueSteps,
   questionReviewAnswers,
   questionWaitsInQueue,
-  type QueueStep,
 } from "./questionQueue.logic";
 import { QuestionQueueSwipe } from "./QuestionQueueSwipe";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
-// Past this many, dots stop telling positions apart; the "2 of 5" count still does.
-const MAX_DOTS = 12;
-
-const DOT_TONES: Record<NonNullable<QueueStep["kind"]> | "set-aside", string> = {
-  open: "bg-border",
-  "in-message": "bg-adaptive-sky-600-400",
-  sent: "bg-adaptive-amber-700-400",
-  "set-aside": "bg-border",
-};
-
-/**
- * The thread's open questions one at a time: Add · next puts the answer in the message draft and
- * moves on, Skip leaves it open, and a review after the last sends the draft once. Previous, Next
- * and a sideways swipe only move between neighbouring questions. Dismissed and deferred questions
- * stay out; the count row at the top opens them. The review also lists answers the message holds
- * for deferred or agent-withdrawn questions added from there.
- */
+/** Swipes and arrows only navigate. Review also includes answers added from All questions. */
 export function ThreadQuestionQueue(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
@@ -119,34 +102,6 @@ export function ThreadQuestionQueue(props: {
   const swipe = (direction: "previous" | "next") =>
     goTo(direction === "previous" ? previousStep : nextStep);
 
-  const backLink =
-    props.back === undefined ? null : (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Back to ${props.back.label}`}
-        onPress={props.back.onPress}
-        className="min-h-11 max-w-full flex-row items-center gap-1.5 rounded-xl px-2 active:bg-subtle"
-      >
-        <SymbolView name="chevron.left" size={13} tintColorClassName="accent-primary-text" />
-        <Text className="shrink font-weave-medium text-sm text-primary-text">
-          {props.back.label}
-        </Text>
-      </Pressable>
-    );
-  const othersRow =
-    others === 0 ? null : (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityHint="Lists every question of the thread"
-        onPress={props.onShowOthers}
-        className="min-h-11 max-w-full flex-row items-center gap-1 rounded-xl px-2 active:bg-subtle"
-      >
-        <Text className="shrink font-weave-medium text-sm text-primary-text">
-          Answered and deferred ({others})
-        </Text>
-        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-primary-text" />
-      </Pressable>
-    );
   const progressParts = [
     progress.inMessage === 0 ? null : `${progress.inMessage} in message`,
     progress.open === 0 ? null : `${progress.open} open`,
@@ -161,58 +116,50 @@ export function ThreadQuestionQueue(props: {
         : `${position + 1} of ${stepIds.length}`;
   const header = (
     <View
-      className="gap-1 border-b border-border bg-sheet px-2 pb-2"
-      style={{ paddingTop: barOverlap + 4 }}
+      className="flex-row items-center border-b border-border bg-sheet px-2"
+      style={{ paddingTop: barOverlap }}
     >
-      {backLink === null && othersRow === null ? null : (
-        <View className="flex-row flex-wrap items-center justify-between gap-x-2">
-          {backLink ?? <View />}
-          {othersRow}
-        </View>
-      )}
-      <View className="flex-row items-center gap-1">
-        <StepButton
-          symbol="chevron.left"
-          label="Previous question"
-          disabled={previousStep === null || sending}
-          onPress={() => goTo(previousStep)}
-        />
-        <View
-          accessible
-          accessibilityRole="header"
-          accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
-          className="min-w-0 flex-1 items-center gap-1"
+      {props.back !== undefined || others > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            props.back ? `Back to ${props.back.label}` : `Answered and deferred (${others})`
+          }
+          accessibilityHint="Shows the list of questions"
+          onPress={props.back?.onPress ?? props.onShowOthers}
+          disabled={sending}
+          className="min-h-11 min-w-11 items-center justify-center rounded-xl active:bg-subtle"
         >
-          {title === null ? null : (
-            <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
-          )}
-          {progressParts.length === 0 ? null : (
-            <Text className="text-center font-sans text-xs tabular-nums text-foreground-muted">
-              {progressParts.join(" · ")}
-            </Text>
-          )}
-          {steps.length > 1 && steps.length <= MAX_DOTS ? (
-            <View className="flex-row justify-center gap-1.5">
-              {steps.map((step) => (
-                <View
-                  key={step.id}
-                  className={cn(
-                    "h-1.5 rounded-full",
-                    step.id === current?.id ? "w-3 bg-primary" : "w-1.5",
-                    step.id === current?.id ? null : DOT_TONES[step.kind ?? "set-aside"],
-                  )}
-                />
-              ))}
-            </View>
-          ) : null}
-        </View>
-        <StepButton
-          symbol="chevron.right"
-          label={nextStep === "review" ? "Review answers" : "Next question"}
-          disabled={nextStep === null || sending}
-          onPress={() => goTo(nextStep)}
-        />
+          <SymbolView name="list.number" size={18} tintColorClassName="accent-primary-text" />
+        </Pressable>
+      ) : null}
+      <View
+        accessible
+        accessibilityRole="header"
+        accessibilityLabel={[title, progressParts.join(", ")].filter(Boolean).join(". ")}
+        className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 px-1 py-1"
+      >
+        {title === null ? null : (
+          <Text className="font-weave-bold text-sm tabular-nums text-foreground">{title}</Text>
+        )}
+        {progressParts.length > 0 ? (
+          <Text className="font-sans text-xs tabular-nums text-foreground-muted">
+            {progressParts.join(" · ")}
+          </Text>
+        ) : null}
       </View>
+      <StepButton
+        symbol="chevron.left"
+        label="Previous question"
+        disabled={previousStep === null || sending}
+        onPress={() => goTo(previousStep)}
+      />
+      <StepButton
+        symbol="chevron.right"
+        label={nextStep === "review" ? "Review answers" : "Next question"}
+        disabled={nextStep === null || sending}
+        onPress={() => goTo(nextStep)}
+      />
     </View>
   );
 
