@@ -95,7 +95,7 @@ export function conversationTurns(
   const rolledBack = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  return projection.providerTurns.filter((turn) => {
+  const turns = projection.providerTurns.filter((turn) => {
     if (turn.providerThreadId !== target.id || turn.runAttemptId === null) return false;
     const attempt = attempts.get(turn.runAttemptId);
     return (
@@ -106,6 +106,38 @@ export function conversationTurns(
       !rolledBack.has(attempt.runId)
     );
   });
+  // Claude measures compaction at completion. An interrupted turn can still report fresh usage.
+  let measured: OrchestrationV2ProviderTurn | undefined;
+  return turns
+    .sort((a, b) => a.ordinal - b.ordinal)
+    .map((turn) => {
+      if (turn.contextBreakdown !== undefined) {
+        measured = turn;
+        return turn;
+      }
+      const usage = turn.tokenUsage;
+      const prior = measured?.contextBreakdown;
+      if (!usage || !prior) return turn;
+      if (
+        usage.claudeCompactionConfig?.sessionStartedAt !==
+        measured?.tokenUsage?.claudeCompactionConfig?.sessionStartedAt
+      ) {
+        measured = undefined;
+        return turn;
+      }
+      if (prior.autoCompactEnabled === false) return { ...turn, contextBreakdown: prior };
+      if (
+        usage.autoCompactThreshold !== undefined ||
+        prior.windowTokens !== usage.maxTokens ||
+        prior.windowTokens === undefined ||
+        prior.autoCompactThreshold === undefined
+      )
+        return turn;
+      return {
+        ...turn,
+        tokenUsage: { ...usage, autoCompactThreshold: prior.autoCompactThreshold },
+      };
+    });
 }
 
 /**

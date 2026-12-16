@@ -3093,6 +3093,79 @@ effectIt.effect.each<{
     percent: null,
   },
   {
+    name: "keeps Claude's measured threshold when a streaming turn is interrupted",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 130_000,
+        contextBreakdown: measuredContext({
+          autoCompactEnabled: true,
+          autoCompactThreshold: 167_000,
+        }),
+      },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 135_000, status: "interrupted" },
+    ],
+    percent: 81,
+  },
+  {
+    name: "keeps auto-compaction off when the next measurement times out",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 180_000,
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+      { ordinal: 2, at: "2026-12-01T12:00:00Z", usedTokens: 185_000 },
+    ],
+    percent: null,
+  },
+  {
+    name: "does not carry a measured threshold into a different model window",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 100_000,
+        contextBreakdown: measuredContext({
+          autoCompactEnabled: true,
+          autoCompactThreshold: 167_000,
+        }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 140_000,
+        usage: { maxTokens: 1_000_000 },
+      },
+    ],
+    percent: null,
+  },
+  {
+    name: "does not carry disabled auto-compaction into a new Claude session",
+    turns: [
+      {
+        ordinal: 1,
+        at: "2026-12-01T11:00:00Z",
+        usedTokens: 180_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T10:00:00Z", launchWindow: null },
+        },
+        contextBreakdown: measuredContext({ autoCompactEnabled: false }),
+      },
+      {
+        ordinal: 2,
+        at: "2026-12-01T12:00:00Z",
+        usedTokens: 180_000,
+        usage: {
+          claudeCompactionConfig: { sessionStartedAt: "2026-12-01T11:30:00Z", launchWindow: null },
+        },
+      },
+    ],
+    percent: 90,
+  },
+  {
     name: "ignores usage from the conversation the provider thread used before",
     turns: [
       { ordinal: 1, at: "2026-12-01T11:00:00Z", usedTokens: 170_000, native: "earlier-native" },
