@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diffCommentText, fileSideLines, isDiffCommentFile, resolveDiffCommentAnchor } from "./commentAnchors.ts";
+import { DIFF_COMMENT_LINES_MAX_LENGTH } from "@weave/contracts";
+
+import {
+  diffCommentText,
+  fileSideLines,
+  isDiffCommentFile,
+  resolveDiffCommentAnchor,
+} from "./commentAnchors.ts";
 
 const revision1 = [
   "export class SessionClient {",
@@ -68,7 +75,10 @@ describe("resolveDiffCommentAnchor", () => {
   });
 
   it("picks the copy nearest the old position, then the one whose context matches", () => {
-    const block = ["    this.inFlight ??= this.fetchToken(this.refreshToken)", "      .finally(() => { this.inFlight = null; });"];
+    const block = [
+      "    this.inFlight ??= this.fetchToken(this.refreshToken)",
+      "      .finally(() => { this.inFlight = null; });",
+    ];
     const lines = [
       ...["a", "b", "c"].map((text, index) => ({ number: index + 1, text })),
       { number: 4, text: block[0]! },
@@ -79,7 +89,9 @@ describe("resolveDiffCommentAnchor", () => {
       { number: 20, text: block[0]! },
       { number: 21, text: block[1]! },
     ];
-    expect(resolveDiffCommentAnchor({ ...anchor, start: 6, end: 7 }, lines)).toMatchObject({ start: 7 });
+    expect(resolveDiffCommentAnchor({ ...anchor, start: 6, end: 7 }, lines)).toMatchObject({
+      start: 7,
+    });
     // 4 and 8 are equally near 6; 8 has no matching context either, so the earlier wins the tie only by context.
     const tied = [
       { number: 2, text: "  refreshSession(): Promise<Token> {" },
@@ -88,7 +100,74 @@ describe("resolveDiffCommentAnchor", () => {
       { number: 9, text: block[0]! },
       { number: 10, text: block[1]! },
     ];
-    expect(resolveDiffCommentAnchor({ ...anchor, start: 6, end: 7 }, tied)).toMatchObject({ start: 3 });
+    expect(resolveDiffCommentAnchor({ ...anchor, start: 6, end: 7 }, tied)).toMatchObject({
+      start: 3,
+    });
+  });
+
+  it("keeps a blank selected line on the revision it was made on", () => {
+    const blank = fileSideLines("before\n\nafter\n");
+    const text = diffCommentText(blank, 2, 2)!;
+    expect(resolveDiffCommentAnchor({ start: 2, end: 2, ...text }, blank)).toEqual({
+      status: "placed",
+      start: 2,
+      end: 2,
+    });
+  });
+
+  it("keeps a selection cut short to fit, on its own revision and after it moves", () => {
+    const contents = `${"a".repeat(DIFF_COMMENT_LINES_MAX_LENGTH - 1)}\nb\nc\n`;
+    const text = diffCommentText(fileSideLines(contents), 1, 3)!;
+    expect(text.lines.length).toBe(DIFF_COMMENT_LINES_MAX_LENGTH);
+    expect(
+      resolveDiffCommentAnchor({ start: 1, end: 3, ...text }, fileSideLines(contents)),
+    ).toEqual({
+      status: "placed",
+      start: 1,
+      end: 3,
+    });
+    expect(
+      resolveDiffCommentAnchor(
+        { start: 1, end: 3, ...text },
+        fileSideLines(`new first line\n${contents}`),
+      ),
+    ).toEqual({ status: "placed", start: 2, end: 4 });
+  });
+
+  it("follows the context to a moved block rather than a nearer copy without it", () => {
+    const lines = [
+      { number: 10, text: "other block" },
+      { number: 11, text: "value()" },
+      { number: 12, text: "other exit" },
+      { number: 109, text: "expected context" },
+      { number: 110, text: "value()" },
+      { number: 111, text: "expected exit" },
+    ];
+    expect(
+      resolveDiffCommentAnchor(
+        {
+          start: 10,
+          end: 10,
+          lines: "value()",
+          before: "expected context",
+          after: "expected exit",
+        },
+        lines,
+      ),
+    ).toEqual({ status: "placed", start: 110, end: 110 });
+  });
+
+  it("reports two equally good copies as outdated instead of guessing", () => {
+    const lines = [
+      { number: 5, text: "value()" },
+      { number: 15, text: "value()" },
+    ];
+    expect(
+      resolveDiffCommentAnchor(
+        { start: 10, end: 10, lines: "value()", before: "", after: "" },
+        lines,
+      ),
+    ).toEqual({ status: "outdated" });
   });
 
   it("ignores trailing whitespace changes", () => {
@@ -100,8 +179,13 @@ describe("resolveDiffCommentAnchor", () => {
   });
 
   it("marks the comment outdated when its lines changed", () => {
-    const revision2 = revision1.replace("this.fetchToken(this.refreshToken)", "this.fetchToken(refresh)");
-    expect(resolveDiffCommentAnchor(anchor, fileSideLines(revision2))).toEqual({ status: "outdated" });
+    const revision2 = revision1.replace(
+      "this.fetchToken(this.refreshToken)",
+      "this.fetchToken(refresh)",
+    );
+    expect(resolveDiffCommentAnchor(anchor, fileSideLines(revision2))).toEqual({
+      status: "outdated",
+    });
   });
 
   it("marks the comment outdated when the side shows none of its lines", () => {
@@ -111,7 +195,11 @@ describe("resolveDiffCommentAnchor", () => {
 
 describe("isDiffCommentFile", () => {
   it("follows a rename through the file's previous path", () => {
-    expect(isDiffCommentFile({ path: "src/a.ts" }, { path: "src/b.ts", previousPath: "src/a.ts" })).toBe(true);
-    expect(isDiffCommentFile({ path: "src/a.ts" }, { path: "src/b.ts", previousPath: null })).toBe(false);
+    expect(
+      isDiffCommentFile({ path: "src/a.ts" }, { path: "src/b.ts", previousPath: "src/a.ts" }),
+    ).toBe(true);
+    expect(isDiffCommentFile({ path: "src/a.ts" }, { path: "src/b.ts", previousPath: null })).toBe(
+      false,
+    );
   });
 });

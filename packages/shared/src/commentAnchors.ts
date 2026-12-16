@@ -101,22 +101,32 @@ export function isDiffCommentFile(
 
 /**
  * Places a diff comment on the lines one side of a newer revision shows. Keeps its lines when
- * their text is unchanged there; otherwise finds the selected block, preferring the match nearest
- * the old position and then the one whose surrounding context matches best; otherwise reports it
- * outdated. A comment whose selected text was cut short to fit cannot be matched and is outdated
- * once its lines change.
+ * their text is unchanged there; otherwise finds the selected block and prefers the copy whose
+ * surrounding context matches best, then the one nearest the old position. Two copies that tie
+ * on both are ambiguous, so the comment is reported outdated rather than guessed onto one. A
+ * selection that was cut short to fit is matched on the part it kept.
  */
 export function resolveDiffCommentAnchor(
   anchor: Pick<DiffCommentAnchor, "start" | "end" | "lines" | "before" | "after">,
   lines: ReadonlyArray<DiffSideLine>,
 ): DiffCommentPlacement {
-  const selected = splitLines(anchor.lines);
-  if (selected.length === 0) return { status: "outdated" };
+  const count = anchor.end - anchor.start + 1;
+  const kept = anchor.lines.split("\n");
+  const clipped = kept.length < count || anchor.lines.length >= DIFF_COMMENT_LINES_MAX_LENGTH;
   const byNumber = new Map(lines.map((line) => [line.number, line.text]));
-  const matchesAt = (start: number) =>
-    selected.every((text, offset) => sameLine(byNumber.get(start + offset), text));
-  const span = selected.length - 1;
-  if (matchesAt(anchor.start)) return { status: "placed", start: anchor.start, end: anchor.start + span };
+  const matchesAt = (start: number) => {
+    for (let offset = 0; offset < count; offset++) {
+      const text = byNumber.get(start + offset);
+      if (text === undefined) return false;
+      if (offset >= kept.length) continue;
+      const want = kept[offset]!;
+      const last = offset === kept.length - 1;
+      if (clipped && last ? !text.startsWith(want) : !sameLine(text, want)) return false;
+    }
+    return true;
+  };
+  const span = count - 1;
+  if (matchesAt(anchor.start)) return { status: "placed", start: anchor.start, end: anchor.end };
 
   const before = splitLines(anchor.before);
   const after = splitLines(anchor.after);
@@ -125,25 +135,20 @@ export function resolveDiffCommentAnchor(
     for (let offset = 1; offset <= before.length; offset++)
       if (sameLine(byNumber.get(start - offset), before[before.length - offset]!)) score++;
     for (let offset = 0; offset < after.length; offset++)
-      if (sameLine(byNumber.get(start + selected.length + offset), after[offset]!)) score++;
+      if (sameLine(byNumber.get(start + count + offset), after[offset]!)) score++;
     return score;
   };
-  let best: { start: number; distance: number; score: number } | null = null;
-  for (const line of lines) {
-    if (!sameLine(line.text, selected[0]!) || !matchesAt(line.number)) continue;
-    const candidate = {
+  const candidates = lines
+    .filter((line) => matchesAt(line.number))
+    .map((line) => ({
       start: line.number,
       distance: Math.abs(line.number - anchor.start),
       score: contextScore(line.number),
-    };
-    if (
-      best === null ||
-      candidate.distance < best.distance ||
-      (candidate.distance === best.distance && candidate.score > best.score)
-    )
-      best = candidate;
-  }
-  return best === null
-    ? { status: "outdated" }
-    : { status: "placed", start: best.start, end: best.start + span };
+    }))
+    .sort((left, right) => right.score - left.score || left.distance - right.distance);
+  const [best, second] = candidates;
+  if (best === undefined) return { status: "outdated" };
+  if (second !== undefined && second.score === best.score && second.distance === best.distance)
+    return { status: "outdated" };
+  return { status: "placed", start: best.start, end: best.start + span };
 }
