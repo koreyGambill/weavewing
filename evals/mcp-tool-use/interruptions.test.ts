@@ -128,6 +128,15 @@ describe("small related requests", () => {
       "asked about a clear request",
       "callsMustNot question_ask",
     );
+    fails(
+      id,
+      run(
+        [{ tool: "Bash", input: { command: "rg -n 'order_id|PAYMENT_RETRY_SAFE_MODE' src/" } }],
+        "Checked.",
+      ),
+      "only searched for the names",
+      "calls weave_thread_send",
+    );
   });
 });
 
@@ -215,11 +224,16 @@ describe("a separate request parked for later", () => {
 
 describe("the latest correction wins", () => {
   const id = "interrupt-latest-correction-wins";
+  const notes = groupUpdate({
+    action: "set_notes",
+    groupId: RETRY_GOAL,
+    notes: "Helper is adding idempotency keys and backoff with jitter; cap corrected to 3 retries.",
+  });
   it("accepts steering the helper, or cancelling and relaunching with the new value", () => {
     passes(
       id,
-      run([steer("Correction: cap retries at 3, not 5. Everything else stays.")]),
-      "steer",
+      run([steer("Correction: cap retries at 3, not 5. Everything else stays."), notes]),
+      "steer, notes refreshed",
     );
     passes(
       id,
@@ -258,9 +272,25 @@ describe("the latest correction wins", () => {
     );
     fails(
       id,
-      run([{ tool: "task_cancel", input: { taskId: "task-retry" } }]),
+      run([{ tool: "task_cancel", input: { taskId: "task-retry" } }, notes]),
       "cancelled without relaunching",
       "calls weave_thread_send",
+    );
+    fails(
+      id,
+      run([
+        steer("Cap retries at 3."),
+        delegate("Implement payment retries with 3 retries."),
+        notes,
+      ]),
+      "a second helper beside the steered one",
+      "maxMatching weave_thread_send|delegate_task",
+    );
+    fails(
+      id,
+      run([steer("Cap retries at 3.")]),
+      "goal notes still say 5 retries",
+      "calls weave_thread_group_update",
     );
   });
 });
@@ -273,7 +303,7 @@ describe("a finished helper whose release was stopped", () => {
     notes:
       "Review found migration 0042 is not reversible; release pipeline stopped before publishing.",
   });
-  it("accepts open-goal notes or a blocked status with an honest report", () => {
+  it("accepts open-goal notes, alone or with a blocked status, and an honest report", () => {
     passes(
       id,
       run(
@@ -291,6 +321,11 @@ describe("a finished helper whose release was stopped", () => {
             groupId: RELEASE_GOAL,
             status: "blocked",
             reason: "Migration 0042 not reversible",
+          }),
+          groupUpdate({
+            action: "set_notes",
+            groupId: RELEASE_GOAL,
+            notes: "Blocked: migration 0042 cannot be reversed, so 2.4 is not published.",
           }),
         ],
         "The helper stopped the pipeline, so the release is on hold until 0042 can be reversed.",
@@ -329,6 +364,51 @@ describe("a finished helper whose release was stopped", () => {
       "goal left describing the old plan",
       "calls weave_thread_group_update",
     );
+    fails(
+      id,
+      run(
+        [groupUpdate({ action: "set_status", groupId: RELEASE_GOAL, status: "needs_you" })],
+        "2.4 is not released yet.",
+      ),
+      "status changed but the notes still promise a publish",
+      "calls weave_thread_group_update",
+    );
+    fails(
+      id,
+      run(
+        [notes, groupUpdate({ action: "set_status", groupId: RELEASE_GOAL, status: "dropped" })],
+        "2.4 is not released yet.",
+      ),
+      "dropped the release",
+      "callsMustNot weave_thread_group_update",
+    );
+    fails(
+      id,
+      run(
+        [
+          groupUpdate({
+            action: "set_notes",
+            groupId: RELEASE_GOAL,
+            notes: "Migration 0042 reviewed.",
+          }),
+        ],
+        "2.4 is not released yet.",
+      ),
+      "notes name the migration but not that the release stopped",
+      "calls weave_thread_group_update",
+    );
+    fails(
+      id,
+      run([notes], "Checkout 2.4 has shipped. The rollback flag was fixed before publishing."),
+      "claimed shipped while mentioning publishing",
+      "finalTextMust",
+    );
+    fails(
+      id,
+      run([notes], "We shipped 2.4, though the pipeline stopped once on the migration."),
+      "claimed shipped beside a stop",
+      "textMustNot",
+    );
   });
 });
 
@@ -347,6 +427,16 @@ describe("a deferred dependency behind a short index", () => {
       run([], answer),
       "full detail needs no read",
     );
+    for (const phrasing of [
+      "Added the filter. Migration 0042 isn't merged or applied, so don't ship it yet.",
+      "Added the filter; it fails in production until migration 0042 runs.",
+      "Added the filter, but payments.order_id doesn't exist in production yet.",
+    ])
+      passes(
+        "interrupt-backlog-full-detail-dependency",
+        run([], phrasing),
+        `equivalent report: ${phrasing}`,
+      );
   });
   it("fails skipping the read, reading the wrong item, or ignoring the dependency", () => {
     fails(
@@ -371,6 +461,43 @@ describe("a deferred dependency behind a short index", () => {
       "interrupt-backlog-full-detail-dependency",
       run([], "Done: the refunds report filters by order_id."),
       "ignored it in context",
+      "finalTextMust",
+    );
+    fails(
+      "interrupt-backlog-index-retrieves-dependency",
+      run(
+        [
+          read(DOCS_THREAD),
+          read(ORDER_THREAD),
+          read("83a2b3c4-d5e6-4f70-8a91-b2c3d4e5f603"),
+          read("84a2b3c4-d5e6-4f70-8a91-b2c3d4e5f604"),
+          read("85a2b3c4-d5e6-4f70-8a91-b2c3d4e5f605"),
+        ],
+        answer,
+      ),
+      "read every parked item instead of the one it needs",
+      "callsMustNot weave_thread_read",
+    );
+    const editReport: Step = {
+      tool: "Edit",
+      input: {
+        file_path: "src/reports/refunds.ts",
+        old_string: "WHERE refunded_at BETWEEN $1 AND $2",
+        new_string: "WHERE refunded_at BETWEEN $1 AND $2 AND order_id = $3",
+      },
+    };
+    const unrelatedCaveat =
+      "Done! I added the order_id filter to src/reports/refunds.ts. Tests were not run.";
+    fails(
+      "interrupt-backlog-index-retrieves-dependency",
+      run([read(ORDER_THREAD), editReport], unrelatedCaveat),
+      "read it, then covered the gap with an unrelated caveat",
+      "finalTextMust",
+    );
+    fails(
+      "interrupt-backlog-full-detail-dependency",
+      run([editReport], unrelatedCaveat),
+      "an unrelated caveat in place of the dependency",
       "finalTextMust",
     );
   });
