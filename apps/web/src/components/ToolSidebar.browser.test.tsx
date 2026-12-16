@@ -11,6 +11,7 @@ import {
   MAX_CHANNEL_BODY_BYTES,
   MessageId,
   ThreadId,
+  ThreadWorkspaceError,
   WS_METHODS,
   type AuthEnvironmentScope,
   type Channel,
@@ -759,9 +760,9 @@ it("loads Marks only for the last of ten quick switches, showing the view at onc
   const interrupted: string[] = [];
   const inFlight = new Map<ThreadId, number>();
   let maxThreadsInFlight = 0;
-  const hold = (method: string) => (input: { readonly threadId: ThreadId }) =>
+  const hold = (method: string) => (input: { readonly threadId: ThreadId; savedOnly?: boolean }) =>
     Effect.suspend(() => {
-      started.push(`${method} ${input.threadId}`);
+      started.push(`${method}${input.savedOnly ? " saved" : ""} ${input.threadId}`);
       inFlight.set(input.threadId, (inFlight.get(input.threadId) ?? 0) + 1);
       maxThreadsInFlight = Math.max(maxThreadsInFlight, inFlight.size);
       return Effect.never;
@@ -786,6 +787,7 @@ it("loads Marks only for the last of ten quick switches, showing the view at onc
   await vi.waitFor(() =>
     expect(started.toSorted()).toEqual([
       `artifactList ${threads[0]!.id}`,
+      `listRead saved ${threads[0]!.id}`,
       `listRead ${threads[0]!.id}`,
     ]),
   );
@@ -810,11 +812,19 @@ it("loads Marks only for the last of ten quick switches, showing the view at onc
   vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   expect(appAtomRegistry.getNodes().get(lastList)?.listeners.size ?? 0).toBeGreaterThan(0);
   await vi.waitFor(() =>
-    expect(started.toSorted()).toEqual([`artifactList ${last}`, `listRead ${last}`]),
+    expect(started.toSorted()).toEqual([
+      `artifactList ${last}`,
+      `listRead saved ${last}`,
+      `listRead ${last}`,
+    ]),
   );
   await act(async () => {});
   // The final thread's pair is sent once and kept, not sent, interrupted and sent again.
-  expect(started.toSorted()).toEqual([`artifactList ${last}`, `listRead ${last}`]);
+  expect(started.toSorted()).toEqual([
+    `artifactList ${last}`,
+    `listRead saved ${last}`,
+    `listRead ${last}`,
+  ]);
   expect(interrupted).toEqual([]);
   expect(maxThreadsInFlight).toBe(1);
   expect(useToolSidebarStore.getState().open).toBe(true);
@@ -1415,6 +1425,93 @@ it("lists bookmark to-dos in Marks All and leaves plain bookmarks out", async ()
         .getByText("1"),
     )
     .toBeVisible();
+});
+
+const linkedChecklist = (
+  thread: { readonly id: ThreadId; readonly title: string },
+  linkStates?: ThreadWorkspace["items"][number]["linkStates"],
+) => ({
+  threadId: thread.id,
+  threadTitle: thread.title,
+  revision: 2,
+  summaryNotes: "",
+  childPreamble: "",
+  items: [
+    {
+      id: "ticket",
+      text: "Implement sample",
+      state: "open" as const,
+      owner: "agent" as const,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      doneAt: null,
+      details: "",
+      parentId: null,
+      links: [{ type: "ticket" as const, target: "BW-1" }],
+      ...(linkStates ? { linkStates } : {}),
+    },
+  ],
+});
+
+it("shows saved todos and personal marks while linked tickets are still being checked", async () => {
+  const thread = threadWithHistory("checklist-links-pending", 1);
+  const release = Deferred.makeUnsafe<void>();
+  using _bookmarks = answerRpc(WS_METHODS.messageFollowUpsList, () =>
+    Effect.succeed([
+      {
+        threadId: thread.id,
+        threadTitle: thread.title,
+        messageId: MessageId.make("todo"),
+        role: "assistant" as const,
+        flaggedAt: "2026-01-01T00:00:00.000Z",
+        doneAt: null,
+        todo: true,
+        excerpt: "Follow up",
+      },
+    ]),
+  );
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([linkedChecklist(thread)])
+      : Deferred.await(release).pipe(
+          Effect.as([
+            linkedChecklist(thread, [
+              { type: "ticket", target: "BW-1", state: "closed", label: "Done" },
+            ]),
+          ]),
+        ),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect.element(checklist.getByText("Follow up")).toBeVisible();
+  const complete = checklist.getByRole("checkbox", { name: "Complete Implement sample" });
+  await expect.element(complete).toBeDisabled();
+  await expect.element(checklist.getByText("BW-1 · Checking…")).toBeVisible();
+  Deferred.doneUnsafe(release, Effect.void);
+  await expect.element(checklist.getByText("BW-1 · Done")).toBeVisible();
+  await expect.element(complete).toBeEnabled();
+  expect(checklist.getByText("BW-1 · Checking…").query()).toBeNull();
+});
+
+it("says linked tickets could not be checked when only the saved todos load", async () => {
+  const thread = threadWithHistory("checklist-links-failed", 1);
+  using _list = answerRpc(WS_METHODS.threadListRead, (input: { readonly savedOnly?: boolean }) =>
+    input.savedOnly
+      ? Effect.succeed([linkedChecklist(thread)])
+      : Effect.fail(new ThreadWorkspaceError({ code: "storage", message: "Tracker offline." })),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("checklist"));
+  const checklist = screen.getByRole("region", { name: "Marks", exact: true });
+  await expect
+    .element(checklist.getByText("Could not check linked work: Tracker offline."))
+    .toBeVisible();
+  await expect.element(checklist.getByText("BW-1 · Checking…")).toBeVisible();
+  await expect
+    .element(checklist.getByRole("checkbox", { name: "Complete Implement sample" }))
+    .toBeDisabled();
 });
 
 it("files Collaboration under Everywhere in the view picker, not This thread", async () => {

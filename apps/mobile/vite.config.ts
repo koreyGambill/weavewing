@@ -49,6 +49,7 @@ const reactTests = [
   "src/features/threads/previous-prompt-control.test.tsx",
   "src/features/threads/ThreadNoteSheet.test.tsx",
   "src/features/threads/checklist/ThreadChecklistSheet.test.tsx",
+  "src/state/thread-checklist.test.tsx",
   "src/features/threads/ThreadToolsControl.test.tsx",
   "src/features/threads/ThreadAutomationsSheet.test.tsx",
   "src/features/threads/ThreadWakesRow.test.tsx",
