@@ -117,9 +117,9 @@ const busy: FakeThread = {
 };
 const threadRef = scopeThreadRef(ENVIRONMENT_ID, current.id);
 // The current thread with its task done.
-const withoutTasks: FakeThread["shell"] = {
+const withoutTasks: NonNullable<FakeThread["shell"]> = {
   ...current.shell,
-  waitingCounts: { question: 1, live: 1, liveQuestions: 1 },
+  waitingCounts: { question: 1, task: 0, live: 1, liveQuestions: 1 },
   waiting: [item("question", "Q1")],
 };
 
