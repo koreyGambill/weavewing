@@ -114,7 +114,7 @@ it("releases the hidden details slot without losing an unsaved brief", async () 
   const editor = field.element();
   await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
   await expect.element(screen.getByText("Usage body")).toBeVisible();
-  expect(editor).not.toBeVisible();
+  await vi.waitFor(() => expect(editor).not.toBeVisible());
   await userEvent.click(screen.getByRole("tab", { name: "Thread" }));
   await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
   await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
