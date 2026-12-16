@@ -288,6 +288,24 @@ it("rereads the open history when an instruction is withdrawn or a draft rejecte
   }
 });
 
+it("rereads open history when another client retires an instruction in force", async () => {
+  harness.overview = overviewWith([], { inForce: [entry(1, "active"), entry(2, "active")] });
+  harness.decisions = { decisions: [] };
+  const { container, rerender, unmount } = await render();
+  try {
+    await act(async () => button(container, "Show history")?.click());
+    harness.overview = overviewWith([], { inForce: [entry(1, "active"), entry(2, "active")] });
+    await rerender(0, 0);
+    expect(harness.refreshed).toEqual([]);
+    harness.overview = overviewWith([], { inForce: [entry(1, "active")] });
+    harness.history.set("retired", { entries: [entry(2, "retired")], next: null });
+    await rerender(0, 0);
+    expect(harness.refreshed).toEqual(["history:retired", "history:expired"]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("says nothing applies and shows no Proposed section for a thread without instructions", async () => {
   harness.overview = overviewWith([], {});
   harness.decisions = { decisions: [] };

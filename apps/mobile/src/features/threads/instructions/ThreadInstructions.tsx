@@ -103,6 +103,23 @@ export function ThreadInstructions(props: { readonly threadRef: ScopedThreadRef 
   useEffect(() => {
     rereadChanged(recordDrafts, pendingDecisions);
   }, [recordDrafts, pendingDecisions]);
+  // History has no poll of its own; the overview's poll shows when an entry stops applying, retired
+  // or expired, including from another client, and open History rereads then.
+  const activeIds = (overview.data?.record?.inForce ?? []).map(({ id }) => id).join(" ");
+  const shownActive = useRef(activeIds);
+  const rereadHistory = useEffectEvent((ids: string) => {
+    const previous = shownActive.current;
+    shownActive.current = ids;
+    const kept = new Set(ids.split(" "));
+    const left = previous !== "" && previous.split(" ").some((id) => !kept.has(id));
+    if (!left || !showHistory) return;
+    retired.refresh();
+    expired.refresh();
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- rereads open History when the polled overview drops an entry in force, since History itself does not poll
+  useEffect(() => {
+    rereadHistory(activeIds);
+  }, [activeIds]);
 
   if (!canRead) {
     return (
